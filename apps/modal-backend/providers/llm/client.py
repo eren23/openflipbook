@@ -31,6 +31,7 @@ from _env import env_flag
 from providers import llm as _llm
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+REQUESTY_BASE_URL = "https://router.requesty.ai/v1"
 DEFAULT_VLM_MODEL = "google/gemini-3.7-flash"
 DEFAULT_TEXT_MODEL = "google/gemini-3.7-flash"
 
@@ -52,6 +53,7 @@ REASONING_HEADROOM = 4000
 # OpenAI-compatibility endpoints so the single AsyncOpenAI code path is reused.
 _LLM_BASE_URLS = {
     "openrouter": OPENROUTER_BASE_URL,
+    "requesty": REQUESTY_BASE_URL,
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -107,6 +109,21 @@ def _resolve_provider() -> tuple[str, str, str, dict[str, str]]:
             "X-Title": "Endless Canvas",
         }
         return provider, base_override or OPENROUTER_BASE_URL, api_key, headers
+    if provider == "requesty":
+        # Requesty is an OpenRouter-shaped aggregator: same provider/model slug
+        # naming and the same optional HTTP-Referer / X-Title attribution
+        # headers, on its own base URL + key. Mirror the openrouter branch so
+        # the default OpenRouter path is untouched.
+        api_key = os.environ.get("REQUESTY_API_KEY")
+        if not api_key:
+            raise RuntimeError("REQUESTY_API_KEY is not set")
+        headers = {
+            "HTTP-Referer": os.environ.get(
+                "REQUESTY_REFERER", "https://github.com/eren23/openflipbook"
+            ),
+            "X-Title": "Endless Canvas",
+        }
+        return provider, base_override or REQUESTY_BASE_URL, api_key, headers
     base_url = base_override or _LLM_BASE_URLS.get(provider, "")
     if not base_url:
         raise RuntimeError(
@@ -286,8 +303,8 @@ def _resolve_structured_tier(provider: str, model: str) -> str:
     fidelity). `LLM_STRUCTURED_OUTPUT` (default ``auto``) lets an operator pin
     a tier explicitly. This is a pure substring ladder — data, not a registry.
 
-    On the **openrouter** provider a known-good family resolves to
-    ``json_object`` and everything else falls to ``prompt``. The ``tool`` rung
+    On the **openrouter** and **requesty** providers a known-good family
+    resolves to ``json_object`` and everything else falls to ``prompt``. The ``tool`` rung
     is reserved for direct/custom providers.
     """
     override = os.environ.get("LLM_STRUCTURED_OUTPUT", "auto").strip().lower()
@@ -298,7 +315,9 @@ def _resolve_structured_tier(provider: str, model: str) -> str:
         return "json_object"
     if _supports_structured_output(model):
         return "json_object"
-    if provider != "openrouter" and any(fam in model.lower() for fam in _TOOL_CALL_FAMILIES):
+    if provider not in ("openrouter", "requesty") and any(
+        fam in model.lower() for fam in _TOOL_CALL_FAMILIES
+    ):
         return "tool"
     return "prompt"
 

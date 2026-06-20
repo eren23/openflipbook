@@ -21,7 +21,7 @@ interface BackendStatus {
   uptime_s?: number;
   in_flight?: number;
   last_error_ts?: number | null;
-  providers?: { fal?: boolean; openrouter?: boolean };
+  providers?: { fal?: boolean; openrouter?: boolean; requesty?: boolean };
   error?: string;
 }
 
@@ -116,6 +116,9 @@ function BackendHealthSection({ backend }: { backend: BackendStatus | null }) {
     <ul className="mt-3 grid grid-cols-2 gap-2 text-sm">
       <ProviderStatusLine name="fal" ok={Boolean(backend.providers?.fal)} />
       <ProviderStatusLine name="openrouter" ok={Boolean(backend.providers?.openrouter)} />
+      {backend.providers?.requesty !== undefined && (
+        <ProviderStatusLine name="requesty" ok={backend.providers.requesty} />
+      )}
       <li>uptime: {backend.uptime_s ?? "—"}s</li>
       <li>in-flight: {backend.in_flight ?? 0}</li>
       <li className="col-span-2 opacity-70">
