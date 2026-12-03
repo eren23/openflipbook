@@ -1,8 +1,19 @@
 # OpenFlipbook World-Building Roadmap
 
-Updated September 14, 2026. This replaces the experiment-led execution queue.
+Updated December 1, 2026. This replaces the experiment-led execution queue.
 The full accepted objective is [WORLD_BUILDING_GOAL.md](WORLD_BUILDING_GOAL.md).
 Historical experiments remain evidence, not competing priorities.
+
+December 1 baseline update (post PR #326): the October 3–10 world-building,
+v4 image-led walking, and copy-first depth-warp code are merged on `main`.
+CI now executes the image-led still and video gate tests, Research 43's v2
+source-first comparison-sheet protocol is ported into the repository,
+hardcoded fantasy-town prompt terms are replaced with world-agnostic rules
+plus per-world `context_features`, copy-first provenance records honest
+`bg_filled_pixels`, `NEXT_PUBLIC_SPATIAL_TRANSITIONS` defaults ON (`=0`
+disables), and `make demo-full` boots the full release overlay with
+`place-worker`. The start-still audition, full image-led walk clearance,
+and multi-world generality gates remain active.
 
 October 3 implementation: durable consistency and recovery, image-bound layout,
 geometry-derived maps, saved text edits, private media, portable video archives,

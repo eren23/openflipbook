@@ -105,8 +105,7 @@ Pure helpers, easy to unit-test.
 
 ### `apps/web/app/play/page.tsx`
 
-The orchestrator. Sized to **~1,887 lines** as of the latest refactor
-pass — was 2,522 before extractions started. Still owns:
+The orchestrator. Grown to **~4,829 lines** as World Mode, Sketch links, and image-led walking landed across PRs #200–#326. Still owns:
 
 1. Top-level state that crosses hook boundaries: `page`, `phase`, `history`, `error`, `quickbarOpen`, `helpOpen`, `contextMenu`, `editMode`, `streamStatus`, `clickRipple`, `hoverPos`, `imgFailed`, `progressiveDraft`, `beaconsHidden`, `viewMode`.
 2. The `generate()` callback (~200 lines, SSE reader + dispatch).
@@ -183,11 +182,12 @@ with PII scrubbing on by default.
 
 ## Tests
 
-| Layer | Runner | Files | Tests |
-| --- | --- | --- | --- |
-| `apps/web` lib + hooks | Vitest + happy-dom | `lib/*.test.ts` + `hooks/*.test.tsx` | 65 |
-| `apps/modal-backend` providers | pytest | `tests/test_*.py` | 59 |
-| `apps/web` golden paths | Playwright | `e2e/*.spec.ts` | 3 (label-gated in CI) |
+| Layer | Runner | Scope |
+| --- | --- | --- |
+| `apps/web` unit + component + lib | Vitest + happy-dom (`--no-isolate`) | `lib/*.test.ts`, `hooks/*.test.tsx`, `components/**/*.test.tsx`, `tests/**/*.test.ts` (~290+ files, coverage ratchet 87% lines / 85% functions / 88% branches) |
+| `apps/web/scripts` gate & pilot guards | `node --import tsx --test` | `image-led-preview-gate.test.mjs`, `image-led-video-preview-gate.test.mjs`, `quality-pilot-*.test.mjs` |
+| `apps/modal-backend` providers | pytest | `tests/test_*.py` (1,770+ unpaid tests, coverage ratchet 88%) |
+| `apps/web` golden paths & selfhost | Playwright | `e2e/*.spec.ts` (mock matrix `spatial=0|1` + `scripts/selfhost/check.mjs`) |
 
 Adding a new hook or component: write a test next to it in the same
 folder (`Foo.tsx` ↔ `Foo.test.tsx`). The test setup file

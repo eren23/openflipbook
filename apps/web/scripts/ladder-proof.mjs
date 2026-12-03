@@ -1,4 +1,3 @@
-/* eslint-disable no-undef */
 // Ladder proof harness — drives the REAL app (real clicks, the actual client
 // routing/crop logic) through the tap descent ladder across five place types
 // and saves every hop's image for independent judgment.

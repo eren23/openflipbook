@@ -92,7 +92,7 @@ async function copyFirstStill(db: Db, job: ImageLedStepDoc, depth: Buffer) {
   const bytes = await sharp(Buffer.from(out.rgb), { raw: { width: w, height: h, channels: 3 } }).png().toBuffer(), sha256 = imageLedBytesHash(bytes), key = `${job.session_id}/image-led/${job.walk_id}/${job.id}/copy-${sha256}.png`;
   await uploadJpeg(key, bytes, "image/png", AbortSignal.timeout(60_000));
   const rawImage: ImageLedImage = { key, sha256, bytes: bytes.length, width: w, height: h, content_type: "image/png" };
-  const copy_first: ImageLedCopyFirstProvenance = { ...copy, warp_version: params.warp_version, depth_request_id: job.provider_request_id!, depth_sha256: job.original!.sha256, tz: params.tz, pitch_degrees: params.pitch_degrees, offset: params.offset, fov_degrees: params.fov_degrees, bg_fill: true, uncovered_pixels: 0 };
+  const copy_first: ImageLedCopyFirstProvenance = { ...copy, warp_version: params.warp_version, depth_request_id: job.provider_request_id!, depth_sha256: job.original!.sha256, tz: params.tz, pitch_degrees: params.pitch_degrees, offset: params.offset, fov_degrees: params.fov_degrees, bg_fill: true, uncovered_pixels: 0, bg_filled_pixels: out.bgFilled, bg_fill_mask_sha256: imageLedBytesHash(out.bgFillMask) };
   return { bytes, rawImage, copy_first };
 }
 async function store(db: Db, job: ImageLedStepDoc) {

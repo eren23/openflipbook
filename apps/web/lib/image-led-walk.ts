@@ -10,7 +10,7 @@ export interface ImageLedPlayback { kind: "contain-jpeg-v1"; width: number; heig
 export interface ImageLedRepair { checkpoint_index: number; source_sha256: string; target_sha256: string; image: ImageLedImage; mask?: ImageLedImage }
 /** Copy-first step (research 41-43): the still copies the approved prior's own pixels by a depth warp. The turn is an image-plane estimate, never ground yaw. */
 export interface ImageLedCopyFirst { prior_raw_sha256: string; yaw_degrees: number }
-export interface ImageLedCopyFirstProvenance extends ImageLedCopyFirst { warp_version: string; depth_request_id: string; depth_sha256: string; tz: number; pitch_degrees: number; offset: number; fov_degrees: number; bg_fill: true; uncovered_pixels: 0 }
+export interface ImageLedCopyFirstProvenance extends ImageLedCopyFirst { warp_version: string; depth_request_id: string; depth_sha256: string; tz: number; pitch_degrees: number; offset: number; fov_degrees: number; bg_fill: true; uncovered_pixels: 0; bg_filled_pixels?: number; bg_fill_mask_sha256?: string }
 export type ImageLedReview = "pending" | "approved" | "rejected";
 export type ImageLedStepStatus = "empty" | "scheduled" | "submitting" | "queued" | "running" | "ready" | "submission_unknown" | "storage_failed" | "failed";
 export interface ImageLedLandmark {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { copyFirstDepth, copyFirstParameters, copyFirstWarp } from "./image-led-copy-first";
+import { copyFirstDepth, copyFirstParameters, copyFirstWarp, copyFirstWarpSmooth, copyFirstWarpV2 } from "./image-led-copy-first";
 
 const dir = path.join(__dirname, "../tests/fixtures/copy-first");
 const raw = async (name: string, channels: 1 | 3) => { const { data, info } = await sharp(path.join(dir, name)).removeAlpha().raw().toBuffer({ resolveWithObject: true }); return { data: channels === 3 ? new Uint8Array(data) : Uint8Array.from({ length: info.width * info.height }, (_, i) => data[i * info.channels]!), w: info.width, h: info.height }; };
@@ -35,6 +35,71 @@ describe("copy-first warp", () => {
 
   it("refuses mismatched picture and depth sizes", () => {
     expect(() => copyFirstWarp(new Uint8Array(12), new Float64Array(3), 2, 2, step(0, 0))).toThrow(/sizes differ/);
+  });
+
+  it("reports honest bgFilled pixel counts and mask matching filled disocclusions", () => {
+    const w = 128, h = 72, n = w * h;
+    const rgb = Uint8Array.from({ length: n * 3 }, (_, i) => (i * 19) % 256);
+    const depth = new Uint8Array(n).fill(10);
+    // Bright near foreground pillar near the center creates a >4px disocclusion gap on step+turn.
+    for (let y = 0; y < h; y++) for (let x = 24; x < 56; x++) depth[y * w + x] = 250;
+    const z = copyFirstDepth(depth, 0.4);
+    const out = copyFirstWarp(rgb, z, w, h, step(0.22, 3));
+    expect(out.bgFillMask.length).toBe(n);
+    const ones = out.bgFillMask.reduce((acc, v) => acc + (v === 255 ? 1 : 0), 0);
+    expect(out.bgFilled).toBe(ones);
+    expect(out.bgFilled).toBeGreaterThan(0);
+  });
+
+  it("copyFirstWarpV2 fills disocclusions strictly from background pixels without foreground bleed", () => {
+    const w = 128, h = 72, n = w * h;
+    const rgb = new Uint8Array(n * 3);
+    const depth = new Uint8Array(n).fill(20); // far blue background
+    for (let i = 0; i < n; i++) { rgb[i * 3] = 20; rgb[i * 3 + 1] = 80; rgb[i * 3 + 2] = 220; }
+    // Near red pillar off-center creates a clear disocclusion strip behind it on forward step.
+    for (let y = 10; y < h - 10; y++) for (let x = 22; x < 42; x++) {
+      const idx = y * w + x;
+      depth[idx] = 240;
+      rgb[idx * 3] = 220; rgb[idx * 3 + 1] = 20; rgb[idx * 3 + 2] = 20;
+    }
+    const z = copyFirstDepth(depth, 0.35);
+    const out = copyFirstWarpV2(rgb, z, w, h, { tz: 0.10, yaw_degrees: 0, pitch_degrees: 0, offset: 0.35, fov_degrees: 60 });
+    expect(out.holes).toBe(0);
+    const ones = out.bgFillMask.reduce((acc, v) => acc + (v === 255 ? 1 : 0), 0);
+    expect(out.bgFilled).toBe(ones);
+    expect(out.bgFilled).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      if (out.bgFillMask[i] !== 255) continue;
+      expect(out.rgb[i * 3]).toBeLessThan(40);
+      expect(out.rgb[i * 3 + 2]).toBeGreaterThan(180);
+    }
+  });
+
+  it("copyFirstWarpV2 preserves exact pixels at zero step and refuses mismatched sizes", () => {
+    const rgb = Uint8Array.from({ length: 16 * 12 * 3 }, (_, i) => (i * 41) % 256);
+    const z = copyFirstDepth(new Uint8Array(16 * 12).fill(128), 0.4);
+    const out = copyFirstWarpV2(rgb, z, 16, 12, step(0, 0));
+    expect(out.holes).toBe(0);
+    expect(out.bgFilled).toBe(0);
+    expect([...out.rgb]).toEqual([...rgb]);
+    expect(() => copyFirstWarpV2(new Uint8Array(12), new Float64Array(3), 2, 2, step(0, 0))).toThrow(/sizes differ/);
+  });
+
+  it("copyFirstWarpSmooth produces zero holes and zero disocclusion tears across sharp depth jumps", () => {
+    const w = 96, h = 64, n = w * h;
+    const rgb = new Uint8Array(n * 3);
+    const depth = new Uint8Array(n).fill(20);
+    for (let i = 0; i < n; i++) { rgb[i * 3] = 40; rgb[i * 3 + 1] = 120; rgb[i * 3 + 2] = 220; }
+    for (let y = 8; y < h - 8; y++) for (let x = 30; x < 34; x++) {
+      const idx = y * w + x;
+      depth[idx] = 240;
+      rgb[idx * 3] = 20; rgb[idx * 3 + 1] = 20; rgb[idx * 3 + 2] = 20;
+    }
+    const z = copyFirstDepth(depth, 0.35);
+    const out = copyFirstWarpSmooth(rgb, z, w, h, { tz: 0.06, yaw_degrees: 0, pitch_degrees: 0, offset: 0.35, fov_degrees: 60 }, 8);
+    expect(out.holes).toBe(0);
+    expect(out.bgFilled).toBe(0);
+    expect(() => copyFirstWarpSmooth(new Uint8Array(12), new Float64Array(3), 2, 2, step(0, 0))).toThrow(/sizes differ/);
   });
 });
 

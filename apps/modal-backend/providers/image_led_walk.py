@@ -370,9 +370,12 @@ class ImageLedInput(StrictInput):
     route_intent: RouteIntent
     prior: ReviewedPrior | None = None
     repair: StillRepair | None = None
+    context_features: list[str] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def validate_bindings(self) -> Self:
+        if any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 200 for item in self.context_features):
+            raise ValueError("Context features must be non-empty strings within 200 characters")
         if len(self.prompt.strip()) < 3:
             raise ValueError("An appearance description is required")
         if self.route.map_sha256 != self.source.sha256:
@@ -515,12 +518,12 @@ def route_intent_prompt(intent: RouteIntent) -> str:
         "camera angles, distances or inferred visibility. Follow this checkpoint's local turn and the "
         "changing neighboring relationships rather than making every view a straight corridor toward "
         "one centered destination. A landmark behind the observer need not remain in view; show only "
-        "features naturally visible from the source-informed viewpoint. Do not keep the fountain, skyline "
+        "features naturally visible from the source-informed viewpoint. Do not keep a distant landmark, skyline "
         "or vanishing point artificially centered across a curved route. The final 'end' marker means "
-        "only that the supplied route ends there; it does not assert arrival at a fountain or other landmark. "
-        "Preserve original surroundings when present: the well's location and roof, terrace corners, "
-        "steps, parapets, street edges and the fountain's actual sculpture and basin arrangement. "
-        "Do not replace a compact faceted conservatory with an elongated glass hall. "
+        "only that the supplied route ends there; it does not assert arrival at any landmark. "
+        "Preserve original surroundings when present: street fixtures, plaza centerpieces, terrace heights "
+        "and corners, steps, parapets, walls, garden edges, water edges and street widths. "
+        "Do not stretch, merge or turn compact structures into elongated halls. "
     )
 
 
@@ -578,7 +581,7 @@ def image_led_prompt(body: ImageLedInput) -> str:
         "the original neighboring relationships, with a plausible forward viewpoint change. "
         "The separately named whole-building crops are architectural identity references, not texture "
         "samples: preserve each building's characteristic roof, projecting bays, window/door arrangement, "
-        "sign motifs, hearth or glass structure and materials when present. Show only features naturally "
+        "sign motifs, structural features and materials when present. Show only features naturally "
         "visible from this position; do not force every crop into view. Keep streets passable and conserve "
         "the source's local landmarks, ground detail, lighting and illustrated medium. Do not invent a "
         "replacement city, duplicate facades or move a landmark to the opposite side of its street. "
@@ -586,15 +589,21 @@ def image_led_prompt(body: ImageLedInput) -> str:
         "requested styling whenever they conflict about geometry. Appearance hints are descriptive "
         "context, not an architectural specification. Match the visible source structure: roof wings "
         "and annexes, solid gable triangles, round versus rectangular openings, open work bays versus "
-        "closed doors, and glass-roof brace junctions connected to the same wall bays. Preserve the "
-        "fountain's actual crown, supports, dish count and ground pool rather than substitute a generic "
-        "fountain. Preserve terrace heights, boundaries, garden edges and the well's street adjacency. "
+        "closed doors, canopies, mullions, structural junctions and materials connected to the same wall bays. "
+        "Preserve plaza centerpieces, monuments, terrace heights, boundaries, garden edges and street fixtures "
+        "exactly as depicted in the source rather than substituting generic versions. "
         "A shared palette or landmark order does not establish building identity. Change the viewpoint "
         "through perspective and natural occlusion without stretching, merging or redesigning those "
         "structures. Features hidden in the original remain unknown; do not invent unseen geometry "
         "to force every landmark into one view. "
         "Do not output map labels, reference borders, a grid, collage or route markers. "
         + route_intent_prompt(body.route_intent)
+        + (
+            "Preserved world context features: "
+            + json.dumps([item.strip() for item in body.context_features], ensure_ascii=False, separators=(",", ":"))
+            + ". "
+            if body.context_features else ""
+        )
         + "Architectural references: "
         + json.dumps(references, ensure_ascii=False, separators=(",", ":"))
         + ". Approximate route in the source artwork: "
