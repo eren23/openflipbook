@@ -98,7 +98,7 @@ it("stores the warped prior as the still, keeps the depth map as the provider or
   const frame = rows.image_led_walks![0]!.frames[1], still = files.get(frame.raw.key)!;
   expect(job().status).toBe("ready"); expect(job().original.sha256).toBe(imageLedBytesHash(depth));
   expect(frame.raw).toMatchObject({ sha256: imageLedBytesHash(still), width: 96, height: 64, content_type: "image/png" }); expect(frame.raw.key).toContain("/copy-");
-  expect(frame.copy_first).toEqual({ prior_raw_sha256: prior.sha256, yaw_degrees: 0, warp_version: "copy-first-warp-v1", depth_request_id: "depth_known", depth_sha256: imageLedBytesHash(depth), tz: .1, pitch_degrees: 0, offset: .4, fov_degrees: 60, bg_fill: true, uncovered_pixels: 0 });
+  expect(frame.copy_first).toEqual({ prior_raw_sha256: prior.sha256, yaw_degrees: 0, warp_version: "copy-first-warp-v1", depth_request_id: "depth_known", depth_sha256: imageLedBytesHash(depth), tz: .1, pitch_degrees: 0, offset: .4, fov_degrees: 60, bg_fill: true, uncovered_pixels: 0, bg_filled_pixels: 0, bg_fill_mask_sha256: imageLedBytesHash(new Uint8Array(96 * 64)) });
   expect(frame.derivative.source_sha256).toBe(frame.raw.sha256); expect(frame.review.identity).toBe("pending"); expect(state.backend).not.toHaveBeenCalled();
 });
 it.each([

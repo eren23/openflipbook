@@ -3,12 +3,17 @@
 #   cp .env.example .env   # add FAL_KEY (+ OPENROUTER_API_KEY)
 #   make demo              # → http://localhost:3000/play
 #
-.PHONY: demo demo-world demo-mock demo-local demo-down demo-clean demo-logs release selfhost-check
+.PHONY: demo demo-full demo-world demo-mock demo-local demo-down demo-clean demo-logs release selfhost-check
 
 # Local stores (Mongo + a local S3 store, RustFS) + backend + web, with cloud AI.
 # Needs FAL_KEY + OPENROUTER_API_KEY in .env (see .env.example).
 demo:
 	docker compose up --build
+
+# Full connected workspace: release overlay (World Scenes + Sketch) + independent worker.
+# Set SHARED_TOKEN in .env. Paid generation stages stay opt-in and consent-gated.
+demo-full:
+	docker compose -f docker-compose.yml -f docker-compose.release.yml --profile world-build up --build
 
 # Full first-release authoring shell, private assets and independent workers.
 # Set SHARED_TOKEN in .env. Provider generation still requires priced opt-ins.

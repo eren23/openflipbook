@@ -185,3 +185,18 @@ it("recovers a lost fork acknowledgement by GET without retrying the POST or gen
   expect(screen.getByRole("button", { name: /View 2/ }).getAttribute("aria-pressed")).toBe("true"); expect(localStorage.getItem(`${key}:pending`)).toBeNull();
   expect(localStorage.getItem(`${key}:selected`)).toBe("fork1"); expect(fetch.mock.calls.every(([, init]) => !init)).toBe(true); expect(screen.queryByText(/Generate painting/)).toBeNull();
 });
+it("reports background-copied seam pixels honestly on copy-first frames", async () => {
+  const walk = makeWalk();
+  walk.frames[0] = { index: 0, status: "ready", image, image_url: "/p1.png", review: { identity: "approved", route: "approved", spatial: "unmeasured", sha256: sha } };
+  walk.frames[1] = {
+    index: 1,
+    status: "ready",
+    image,
+    image_url: "/p2.png",
+    copy_first: { warp_version: "copy-first-warp-v1", prior_raw_sha256: sha, depth_request_id: "req-1", depth_sha256: sha, tz: 0.1, yaw_degrees: 0, pitch_degrees: 0, fov_degrees: 60, offset: 0.35, bg_fill: true, uncovered_pixels: 0, bg_filled_pixels: 546 },
+    review: { identity: "pending", route: "pending", spatial: "unmeasured" },
+  };
+  await restore(walk);
+  fireEvent.click(screen.getByRole("button", { name: /View 2/ }));
+  expect(screen.getByText(/546 background-copied seam pixels/)).toBeTruthy();
+});

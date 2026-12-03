@@ -939,24 +939,35 @@ def test_prompt_explains_local_turn_and_surroundings_without_forcing_arrival_or_
     assert local["current"]["point"] == body.route.points[1].model_dump()
     text = walk.image_led_prompt(body)
     assert "not cardinal directions, calibrated camera angles, distances or inferred visibility" in text
-    assert "does not assert arrival at a fountain" in text
-    assert "well's location and roof, terrace corners" in text
-    assert "fountain's actual sculpture and basin arrangement" in text
-    assert "compact faceted conservatory" in text
+    assert "does not assert arrival at any landmark" in text
+    assert "terrace heights and corners" in text
+    assert "compact structures into elongated halls" in text
+    # Generic worlds must never receive hardcoded fantasy-town features.
+    assert "well's location" not in text
+    assert "fountain's actual" not in text
+    assert "faceted conservatory" not in text
 
 
-def test_source_geometry_overrides_generic_appearance_in_v4_prompt():
+def test_source_geometry_overrides_generic_appearance_and_binds_context_features():
     request = payload()
     request["landmarks"][0]["visual"] = "A domed glasshouse with glowing windows"
-    text = walk.image_led_prompt(walk.ImageLedInput(**request))
+    base_body = walk.ImageLedInput(**request)
+    text = walk.image_led_prompt(base_body)
     assert walk.PARAMETERS["prompt_version"] == "image-led-walk-v4"
     assert '"appearance_hint":"A domed glasshouse with glowing windows"' in text
     assert "distinctive_architecture" not in text
     assert "original artwork and its building crops override generic appearance hints" in text
     assert "open work bays versus closed doors" in text
-    assert "glass-roof brace junctions connected to the same wall bays" in text
-    assert "crown, supports, dish count and ground pool" in text
+    assert "structural junctions and materials connected to the same wall bays" in text
     assert "Features hidden in the original remain unknown" in text
+    assert "Preserved world context features:" not in text
+    # Optional per-world context features flow into both the prompt and the input fingerprint.
+    with_ctx = copy.deepcopy(request)
+    with_ctx["context_features"] = ["stone harbor seawall", "clocktower arch on the east corner"]
+    ctx_body = walk.ImageLedInput(**with_ctx)
+    ctx_text = walk.image_led_prompt(ctx_body)
+    assert "stone harbor seawall" in ctx_text and "clocktower arch on the east corner" in ctx_text
+    assert walk.input_fingerprint(ctx_body) != walk.input_fingerprint(base_body)
 
 
 @pytest.fixture

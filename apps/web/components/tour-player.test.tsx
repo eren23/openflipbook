@@ -1,6 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/spatial-mode", async (original) => ({
+  ...(await original<object>()),
+  SPATIAL_TRANSITIONS_ENABLED: false,
+}));
+
 import TourPlayer from "./tour-player";
 import type { TourNode } from "@/lib/tour";
 

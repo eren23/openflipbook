@@ -34,6 +34,12 @@ jobs:
           fi
       - name: Offline quality pilot quote and receipt guards
         run: node --test scripts/selfhost/quality-pilot.test.mjs apps/web/scripts/quality-pilot-*.test.mjs apps/web/scripts/run-quality-pilot.test.mjs
+      - name: Image-led v2 sheet and preview gate guards
+        run: |
+          node --import tsx --test apps/web/scripts/image-led-v2-sheets.test.mjs
+          if [ -f apps/web/scripts/image-led-preview-gate.test.mjs ] && [ -f apps/web/scripts/image-led-video-preview-gate.test.mjs ]; then
+            node --import tsx --test apps/web/scripts/image-led-preview-gate.test.mjs apps/web/scripts/image-led-video-preview-gate.test.mjs
+          fi
       - name: No demo artifacts tracked
         run: |
           hits=$(git ls-files | grep -E 'scripts/record-demo/(artifacts.*/|[^/]*\.(mp4|webm)|geo-storyboard\.png)' || true)

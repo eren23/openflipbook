@@ -185,9 +185,11 @@ export async function importWorldImageLedWalks(archive: WorldArchive, sid: strin
         } else if (derivative.canvas !== undefined || a.width > b.width || a.height > b.height || Math.abs(a.height - b.height * a.width / b.width) > 1) invalidArchive("Image-led playback image is cropped or stretched");
       } else if (image && image.sha256 !== original!.sha256) invalidArchive("Image-led derivative declaration is missing");
       if (value.copy_first !== undefined) { // a copied still names the prior original it was warped from
-        const c = archiveObject(value.copy_first); only(c, ["prior_raw_sha256", "yaw_degrees", "warp_version", "depth_request_id", "depth_sha256", "tz", "pitch_degrees", "offset", "fov_degrees", "bg_fill", "uncovered_pixels"]);
+        const c = archiveObject(value.copy_first); only(c, ["prior_raw_sha256", "yaw_degrees", "warp_version", "depth_request_id", "depth_sha256", "tz", "pitch_degrees", "offset", "fov_degrees", "bg_fill", "uncovered_pixels", "bg_filled_pixels", "bg_fill_mask_sha256"]);
         hash(c.depth_sha256); id(c.depth_request_id); number(c.yaw_degrees, -10, 10); number(c.tz, 0, .3);
         if (!original || hash(c.prior_raw_sha256) !== (frames[index - 1]?.raw as ImageLedImage | undefined)?.sha256 || c.warp_version !== COPY_FIRST_WARP_VERSION || c.pitch_degrees !== 0 || c.offset !== .4 || c.fov_degrees !== 60 || c.bg_fill !== true || c.uncovered_pixels !== 0) invalidArchive("Invalid copy-first provenance");
+        if (c.bg_filled_pixels !== undefined) integer(c.bg_filled_pixels, 0, (original as ImageLedImage).width * (original as ImageLedImage).height);
+        if (c.bg_fill_mask_sha256 !== undefined) hash(c.bg_fill_mask_sha256);
       }
       frames.push({ index, status: image ? "ready" : "empty", ...(image ? { image } : {}), ...(original ? { raw: original } : {}), ...(value.derivative ? { derivative: value.derivative } : {}), ...(value.copy_first ? { copy_first: value.copy_first } : {}), review: review(value.review, "still", image) });
     }

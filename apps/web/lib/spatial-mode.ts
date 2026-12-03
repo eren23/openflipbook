@@ -2,7 +2,7 @@ import type { Page } from "./session-pages";
 import type { TourNode } from "./tour";
 import type { SpatialFrame } from "./spatial-transition";
 
-export const SPATIAL_TRANSITIONS_ENABLED = process.env.NEXT_PUBLIC_SPATIAL_TRANSITIONS === "1";
+export const SPATIAL_TRANSITIONS_ENABLED = process.env.NEXT_PUBLIC_SPATIAL_TRANSITIONS !== "0";
 
 export function spatialPage(page: Page | null): SpatialFrame {
   return { id: page?.nodeId ?? null, parentId: page?.parentId ?? null, image: page?.imageDataUrl ?? "", imageKey: page?.imageKey,
