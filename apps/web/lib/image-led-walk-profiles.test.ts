@@ -25,10 +25,17 @@ it("does not confuse FLUX lowercase resolution and integer safety tolerance with
   expect(() => imageLedStillProfile(model, { ...parameters, safety_tolerance: "4" })).toThrow();
   expect(() => imageLedStillProfile(model, { ...parameters, num_images: 1 })).toThrow();
 });
-it("only Sunburst admits a separately hash-bound mask", () => {
+it("only Sunburst and FLUX Fill admit a separately hash-bound mask, and FLUX Fill requires one", () => {
   const repair: ImageLedRepair = { checkpoint_index: 0, source_sha256: "b".repeat(64), target_sha256: image.sha256, image, mask: { ...image, key: "world/image-led/mask.png" } };
   for (const [model, profile] of Object.entries(IMAGE_LED_STILL_PROFILES)) {
-    if (model === "openai/gpt-image-2.5/sunburst/edit") expect(validateImageLedStillInputs(model, profile.parameters, [image], repair).mask).toBe(true);
-    else expect(() => validateImageLedStillInputs(model, profile.parameters, [image], repair)).toThrow("does not support");
+    if (model === "openai/gpt-image-2.5/sunburst/edit" || model === "fal-ai/flux-pro/v1/fill") {
+      expect(validateImageLedStillInputs(model, profile.parameters, [image], repair).mask).toBe(true);
+    } else {
+      expect(() => validateImageLedStillInputs(model, profile.parameters, [image], repair)).toThrow("does not support");
+    }
   }
+  const fillProfile = IMAGE_LED_STILL_PROFILES["fal-ai/flux-pro/v1/fill"];
+  expect(() => validateImageLedStillInputs("fal-ai/flux-pro/v1/fill", fillProfile.parameters, [image])).toThrow("requires a hash-bound repair mask");
+  const repairWithoutMask: ImageLedRepair = { checkpoint_index: 0, source_sha256: "b".repeat(64), target_sha256: image.sha256, image };
+  expect(() => validateImageLedStillInputs("fal-ai/flux-pro/v1/fill", fillProfile.parameters, [image], repairWithoutMask)).toThrow("requires a hash-bound repair mask");
 });

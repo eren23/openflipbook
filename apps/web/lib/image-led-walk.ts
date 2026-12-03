@@ -1,7 +1,7 @@
 /** Image-led routes describe positions in the original artwork, never recovered metres or a 3D camera. */
 export const IMAGE_LED_WALK_PROFILE = "image-led-v1" as const;
 export const IMAGE_LED_MAP_FRAME = "original-image-normalized" as const;
-export type ImageLedStillModel = "fal-ai/nano-banana-pro/edit" | "openai/gpt-image-2.5/sunburst/edit" | "blackforestlabs/flux-3/edit-image" | "bytedance/seedream/v5/pro/edit";
+export type ImageLedStillModel = "fal-ai/nano-banana-pro/edit" | "openai/gpt-image-2.5/sunburst/edit" | "blackforestlabs/flux-3/edit-image" | "bytedance/seedream/v5/pro/edit" | "fal-ai/flux-pro/v1/fill";
 export interface ImageLedPoint { x: number; y: number }
 export interface ImageLedFile { key: string; sha256: string; bytes: number; content_type: "image/png" | "image/jpeg" | "video/mp4" }
 export interface ImageLedImage extends ImageLedFile { width: number; height: number }

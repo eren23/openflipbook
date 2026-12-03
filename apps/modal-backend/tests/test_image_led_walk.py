@@ -157,7 +157,8 @@ async def test_selected_model_reservation_must_be_explicit_finite_and_bounded(en
 @pytest.mark.parametrize("model", list(walk.STILL_PROFILES))
 async def test_allowlisted_profile_transmits_only_its_schema_and_ordered_inputs(enabled, monkeypatch, model):
     select_profile(monkeypatch, model)
-    request = walk.ImageLedInput(**profile_payload(model, index=1, repair=True))
+    needs_mask = bool(walk.STILL_PROFILES[model].get("requires_repair_mask"))
+    request = walk.ImageLedInput(**profile_payload(model, index=1, repair=True, mask=needs_mask))
     uploads = []
 
     async def upload(url):
@@ -168,16 +169,21 @@ async def test_allowlisted_profile_transmits_only_its_schema_and_ordered_inputs(
     monkeypatch.setattr(walk, "to_fal_url", upload)
     monkeypatch.setattr(walk, "post_once", post)
     result = await walk.submit(request)
-    assert uploads == [request.repair.image.url, request.prior.image.url, request.source.url,
-                       *(landmark.image.url for landmark in request.landmarks)]
     endpoint, arguments = post.call_args.args
     assert endpoint == model
     parameters = {k: v for k, v in walk.STILL_PROFILES[model]["parameters"].items() if k != "prompt_version"}
-    assert arguments == {**parameters, "image_urls": [f"https://fal.media/input-{i}.png" for i in range(1, len(uploads) + 1)],
-                         "prompt": walk.image_led_prompt(request)}
-    assert "Image 1 is the exact unapproved repair target" in arguments["prompt"]
-    assert "Image 2 is the immediately preceding owner-reviewed" in arguments["prompt"]
-    assert "Image 3 is the original world artwork" in arguments["prompt"]
+    if model == walk.FLUX_FILL_MODEL:
+        assert uploads == [request.repair.image.url, request.repair.mask.url]
+        assert arguments == {**parameters, "image_url": "https://fal.media/input-1.png",
+                             "mask_url": "https://fal.media/input-2.png", "prompt": request.prompt}
+    else:
+        assert uploads == [request.repair.image.url, request.prior.image.url, request.source.url,
+                           *(landmark.image.url for landmark in request.landmarks)]
+        assert arguments == {**parameters, "image_urls": [f"https://fal.media/input-{i}.png" for i in range(1, len(uploads) + 1)],
+                             "prompt": walk.image_led_prompt(request)}
+        assert "Image 1 is the exact unapproved repair target" in arguments["prompt"]
+        assert "Image 2 is the immediately preceding owner-reviewed" in arguments["prompt"]
+        assert "Image 3 is the original world artwork" in arguments["prompt"]
     assert result["model"] == model and result["prompt_version"] == "image-led-walk-v4"
     post.assert_awaited_once()
 
@@ -1056,3 +1062,34 @@ async def test_depth_status_requires_one_owned_image(enabled, monkeypatch, resul
     monkeypatch.setattr(walk, "raw_output_metadata", metadata)
     assert (await walk.status("known-id", model=walk.DEPTH_MODEL))["status"] == "failed"
     metadata.assert_not_awaited()
+
+
+async def test_flux_fill_requires_repair_mask_and_sends_singular_image_and_mask(enabled, monkeypatch):
+    monkeypatch.setenv("IMAGE_LED_WALK_MODEL", walk.FLUX_FILL_MODEL)
+    monkeypatch.setenv(walk.STILL_PROFILES[walk.FLUX_FILL_MODEL]["reservation_env"], "0.05")
+    cfg = walk.configuration()
+    assert cfg["enabled"] is True and cfg["model"] == walk.FLUX_FILL_MODEL and cfg["reservation"] == 0.05
+
+    upload = AsyncMock(side_effect=["https://fal.media/target.png", "https://fal.media/mask.png"])
+    post = AsyncMock(return_value="fill-req-1")
+    monkeypatch.setattr(walk, "to_fal_url", upload)
+    monkeypatch.setattr(walk, "post_once", post)
+
+    unmasked = profile_payload(walk.FLUX_FILL_MODEL, repair=True, mask=False)
+    unmasked["reservation"] = 0.05
+    with pytest.raises(HTTPException) as err:
+        await walk.submit(walk.ImageLedInput(**unmasked))
+    assert err.value.status_code == 400 and "requires a hash-bound repair mask" in err.value.detail
+    upload.assert_not_awaited()
+    post.assert_not_awaited()
+
+    masked = profile_payload(walk.FLUX_FILL_MODEL, repair=True, mask=True)
+    masked["reservation"] = 0.05
+    receipt = await walk.submit(walk.ImageLedInput(**masked))
+    assert receipt["request_id"] == "fill-req-1" and receipt["model"] == walk.FLUX_FILL_MODEL
+    assert upload.await_count == 2
+    sent_args = post.call_args.args[1]
+    assert sent_args["image_url"] == "https://fal.media/target.png"
+    assert sent_args["mask_url"] == "https://fal.media/mask.png"
+    assert "image_urls" not in sent_args
+    assert sent_args["prompt"] == masked["prompt"]

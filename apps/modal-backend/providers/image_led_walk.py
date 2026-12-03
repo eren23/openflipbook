@@ -54,8 +54,10 @@ PARAMETERS: dict[str, object] = {
 SUNBURST_MODEL = "openai/gpt-image-2.5/sunburst/edit"
 FLUX_MODEL = "blackforestlabs/flux-3/edit-image"
 SEEDREAM_MODEL = "bytedance/seedream/v5/pro/edit"
+FLUX_FILL_MODEL = "fal-ai/flux-pro/v1/fill"
 # Closed operator profiles. Provider fields are intentionally model-specific:
-# FLUX has no num_images/seed; Seedream has no aspect_ratio/resolution/seed.
+# FLUX has no num_images/seed; Seedream has no aspect_ratio/resolution/seed;
+# FLUX Fill is a byte-identical mask compositor requiring a repair target and mask.
 STILL_PROFILES: dict[str, dict[str, Any]] = {
     MODEL: {"parameters": PARAMETERS, "max_references": 14, "mask": False,
             "reservation_env": "IMAGE_LED_WALK_RESERVATION_USD"},
@@ -82,6 +84,13 @@ STILL_PROFILES: dict[str, dict[str, Any]] = {
         "max_references": 10, "mask": False,
         "reservation_env": "IMAGE_LED_WALK_SEEDREAM5_RESERVATION_USD",
     },
+    FLUX_FILL_MODEL: {
+        "parameters": {"output_format": "png", "safety_tolerance": "4",
+                       "sync_mode": False, "prompt_version": "image-led-walk-v4"},
+        "max_references": 16, "mask": True, "requires_repair_mask": True,
+        "min_reservation_usd": 0.05,
+        "reservation_env": "IMAGE_LED_WALK_FLUX_FILL_RESERVATION_USD",
+    },
 }
 VIDEO_MODEL = camera_motion.LEG_MODEL
 VIDEO_SECONDS = 3
@@ -102,6 +111,7 @@ def configuration() -> dict[str, object]:
         reservation = float(os.environ.get(selected["reservation_env"], "0")) if selected else 0
     except ValueError:
         reservation = 0
+    min_reservation = float(selected.get("min_reservation_usd", MIN_RESERVATION_USD)) if selected else MIN_RESERVATION_USD
     enabled = (
         os.environ.get("IMAGE_LED_WALK_ENABLED") == "1"
         and not env_flag("MOCK_PROVIDERS")
@@ -109,7 +119,7 @@ def configuration() -> dict[str, object]:
         and bool(os.environ.get("SHARED_TOKEN"))
         and selected is not None
         and math.isfinite(reservation)
-        and MIN_RESERVATION_USD <= reservation <= 10
+        and min_reservation <= reservation <= 10
     )
     return {
         "enabled": enabled,
@@ -359,7 +369,8 @@ class StillRepair(StrictInput):
 class ImageLedInput(StrictInput):
     profile: Literal["image-led-v1"]
     model: Literal["fal-ai/nano-banana-pro/edit", "openai/gpt-image-2.5/sunburst/edit",
-                   "blackforestlabs/flux-3/edit-image", "bytedance/seedream/v5/pro/edit"]
+                   "blackforestlabs/flux-3/edit-image", "bytedance/seedream/v5/pro/edit",
+                   "fal-ai/flux-pro/v1/fill"]
     reservation: float = Field(gt=0, le=10)
     parameters: dict[str, Any]
     prompt: str = Field(min_length=3, max_length=1024)
@@ -633,6 +644,8 @@ async def submit(body: ImageLedInput) -> dict[str, object]:
         raise HTTPException(400, "Still model reference limit exceeded; no references may be dropped")
     if body.repair and body.repair.mask and not selected["mask"]:
         raise HTTPException(400, "This still model does not support repair masks")
+    if selected.get("requires_repair_mask") and not (body.repair and body.repair.mask):
+        raise HTTPException(400, "This still model requires a hash-bound repair mask")
     if body.model == FLUX_MODEL and any(
         min(image.width, image.height) < 256 or image.width * image.height > 4_000_000
         for image in images
@@ -643,12 +656,20 @@ async def submit(body: ImageLedInput) -> dict[str, object]:
     if body.repair and body.repair.mask:
         validate_image(body.repair.mask, mask=True)
     fingerprint = input_fingerprint(body)
-    prompt = image_led_prompt(body)
-    image_urls = [await to_fal_url(image.url) for image in images]
     payload = {key: value for key, value in body.parameters.items() if key != "prompt_version"}
-    payload.update(image_urls=image_urls, prompt=prompt)
-    if body.repair and body.repair.mask:
-        payload["mask_url"] = await to_fal_url(body.repair.mask.url)
+    if body.model == FLUX_FILL_MODEL:
+        assert body.repair is not None and body.repair.mask is not None
+        payload.update(
+            image_url=await to_fal_url(body.repair.image.url),
+            mask_url=await to_fal_url(body.repair.mask.url),
+            prompt=body.prompt.strip(),
+        )
+    else:
+        prompt = image_led_prompt(body)
+        image_urls = [await to_fal_url(image.url) for image in images]
+        payload.update(image_urls=image_urls, prompt=prompt)
+        if body.repair and body.repair.mask:
+            payload["mask_url"] = await to_fal_url(body.repair.mask.url)
     request_id = await post_once(body.model, payload)
     return {
         "request_id": request_id,
