@@ -138,7 +138,6 @@ def _score(j: JudgeResult | None) -> float:
 async def _no_judge() -> None:
     """Placeholder for a judge axis that isn't applicable this attempt —
     keeps the gathered result shape positional."""
-    return None
 
 
 async def judge_concurrently(
@@ -167,15 +166,143 @@ def _is_accepted(
 ) -> bool:
     if conformance is None:
         return False  # no critic signal — never "accepted", but also no retry
-    if conformance.score < config.accept_conformance:
-        return False
-    if same_place is not None and same_place.score < config.accept_same_place:
-        return False
-    if medium is not None and medium.score < config.accept_medium:
-        return False
-    if interior is not None and interior.score < config.accept_interior:
-        return False
-    return not (detail is not None and detail.score < config.accept_detail)
+    checks = (
+        (conformance, config.accept_conformance),
+        (same_place, config.accept_same_place),
+        (medium, config.accept_medium),
+        (interior, config.accept_interior),
+        (detail, config.accept_detail),
+    )
+    return all(result is None or result.score >= floor for result, floor in checks)
+
+
+def _below_floor(result: JudgeResult | None, floor: float) -> str | None:
+    return result.rationale if result is not None and result.score < floor else None
+
+
+async def _render_view_attempt[ImageT: Rendered](
+    render: Callable[[str], Awaitable[ImageT]],
+    render_for_attempt: Callable[[str, int], Awaitable[ImageT]] | None,
+    suffix: str,
+    index: int,
+) -> ImageT | None:
+    from obs import log
+
+    async def _invoke() -> ImageT:
+        if render_for_attempt is not None:
+            return await render_for_attempt(suffix, index)
+        return await render(suffix)
+
+    if index == 0:
+        return await _invoke()
+    try:
+        return await _invoke()
+    except Exception as exc:
+        log(
+            "warn",
+            "view.loop.render_failed",
+            attempt=index,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return None
+
+
+async def _judge_view_attempt(
+    jpeg_bytes: bytes,
+    *,
+    projection: str,
+    region_bytes: bytes | None,
+    judge_conformance: Callable[[bytes, str], Awaitable[JudgeResult]],
+    judge_same_place: Callable[[bytes, bytes], Awaitable[JudgeResult]] | None,
+    judge_detail: Callable[[bytes], Awaitable[JudgeResult]] | None,
+    judge_medium: Callable[[bytes, bytes], Awaitable[JudgeResult]] | None,
+    judge_interior: Callable[[bytes, bytes], Awaitable[JudgeResult]] | None,
+) -> tuple[list[JudgeResult | None], Exception | None]:
+    def _pair_or_skip(
+        fn: Callable[[bytes, bytes], Awaitable[JudgeResult]] | None,
+    ) -> Awaitable[JudgeResult | None]:
+        if fn is not None and region_bytes is not None:
+            return fn(region_bytes, jpeg_bytes)
+        return _no_judge()
+
+    # The five axes are independent verdicts on the same image — judged
+    # concurrently (the Ankh-Morpork re-shoot: sequential judging alone
+    # cost 10-20s per attempt).
+    return await judge_concurrently(
+        judge_conformance(jpeg_bytes, projection),
+        _pair_or_skip(judge_same_place),
+        judge_detail(jpeg_bytes) if judge_detail is not None else _no_judge(),
+        _pair_or_skip(judge_medium),
+        _pair_or_skip(judge_interior),
+    )
+
+
+async def _decide_view_acceptance(
+    *,
+    projection: str,
+    index: int,
+    latency: float,
+    config: LoopConfig,
+    accepted: bool,
+    axes: tuple[tuple[str, JudgeResult | None], ...],
+) -> bool:
+    # The decision layer sees the scores and the sentences, never the
+    # floors. Shadow returns at once; live may only lower `accepted`
+    # (a re-roll), never raise it: a reject stays a reject.
+    # `clock` is an injected seam -- do not call it here: the loop's own
+    # calls are its budget, and an extra tick changes the deadline maths.
+    would_retry = (
+        not accepted
+        and index + 1 < config.max_attempts
+        and not (config.retry_budget_s > 0 and latency > config.retry_budget_s)
+    )
+    decided = await decisions.decide(
+        "render.accept",
+        state={
+            "projection": projection,
+            "attempt": index + 1,
+            "max_attempts": config.max_attempts,
+            "elapsed_s": round(latency, 1),
+            "axes": {
+                name: {"score": j.score, "rationale": (j.rationale or "")[:400]}
+                for name, j in axes
+                if j is not None
+            },
+        },
+        incumbent={
+            "accept": "yes" if accepted else "no",
+            "retry_worth_it": "yes" if would_retry else "no",
+        },
+    )
+    return accepted and decided.yes("accept", accepted)
+
+
+def _should_stop_view_retry(
+    *,
+    index: int,
+    accepted: bool,
+    latency: float,
+    started: float,
+    config: LoopConfig,
+    clock: Callable[[], float],
+    deadline_s: float | None,
+) -> bool:
+    from obs import log
+
+    if accepted:
+        return True
+    if config.retry_budget_s > 0 and latency > config.retry_budget_s:
+        log("info", "view.loop.budget_stop", attempt=index, latency_s=round(latency, 1))
+        return True
+    if deadline_s is not None:
+        # Cumulative wall-clock guard: this attempt's total (render+judges)
+        # is the estimate for the next one — never start an attempt that
+        # would blow past the container deadline; keep-best still applies.
+        now = clock()
+        if now + (now - started) > deadline_s:
+            log("info", "view.loop.deadline_stop", attempt=index)
+            return True
+    return False
 
 
 async def iter_attempts[ImageT: Rendered](
@@ -207,29 +334,14 @@ async def iter_attempts[ImageT: Rendered](
     structures, so 'same place, closer' would reject every correct interior)."""
     from obs import log
 
-    async def _render(index: int, suffix: str) -> ImageT:
-        if render_for_attempt is not None:
-            return await render_for_attempt(suffix, index)
-        return await render(suffix)
-
     suffix = ""
     for index in range(config.max_attempts):
         if abort is not None:
             await abort("view-loop-render")
         started = clock()
-        if index == 0:
-            image = await _render(index, suffix)
-        else:
-            try:
-                image = await _render(index, suffix)
-            except Exception as exc:
-                log(
-                    "warn",
-                    "view.loop.render_failed",
-                    attempt=index,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-                return
+        image = await _render_view_attempt(render, render_for_attempt, suffix, index)
+        if image is None:
+            return
         latency = clock() - started
 
         # Pre-judge preview (VIEW_LOOP_PREVIEW): the attempt-0 bytes exist now,
@@ -243,27 +355,15 @@ async def iter_attempts[ImageT: Rendered](
                 preview=True,
             )
 
-        # The five axes are independent verdicts on the same image — judged
-        # concurrently (the Ankh-Morpork re-shoot: sequential judging alone
-        # cost 10-20s per attempt).
-        judged, failure = await judge_concurrently(
-            judge_conformance(image.jpeg_bytes, projection),
-            (
-                judge_same_place(region_bytes, image.jpeg_bytes)
-                if judge_same_place is not None and region_bytes is not None
-                else _no_judge()
-            ),
-            judge_detail(image.jpeg_bytes) if judge_detail is not None else _no_judge(),
-            (
-                judge_medium(region_bytes, image.jpeg_bytes)
-                if judge_medium is not None and region_bytes is not None
-                else _no_judge()
-            ),
-            (
-                judge_interior(region_bytes, image.jpeg_bytes)
-                if judge_interior is not None and region_bytes is not None
-                else _no_judge()
-            ),
+        judged, failure = await _judge_view_attempt(
+            image.jpeg_bytes,
+            projection=projection,
+            region_bytes=region_bytes,
+            judge_conformance=judge_conformance,
+            judge_same_place=judge_same_place,
+            judge_detail=judge_detail,
+            judge_medium=judge_medium,
+            judge_interior=judge_interior,
         )
         conformance, same_place, detail, medium, interior = judged
         if failure is not None:
@@ -280,36 +380,21 @@ async def iter_attempts[ImageT: Rendered](
             )
             return
 
-        accepted = _is_accepted(conformance, same_place, detail, medium, interior, config)
-        # The decision layer sees the scores and the sentences, never the
-        # floors. Shadow returns at once; live may only lower `accepted`
-        # (a re-roll), never raise it: a reject stays a reject.
-        # `clock` is an injected seam -- do not call it here: the loop's own
-        # calls are its budget, and an extra tick changes the deadline maths.
-        would_retry = (
-            not accepted
-            and index + 1 < config.max_attempts
-            and not (config.retry_budget_s > 0 and latency > config.retry_budget_s)
+        raw_accepted = _is_accepted(conformance, same_place, detail, medium, interior, config)
+        accepted = await _decide_view_acceptance(
+            projection=projection,
+            index=index,
+            latency=latency,
+            config=config,
+            accepted=raw_accepted,
+            axes=(
+                ("conformance", conformance),
+                ("same_place", same_place),
+                ("detail", detail),
+                ("medium", medium),
+                ("interior", interior),
+            ),
         )
-        decided = await decisions.decide(
-            "render.accept",
-            state={
-                "projection": projection,
-                "attempt": index + 1,
-                "max_attempts": config.max_attempts,
-                "elapsed_s": round(latency, 1),
-                "axes": {
-                    name: {"score": j.score, "rationale": (j.rationale or "")[:400]}
-                    for name, j in (
-                        ("conformance", conformance), ("same_place", same_place), ("detail", detail),
-                        ("medium", medium), ("interior", interior),
-                    )
-                    if j is not None
-                },
-            },
-            incumbent={"accept": "yes" if accepted else "no", "retry_worth_it": "yes" if would_retry else "no"},
-        )
-        accepted = accepted and decided.yes("accept", accepted)
         log(
             "info",
             "view.loop",
@@ -327,48 +412,23 @@ async def iter_attempts[ImageT: Rendered](
             index, image, suffix, conformance, same_place, detail, medium,
             accepted, latency, interior,
         )
-        if accepted:
+        if _should_stop_view_retry(
+            index=index,
+            accepted=accepted,
+            latency=latency,
+            started=started,
+            config=config,
+            clock=clock,
+            deadline_s=deadline_s,
+        ):
             return
-        if config.retry_budget_s > 0 and latency > config.retry_budget_s:
-            log("info", "view.loop.budget_stop", attempt=index, latency_s=round(latency, 1))
-            return
-        if deadline_s is not None:
-            # Cumulative wall-clock guard: this attempt's total (render+judges)
-            # is the estimate for the next one — never start an attempt that
-            # would blow past the container deadline; keep-best still applies.
-            now = clock()
-            if now + (now - started) > deadline_s:
-                log("info", "view.loop.deadline_stop", attempt=index)
-                return
         suffix = feedback(
             projection,
-            conformance_rationale=(
-                conformance.rationale
-                if conformance is not None
-                and conformance.score < config.accept_conformance
-                else None
-            ),
-            same_place_rationale=(
-                same_place.rationale
-                if same_place is not None
-                and same_place.score < config.accept_same_place
-                else None
-            ),
-            detail_rationale=(
-                detail.rationale
-                if detail is not None and detail.score < config.accept_detail
-                else None
-            ),
-            medium_rationale=(
-                medium.rationale
-                if medium is not None and medium.score < config.accept_medium
-                else None
-            ),
-            interior_rationale=(
-                interior.rationale
-                if interior is not None and interior.score < config.accept_interior
-                else None
-            ),
+            conformance_rationale=_below_floor(conformance, config.accept_conformance),
+            same_place_rationale=_below_floor(same_place, config.accept_same_place),
+            detail_rationale=_below_floor(detail, config.accept_detail),
+            medium_rationale=_below_floor(medium, config.accept_medium),
+            interior_rationale=_below_floor(interior, config.accept_interior),
             family=family,
         )
 

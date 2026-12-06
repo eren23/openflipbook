@@ -253,6 +253,56 @@ async def leg(body: LegInput) -> dict[str, object]:
     return {"request_id": await post_once(LEG_MODEL, arguments), "model": LEG_MODEL, "prompt": prompt}
 
 
+def _poll_motion_state(state: object) -> str | None:
+    if isinstance(state, fal_client.Queued):
+        return "queued"
+    if isinstance(state, fal_client.InProgress):
+        return "running"
+    if isinstance(state, fal_client.Completed):
+        return "failed" if state.error else None
+    raise HTTPException(502, "Unknown motion provider status")
+
+
+def _validate_video_metadata(video: dict[object, object]) -> str:
+    video_url = video.get("url")
+    if not isinstance(video_url, str):
+        raise HTTPException(502, "Invalid motion result metadata")
+    try:
+        url = urlsplit(video_url)
+        if (
+            len(video_url) > 4096
+            or url.scheme != "https"
+            or not url.hostname
+            or not (url.hostname == "fal.media" or url.hostname.endswith(".fal.media"))
+            or url.username is not None
+            or url.password is not None
+            or url.port not in (None, 443)
+            or video.get("content_type") not in (None, "video/mp4")
+        ):
+            raise ValueError("Unexpected video location/format")
+    except ValueError:
+        raise HTTPException(502, "Invalid motion result metadata") from None
+    return video_url
+
+
+def _build_ready_status(result: object) -> dict[str, object]:
+    video = result.get("video") if isinstance(result, dict) else None
+    if not isinstance(video, dict) or not isinstance(video.get("url"), str):
+        return {"status": "failed"}
+    video_url = _validate_video_metadata(video)
+    expanded = result.get("expanded_prompt") if isinstance(result, dict) else None
+    if expanded is not None and (not isinstance(expanded, str) or len(expanded) > 100_000):
+        raise HTTPException(502, "Invalid expanded motion prompt")
+    # H3 exposes no verified audio switch. The storage worker must inspect and
+    # remove audio for the silent derivative while preserving original bytes.
+    return {
+        "status": "ready",
+        "video": {"url": video_url, "content_type": "video/mp4"},
+        "expanded_prompt": expanded,
+        "audio_status": "unverified",
+    }
+
+
 @router.get("/requests/{request_id}")
 async def status(request_id: str, model: str = "camera") -> dict[str, object]:
     if not valid_request_id(request_id):
@@ -269,46 +319,13 @@ async def status(request_id: str, model: str = "camera") -> dict[str, object]:
     ):
         raise HTTPException(503, "Camera motion provider unavailable")
     state = await fal_client.status_async(slug, request_id)
-    if isinstance(state, fal_client.Queued):
-        return {"status": "queued"}
-    if isinstance(state, fal_client.InProgress):
-        return {"status": "running"}
-    if not isinstance(state, fal_client.Completed):
-        raise HTTPException(502, "Unknown motion provider status")
-    if state.error:
-        return {"status": "failed"}
+    pending = _poll_motion_state(state)
+    if pending is not None:
+        return {"status": pending}
     try:
         result = await fal_client.result_async(slug, request_id)
     except FalClientHTTPError as error:
         if error.status_code == 422:
             return {"status": "failed"}
         raise
-    video = result.get("video") if isinstance(result, dict) else None
-    if not isinstance(video, dict) or not isinstance(video.get("url"), str):
-        return {"status": "failed"}
-    try:
-        url = urlsplit(video["url"])
-        if (
-            len(video["url"]) > 4096
-            or url.scheme != "https"
-            or not url.hostname
-            or not (url.hostname == "fal.media" or url.hostname.endswith(".fal.media"))
-            or url.username is not None
-            or url.password is not None
-            or url.port not in (None, 443)
-            or video.get("content_type") not in (None, "video/mp4")
-        ):
-            raise ValueError("Unexpected video location/format")
-    except ValueError:
-        raise HTTPException(502, "Invalid motion result metadata") from None
-    expanded = result.get("expanded_prompt")
-    if expanded is not None and (not isinstance(expanded, str) or len(expanded) > 100_000):
-        raise HTTPException(502, "Invalid expanded motion prompt")
-    # H3 exposes no verified audio switch. The storage worker must inspect and
-    # remove audio for the silent derivative while preserving original bytes.
-    return {
-        "status": "ready",
-        "video": {"url": video["url"], "content_type": "video/mp4"},
-        "expanded_prompt": expanded,
-        "audio_status": "unverified",
-    }
+    return _build_ready_status(result)

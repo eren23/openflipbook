@@ -12,6 +12,7 @@ has no numpy.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from io import BytesIO
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
@@ -71,6 +72,111 @@ def _open(data: bytes) -> Image.Image | None:
         return None
 
 
+@dataclass(frozen=True)
+class _SourceTemplate:
+    core: Image.Image
+    th: int
+    cx: int
+    cy: int
+    tw: int
+    mean: float
+    std: float
+
+
+def _get_template(
+    src: Image.Image, tw: int, cache: dict[int, _SourceTemplate]
+) -> _SourceTemplate:
+    tpl = cache.get(tw)
+    if tpl is not None:
+        return tpl
+    th = max(1, round(tw * src.height / src.width))
+    full = _grey(src, tw, th)
+    cx, cy = round(tw * (1 - CORE) / 2), round(th * (1 - CORE) / 2)
+    core = full.crop((cx, cy, tw - cx, th - cy))
+    st = ImageStat.Stat(core)
+    tpl = _SourceTemplate(core, th, cx, cy, tw, st.mean[0], st.stddev[0])
+    cache[tw] = tpl
+    return tpl
+
+
+def _axis_range(explicit: range | None, limit: int, span: int, step: int) -> range:
+    if explicit is not None:
+        return explicit
+    mid = round((limit - span) / 2)
+    delta = round(limit * MAX_SHIFT)
+    return range(mid - delta, mid + delta + 1, step)
+
+
+def _search_scale(
+    big: Image.Image,
+    tpl: _SourceTemplate,
+    xs: range | None,
+    ys: range | None,
+    step: int,
+    bucket: int,
+    by_place: dict[tuple[int, int], float],
+    best: tuple[float, int, int, int],
+) -> tuple[float, int, int, int]:
+    w, h = big.size
+    y_range = _axis_range(ys, h, tpl.th, step)
+    x_range = _axis_range(xs, w, tpl.tw, step)
+    for y in y_range:
+        # The WHOLE template must sit inside the frame, not just
+        # its core, or the returned rect spills outside the image.
+        if y < 0 or y + tpl.th > h:
+            continue
+        for x in x_range:
+            if x < 0 or x + tpl.tw > w:
+                continue
+            x0, y0 = x + tpl.cx, y + tpl.cy
+            crop = big.crop((x0, y0, x0 + tpl.core.width, y0 + tpl.core.height))
+            score = _ncc(crop, tpl.core, tpl.mean, tpl.std)
+            key = (round((x + tpl.tw / 2) / bucket), round((y + tpl.th / 2) / bucket))
+            if score > by_place.get(key, -2.0):
+                by_place[key] = score
+            if score > best[0]:
+                best = (score, tpl.tw, x, y)
+    return best
+
+
+def _search_grid(
+    big: Image.Image,
+    src: Image.Image,
+    cache: dict[int, _SourceTemplate],
+    widths: range,
+    xs: range | None,
+    ys: range | None,
+    step: int,
+    by_place: dict[tuple[int, int], float],
+    best: tuple[float, int, int, int],
+) -> tuple[float, int, int, int]:
+    w, h = big.size
+    bucket = max(2, round(w * FAR_PIXELS))
+    for tw in widths:
+        tpl = _get_template(src, tw, cache)
+        if tpl.core.width < 8 or tpl.core.height < 8 or tpl.tw > w or tpl.th > h:
+            continue
+        best = _search_scale(big, tpl, xs, ys, step, bucket, by_place, best)
+    return best
+
+
+def _has_unique_peak(
+    score: float,
+    x: int,
+    y: int,
+    tw: int,
+    th: int,
+    width: int,
+    by_place: dict[tuple[int, int], float],
+) -> bool:
+    # A repeating map matches nearly as well somewhere else entirely. Compare
+    # the peak with the best CENTRE at least one bucket away from it.
+    bucket = max(2, round(width * FAR_PIXELS))
+    peak = (round((x + tw / 2) / bucket), round((y + th / 2) / bucket))
+    elsewhere = [v for k, v in by_place.items() if max(abs(k[0] - peak[0]), abs(k[1] - peak[1])) > 1]
+    return not (elsewhere and score - max(elsewhere) < MIN_MARGIN)
+
+
 def locate_source(source: bytes, wide: bytes) -> dict[str, float] | None:
     """The normalized rect {x_pct, y_pct, w_pct, h_pct, score} of `source`
     inside `wide`, or None when no placement scores MIN_SCORE clearly."""
@@ -78,67 +184,37 @@ def locate_source(source: bytes, wide: bytes) -> dict[str, float] | None:
     big_img = _open(wide)
     if src is None or big_img is None:
         return None
-    W = WORK_WIDTH
-    H = round(W * big_img.height / big_img.width)
-    big = _grey(big_img, W, H)
-    templates: dict[int, tuple[Image.Image, int, int, int, int, float, float]] = {}
-
-    def template(tw: int) -> tuple[Image.Image, int, int, int, int, float, float]:
-        if tw not in templates:
-            th = max(1, round(tw * src.height / src.width))
-            full = _grey(src, tw, th)
-            cx, cy = round(tw * (1 - CORE) / 2), round(th * (1 - CORE) / 2)
-            core = full.crop((cx, cy, tw - cx, th - cy))
-            st = ImageStat.Stat(core)
-            templates[tw] = (core, th, cx, cy, tw, st.mean[0], st.stddev[0])
-        return templates[tw]
-
-    best: tuple[float, int, int, int] = (-2.0, 0, 0, 0)  # (score, tw, x, y) of the source's top-left
+    w = WORK_WIDTH
+    h = round(w * big_img.height / big_img.width)
+    big = _grey(big_img, w, h)
+    templates: dict[int, _SourceTemplate] = {}
     # Best score per coarse position bucket, to judge how unique the peak is.
     by_place: dict[tuple[int, int], float] = {}
-
-    def search(widths: range, xs: range | None, ys: range | None, step: int) -> None:
-        nonlocal best
-        bucket = max(2, round(W * FAR_PIXELS))
-        for tw in widths:
-            core, th, cx, cy, _, t_mean, t_std = template(tw)
-            if core.width < 8 or core.height < 8 or tw > W or th > H:
-                continue
-            x_mid, y_mid = round((W - tw) / 2), round((H - th) / 2)
-            dx, dy = round(W * MAX_SHIFT), round(H * MAX_SHIFT)
-            for y in ys if ys is not None else range(y_mid - dy, y_mid + dy + 1, step):
-                for x in xs if xs is not None else range(x_mid - dx, x_mid + dx + 1, step):
-                    x0, y0 = x + cx, y + cy
-                    # The WHOLE template must sit inside the frame, not just
-                    # its core, or the returned rect spills outside the image.
-                    if x < 0 or y < 0 or x + tw > W or y + th > H:
-                        continue
-                    score = _ncc(big.crop((x0, y0, x0 + core.width, y0 + core.height)), core, t_mean, t_std)
-                    key = (round((x + tw / 2) / bucket), round((y + th / 2) / bucket))
-                    if score > by_place.get(key, -2.0):
-                        by_place[key] = score
-                    if score > best[0]:
-                        best = (score, tw, x, y)
+    best: tuple[float, int, int, int] = (-2.0, 0, 0, 0)  # (score, tw, x, y) of the source's top-left
 
     # Coarse: every 4% of scale, every 2nd pixel; then refine around the peak.
     # From 12% of the width, so a tall source in a wide container is reachable.
-    search(range(round(W * 0.12), W + 1, round(W * 0.04)), None, None, 2)
+    coarse_widths = range(round(w * 0.12), w + 1, round(w * 0.04))
+    best = _search_grid(big, src, templates, coarse_widths, None, None, 2, by_place, best)
     if best[0] < 0:
         return None
     _, tw0, x0, y0 = best
-    search(range(tw0 - 8, tw0 + 9), range(x0 - 3, x0 + 4), range(y0 - 3, y0 + 4), 1)
+    best = _search_grid(
+        big,
+        src,
+        templates,
+        range(tw0 - 8, tw0 + 9),
+        range(x0 - 3, x0 + 4),
+        range(y0 - 3, y0 + 4),
+        1,
+        by_place,
+        best,
+    )
     score, tw, x, y = best
-    if score < MIN_SCORE:
+    th = _get_template(src, tw, templates).th
+    if score < MIN_SCORE or not _has_unique_peak(score, x, y, tw, th, w, by_place):
         return None
-    # A repeating map matches nearly as well somewhere else entirely. Compare
-    # the peak with the best CENTRE at least one bucket away from it.
-    bucket = max(2, round(W * FAR_PIXELS))
-    peak = (round((x + tw / 2) / bucket), round((y + template(tw)[1] / 2) / bucket))
-    elsewhere = [v for k, v in by_place.items() if max(abs(k[0] - peak[0]), abs(k[1] - peak[1])) > 1]
-    if elsewhere and score - max(elsewhere) < MIN_MARGIN:
-        return None
-    th = template(tw)[1]
-    return {"x_pct": x / W, "y_pct": y / H, "w_pct": tw / W, "h_pct": th / H, "score": round(score, 3)}
+    return {"x_pct": x / w, "y_pct": y / h, "w_pct": tw / w, "h_pct": th / h, "score": round(score, 3)}
 
 
 def _open_full(data: bytes) -> Image.Image | None:

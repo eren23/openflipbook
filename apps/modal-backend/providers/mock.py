@@ -22,6 +22,7 @@ import hashlib
 import io
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -214,6 +215,125 @@ class _Response:
         self.model = "mock/llm"
 
 
+@dataclass(frozen=True)
+class _RouteCtx:
+    system: str
+    user: str
+    seed: int
+    subject: str
+
+
+def _candidates_reply(ctx: _RouteCtx) -> str:
+    enter_as, place_form = _classify(ctx.system)
+    spots = (
+        (0.30, 0.30, 0.9),
+        (0.70, 0.35, 0.8),
+        (0.50, 0.70, 0.7),
+        (0.25, 0.60, 0.6),
+    )
+    return json.dumps(
+        {
+            "candidates": [
+                {
+                    "x_pct": x,
+                    "y_pct": y,
+                    "subject": _SUBJECTS[(ctx.seed + i) % len(_SUBJECTS)],
+                    "style": _STYLE,
+                    "salience": sal,
+                    "enter_as": enter_as,
+                    "place_form": place_form,
+                }
+                for i, (x, y, sal) in enumerate(spots)
+            ]
+        }
+    )
+
+
+def _neighbors_reply(ctx: _RouteCtx) -> str:
+    scales = ("container", "peer", "peer", "component")
+    return json.dumps(
+        {
+            "neighbors": [
+                {
+                    "subject": _SUBJECTS[(ctx.seed + i) % len(_SUBJECTS)],
+                    "scale": scales[i],
+                    "note": "a nearby subject in the mock world",
+                }
+                for i in range(4)
+            ]
+        }
+    )
+
+
+def _click_reply(ctx: _RouteCtx) -> str:
+    enter_as, place_form = _classify(ctx.system)
+    payload: dict[str, Any] = {
+        "subject": ctx.subject,
+        "style": _STYLE,
+        "subject_context": f"{ctx.subject}, a notable place in this scene",
+        "groundable": True,
+        "confidence": 0.9,
+        "enter_as": enter_as,
+    }
+    # "" is ClickResolution's neutral place_form; omitting the key keeps
+    # the default (non-steered) reply byte-identical to the classic mock.
+    if place_form:
+        payload["place_form"] = place_form
+    return json.dumps(payload)
+
+
+def _plan_reply(ctx: _RouteCtx) -> str:
+    return json.dumps(
+        {
+            "page_title": f"Mock page: {ctx.user.strip()[:48] or ctx.subject}",
+            "prompt": (
+                "A detailed hand-inked illustration of "
+                f"{ctx.user.strip()[:80] or ctx.subject}, aged parchment, sepia."
+            ),
+            "facts": ["The North Hall", "The Long Stair"],
+        }
+    )
+
+
+def _static_json(payload: dict[str, Any]) -> Callable[[_RouteCtx], str]:
+    encoded = json.dumps(payload)
+    return lambda _ctx: encoded
+
+
+_MOCK_ROUTES: tuple[tuple[Callable[[str], bool], Callable[[_RouteCtx], str]], ...] = (
+    (lambda s: "content reviewer" in s, _static_json({"allowed": True, "reason": ""})),
+    (
+        lambda s: "score" in s and ("judge" in s or "rate" in s or "0-10" in s or "10" in s),
+        _static_json({"score": 8.5, "rationale": "mock judge: accepted"}),
+    ),
+    # BEFORE the click catch-all: the candidates prompt also contains the word
+    # "click(able)", so it used to fall into the click route — the ClickResolution
+    # -shaped reply then validated to zero candidates and Wander stopped
+    # instantly ("no-candidates"). Match on the prompt's own schema echo.
+    (lambda s: '"candidates"' in s, _candidates_reply),
+    # The expand-outward neighbour survey (providers/llm/world.py).
+    (lambda s: "expand outward" in s, _neighbors_reply),
+    (lambda s: "tapped" in s or "crosshair" in s or "click" in s, _click_reply),
+    (lambda s: "page_title" in s or ("plan" in s and "image" in s), _plan_reply),
+    (
+        lambda s: "entities" in s and ("added" in s or "extract" in s),
+        _static_json({"added": [], "updated": [], "removed": []}),
+    ),
+    (
+        lambda s: "scene graph" in s or "place_kind" in s,
+        _static_json(
+            {"place_kind": "place", "entities": [], "relations": [], "clarifiers": []}
+        ),
+    ),
+    (
+        lambda s: "projection" in s and ("camera" in s or "view" in s),
+        _static_json({"level": "map", "projection": "top_down", "confidence": 0.9}),
+    ),
+    # polish / freeform: echo a usable instruction
+    (lambda s: "json" not in s, lambda ctx: ctx.user.strip()[:200] or "a quiet scene"),
+)
+
+
 def _route(system: str, user: str) -> str:
     """Deterministic, schema-valid JSON per request family. Routed on
     distinctive phrases in the system prompt; the tolerant parsers upstream
@@ -226,93 +346,15 @@ def _route(system: str, user: str) -> str:
     if "mock_error" in s or "mock_error" in user.lower():
         raise RuntimeError("MOCK_ERROR: forced test failure")
     seed = _h(system[:120], user[:200])
-    subject = _SUBJECTS[seed % len(_SUBJECTS)]
-    if "content reviewer" in s:
-        return json.dumps({"allowed": True, "reason": ""})
-    if "score" in s and ("judge" in s or "rate" in s or "0-10" in s or "10" in s):
-        return json.dumps({"score": 8.5, "rationale": "mock judge: accepted"})
-    # BEFORE the click catch-all: the candidates prompt also contains the word
-    # "click(able)", so it used to fall into the click route — the ClickResolution
-    # -shaped reply then validated to zero candidates and Wander stopped
-    # instantly ("no-candidates"). Match on the prompt's own schema echo.
-    if '"candidates"' in s:
-        enter_as, place_form = _classify(system)
-        spots = (
-            (0.30, 0.30, 0.9),
-            (0.70, 0.35, 0.8),
-            (0.50, 0.70, 0.7),
-            (0.25, 0.60, 0.6),
-        )
-        return json.dumps(
-            {
-                "candidates": [
-                    {
-                        "x_pct": x,
-                        "y_pct": y,
-                        "subject": _SUBJECTS[(seed + i) % len(_SUBJECTS)],
-                        "style": _STYLE,
-                        "salience": sal,
-                        "enter_as": enter_as,
-                        "place_form": place_form,
-                    }
-                    for i, (x, y, sal) in enumerate(spots)
-                ]
-            }
-        )
-    # The expand-outward neighbour survey (providers/llm/world.py).
-    if "expand outward" in s:
-        scales = ("container", "peer", "peer", "component")
-        return json.dumps(
-            {
-                "neighbors": [
-                    {
-                        "subject": _SUBJECTS[(seed + i) % len(_SUBJECTS)],
-                        "scale": scales[i],
-                        "note": "a nearby subject in the mock world",
-                    }
-                    for i in range(4)
-                ]
-            }
-        )
-    if "tapped" in s or "crosshair" in s or "click" in s:
-        enter_as, place_form = _classify(system)
-        payload: dict[str, Any] = {
-            "subject": subject,
-            "style": _STYLE,
-            "subject_context": f"{subject}, a notable place in this scene",
-            "groundable": True,
-            "confidence": 0.9,
-            "enter_as": enter_as,
-        }
-        # "" is ClickResolution's neutral place_form; omitting the key keeps
-        # the default (non-steered) reply byte-identical to the classic mock.
-        if place_form:
-            payload["place_form"] = place_form
-        return json.dumps(payload)
-    if "page_title" in s or ("plan" in s and "image" in s):
-        return json.dumps(
-            {
-                "page_title": f"Mock page: {user.strip()[:48] or subject}",
-                "prompt": (
-                    "A detailed hand-inked illustration of "
-                    f"{user.strip()[:80] or subject}, aged parchment, sepia."
-                ),
-                "facts": ["The North Hall", "The Long Stair"],
-            }
-        )
-    if "entities" in s and ("added" in s or "extract" in s):
-        return json.dumps({"added": [], "updated": [], "removed": []})
-    if "scene graph" in s or "place_kind" in s:
-        return json.dumps(
-            {"place_kind": "place", "entities": [], "relations": [], "clarifiers": []}
-        )
-    if "projection" in s and ("camera" in s or "view" in s):
-        return json.dumps(
-            {"level": "map", "projection": "top_down", "confidence": 0.9}
-        )
-    # polish / freeform: echo a usable instruction
-    if "json" not in s:
-        return user.strip()[:200] or "a quiet scene"
+    ctx = _RouteCtx(
+        system=system,
+        user=user,
+        seed=seed,
+        subject=_SUBJECTS[seed % len(_SUBJECTS)],
+    )
+    for matches, build in _MOCK_ROUTES:
+        if matches(s):
+            return build(ctx)
     return "{}"
 
 

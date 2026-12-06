@@ -9,6 +9,7 @@ the old providers/llm.py.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -141,6 +142,155 @@ def _render_base_instruction(
     )
 
 
+_PLAN_USER_CLOSERS: dict[str, str] = {
+    "place_scene": (
+        "Paint the scene as if the reader just stepped into it. Keep it "
+        "readable at 1280x720."
+    ),
+    "place_submap": (
+        "Draw the district map. Keep the labels readable at 1280x720."
+    ),
+    "scale_parent": (
+        "Draw the containing frame with the source as a small central "
+        "sub-region. Keep the same art medium; readable at 1280x720."
+    ),
+}
+_DEFAULT_PLAN_USER_CLOSER = (
+    "Design the illustrated page. Keep the layout readable at 1280x720."
+)
+
+
+def _has_parent_frame(
+    parent_title: str | None,
+    parent_query: str | None,
+    subject_context: str | None,
+) -> bool:
+    return bool(
+        (parent_title and parent_title.strip())
+        or (parent_query and parent_query.strip())
+        or (subject_context and subject_context.strip())
+    )
+
+
+def _domain_lock_clause(
+    parent_title: str | None,
+    parent_query: str | None,
+    subject_context: str | None,
+) -> str:
+    if not _has_parent_frame(parent_title, parent_query, subject_context):
+        return ""
+    anchor = subject_context.strip() if subject_context else ""
+    parent = (parent_title or parent_query or "").strip()
+    clause = (
+        "DOMAIN LOCK (CRITICAL): the user is exploring this subject AS A "
+        f'CHILD of the parent page "{parent}". The page you design '
+        "MUST stay in the parent's domain — do NOT drift to a different "
+        "field even if web search surfaces a more popular meaning of "
+        "the subject phrase."
+    )
+    if anchor:
+        clause += (
+            f" Treat this as the authoritative definition of the "
+            f'subject in this domain: "{anchor}". Every fact, label, '
+            "and callout you produce MUST be consistent with that "
+            "definition. If a web-search result contradicts the "
+            "definition, ignore it."
+        )
+    return clause
+
+
+def _build_plan_system_prompt(
+    *,
+    rmode: str,
+    label_free: bool,
+    style_anchor: str | None,
+    output_locale: str | None,
+    parent_title: str | None,
+    parent_query: str | None,
+    subject_context: str | None,
+    world_context: list[dict[str, Any]] | None,
+    surroundings: str | None,
+) -> str:
+    system_parts = [_render_base_instruction(rmode, label_free=label_free)]
+    domain_clause = _domain_lock_clause(parent_title, parent_query, subject_context)
+    if domain_clause:
+        system_parts.append(domain_clause)
+    if style_anchor:
+        system_parts.append(
+            "VISUAL STYLE / MEDIUM LOCK (CRITICAL): the new illustration MUST be "
+            f'drawn in this exact style — "{style_anchor}". Match the art '
+            "MEDIUM above all (engraving, woodcut, ink line-work, watercolour, "
+            "flat infographic, blueprint, etc.), plus its palette, line work, "
+            "level of stylization and perspective. Do NOT switch to a different "
+            "medium — never photorealism, a 3D render, or isometric line-art — "
+            "however much the subject (a building interior, a portrait) might "
+            "invite it. Begin the `prompt` with a leading clause that NAMES the "
+            'medium explicitly (e.g. "Hand-drawn engraving with cross-hatching '
+            'and sepia ink, ..."), and END the prompt with a one-line lock like '
+            '"Rendered strictly as <medium> — not photoreal, not 3D, not '
+            'isometric line-art." so the image model cannot drift.'
+        )
+    if output_locale and output_locale.lower() not in ("en", "auto", ""):
+        system_parts.append(
+            "OUTPUT LANGUAGE LOCK (CRITICAL): `page_title` and every entry in "
+            f"`facts` MUST be written in language code '{output_locale}'. The "
+            "image-gen prompt itself stays in English (the renderer is "
+            "English-trained), BUT it MUST instruct the renderer to draw all "
+            "in-image labels, callouts, and on-page text in "
+            f"'{output_locale}'. Include a sentence like \"All labels, "
+            "callouts, and text inside the illustration are written in "
+            f'{output_locale}." near the start of the prompt.'
+        )
+    anchor_clause = _spatial_anchor_clause(rmode, surroundings)
+    if anchor_clause:
+        system_parts.append(anchor_clause)
+    world_clause = _format_world_context_clause(world_context)
+    if world_clause:
+        system_parts.append(world_clause)
+    return " ".join(system_parts)
+
+
+def _build_plan_user_prompt(
+    *,
+    query: str,
+    rmode: str,
+    web_search: bool,
+    style_anchor: str | None,
+    parent_title: str | None,
+    parent_query: str | None,
+    subject_context: str | None,
+) -> str:
+    # Web-search benefits hugely from a parent-anchored query. "Memory Bank"
+    # alone hits Cursor docs; "Memory Bank SAM 2 video segmentation" lands
+    # on the right paper. We compose a search hint here rather than mutating
+    # `query` so the planner's title still reflects the user's click target.
+    user_parts = [f"Query: {query}"]
+    if _has_parent_frame(parent_title, parent_query, subject_context):
+        parent_label = (parent_title or parent_query or "").strip()
+        if parent_label:
+            user_parts.append(
+                f"Parent page (anchor — do NOT drift away from this domain): "
+                f'"{parent_label}".'
+            )
+        if subject_context and subject_context.strip():
+            user_parts.append(
+                f"Authoritative definition of the subject: "
+                f"{subject_context.strip()}"
+            )
+        if web_search and parent_label:
+            # Bias the web-search hop toward the parent's domain.
+            user_parts.append(
+                "When using web search, search for the subject AS IT "
+                f'PERTAINS TO "{parent_label}" — not the popular meaning '
+                "of the phrase in unrelated fields."
+            )
+    user_parts.append(_PLAN_USER_CLOSERS.get(rmode, _DEFAULT_PLAN_USER_CLOSER))
+    user = "\n\n".join(user_parts)
+    if style_anchor:
+        user += f"\n\nVisual style to preserve verbatim: {style_anchor}"
+    return user
+
+
 async def plan_page(
     query: str,
     web_search: bool,
@@ -173,109 +323,26 @@ async def plan_page(
     # scene the reader has stepped into, or a closer cartographic sub-map.
     # `explainer` (the default) is today's behaviour, untouched.
     rmode = (render_mode or "explainer").lower()
-    system_parts = [_render_base_instruction(rmode, label_free=label_free)]
-    has_parent_frame = bool(
-        (parent_title and parent_title.strip())
-        or (parent_query and parent_query.strip())
-        or (subject_context and subject_context.strip())
+    system = _build_plan_system_prompt(
+        rmode=rmode,
+        label_free=label_free,
+        style_anchor=style_anchor,
+        output_locale=output_locale,
+        parent_title=parent_title,
+        parent_query=parent_query,
+        subject_context=subject_context,
+        world_context=world_context,
+        surroundings=surroundings,
     )
-    if has_parent_frame:
-        anchor = subject_context.strip() if subject_context else ""
-        parent = (parent_title or parent_query or "").strip()
-        clause = (
-            "DOMAIN LOCK (CRITICAL): the user is exploring this subject AS A "
-            f"CHILD of the parent page \"{parent}\". The page you design "
-            "MUST stay in the parent's domain — do NOT drift to a different "
-            "field even if web search surfaces a more popular meaning of "
-            "the subject phrase."
-        )
-        if anchor:
-            clause += (
-                f" Treat this as the authoritative definition of the "
-                f"subject in this domain: \"{anchor}\". Every fact, label, "
-                "and callout you produce MUST be consistent with that "
-                "definition. If a web-search result contradicts the "
-                "definition, ignore it."
-            )
-        system_parts.append(clause)
-    if style_anchor:
-        system_parts.append(
-            "VISUAL STYLE / MEDIUM LOCK (CRITICAL): the new illustration MUST be "
-            f"drawn in this exact style — \"{style_anchor}\". Match the art "
-            "MEDIUM above all (engraving, woodcut, ink line-work, watercolour, "
-            "flat infographic, blueprint, etc.), plus its palette, line work, "
-            "level of stylization and perspective. Do NOT switch to a different "
-            "medium — never photorealism, a 3D render, or isometric line-art — "
-            "however much the subject (a building interior, a portrait) might "
-            "invite it. Begin the `prompt` with a leading clause that NAMES the "
-            "medium explicitly (e.g. \"Hand-drawn engraving with cross-hatching "
-            "and sepia ink, ...\"), and END the prompt with a one-line lock like "
-            "\"Rendered strictly as <medium> — not photoreal, not 3D, not "
-            "isometric line-art.\" so the image model cannot drift."
-        )
-    if output_locale and output_locale.lower() not in ("en", "auto", ""):
-        system_parts.append(
-            "OUTPUT LANGUAGE LOCK (CRITICAL): `page_title` and every entry in "
-            f"`facts` MUST be written in language code '{output_locale}'. The "
-            "image-gen prompt itself stays in English (the renderer is "
-            "English-trained), BUT it MUST instruct the renderer to draw all "
-            "in-image labels, callouts, and on-page text in "
-            f"'{output_locale}'. Include a sentence like \"All labels, "
-            "callouts, and text inside the illustration are written in "
-            f"{output_locale}.\" near the start of the prompt."
-        )
-    anchor_clause = _spatial_anchor_clause(rmode, surroundings)
-    if anchor_clause:
-        system_parts.append(anchor_clause)
-    world_clause = _format_world_context_clause(world_context)
-    if world_clause:
-        system_parts.append(world_clause)
-    system = " ".join(system_parts)
-    # Web-search benefits hugely from a parent-anchored query. "Memory Bank"
-    # alone hits Cursor docs; "Memory Bank SAM 2 video segmentation" lands
-    # on the right paper. We compose a search hint here rather than mutating
-    # `query` so the planner's title still reflects the user's click target.
-    user_parts = [f"Query: {query}"]
-    if has_parent_frame:
-        parent_label = (parent_title or parent_query or "").strip()
-        if parent_label:
-            user_parts.append(
-                f"Parent page (anchor — do NOT drift away from this domain): "
-                f"\"{parent_label}\"."
-            )
-        if subject_context and subject_context.strip():
-            user_parts.append(
-                f"Authoritative definition of the subject: "
-                f"{subject_context.strip()}"
-            )
-        if web_search and parent_label:
-            # Bias the web-search hop toward the parent's domain.
-            user_parts.append(
-                "When using web search, search for the subject AS IT "
-                f"PERTAINS TO \"{parent_label}\" — not the popular meaning "
-                "of the phrase in unrelated fields."
-            )
-    if rmode == "place_scene":
-        user_parts.append(
-            "Paint the scene as if the reader just stepped into it. Keep it "
-            "readable at 1280x720."
-        )
-    elif rmode == "place_submap":
-        user_parts.append(
-            "Draw the district map. Keep the labels readable at 1280x720."
-        )
-    elif rmode == "scale_parent":
-        user_parts.append(
-            "Draw the containing frame with the source as a small central "
-            "sub-region. Keep the same art medium; readable at 1280x720."
-        )
-    else:
-        user_parts.append(
-            "Design the illustrated page. Keep the layout readable at 1280x720."
-        )
-    user = "\n\n".join(user_parts)
-    if style_anchor:
-        user += f"\n\nVisual style to preserve verbatim: {style_anchor}"
+    user = _build_plan_user_prompt(
+        query=query,
+        rmode=rmode,
+        web_search=web_search,
+        style_anchor=style_anchor,
+        parent_title=parent_title,
+        parent_query=parent_query,
+        subject_context=subject_context,
+    )
     from obs import span
 
     text_model = _text_model(online=web_search)
@@ -301,11 +368,11 @@ async def plan_page(
     page_title = str(parsed.get("page_title", query)).strip() or query
     prompt = str(parsed.get("prompt", query)).strip() or query
     facts_raw = parsed.get("facts", [])
-    facts: list[str] = []
-    if isinstance(facts_raw, list):
-        for f in facts_raw:
-            if isinstance(f, str) and f.strip():
-                facts.append(f.strip())
+    facts = (
+        [f.strip() for f in facts_raw if isinstance(f, str) and f.strip()]
+        if isinstance(facts_raw, list)
+        else []
+    )
     sources = _extract_citations(response_sink[0]) if response_sink else []
     return PagePlan(page_title=page_title, prompt=prompt, facts=facts, sources=sources)
 
@@ -421,6 +488,34 @@ def _format_world_context_clause(
     )
 
 
+def _citation_domain(url: str) -> str:
+    try:
+        from urllib.parse import urlparse
+
+        return urlparse(url).netloc.lower()
+    except Exception:
+        return url
+
+
+def _iter_raw_citations(choice: Any) -> Iterator[tuple[Any, Any]]:
+    msg = getattr(choice, "message", None)
+    # Newer shape: message.annotations[].url_citation
+    annotations = getattr(msg, "annotations", None) if msg else None
+    if isinstance(annotations, list):
+        for ann in annotations:
+            if isinstance(ann, dict) and ann.get("type") == "url_citation":
+                cite = ann.get("url_citation") or {}
+                yield cite.get("url"), cite.get("title")
+    # Legacy shape: choice.citations = [url, ...] or [{url, title}]
+    legacy = getattr(choice, "citations", None)
+    if isinstance(legacy, list):
+        for entry in legacy:
+            if isinstance(entry, str):
+                yield entry, None
+            elif isinstance(entry, dict):
+                yield entry.get("url"), entry.get("title")
+
+
 def _extract_citations(response: Any, max_sources: int = 3) -> list[Citation]:
     """Pull URL citations out of an OpenRouter web-search response.
 
@@ -434,50 +529,21 @@ def _extract_citations(response: Any, max_sources: int = 3) -> list[Citation]:
     """
     out: list[Citation] = []
     seen: set[str] = set()
-
-    def _push(url: str | None, title: str | None) -> None:
-        if not url or not isinstance(url, str):
-            return
-        u = url.strip()
-        if not u.startswith(("http://", "https://")):
-            return
-        try:
-            from urllib.parse import urlparse
-
-            domain = urlparse(u).netloc.lower()
-        except Exception:
-            domain = u
-        if domain in seen:
-            return
-        seen.add(domain)
-        clean_title = title.strip() if isinstance(title, str) and title.strip() else None
-        out.append(Citation(url=u, title=clean_title))
-
     try:
-        choice = response.choices[0]
-        msg = getattr(choice, "message", None)
-        # Newer shape: message.annotations[].url_citation
-        annotations = getattr(msg, "annotations", None) if msg else None
-        if isinstance(annotations, list):
-            for ann in annotations:
-                if not isinstance(ann, dict):
-                    continue
-                if ann.get("type") != "url_citation":
-                    continue
-                cite = ann.get("url_citation") or {}
-                _push(cite.get("url"), cite.get("title"))
-                if len(out) >= max_sources:
-                    return out
-        # Legacy shape: choice.citations = [url, ...] or [{url, title}]
-        legacy = getattr(choice, "citations", None)
-        if isinstance(legacy, list):
-            for entry in legacy:
-                if isinstance(entry, str):
-                    _push(entry, None)
-                elif isinstance(entry, dict):
-                    _push(entry.get("url"), entry.get("title"))
-                if len(out) >= max_sources:
-                    return out
+        for url, title in _iter_raw_citations(response.choices[0]):
+            if not isinstance(url, str):
+                continue
+            u = url.strip()
+            if not u.startswith(("http://", "https://")):
+                continue
+            domain = _citation_domain(u)
+            if domain in seen:
+                continue
+            seen.add(domain)
+            clean_title = title.strip() if isinstance(title, str) and title.strip() else None
+            out.append(Citation(url=u, title=clean_title))
+            if len(out) >= max_sources:
+                return out
     except Exception as exc:
         # Runs after the plan_page span has closed, so nothing else logs this;
         # a provider shape change would otherwise drop citations forever.

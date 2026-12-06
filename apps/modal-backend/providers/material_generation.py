@@ -70,6 +70,16 @@ async def submit(body: MaterialInput) -> dict[str, object]:
     return {"request_id": response.json()["request_id"], "model": MODEL}
 
 
+def _poll_provider_state(state: object) -> str | None:
+    if isinstance(state, fal_client.Queued):
+        return "queued"
+    if isinstance(state, fal_client.InProgress):
+        return "running"
+    if isinstance(state, fal_client.Completed):
+        return "failed" if state.error else None
+    raise HTTPException(502, "Unknown provider status")
+
+
 @router.get("/requests/{request_id}")
 async def status(request_id: str) -> dict[str, object]:
     if not os.environ.get("SHARED_TOKEN") or not os.environ.get("FAL_KEY"):
@@ -77,14 +87,9 @@ async def status(request_id: str) -> dict[str, object]:
     if not request_id or len(request_id) > 100 or not all(c.isalnum() or c in "_-" for c in request_id):
         raise HTTPException(400, "Invalid request id")
     state = await fal_client.status_async(MODEL, request_id)
-    if isinstance(state, fal_client.Queued):
-        return {"status": "queued"}
-    if isinstance(state, fal_client.InProgress):
-        return {"status": "running"}
-    if not isinstance(state, fal_client.Completed):
-        raise HTTPException(502, "Unknown provider status")
-    if state.error:
-        return {"status": "failed"}
+    pending = _poll_provider_state(state)
+    if pending is not None:
+        return {"status": pending}
     try:
         result = await fal_client.result_async(MODEL, request_id)
     except FalClientHTTPError as error:

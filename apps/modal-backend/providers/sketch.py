@@ -164,9 +164,9 @@ def focused_bounds(mask: Image.Image) -> tuple[int, int, int, int]:
     return (max(0, left - padding), max(0, top - padding), min(mask.width, right + padding), min(mask.height, bottom + padding))
 
 
-async def render_sketch(
-    sketch: SketchInput, source_url: str | None, instruction: str, model: str, session_id: str
-) -> tuple[images.GeneratedImage, int | None]:
+def _validate_workflow_preconditions(
+    sketch: SketchInput, source_url: str | None, model: str
+) -> None:
     if model not in MODELS:
         raise ValueError("This model does not support Sketch")
     if sketch.workflow == "placement" and (
@@ -179,6 +179,11 @@ async def render_sketch(
         sketch.kind != "edit" or not source_url or sketch.scope != "whole"
     ):
         raise ValueError("Alternate views require a source image and whole-image scope")
+
+
+def _decode_canvas_layers(
+    sketch: SketchInput, source_url: str | None
+) -> tuple[Image.Image, Image.Image | None, Image.Image | None]:
     guide = decode(sketch.guide)
     size = (sketch.width, sketch.height)
     if guide.size != size:
@@ -201,15 +206,19 @@ async def render_sketch(
         )
     ):
         raise ValueError("Select a valid editable region; whole-image fallback is disabled")
-    original_source, original_mask = source, mask
-    crop = None
-    if sketch.focus_region:
-        if source is None or mask is None or sketch.scope != "region":
-            raise ValueError("Focused editing requires a protected source region")
-        crop = focused_bounds(mask)
-        source, guide, mask = source.crop(crop), guide.crop(crop), mask.crop(crop)
-        size = source.size
-    resized, padded = working_frame(size)
+    return guide, source, mask
+
+
+def _build_sketch_refs_and_prompt(
+    sketch: SketchInput,
+    guide: Image.Image,
+    source: Image.Image | None,
+    resized: tuple[int, int],
+    padded: tuple[int, int],
+    instruction: str,
+    *,
+    cropped: bool,
+) -> tuple[list[Image.Image], str]:
     refs = [prepare(source, resized, padded)] if source is not None else []
     refs.append(prepare(guide, resized, padded))
     if sketch.workflow == "placement" and sketch.subject:
@@ -217,36 +226,103 @@ async def render_sketch(
     if sketch.style:
         refs.append(decode(sketch.style))
     prompt = workflow_prompt(sketch, source is not None, instruction)
-    if crop:
+    if cropped:
         prompt += (
             " The input images are a close-up crop of the full map. The drawn outlines "
             "are authoritative for placement in this crop; numerical percentages refer "
             "to the original full map, not this crop. Match the original ink and parchment."
         )
+    return refs, prompt
+
+
+async def _invoke_sketch_model(
+    model: str,
+    prompt: str,
+    refs: list[Image.Image],
+    mask: Image.Image | None,
+    resized: tuple[int, int],
+    padded: tuple[int, int],
+    session_id: str,
+) -> tuple[Image.Image, str | None]:
+    images._ensure_fal_key()
+    urls = [await to_fal_url(data_url(ref)) for ref in refs]
+    args: dict[str, object] = {
+        "prompt": prompt,
+        "image_urls": urls,
+        "num_images": 1,
+        "output_format": "png",
+    }
+    if model.startswith("openai/"):
+        args.update(image_size={"width": padded[0], "height": padded[1]}, quality="high")
+        if mask is not None:
+            native_mask = prepare(mask, resized, padded, mask=True)
+            alpha = ImageOps.invert(native_mask.convert("L"))
+            native_mask.putalpha(alpha)
+            args["mask_url"] = await to_fal_url(data_url(native_mask))
+    else:
+        args.update(aspect_ratio="auto", resolution="1K")
+    budget = RenderBudget(session_id=session_id, limit=1, deadline=time.monotonic() + 720)
+    result = await images._fal_subscribe(model, args, require_images=True, budget=budget)
+    raw, _mime = await images._fetch_image_bytes(images._first_image(result))
+    output = Image.open(io.BytesIO(raw)).convert("RGBA")
+    request_id = str(result.get("requestId") or "") or None
+    return output, request_id
+
+
+def _verify_and_composite_output(
+    output: Image.Image,
+    source: Image.Image,
+    mask: Image.Image,
+    original_source: Image.Image | None,
+    original_mask: Image.Image | None,
+    crop: tuple[int, int, int, int] | None,
+) -> tuple[Image.Image, int]:
+    output = composite(source, output, mask)
+    if crop and original_source is not None and original_mask is not None:
+        full = original_source.copy()
+        full.paste(output, crop[:2])
+        output, source, mask = full, original_source, original_mask
+    # The full-resolution check includes all RGBA channels, with no tolerance.
+    difference = ImageChops.difference(source, output)
+    inverse = ImageOps.invert(mask.convert("L").point(lambda x: 255 if x >= 128 else 0))
+    channels = difference.split()
+    nonzero = ImageChops.lighter(
+        ImageChops.lighter(channels[0], channels[1]),
+        ImageChops.lighter(channels[2], channels[3]),
+    ).point(lambda x: 255 if x else 0)
+    outside = ImageChops.multiply(nonzero, inverse).histogram()[255]
+    if outside:
+        raise ValueError("Protected pixels changed")
+    return output, outside
+
+
+async def render_sketch(
+    sketch: SketchInput, source_url: str | None, instruction: str, model: str, session_id: str
+) -> tuple[images.GeneratedImage, int | None]:
+    _validate_workflow_preconditions(sketch, source_url, model)
+    guide, source, mask = _decode_canvas_layers(sketch, source_url)
+    size = (sketch.width, sketch.height)
+    original_source, original_mask = source, mask
+    crop: tuple[int, int, int, int] | None = None
+    if sketch.focus_region:
+        if source is None or mask is None or sketch.scope != "region":
+            raise ValueError("Focused editing requires a protected source region")
+        crop = focused_bounds(mask)
+        source, guide, mask = source.crop(crop), guide.crop(crop), mask.crop(crop)
+        size = source.size
+    resized, padded = working_frame(size)
+    refs, prompt = _build_sketch_refs_and_prompt(
+        sketch, guide, source, resized, padded, instruction, cropped=crop is not None
+    )
     from providers import mock
 
     request_id: str | None
     if mock.on():
-        output = prepare(guide, resized, padded)
-        request_id = "mock-sketch"
+        output, request_id = prepare(guide, resized, padded), "mock-sketch"
     else:
-        images._ensure_fal_key()
-        urls = [await to_fal_url(data_url(ref)) for ref in refs]
-        args: dict = {"prompt": prompt, "image_urls": urls, "num_images": 1, "output_format": "png"}
-        if model.startswith("openai/"):
-            args.update(image_size={"width": padded[0], "height": padded[1]}, quality="high")
-            if mask is not None:
-                native_mask = prepare(mask, resized, padded, mask=True)
-                alpha = ImageOps.invert(native_mask.convert("L"))
-                native_mask.putalpha(alpha)
-                args["mask_url"] = await to_fal_url(data_url(native_mask))
-        else:
-            args.update(aspect_ratio="auto", resolution="1K")
-        budget = RenderBudget(session_id=session_id, limit=1, deadline=time.monotonic() + 720)
-        result = await images._fal_subscribe(model, args, require_images=True, budget=budget)
-        raw, _mime = await images._fetch_image_bytes(images._first_image(result))
-        output = Image.open(io.BytesIO(raw)).convert("RGBA")
-        request_id = str(result.get("requestId") or "") or None
+        output, request_id = await _invoke_sketch_model(
+            model, prompt, refs, mask, resized, padded, session_id
+        )
     if abs(output.width / output.height / (padded[0] / padded[1]) - 1) > 0.025:
         raise ValueError("Model changed the aspect ratio; result cannot be aligned safely")
     output = (
@@ -254,22 +330,9 @@ async def render_sketch(
         .crop((0, 0, *resized))
         .resize(size, Image.Resampling.LANCZOS)
     )
-    outside = None
+    outside: int | None = None
     if source is not None and mask is not None:
-        output = composite(source, output, mask)
-        if crop and original_source is not None and original_mask is not None:
-            full = original_source.copy()
-            full.paste(output, crop[:2])
-            output, source, mask = full, original_source, original_mask
-        # The full-resolution check includes all RGBA channels, with no tolerance.
-        difference = ImageChops.difference(source, output)
-        inverse = ImageOps.invert(mask.convert("L").point(lambda x: 255 if x >= 128 else 0))
-        channels = difference.split()
-        nonzero = ImageChops.lighter(
-            ImageChops.lighter(channels[0], channels[1]),
-            ImageChops.lighter(channels[2], channels[3]),
-        ).point(lambda x: 255 if x else 0)
-        outside = ImageChops.multiply(nonzero, inverse).histogram()[255]
-        if outside:
-            raise ValueError("Protected pixels changed")
+        output, outside = _verify_and_composite_output(
+            output, source, mask, original_source, original_mask, crop
+        )
     return images.GeneratedImage(png(output), "image/png", model, request_id), outside

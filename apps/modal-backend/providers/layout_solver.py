@@ -157,6 +157,41 @@ def _is_wall(ref: str) -> bool:
 
 
 # ── placement ────────────────────────────────────────────────────────────────
+_DIRECTION_SIGNS: dict[str, tuple[int, int]] = {
+    "behind": (0, -1),
+    "in_front_of": (0, 1),
+    "left_of": (-1, 0),
+    "right_of": (1, 0),
+}
+
+
+def _place_relative(it: dict, obj: dict, rel: PlannedRelation) -> tuple[float, float]:
+    gap = rel.gap if rel.gap is not None else _GAP
+    ox, oy = obj["pos"]
+    dx = obj["fp"]["w"] / 2 + it["fp"]["w"] / 2 + gap
+    dy = obj["fp"]["d"] / 2 + it["fp"]["d"] / 2 + gap
+    if rel.relation in _DIRECTION_SIGNS:
+        sx, sy = _DIRECTION_SIGNS[rel.relation]
+        return (ox + sx * dx, oy + sy * dy)
+    if rel.relation == "inside":
+        # Flat nesting (v1): sit within the container's footprint, same frame,
+        # exempt from de-overlap (a prop on a shelf, not a separate sub-world).
+        # The container ref is recorded either way; only a nest_inside solve
+        # (P4) re-expresses the child into the container's sub-frame at emit.
+        it["nested"] = True
+        it["container"] = obj["ref"]
+        return (ox, oy)
+    if rel.relation == "on_top_of":
+        it["elevation"] = obj["elevation"] + obj["height"]
+        return (ox, oy)
+    # "facing", "near", and any default — nearest free side, default right.
+    pos = (ox + dx, oy)
+    if rel.relation == "facing":
+        # placed beside the object; heading points back AT it from there.
+        it["heading"] = math.atan2(oy - pos[1], ox - pos[0])
+    return pos
+
+
 def _resolve_pos(it: dict, rels: list[PlannedRelation], by_ref: dict, first: dict,
                  w: float, h: float) -> tuple[float, float] | None:
     for rel in sorted(rels, key=lambda r: (r.relation, r.object)):
@@ -165,37 +200,38 @@ def _resolve_pos(it: dict, rels: list[PlannedRelation], by_ref: dict, first: dic
         obj = by_ref.get(first.get(rel.object, ""))
         if obj is None or obj["pos"] is None:
             continue  # object not placed yet — try next pass
-        gap = rel.gap if rel.gap is not None else _GAP
-        ox, oy = obj["pos"]
-        ow, od = obj["fp"]["w"], obj["fp"]["d"]
-        iw, idp = it["fp"]["w"], it["fp"]["d"]
-        if rel.relation == "inside":
-            # Flat nesting (v1): sit within the container's footprint, same frame,
-            # exempt from de-overlap (a prop on a shelf, not a separate sub-world).
-            # The container ref is recorded either way; only a nest_inside solve
-            # (P4) re-expresses the child into the container's sub-frame at emit.
-            it["nested"] = True
-            it["container"] = obj["ref"]
-            return (ox, oy)
-        if rel.relation == "behind":
-            return (ox, oy - (od / 2 + idp / 2 + gap))
-        if rel.relation == "in_front_of":
-            return (ox, oy + (od / 2 + idp / 2 + gap))
-        if rel.relation == "left_of":
-            return (ox - (ow / 2 + iw / 2 + gap), oy)
-        if rel.relation == "right_of":
-            return (ox + (ow / 2 + iw / 2 + gap), oy)
-        if rel.relation == "on_top_of":
-            it["elevation"] = obj["elevation"] + obj["height"]
-            return (ox, oy)
-        if rel.relation == "facing":
-            # placed beside the object; heading points back AT it from there.
-            sx, sy = ox + (ow / 2 + iw / 2 + gap), oy
-            it["heading"] = math.atan2(oy - sy, ox - sx)
-            return (sx, sy)
-        # "near" (and any default) — nearest free side, default right.
-        return (ox + (ow / 2 + iw / 2 + gap), oy)
+        return _place_relative(it, obj, rel)
     return None
+
+
+def _clear_reserved(it: dict, reserved: list[_Rect]) -> bool:
+    moved = False
+    for rr in reserved:
+        if _intersects(_aabb(it["pos"], it["fp"]), rr):
+            it["pos"] = _push_out(it["pos"], it["fp"], rr)
+            moved = True
+    return moved
+
+
+def _separate_pair(a: dict, b: dict, reserved: list[_Rect], w: float, h: float) -> bool:
+    aabb_a = _aabb(a["pos"], a["fp"])
+    aabb_b = _aabb(b["pos"], b["fp"])
+    if not _intersects(aabb_a, aabb_b):
+        return False
+    # min-translation separation along the smaller-overlap axis
+    ox = min(aabb_a[2], aabb_b[2]) - max(aabb_a[0], aabb_b[0])
+    oy = min(aabb_a[3], aabb_b[3]) - max(aabb_a[1], aabb_b[1])
+    bx, by = b["pos"]
+    if ox < oy:
+        bx += ox if bx >= a["pos"][0] else -ox
+    else:
+        by += oy if by >= a["pos"][1] else -oy
+    b["pos"] = (_clamp(bx, b["fp"]["w"] / 2, w - b["fp"]["w"] / 2),
+                _clamp(by, b["fp"]["d"] / 2, h - b["fp"]["d"] / 2))
+    # Separation must never shove b into a declared-empty region —
+    # push it back out (the final solve check blocks if it's stuck).
+    _clear_reserved(b, reserved)
+    return True
 
 
 def _de_overlap(insts: list[dict], reserved: list[_Rect], w: float, h: float) -> None:
@@ -206,36 +242,12 @@ def _de_overlap(insts: list[dict], reserved: list[_Rect], w: float, h: float) ->
                if it["pos"] is not None and not it["elevation"] and not it.get("nested")]
     for _ in range(20):
         moved = False
-        for i in range(len(movable)):
-            a = movable[i]
-            aabb_a = _aabb(a["pos"], a["fp"])
-            # push out of reserved regions first
-            for rr in reserved:
-                if _intersects(aabb_a, rr):
-                    a["pos"] = _push_out(a["pos"], a["fp"], rr)
-                    aabb_a = _aabb(a["pos"], a["fp"])
-                    moved = True
-            for j in range(i + 1, len(movable)):
-                b = movable[j]
-                aabb_b = _aabb(b["pos"], b["fp"])
-                if not _intersects(aabb_a, aabb_b):
-                    continue
-                # min-translation separation along the smaller-overlap axis
-                ox = min(aabb_a[2], aabb_b[2]) - max(aabb_a[0], aabb_b[0])
-                oy = min(aabb_a[3], aabb_b[3]) - max(aabb_a[1], aabb_b[1])
-                bx, by = b["pos"]
-                if ox < oy:
-                    bx += ox if bx >= a["pos"][0] else -ox
-                else:
-                    by += oy if by >= a["pos"][1] else -oy
-                b["pos"] = (_clamp(bx, b["fp"]["w"] / 2, w - b["fp"]["w"] / 2),
-                            _clamp(by, b["fp"]["d"] / 2, h - b["fp"]["d"] / 2))
-                # Separation must never shove b into a declared-empty region —
-                # push it back out (the final solve check blocks if it's stuck).
-                for rr in reserved:
-                    if _intersects(_aabb(b["pos"], b["fp"]), rr):
-                        b["pos"] = _push_out(b["pos"], b["fp"], rr)
+        for i, a in enumerate(movable):
+            if _clear_reserved(a, reserved):
                 moved = True
+            for b in movable[i + 1:]:
+                if _separate_pair(a, b, reserved, w, h):
+                    moved = True
         if not moved:
             break
 
@@ -332,16 +344,10 @@ def _dedupe(items: list[str]) -> list[str]:
     return out
 
 
-def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult:
-    w = float((graph.bounds_hint or {}).get("w") or FRAME_W)
-    h = float((graph.bounds_hint or {}).get("h") or FRAME_H)
-    clar: list[str] = []
-    blocked = bool(graph.contradictions)
-
-    # 1. instances (fan out `count`) + kind-default footprints/heights.
+def _build_instances(entities: list[PlannedEntity]) -> tuple[list[dict], dict[str, str]]:
     insts: list[dict] = []
     first: dict[str, str] = {}
-    for e in sorted(graph.entities, key=lambda x: x.ref):
+    for e in sorted(entities, key=lambda x: x.ref):
         fp = dict(e.footprint) if e.footprint else _kind_footprint(e.kind)
         fp = {"w": float(fp.get("w", DEFAULT_FOOTPRINT)), "d": float(fp.get("d", DEFAULT_FOOTPRINT))}
         height = float(e.height) if e.height is not None else _kind_height(e.kind)
@@ -355,27 +361,29 @@ def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult
                 "visual": e.visual, "fp": dict(fp), "height": height,
                 "elevation": 0.0, "heading": None, "pos": None,
             })
-    by_ref = {it["ref"]: it for it in insts}
+    return insts, first
 
-    # 2. reserved empty-region rectangles.
-    reserved = [_region_rect(r, w, h) for r in graph.empty_regions]
 
-    # 3. place by relation (object placed first); iterate to a fixpoint.
+def _index_relations(
+    relations: list[PlannedRelation],
+) -> tuple[dict[str, list[PlannedRelation]], set[str]]:
     rel_by_subj: dict[str, list[PlannedRelation]] = {}
     rel_objects: set[str] = set()
-    for rel in graph.relations:
+    for rel in relations:
         rel_by_subj.setdefault(rel.subject, []).append(rel)
         if not _is_wall(rel.object):
             rel_objects.add(rel.object)
-    subjects = set(rel_by_subj.keys())
+    return rel_by_subj, rel_objects
 
-    # Root anchors — something others are placed relative to, but itself
-    # unconstrained (a desk a lamp sits ON). Seed it at the centre so its
-    # dependents resolve; it is NOT unanchored, so no clarifier.
-    for it in insts:
-        if it["pos"] is None and it["base"] in rel_objects and it["base"] not in subjects:
-            it["pos"] = (w / 2, h / 2)
 
+def _place_relations_fixpoint(
+    insts: list[dict],
+    by_ref: dict[str, dict],
+    first: dict[str, str],
+    rel_by_subj: dict[str, list[PlannedRelation]],
+    w: float,
+    h: float,
+) -> None:
     for _ in range(len(insts) + 2):
         changed = False
         for it in insts:
@@ -389,6 +397,10 @@ def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult
         if not changed:
             break
 
+
+def _place_fanout_siblings(
+    insts: list[dict], by_ref: dict[str, dict], first: dict[str, str]
+) -> None:
     # fan-out siblings share the base's spot until de-overlap spreads them.
     for it in insts:
         if it["pos"] is None and "#" in it["ref"]:
@@ -396,7 +408,11 @@ def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult
             if anchor and anchor["pos"]:
                 it["pos"] = anchor["pos"]
 
-    # 4. unanchored / dangling -> clarifier + soft default (centre).
+
+def _resolve_unanchored(
+    insts: list[dict], subjects: set[str], w: float, h: float
+) -> list[str]:
+    clar: list[str] = []
     for it in insts:
         if it["pos"] is None:
             if it["base"] in subjects:
@@ -404,6 +420,44 @@ def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult
             else:
                 clar.append(f"Where is the {it['label']}?")
             it["pos"] = (w / 2, h / 2)
+    return clar
+
+
+def _first_reserved_collision(insts: list[dict], reserved: list[_Rect]) -> dict | None:
+    for it in insts:
+        if any(_intersects(_aabb(it["pos"], it["fp"]), rr) for rr in reserved):
+            return it
+    return None
+
+
+def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult:
+    w = float((graph.bounds_hint or {}).get("w") or FRAME_W)
+    h = float((graph.bounds_hint or {}).get("h") or FRAME_H)
+    blocked = bool(graph.contradictions)
+
+    # 1. instances (fan out `count`) + kind-default footprints/heights.
+    insts, first = _build_instances(graph.entities)
+    by_ref = {it["ref"]: it for it in insts}
+
+    # 2. reserved empty-region rectangles.
+    reserved = [_region_rect(r, w, h) for r in graph.empty_regions]
+
+    # 3. place by relation (object placed first); iterate to a fixpoint.
+    rel_by_subj, rel_objects = _index_relations(graph.relations)
+    subjects = set(rel_by_subj.keys())
+
+    # Root anchors — something others are placed relative to, but itself
+    # unconstrained (a desk a lamp sits ON). Seed it at the centre so its
+    # dependents resolve; it is NOT unanchored, so no clarifier.
+    for it in insts:
+        if it["pos"] is None and it["base"] in rel_objects and it["base"] not in subjects:
+            it["pos"] = (w / 2, h / 2)
+
+    _place_relations_fixpoint(insts, by_ref, first, rel_by_subj, w, h)
+    _place_fanout_siblings(insts, by_ref, first)
+
+    # 4. unanchored / dangling -> clarifier + soft default (centre).
+    clar = _resolve_unanchored(insts, subjects, w, h)
 
     # 5. over-pack (blocking).
     area = sum(it["fp"]["w"] * it["fp"]["d"] for it in insts)
@@ -415,11 +469,10 @@ def solve_layout(graph: SceneGraph, *, nest_inside: bool = False) -> SolveResult
 
     # 6. de-overlap (never into a reserved region) + collision check (blocking).
     _de_overlap(insts, reserved, w, h)
-    for it in insts:
-        if any(_intersects(_aabb(it["pos"], it["fp"]), rr) for rr in reserved):
-            clar.insert(0, f"The {it['label']} can't avoid the area you described as clear — keep it empty or move it?")
-            blocked = True
-            break
+    colliding = _first_reserved_collision(insts, reserved)
+    if colliding is not None:
+        clar.insert(0, f"The {colliding['label']} can't avoid the area you described as clear — keep it empty or move it?")
+        blocked = True
 
     # 7. emit. nest_inside=False (the default) is byte-identical flat v1.
     containers: set[str] = (
