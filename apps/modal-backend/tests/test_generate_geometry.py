@@ -99,30 +99,6 @@ def test_layout_clause_world_mode_kill_switch_keeps_classic(
     assert generate._layout_clause_for(_world_body([_proj("Tower")])) == ""
 
 
-def test_topdown_clause_only_for_maps_when_flag_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("WORLD_TOPDOWN_MAPS", raising=False)
-    assert generate._topdown_clause_for(_body([])) == ""  # flag off → nothing
-    monkeypatch.setenv("WORLD_TOPDOWN_MAPS", "true")
-    # no scene_view ⇒ a fresh map render → forced top-down
-    assert "FLAT TOP-DOWN" in generate._topdown_clause_for(_body([]))
-    # a scene/observer render is left alone (it's not a map)
-    scene = generate.GenerateBody(
-        query="q",
-        session_id="s",
-        scene_view=generate.SceneView(
-            node_id="n",
-            level="street",
-            observer=generate.ObserverPose(
-                pos=generate.WorldVec2(x=0, y=0), eye_height=1.7, gaze=0, fov=1.5
-            ),
-            map_crop=None,
-        ),
-    )
-    assert generate._topdown_clause_for(scene) == ""
-
-
 # --- P4(c): grounding wiring -------------------------------------------------
 
 from types import SimpleNamespace  # noqa: E402
@@ -260,15 +236,6 @@ def _edit_body() -> generate.EditEntitiesBody:
                                         pos=generate.WorldVec2(x=0, y=0))],
         references={"g1": ["n1"]},
     )
-
-
-async def test_edit_entities_endpoint_403_when_flag_killed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Graduated default: unset = ON; GEOMETRIC_WORLD=0 is the kill switch.
-    monkeypatch.setenv("GEOMETRIC_WORLD", "0")
-    resp = await generate.edit_entities_endpoint(SimpleNamespace(headers={}), _edit_body())
-    assert resp.status_code == 403
 
 
 def _assert_bbox_sane(bb: dict) -> None:
@@ -478,15 +445,7 @@ async def test_edit_entities_endpoint_returns_plan(
     assert payload["plan"]["blast_radius"] == ["n1"]
 
 
-def test_layout_register_pin_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    # LAYOUT_REGISTER_PIN appends the strict-grid register sentence (the
-    # committed recon_base.v2 A/B winner vs the pos_raw drift); flag off is
-    # byte-identical to today's clause.
+def test_layout_register_pin_always_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORLD_GEOMETRY_GEN", "true")
-    monkeypatch.setenv("LAYOUT_REGISTER_PIN", "0")  # kill switch; unset = ON
-    off = generate._layout_clause_for(_body([_proj("Tower")]))
-    assert "strict grid" not in off
-    monkeypatch.setenv("LAYOUT_REGISTER_PIN", "1")
-    on = generate._layout_clause_for(_body([_proj("Tower")]))
-    assert on.startswith(off)  # additive only — the base clause is untouched
-    assert "strict grid" in on and "strict grid" not in off
+    clause = generate._layout_clause_for(_body([_proj("Tower")]))
+    assert "strict grid" in clause

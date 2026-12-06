@@ -4,15 +4,13 @@ import { listPriorEntitiesForExtraction, mergeExtraction } from "@/lib/world";
 import {
   deriveGeoFromExtraction,
   getWorldMap,
-  registerFrames,
   registerPlanToImage,
   extractionSeedTarget,
   upsertEntityGeos,
 } from "@/lib/world-map";
 import { MAP_IMAGE_FRAME } from "@/lib/geo-tap";
-import { frameForView, isFitHealthy } from "@/lib/world-geometry";
+import { isFitHealthy } from "@/lib/world-geometry";
 import { readServerEnv } from "@/lib/env";
-import { envFlag } from "@/lib/env-flag";
 import { isSafeId } from "@/lib/ids";
 import { requireOwner } from "@/lib/session-owner";
 import { inlineStoredImage } from "@/lib/r2";
@@ -216,8 +214,7 @@ export async function POST(req: Request, { params }: Params) {
     // top-down crop.
     const seedTarget = extractionSeedTarget(sceneView, viewLevel);
     const parentFrameId = seedTarget?.frame === "child" ? seedTarget.parentId : null;
-    const geoOn = envFlag("GEOMETRIC_WORLD", "true");
-    if (geoNodeId && geoOn && seedTarget) {
+    if (geoNodeId && seedTarget) {
       try {
         // Map an on-node entity → a seedable geo item (or null to skip). Drops
         // boxes that are huge (a backdrop river → area ~0.7) or specks, and — in
@@ -303,11 +300,10 @@ export async function POST(req: Request, { params }: Params) {
               const reg = registerPlanToImage(
                 snap.entities,
                 new Date().toISOString(),
-                { gate: envFlag("WORLD_REGISTER_GATE", "true") },
+                { gate: true },
               );
               if (reg) {
                 await upsertEntityGeos(sessionId, reg.updated);
-                const healthy = isFitHealthy(reg.fit);
                 planRegistration = {
                   scale: Number(reg.fit.scale.toFixed(3)),
                   tx: Number(reg.fit.tx.toFixed(1)),
@@ -315,45 +311,8 @@ export async function POST(req: Request, { params }: Params) {
                   flip_x: reg.fit.flipX,
                   residual: Number(reg.fit.residual.toFixed(2)),
                   matched: reg.fit.matched,
-                  gate_healthy: healthy,
+                  gate_healthy: isFitHealthy(reg.fit),
                 };
-                // §4 telemetry: with the gate forced OFF (WORLD_REGISTER_GATE=0,
-                // the legacy escape hatch) an UNHEALTHY fit is applied anyway —
-                // the -35 hazard. Greppable in deploy logs; never appears with
-                // the gate on (the default), those fits get skipped.
-                if (!healthy) {
-                  console.warn(
-                    "[world.register] unhealthy fit applied (WORLD_REGISTER_GATE off)",
-                    JSON.stringify({
-                      session: sessionId,
-                      node: body.node_id,
-                      scale: Number(reg.fit.scale.toFixed(3)),
-                      residual: Number(reg.fit.residual.toFixed(2)),
-                      matched: reg.fit.matched,
-                    }),
-                  );
-                }
-              }
-              // A redrawn view seeds its places into a frame of its own and
-              // nothing folds the two together, so the same place ends up in
-              // two frames and the geometry a viewer sees never moves to match
-              // the picture under it. Fit the frame that used to cover this
-              // view onto the one this render just seeded. Off by default: it
-              // REWRITES existing geometry, and an unhealthy fit doubles the
-              // error, so it earns its flag the way the register gate did.
-              if (envFlag("WORLD_FRAME_REGISTER", "false")) {
-                const after = await getWorldMap(sessionId);
-                const covering = frameForView(after.entities, body.scene_view?.map_crop ?? null);
-                if (covering !== parentFrameId) {
-                  const folded = registerFrames(
-                    after.entities,
-                    covering,
-                    parentFrameId,
-                    new Date().toISOString(),
-                    { gate: envFlag("WORLD_REGISTER_GATE", "true") },
-                  );
-                  if (folded) await upsertEntityGeos(sessionId, folded.updated);
-                }
               }
             } catch {
               // registration is strictly additive polish

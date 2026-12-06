@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  assertNever,
   finerTier,
   SCALE_LADDER,
   SCALE_TIER_METERS,
@@ -103,5 +104,13 @@ describe("finerTier", () => {
     for (const t of SCALE_LADDER.slice(0, -1)) {
       expect(tierStep(t, finerTier(t))).toBe(1);
     }
+  });
+});
+
+describe("assertNever", () => {
+  it("throws a diagnostic error with the unexpected value", () => {
+    expect(() => assertNever("bogus" as never, "Unknown mode")).toThrow(
+      'Unknown mode: "bogus"',
+    );
   });
 });

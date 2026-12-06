@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, DragEvent, FormEvent } from "react";
 import type {
   Citation,
+  ClipPlaybackState,
   EnterAs,
   EntityEditPlan,
   GenerateRequestBody,
@@ -30,12 +31,6 @@ import { renderLayoutControl, type LayoutControl } from "@/lib/layout-control";
 import { applyPlanInstruction } from "@/lib/geo-to-edit";
 import { playNodeUrl } from "@/lib/play-url";
 import { coachPreDefault } from "@/lib/coach";
-import {
-  getWSUrl,
-  startLTXStream,
-  type StreamClient,
-  type StreamStatus,
-} from "@/lib/stream-client";
 import WorldMap from "@/components/world-map";
 import DebugHud from "@/components/debug-hud";
 import SessionMinimap from "@/components/session-minimap";
@@ -812,30 +807,25 @@ export default function PlayPage() {
   const strokeActiveRef = useRef(false);
   const strokePointsRef = useRef<NormalizedClick[]>([]);
   const imgRef = useRef<HTMLImageElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   // The last generate body, any kind — powers the error banner's "Try again".
   const lastGenerateRef = useRef<ClientGenerateBody | null>(null);
   // True when the current error landed while the tab was HIDDEN — the
   // freeze-suspension class; the visibilitychange effect auto-retries once.
   const erroredWhileHiddenRef = useRef(false);
-  const streamRef = useRef<StreamClient | null>(null);
-  const [streamStatus, setStreamStatus] = useState<StreamStatus | "off">("off");
-  const [fallbackVideoUrl, setFallbackVideoUrl] = useState<string | null>(null);
+  const [clipState, setClipState] = useState<ClipPlaybackState>({
+    status: "off",
+    cachedUrl: null,
+  });
+  const clipStatus = clipState.status;
   // What the clip should show. Empty = the page title, as before.
   const [clipPrompt, setClipPrompt] = useState("");
-  // After Stop, we keep `fallbackVideoUrl` around so the user can flip back
-  // to the already-generated clip without re-paying for animation. `showVideo`
-  // gates whether the figure renders the video or the still image.
-  const [showVideo, setShowVideo] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => {
     setImgFailed(false);
     // Each page has its own clip — clear the previous page's cached fal URL
     // when the user navigates so "Replay clip" never resurfaces a stale clip.
-    setFallbackVideoUrl(null);
-    setShowVideo(false);
-    setStreamStatus("off");
+    setClipState({ status: "off", cachedUrl: null });
     setClipPrompt("");
   }, [sessionId, page?.nodeId, page?.imageDataUrl]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -3273,7 +3263,7 @@ export default function PlayPage() {
         return;
       }
       if (phase === "generating" || editMode) return;
-      if (streamStatus !== "off") return;
+      if (clipStatus !== "off") return;
       // While a stroke is active, accumulate points instead of prefetching.
       if (strokeActiveRef.current) {
         const click = normalizeClickOnImage(evt, img);
@@ -3335,7 +3325,7 @@ export default function PlayPage() {
       if (!evt.shiftKey) return;
       if (evt.pointerType === "touch") return;
       if (phase === "generating" || editMode) return;
-      if (streamStatus !== "off") return;
+      if (clipStatus !== "off") return;
       const click = normalizeClickOnImage(evt, img);
       if (!click) return;
       evt.preventDefault();
@@ -3512,15 +3502,7 @@ export default function PlayPage() {
       inflight.clear();
       prefetchCurrentKeyRef.current = null;
     };
-  }, [page, phase, generate, imageTier, loopWire, devModel, editMode, outputLocale, bucketKey, streamStatus, styleAnchor, promptForHint, worldEnabled, worldAutonomy, history, selectFromMap, inspectMode, geoMap.entities, geoMap.bounds, worldState.entities, setLife]);
-
-  // When the page changes, tear down any running stream.
-  useEffect(() => {
-    return () => {
-      streamRef.current?.close();
-      streamRef.current = null;
-    };
-  }, [sessionId, page?.nodeId, page?.imageDataUrl]);
+  }, [page, phase, generate, imageTier, loopWire, devModel, editMode, outputLocale, bucketKey, clipStatus, styleAnchor, promptForHint, worldEnabled, worldAutonomy, history, selectFromMap, inspectMode, geoMap.entities, geoMap.bounds, worldState.entities, setLife]);
 
   // Auto-submit if landed here with ?q=... in the URL (deeplinks from the landing page).
   const autoSubmittedRef = useRef(false);
@@ -3548,26 +3530,37 @@ export default function PlayPage() {
   const { request: requestClip, cancel: cancelClip } = useAnimationClip(
     `${sessionId}:${page?.nodeId ?? ""}:${page?.imageDataUrl ?? ""}`,
     {
-      onStart: () => setStreamStatus("connecting"),
-      onReady: (url) => { setFallbackVideoUrl(url); setShowVideo(true); setStreamStatus("playing"); },
-      onError: (message) => { setStreamStatus("error"); setError(message); },
+      onStart: () =>
+        setClipState((prev) => ({
+          status: "loading",
+          cachedUrl: prev.status === "playing" ? prev.url : prev.cachedUrl,
+        })),
+      onReady: (url) => setClipState({ status: "playing", url }),
+      onError: (message) => {
+        setClipState((prev) => ({
+          status: "error",
+          cachedUrl: prev.status === "playing" ? prev.url : prev.cachedUrl,
+          message,
+        }));
+        setError(message);
+      },
     },
   );
   const disconnectStream = useCallback(() => {
-    streamRef.current?.close();
-    streamRef.current = null;
     cancelClip();
-    setStreamStatus("off");
-    setShowVideo(false);
-    // Intentionally NOT clearing fallbackVideoUrl here — the user can hit
-    // "Replay clip" to bring it back without re-running fal.
+    setClipState((prev) => ({
+      status: "off",
+      cachedUrl: prev.status === "playing" ? prev.url : prev.cachedUrl,
+    }));
   }, [cancelClip]);
 
   const replayVideo = useCallback(() => {
-    if (!fallbackVideoUrl) return;
-    setShowVideo(true);
-    setStreamStatus("playing");
-  }, [fallbackVideoUrl]);
+    setClipState((prev) =>
+      prev.status !== "playing" && prev.cachedUrl
+        ? { status: "playing", url: prev.cachedUrl }
+        : prev,
+    );
+  }, []);
 
   useEffect(() => {
     startObjectClipRef.current = (focus, image, title) => {
@@ -3588,7 +3581,15 @@ export default function PlayPage() {
       setHistory((prev) => ({ ...prev, items: prev.items.map((p) => p.nodeId === nodeId && p.descentVideoUrl === sourceUrl ? { ...p, descentVideoUrl: kept } : p) }));
       // A late acknowledgement may update its history entry, but must not
       // replace playback after the user has navigated to another node/clip.
-      if (pageRef.current?.nodeId === nodeId) setFallbackVideoUrl((prev) => prev === sourceUrl ? kept : prev);
+      if (pageRef.current?.nodeId === nodeId) {
+        setClipState((prev) =>
+          prev.status === "playing" && prev.url === sourceUrl
+            ? { status: "playing", url: kept }
+            : prev.status !== "playing" && prev.cachedUrl === sourceUrl
+              ? { ...prev, cachedUrl: kept }
+              : prev,
+        );
+      }
     });
   }, []);
   const rememberDescentClip = useCallback((nodeId: string, url: string) => {
@@ -3607,9 +3608,7 @@ export default function PlayPage() {
     if (page?.descentVideoUrl) {
       // Free migration of historical provider clips; never schedules a model.
       if (page.nodeId && isDescentClipUrl(page.descentVideoUrl)) persistDescentClip(page.nodeId, page.descentVideoUrl);
-      setFallbackVideoUrl(page.descentVideoUrl);
-      setShowVideo(true);
-      setStreamStatus("playing");
+      setClipState({ status: "playing", url: page.descentVideoUrl });
       return;
     }
     if (!page?.imageDataUrl || !descentParentImage) return;
@@ -3673,31 +3672,6 @@ export default function PlayPage() {
 
   const connectStream = useCallback(async () => {
     if (!page?.imageDataUrl) return;
-    const wsUrl = getWSUrl();
-    if (wsUrl && videoRef.current) {
-      streamRef.current?.close();
-      // Dev knob: localStorage("openflipbook.ltxLoopyStrategy") overrides the
-      // anchor-loop strategy per stream ("anchor_loop" | "linear").
-      const loopyOverride = window.localStorage.getItem(
-        "openflipbook.ltxLoopyStrategy",
-      );
-      streamRef.current = startLTXStream({
-        wsUrl,
-        video: videoRef.current,
-        prompt: clipPrompt.trim() || page.title,
-        startImageDataUrl: page.imageDataUrl,
-        onStatus: setStreamStatus,
-        onError: (msg) => setError(msg),
-        ...(loopyOverride === "anchor_loop" || loopyOverride === "linear"
-          ? { loopyStrategy: loopyOverride }
-          : {}),
-      });
-      setStreamStatus("connecting");
-      return;
-    }
-    // Cheap fallback via fal. fal H3 video gen typically takes 30-90s; cap
-    // the wait at 3 minutes so a stuck request surfaces rather than hanging
-    // the UI silently.
     await requestClip({
       image_data_url: page.imageDataUrl,
       prompt: clipPrompt.trim() || page.title,
@@ -4008,23 +3982,12 @@ export default function PlayPage() {
             </button>
           )}
             <div className="relative h-full w-full">
-              {fallbackVideoUrl && showVideo ? (
+              {clipState.status === "playing" ? (
                 <video
-                  src={fallbackVideoUrl}
+                  src={clipState.url}
                   className="block h-full w-full object-contain"
                   autoPlay
                   loop
-                  muted
-                  playsInline
-                  controls
-                />
-              ) : process.env.NEXT_PUBLIC_LTX_WS_URL &&
-                streamStatus !== "off" &&
-                streamStatus !== "error" ? (
-                <video
-                  ref={videoRef}
-                  className="block h-full w-full object-contain"
-                  autoPlay
                   muted
                   playsInline
                   controls
@@ -4040,7 +4003,7 @@ export default function PlayPage() {
                     "absolute inset-0 block h-full w-full object-contain select-none " +
                     (morphFx ? "ec-morph-new " : "") +
                     (progressiveDraft && phase === "generating" ? "ec-draft " : "") +
-                    (streamStatus === "connecting"
+                    (clipStatus === "loading"
                       ? "cursor-wait"
                       : phase === "generating" || editMode
                         ? "cursor-crosshair"
@@ -4112,7 +4075,7 @@ export default function PlayPage() {
               {hoverPos &&
                 phase !== "generating" &&
                 !editMode &&
-                streamStatus === "off" && (
+                clipStatus === "off" && (
                   <HoverCrosshair
                     xPx={hoverPos.xPx}
                     yPx={hoverPos.yPx}
@@ -4175,14 +4138,14 @@ export default function PlayPage() {
                 enabled={
                   entityChipsEnabled &&
                   phase !== "generating" &&
-                  streamStatus === "off"
+                  clipStatus === "off"
                 }
                 onSelect={() => setCodexOpen(true)}
                 imgRef={imgRef}
               />
               {worldEnabled &&
                 phase === "ready" &&
-                streamStatus === "off" &&
+                clipStatus === "off" &&
                 (!page?.sceneView || page.sceneView.level === "map") && (
                   <EnterableMarkers
                     entities={geoMap.entities}
@@ -4217,7 +4180,7 @@ export default function PlayPage() {
                 // on its boxes — mounting both double-tags each place.
                 !geoOverlayOn &&
                 phase === "ready" &&
-                streamStatus === "off" &&
+                clipStatus === "off" &&
                 (!page?.sceneView || page.sceneView.level === "map") && (
                   <MapLabelOverlay
                     nodeId={page?.nodeId ?? null}
@@ -4275,7 +4238,7 @@ export default function PlayPage() {
 
             {page?.nodeId &&
               !beaconsHidden &&
-              (streamStatus === "off" || streamStatus === "error") && (
+              (clipStatus === "off" || clipStatus === "error") && (
                 <BranchBeacons
                   beacons={history.items
                     .filter(
@@ -4327,8 +4290,8 @@ export default function PlayPage() {
               )}
 
             {phase !== "generating" &&
-              streamStatus === "connecting" &&
-              !fallbackVideoUrl && (
+              clipState.status === "loading" &&
+              !clipState.cachedUrl && (
                 <div className="pointer-events-none absolute inset-0 flex items-end bg-black/20">
                   <div className="m-4 flex items-center gap-3 rounded-full bg-black/80 px-4 py-2 text-sm text-white shadow-lg">
                     <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-white/90" />
@@ -4460,7 +4423,7 @@ export default function PlayPage() {
               >
                 {editMode ? t.cancelEdit : t.edit}
               </button>
-              {!process.env.NEXT_PUBLIC_LTX_WS_URL && streamStatus === "off" && (
+              {clipStatus === "off" && (
                 <div
                   role="group"
                   aria-label="Video quality tier"
@@ -4486,7 +4449,7 @@ export default function PlayPage() {
                   ))}
                 </div>
               )}
-              {streamStatus === "off" && (
+              {clipStatus === "off" && (
                 <input
                   type="text"
                   value={clipPrompt}
@@ -4495,41 +4458,40 @@ export default function PlayPage() {
                   placeholder={t.animatePrompt}
                   // A new prompt means a new clip: drop the old one so the
                   // button makes a clip instead of replaying the last.
-                  onChange={(e) => { setClipPrompt(e.target.value); setFallbackVideoUrl(null); setShowVideo(false); }}
+                  onChange={(e) => {
+                    setClipPrompt(e.target.value);
+                    setClipState({ status: "off", cachedUrl: null });
+                  }}
                   className="w-44 rounded-full border border-white/30 bg-black/60 px-3 py-1 text-xs text-white placeholder:text-white/60"
                 />
               )}
               <button
                 type="button"
                 onClick={
-                  streamStatus === "off"
-                    ? fallbackVideoUrl && !showVideo
+                  clipState.status === "off"
+                    ? clipState.cachedUrl
                       ? replayVideo
                       : connectStream
                     : disconnectStream
                 }
                 className="rounded-full bg-black/60 px-3 py-1 text-xs text-white"
                 title={
-                  fallbackVideoUrl && !showVideo && streamStatus === "off"
+                  clipState.status === "off" && clipState.cachedUrl
                     ? "Replay the clip you already generated for this page (no new fal call)"
-                    : process.env.NEXT_PUBLIC_LTX_WS_URL
-                      ? "Stream an animated clip from Modal LTX"
-                      : "Generate a 5-second clip via fal MiniMax H3 (not streaming — full MP4)"
+                    : "Generate a 5-second clip via fal MiniMax H3 (not streaming — full MP4)"
                 }
               >
-                {streamStatus === "off"
-                  ? fallbackVideoUrl && !showVideo
+                {clipState.status === "off"
+                  ? clipState.cachedUrl
                     ? "▶ Replay clip"
-                    : process.env.NEXT_PUBLIC_LTX_WS_URL
-                      ? t.animateStream
-                      : t.animateClip
-                  : streamStatus === "playing"
+                    : t.animateClip
+                  : clipState.status === "playing"
                     ? t.animateStop
-                    : streamStatus === "connecting"
+                    : clipState.status === "loading"
                       ? t.generatingClip
-                      : `… ${streamStatus}`}
+                      : `… ${clipState.status}`}
               </button>
-              {SPATIAL_TRANSITIONS_ENABLED && streamStatus === "off" && descentParentImage && page?.imageDataUrl && (
+              {SPATIAL_TRANSITIONS_ENABLED && clipStatus === "off" && descentParentImage && page?.imageDataUrl && (
                 <button type="button" title="Replay arrival" aria-label="Replay arrival" disabled={spatialPending || phase === "generating"}
                   className="flex h-9 w-9 items-center justify-center rounded bg-black/60 text-white disabled:opacity-50"
                   onClick={() => {
@@ -4537,7 +4499,7 @@ export default function PlayPage() {
                     if (parent) void spatialNavigate(spatialPage(parent), spatialPage(page), () => {});
                   }}><RotateCcw size={16} /></button>
               )}
-              {streamStatus === "off" &&
+              {clipStatus === "off" &&
                 descentParentImage &&
                 page?.imageDataUrl && (
                   <button
@@ -4553,7 +4515,7 @@ export default function PlayPage() {
                       : <>⤵ {t.descendClip}</>}
                   </button>
                 )}
-              {streamStatus === "off" && page?.imageDataUrl && (
+              {clipStatus === "off" && page?.imageDataUrl && (
                 <button
                   type="button"
                   aria-pressed={lifeMode}

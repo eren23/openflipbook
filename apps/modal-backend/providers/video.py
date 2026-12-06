@@ -8,9 +8,6 @@ camera along a set trajectory and keeps the scene still.
 
 The older LTX and Wan slugs stay reachable through the env overrides, with
 their own argument shapes.
-
-For the true streaming path (self-hosted diffusers LTX on Modal with WS),
-see `ltx_stream.py`.
 """
 
 from __future__ import annotations

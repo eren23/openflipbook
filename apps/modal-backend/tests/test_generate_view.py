@@ -103,33 +103,6 @@ async def test_policy_castle_enters_oblique_establishing(
     assert "(map bearings, not view directions)" in instruction
 
 
-async def test_kill_switch_is_byte_identical(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # VIEW_GRAMMAR=false must reproduce the EXACT pre-grammar instruction.
-    _mock_plan(monkeypatch)
-    edit = _mock_edit(monkeypatch)
-    _mock_fresh(monkeypatch)
-    monkeypatch.setenv("VIEW_GRAMMAR", "false")
-
-    await _collect(_event_stream(_tap_body(), "t1"))
-    off_instruction = edit.await_args.args[1]
-
-    assert "draw the view from ground level within it" in off_instruction
-    assert "oblique" not in off_instruction
-    # And it equals the library's legacy builder output verbatim.
-    from providers.prompt_library.instructions import _legacy_enter_instruction
-
-    assert off_instruction == _legacy_enter_instruction(
-        "The Stone Castle",
-        ["The Bailey"],
-        style_anchor="hand-drawn engraving, sepia ink",
-        subject_context="a stone fortress with concentric walls",
-        surroundings="to the north, the striped lighthouse.",
-        layout_clause="",
-    )
-
-
 async def test_user_pinned_view_beats_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -198,24 +171,6 @@ async def test_classic_query_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
     prompt = gen.await_args.kwargs["prompt"]
     assert "top-down" not in prompt
     assert "camera" not in prompt.lower()
-
-
-async def test_place_scene_composed_prompt_has_no_camera_clause(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # V1 should-fix 11: on the kill-switch FRESH enter path the composed
-    # prompt keeps the legacy exterior→interior preamble uncontradicted — the
-    # camera clause never lands on place_scene composed prompts.
-    monkeypatch.setenv("ENTER_EDIT_REF", "false")
-    monkeypatch.setenv("PROGRESSIVE_DRAFT", "false")
-    _mock_plan(monkeypatch)
-    _mock_edit(monkeypatch)
-    gen = _mock_fresh(monkeypatch)
-
-    await _collect(_event_stream(_tap_body(), "t1"))
-
-    prompt = gen.await_args.kwargs["prompt"]
-    assert "Drawn as a high-angle oblique aerial view" not in prompt
 
 
 async def test_register_mismatch_suppresses_layout_clause(
@@ -462,20 +417,6 @@ async def test_view_loop_accept_fast_no_retry(
     assert [p["frame_index"] for p in progress] == [0]
 
 
-async def test_view_loop_kill_switch(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VIEW_LOOP", "false")
-    _mock_plan(monkeypatch)
-    edit = _mock_edit(monkeypatch)
-    _mock_fresh(monkeypatch)
-    conf, same = _mock_judges(monkeypatch, [(0.0, "never called")])
-
-    await _collect(_event_stream(_steep_body(), "t1"))
-
-    edit.assert_awaited_once()
-    conf.assert_not_awaited()
-    same.assert_not_awaited()
-
-
 async def test_view_loop_judges_aerial_enters_too(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -625,25 +566,6 @@ def test_azimuth_flag_on_rotates_a_revisit() -> None:
     finally:
         del os.environ["ENTER_AZIMUTH_ROTATE"]
     assert spec is not None and spec.get("azimuth_deg") == 90.0
-
-
-def test_azimuth_kill_switch_leaves_enter_index_inert() -> None:
-    """ENTER_AZIMUTH_ROTATE=0 (the kill switch; unset = ON since the world
-    graduation): even with enter_index set, the scene camera carries no
-    azimuth — byte-identical to the pre-rotation behaviour."""
-    import os
-
-    from generate import _view_spec_for
-
-    os.environ["ENTER_AZIMUTH_ROTATE"] = "0"
-    try:
-        spec = _view_spec_for(
-            _enter_index_body(1), "place_scene", world_mode=True, has_region=False,
-            subject="a tavern", subject_context="interior", place_form="interior",
-        )
-    finally:
-        del os.environ["ENTER_AZIMUTH_ROTATE"]
-    assert spec is not None and "azimuth_deg" not in spec
 
 
 def test_pinned_view_beats_enter_index_rotation() -> None:

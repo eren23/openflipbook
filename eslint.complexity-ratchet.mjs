@@ -20,7 +20,6 @@ export const LEGACY_COMPLEXITY_FILES = [
   "apps/web/app/api/world/\\[sessionId\\]/edit-entities/route.ts",
   "apps/web/app/api/world/\\[sessionId\\]/entity/route.ts",
   "apps/web/app/api/world/\\[sessionId\\]/extract/route.ts",
-  "apps/web/app/api/world/\\[sessionId\\]/map/route.ts",
   "apps/web/app/api/world/\\[sessionId\\]/meshes/import/route.ts",
   "apps/web/app/api/world/\\[sessionId\\]/walk/route.ts",
   "apps/web/app/atlas/\\[sessionId\\]/page.tsx",

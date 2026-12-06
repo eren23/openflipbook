@@ -9,7 +9,6 @@ import { requireOwner } from "@/lib/session-owner";
 import { outwardFrame, parseSourceRect, reparentRoots } from "@/lib/scale-tree";
 import { MAP_IMAGE_FRAME } from "@/lib/geo-tap";
 import { readServerEnv } from "@/lib/env";
-import { envFlag } from "@/lib/env-flag";
 import { isSafeId } from "@/lib/ids";
 
 export const runtime = "nodejs";
@@ -47,12 +46,6 @@ interface AscendBody {
 export async function POST(req: Request, { params }: Params) {
   const { sessionId } = await params;
 
-  if (!(envFlag("SCALE_LADDER_NAV", "true") && envFlag("SCALE_OUTWARD", "true"))) {
-    return NextResponse.json(
-      { error: "OUTWARD disabled (set SCALE_LADDER_NAV=1 and SCALE_OUTWARD=1)" },
-      { status: 403 },
-    );
-  }
   const env = readServerEnv();
   if (!env.MONGODB_URI || !env.MONGODB_DB || !env.R2_BUCKET) {
     return NextResponse.json(

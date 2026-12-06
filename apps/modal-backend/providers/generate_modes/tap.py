@@ -115,8 +115,6 @@ def _zoom_receipt(
 
 def _classic_zoom_mode(enter_as: str | None) -> str | None:
     """The classic tap's zoom render mode, or None to stay fresh."""
-    if not env_flag("TAP_ZOOM_CONTINUE", "true"):
-        return None
     return _CLASSIC_ENTER_AS_TO_RENDER.get((enter_as or "").strip().lower())
 
 
@@ -154,7 +152,6 @@ async def stream_tap(
     _layout_register_mismatch: Callable[[GenerateBody, ViewSpecDict | None], bool],
     _layout_clause_for: Callable[..., str],
     _camera_clause_for: Callable[[GenerateBody, ViewSpecDict | None], str],
-    _topdown_clause_for: Callable[[GenerateBody], str],
     _same_place_judge: Callable[
         [Any], Callable[[bytes, bytes], Awaitable[JudgeResult]]
     ],
@@ -540,11 +537,7 @@ async def stream_tap(
     # Classic mode too, not just world: classic submap zooms mush identically;
     # without world entities the layout/topdown clauses are simply empty and
     # the redraw is prompt + region ref + the same two judges.
-    submap_redraw = (
-        use_continuation
-        and render_mode == "place_submap"
-        and env_flag("SUBMAP_REDRAW", "true")
-    )
+    submap_redraw = use_continuation and render_mode == "place_submap"
     # Spend accounting (providers/spend.py): how many images this
     # generation billed — judged loops overwrite with their attempt count,
     # the draft records itself at emission.
@@ -580,7 +573,6 @@ async def stream_tap(
         and view_spec is not None
         and view_spec.get("azimuth_deg") is None
         and view_spec.get("projection") != "top_down"
-        and env_flag("ENTER_OBSERVER_FACING", "true")
     ):
         view_spec = {**view_spec, "azimuth_deg": camera_lib.gaze_bearing(observer.gaze)}
     if view_spec is not None:
@@ -624,12 +616,6 @@ async def stream_tap(
     )
     if camera_text:
         composed_prompt += "\n\n" + camera_text
-    else:
-        # Top-down map lever (WORLD_TOPDOWN_MAPS) — flag-gated, map renders
-        # only → "" otherwise.
-        topdown_clause = _topdown_clause_for(body)
-        if topdown_clause:
-            composed_prompt += "\n\n" + topdown_clause
 
     await _abort_if_disconnected("pre-image-gen")
     yield _sse(
@@ -640,19 +626,8 @@ async def stream_tap(
         },
         trace_id,
     )
-    # Enter-via-edit (ENTER_EDIT_REF, default ON — a kill-switch, not an
-    # opt-in): the edit endpoint is the only path where the source ref
-    # actually bites (research/01: text-to-image accepts-but-IGNORES refs,
-    # which made every entered place an unconditioned reinvention). Source
-    # = the clean region crop the client already sends in the condition
-    # stack; body.image only as a last resort — it is the marker-ANNOTATED
-    # parent (play page annotateClickPoint).
     enter_source: str | None = region_ref or body.image
-    use_enter_edit = (
-        image_op == "enter_scene"
-        and env_flag("ENTER_EDIT_REF", "true")
-        and enter_source is not None
-    )
+    use_enter_edit = image_op == "enter_scene" and enter_source is not None
     # The Kontext zoom keeps the crop's LOOK faithful; feed it the system's
     # KNOWLEDGE too — the planner's named sub-areas (plan.facts) + the
     # geometry placement clause — so it ELABORATES the place in finer detail
@@ -679,18 +654,6 @@ async def stream_tap(
         faithful=bool(body.scene_view and body.scene_view.closeup),
         redraw=submap_redraw,
     )
-    if submap_redraw:
-        # The fresh path's top-down map lever rides the redraw too
-        # (WORLD_TOPDOWN_MAPS; flag-gated → "").
-        _redraw_topdown = _topdown_clause_for(body)
-        if _redraw_topdown:
-            zoom_instruction += "\n\n" + _redraw_topdown
-    # The enter edit is a view CHANGE on the SAME place: the region crop
-    # carries the look, this text carries the move inside + everything the
-    # system knows (identity, neighbours-by-bearing, medium, geometry) —
-    # and, under the view grammar, the DELIBERATE camera (eye level /
-    # oblique establishing / isometric / closer plan) instead of the old
-    # hardcoded "ground level".
     enter_view = view_spec if image_op == "enter_scene" else None
     # Steep transforms route to the gpt family (view-bench A/B: eye_level
     # 8.0 vs the nano family's 2.5 from an aerial source, same-place
@@ -713,11 +676,7 @@ async def stream_tap(
     # flips to the INDOOR register (and the loop swaps the same-place judge
     # for the interior judge below) instead of rendering yet another
     # exterior shot. `false` is the kill-switch: today's bytes exactly.
-    interior_enter = (
-        env_flag("INTERIOR_ENTERS", "true")
-        and place_form_resolved == "interior"
-        and render_mode == "place_scene"
-    )
+    interior_enter = place_form_resolved == "interior" and render_mode == "place_scene"
     exterior_appearance: str | None = None
     if interior_enter:
         # The matched world entity's appearance anchors the interior's
@@ -817,7 +776,7 @@ async def stream_tap(
     # text-only exactly as before.
     main_prompt = composed_prompt
     cond_refs: list[str] | None = None
-    if env_flag("IMAGE_CONDITIONING", "true") and body.condition_image_urls:
+    if body.condition_image_urls:
         cond_refs = body.condition_image_urls
         # Entering a place reframes the region ref ("reveal the fuller place
         # within") vs. an explainer tap ("reveal what is inside").
@@ -920,43 +879,19 @@ async def stream_tap(
                 model_override=redraw_model if submap_redraw else body.image_model,
             )
 
-        if env_flag("VIEW_LOOP_PREVIEW", "true"):
-            zoom_preview_q = _asyncio.Queue()
+        zoom_preview_q = _asyncio.Queue()
 
         async def _judged_zoom() -> GeneratedImage:
-            """Judged zoom (redraw or Kontext) + one keep-best retry.
-
-            Every zoom flavour funnels here (classic scene/closeup + submap,
-            world submap + redraw, wideRegionCut), so one gate covers them
-            all: the arrival must be the tapped region seen CLOSER
-            (score_step_in — a wider redraw or an unrelated scene fails) AND,
-            on map-register zooms with TAP_ZOOM_DETAIL on, actually LEGIBLE
-            at the new scale (score_map_legibility — a crop-upscale's blurry
-            mush is the same region closer, so step-in alone passes it). On a
-            fail, retry once with every failed axis's rationale folded in and
-            keep the better attempt. TAP_ZOOM_JUDGE default ON; judge
-            failures never block the tap. view-register zooms
-            (place_closeup) skip the legibility axis.
-            """
             nonlocal view_verdict
             first = await _render_zoom(zoom_instruction)
-            if zoom_preview_q is not None:
-                # Hand the first render to the SSE body to paint NOW, before the
-                # judge tail + keep-best retry (the zoom path shows nothing until
-                # `final` otherwise). Judged verdict still swaps it.
-                zoom_preview_q.put_nowait(first.jpeg_bytes)
-            if not env_flag("TAP_ZOOM_JUDGE", "true") or body.verify is False:
+            zoom_preview_q.put_nowait(first.jpeg_bytes)
+            if body.verify is False:
                 return first
             from providers import judge, render_loop
 
             region_bytes = render_loop.data_url_bytes(region_ref)
             if region_bytes is None:
                 return first
-            # score_step_in gives "the same place at the same framing" 5 and
-            # "closer" more. A MAP zoom's target is the tapped crop's own
-            # framing drawn in more detail, so a correct one tops out at 5:
-            # at the shared 6.0 floor no map zoom passed and every map tap
-            # paid for a second render (measured 2026-09-24).
             floor_env, floor_default = (
                 ("TAP_ZOOM_MAP_ACCEPT", 5.0) if zoom_register == "map" else ("TAP_ZOOM_ACCEPT", 6.0)
             )
@@ -971,9 +906,7 @@ async def stream_tap(
             except ValueError:
                 detail_accept = 6.0
             step_in = _same_place_judge(judge)
-            detail_on = zoom_register == "map" and env_flag(
-                "TAP_ZOOM_DETAIL", "true"
-            )
+            detail_on = zoom_register == "map"
 
             # A correct map zoom sits on the judge's 4/5 boundary: one live
             # render with the right framing scored 4 twice, while the bench
@@ -1130,11 +1063,7 @@ async def stream_tap(
         # identity with nothing to catch it — the text medium lock is
         # advisory to loose-ref models, so the gate has to be a judge.
         # Legacy (no deliberate view) enters keep the one-shot path.
-        view_loop = (
-            enter_view is not None
-            and env_flag("VIEW_LOOP", "true")
-            and body.verify is not False
-        )
+        view_loop = enter_view is not None and body.verify is not False
         log(
             "info",
             "tap.enter_edit",
@@ -1212,7 +1141,7 @@ async def stream_tap(
                 60.0,
                 ingress_timeout_s - 180.0 - (_time.perf_counter() - started),
             )
-            enter_preview = env_flag("VIEW_LOOP_PREVIEW", "true")
+            enter_preview = True
             loop_attempts: list[Attempt] = []
             async for loop_att in render_loop.iter_attempts(
                 _render_enter,

@@ -245,33 +245,12 @@ async def test_ascend_puts_the_real_source_back_at_the_centre(
     got = centre(await _collect(_event_stream(_ascend_body(image=source_url), "t1")))
     assert _mean_abs(got, truth) < 8
 
-    monkeypatch.setenv("SCALE_OUTWARD_COMPOSITE_SOURCE", "false")
-    kept = centre(await _collect(_event_stream(_ascend_body(image=source_url), "t2")))
-    assert _mean_abs(kept, truth) > 2 * _mean_abs(got, truth)  # the kill switch leaves the redraw
-
-
-async def test_ascend_edit_ref_kill_switch_reverts_to_fresh(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # SCALE_OUTWARD_EDIT_REF=false: byte-identical to the old fresh container.
-    _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_EDIT_REF", "false")
-    gen = _mock_fresh(monkeypatch)
-    edit = AsyncMock()
-    monkeypatch.setattr(image_edit_mod, "edit_image", edit)
-
-    events = await _collect(_event_stream(_ascend_body(), "t1"))
-    ready = next(e for e in events if e["type"] == "ascend_ready")
-    assert ready["page_title"] == "The Vallen Sea and Coastline"
-    gen.assert_awaited_once()  # the fresh scale_parent container
-    edit.assert_not_awaited()
-
 
 async def test_ascend_fresh_container_carries_outward_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_EDIT_REF", "false")
+    monkeypatch.setenv("SCALE_OUTWARD_MAX_HOPS", "1")
     gen = _mock_fresh(monkeypatch)
 
     await _collect(
@@ -279,6 +258,7 @@ async def test_ascend_fresh_container_carries_outward_identity(
             _ascend_body(
                 query="Uploaded image",
                 outward_context="Known names on the source map: Ankh-Morpork.",
+                outward_depth=1,
             ),
             "t1",
         )
@@ -325,39 +305,6 @@ async def test_ascend_below_hop_cap_still_conditions_on_the_ref(
     events = await _collect(_event_stream(_ascend_body(outward_depth=1), "t1"))
     assert next(e for e in events if e["type"] == "ascend_ready")
     edit.assert_awaited_once()  # 1 < 2 → still conditions on the source
-
-
-async def test_ascend_outpaint_under_flag_steers_the_medium(monkeypatch: pytest.MonkeyPatch) -> None:
-    _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_OUTPAINT", "1")
-    img = GeneratedImage(b"jpegbytes", "image/jpeg", "fal-ai/bria/expand", "req-1")
-    mock = AsyncMock(return_value=img)
-    monkeypatch.setattr(image_edit_mod, "expand_image_zoomout", mock)
-
-    body = _ascend_body(
-        session_style_anchor="hand-drawn engraving, sepia ink, cross-hatching",
-        query="Uploaded image",
-        outward_context="Known names on the source map: Ankh-Morpork.",
-    )
-    events = await _collect(_event_stream(body, "t1"))
-    ready = next(e for e in events if e["type"] == "ascend_ready")
-    assert ready["image_model"] == "fal-ai/bria/expand"
-    mock.assert_awaited_once()
-    # The medium MUST reach BRIA, or the painted margin comes back photoreal.
-    prompt = mock.await_args.kwargs.get("prompt") or ""
-    assert "engraving" in prompt
-    assert "SOURCE IDENTITY LOCK" in prompt
-    assert "Ankh-Morpork" in prompt
-
-
-async def test_ascend_kill_switch_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Graduated default: flags unset → OUTWARD is ON; an explicit =0 on
-    # either flag is the deploy kill switch and refuses like the old default.
-    monkeypatch.delenv("SCALE_LADDER_NAV", raising=False)
-    monkeypatch.setenv("SCALE_OUTWARD", "0")
-    events = await _collect(_event_stream(_ascend_body(), "t1"))
-    assert events[0]["type"] == "error"
-    assert "disabled" in events[0]["message"]
 
 
 async def test_ascend_requires_an_image(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -447,54 +394,22 @@ async def test_ascend_outward_clause_rides_the_edit_instruction(
     instr = edit.await_args.args[1]
     assert "the camera simply pulls back" in instr  # eye_level register rider
     assert "nothing inside the original view changes or rescales" in instr
-    # And with the grammar off, the rider is gone (legacy bytes).
-    monkeypatch.setenv("VIEW_GRAMMAR", "false")
-    edit.reset_mock()
-    await _collect(_event_stream(body, "t1"))
-    assert "pulls back" not in edit.await_args.args[1]
 
 
 async def test_ascend_fresh_container_states_the_top_down_camera(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The fresh scale_parent container is a NEW map: the policy's deliberate
-    # top-down camera clause must reach the generation prompt.
+    # The fresh scale_parent container (past MAX_HOPS) is a NEW map: the
+    # policy's deliberate top-down camera clause must reach the prompt.
     _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_EDIT_REF", "false")  # the fresh path
+    monkeypatch.setenv("SCALE_OUTWARD_MAX_HOPS", "1")
     gen = _mock_fresh(monkeypatch)
 
-    await _collect(_event_stream(_ascend_body(), "t1"))
+    await _collect(_event_stream(_ascend_body(outward_depth=1), "t1"))
 
     prompt = gen.await_args.args[0]
     assert "flat top-down plan view" in prompt
     assert "North is at the top of the map." in prompt
-
-
-async def test_ascend_outpaint_margin_carries_the_source_view_rider(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The opt-in outpaint extends the SOURCE's pixels: its margin prompt keeps
-    # the source's persisted projection ("the camera simply rises").
-    from generate import SceneView, ViewSpec
-
-    _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_OUTPAINT", "1")
-    img = GeneratedImage(b"jpegbytes", "image/jpeg", "fal-ai/bria/expand", "r")
-    outpaint = AsyncMock(return_value=img)
-    monkeypatch.setattr(image_edit_mod, "expand_image_zoomout", outpaint)
-
-    body = _ascend_body(
-        scene_view=SceneView(
-            node_id="n0",
-            level="map",
-            scale_tier="city",
-            view=ViewSpec(projection="top_down", source="estimated"),
-        )
-    )
-    await _collect(_event_stream(body, "t1"))
-    margin = outpaint.await_args.kwargs.get("prompt") or ""
-    assert "flat top-down overhead perspective" in margin
-    assert "the camera simply rises" in margin
 
 
 def _mock_judges(monkeypatch: pytest.MonkeyPatch, ok: bool) -> None:
@@ -592,21 +507,6 @@ async def test_ascend_edit_instruction_locks_cartographic_style(
     assert "EXACT CENTRE" in instr
     assert "do NOT draw a map-within-a-map" in instr
     assert "inked linework, lettering and palette" in instr
-
-
-async def test_ascend_style_lock_off_restores_generic_instruction(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Kill-switch: SCALE_OUTWARD_STYLE_LOCK=false = the pre-#252 instruction.
-    _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_STYLE_LOCK", "false")
-    _mock_fresh(monkeypatch)
-    edit = AsyncMock(return_value=GeneratedImage(b"jpeg", "image/jpeg", "m", "r"))
-    monkeypatch.setattr(image_edit_mod, "edit_image", edit)
-    await _collect(_event_stream(_ascend_body(image=_DECODABLE), "t1"))
-    instr = edit.await_args_list[0].args[1]
-    assert "THIS EXACT MAP" not in instr
-    assert "keeping this exact view as the centre" in instr
 
 
 async def test_ascend_medium_floor_retries_borderline_style(
@@ -728,79 +628,3 @@ async def test_ascend_invalid_medium_floor_cannot_disable_style_gate(
 
     events = await _collect(_event_stream(_ascend_body(image=_DECODABLE), "t1"))
     assert not any(e["type"] == "ascend_ready" for e in events)
-
-
-@pytest.mark.parametrize("verdict", ["pass", "reject", "offline", "nan"])
-async def test_preserving_outward_judges_the_composite_before_publishing(
-    monkeypatch: pytest.MonkeyPatch, verdict: str,
-) -> None:
-    import io
-
-    from PIL import Image
-
-    from providers import judge, spend
-    from providers.judge import JudgeResult
-    from providers.render_loop import data_url_bytes
-
-    _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_PRESERVE_SOURCE", "1")
-    monkeypatch.setenv("SCALE_OUTWARD_MAX_HOPS", "1")
-    monkeypatch.setenv("MOCK_PROVIDERS", "0")
-    monkeypatch.setenv("FAL_KEY", "test")
-    source = Image.new("RGB", (32, 24), "blue")
-    buf = io.BytesIO()
-    source.save(buf, "PNG")
-    source_url = image_mod.encode_data_url(buf.getvalue(), "image/png")
-    margin = io.BytesIO()
-    Image.new("RGB", (64, 48), "red").save(margin, "PNG")
-    sub = AsyncMock(return_value={"image": {"url": "https://provider.test/out.png"}})
-    monkeypatch.setattr(image_edit_mod, "_fal_subscribe", sub)
-    monkeypatch.setattr(image_edit_mod, "to_fal_url", AsyncMock(return_value="fal://source"))
-    monkeypatch.setattr(image_edit_mod, "_fetch_image_bytes", AsyncMock(return_value=(margin.getvalue(), "image/png")))
-    alignment = AsyncMock(return_value=JudgeResult(9, "continuous map", ""))
-    monkeypatch.setattr(judge, "score_prompt_alignment", alignment)
-    medium = AsyncMock(return_value=JudgeResult(
-        {"pass": 8, "reject": 5, "nan": float("nan"), "offline": 8}[verdict], "medium", "",
-    ))
-    if verdict == "offline":
-        medium.side_effect = RuntimeError("judge unavailable")
-    monkeypatch.setattr(judge, "score_style_pair", medium)
-    record = MagicMock()
-    monkeypatch.setattr(spend, "record_generation", record)
-    planner = AsyncMock()
-    monkeypatch.setattr(llm_mod, "plan_page", planner)
-
-    # Uploaded roots have no scene_view. Even past the refresh cap, the
-    # explicit preservation flag must not fall back to a fresh re-invention.
-    events = await _collect(_event_stream(_ascend_body(
-        image=source_url, scene_view=None, outward_depth=5, max_attempts=1,
-    ), "preserve-test"))
-    judged = alignment.await_args.args[1]
-    composite = Image.open(io.BytesIO(judged))
-    assert composite.size == (64, 48)
-    assert composite.crop((16, 12, 48, 36)).convert("RGB").tobytes() == source.tobytes()
-    assert "rectangular seam" in alignment.await_args.args[0]
-    assert medium.await_args.args[1] == judged
-    record.assert_called_once_with("s1", "fal-ai/bria/expand")
-    planner.assert_not_awaited()
-    if verdict == "pass":
-        ready = next(e for e in events if e["type"] == "ascend_ready")
-        assert data_url_bytes(ready["image_data_url"]) == judged
-        assert ready["image_data_url"].startswith("data:image/png;")
-    else:
-        assert not any(e["type"] == "ascend_ready" for e in events)
-        assert "unchanged" in next(e["message"] for e in events if e["type"] == "error")
-
-
-async def test_preserving_flag_does_not_outpaint_an_astronomical_hop(monkeypatch: pytest.MonkeyPatch) -> None:
-    _enable(monkeypatch)
-    monkeypatch.setenv("SCALE_OUTWARD_PRESERVE_SOURCE", "1")
-    monkeypatch.setenv("SCALE_OUTWARD_EDIT_REF", "false")
-    gen = _mock_fresh(monkeypatch)
-    outpaint = AsyncMock()
-    monkeypatch.setattr(image_edit_mod, "expand_image_zoomout", outpaint)
-    await _collect(_event_stream(_ascend_body(
-        scene_view=SceneView(node_id="n0", level="map", scale_tier="planet"),
-    ), "astro"))
-    gen.assert_awaited_once()
-    outpaint.assert_not_awaited()
