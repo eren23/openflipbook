@@ -293,16 +293,12 @@ def _resolve_structured_tier(provider: str, model: str) -> str:
     override = os.environ.get("LLM_STRUCTURED_OUTPUT", "auto").strip().lower()
     if override and override != "auto":
         return override
-    m = model.lower()
     if provider in ("openai", "google", "anthropic"):
         # All three honour json_object on their OpenAI-compatible endpoints.
         return "json_object"
-    if provider == "openrouter":
-        return "json_object" if _supports_structured_output(model) else "prompt"
-    # custom / unknown (local OpenAI-compatible servers): decide by family.
-    if any(fam in m for fam in _STRUCTURED_OUTPUT_FAMILIES):
+    if _supports_structured_output(model):
         return "json_object"
-    if any(fam in m for fam in _TOOL_CALL_FAMILIES):
+    if provider != "openrouter" and any(fam in model.lower() for fam in _TOOL_CALL_FAMILIES):
         return "tool"
     return "prompt"
 
@@ -556,41 +552,17 @@ def _coerce_json_dict(parsed: Any) -> dict[str, Any] | None:
     return cast(dict[str, Any], parsed) if isinstance(parsed, dict) else None
 
 
-def salvage_json(raw: str) -> tuple[Any, str | None]:
-    """Parse a VLM JSON reply, salvaging what a truncated reply left intact.
-
-    Returns (payload, failure). failure is None on a clean parse; otherwise a
-    short reason for the caller to LOG — silence is how the located=0 bug
-    hid. A max_tokens-truncated reply cuts mid-array, but every complete
-    element before the cut is still valid JSON: walk them with raw_decode
-    instead of collapsing the whole reply to {} (partial detections beat
-    none). Pure — no I/O, no logging."""
-    # Clean paths first: full parse, then the brace-slice (prose-wrapped JSON).
+def _try_json_dict(text: str) -> dict[str, Any] | None:
     try:
-        coerced = _coerce_json_dict(json.loads(raw))
-        if coerced is not None:
-            return coerced, None
+        return _coerce_json_dict(json.loads(text))
     except json.JSONDecodeError:
-        pass
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start >= 0 and end > start:
-        try:
-            coerced = _coerce_json_dict(json.loads(raw[start : end + 1]))
-            if coerced is not None:
-                return coerced, None
-        except json.JSONDecodeError:
-            pass
-    # Salvage: locate the first top-level array — keyed ({"detections": [...)
-    # or bare ([...) — and decode complete elements until the cut.
-    m = re.search(r'"([^"\\]+)"\s*:\s*\[', raw)
-    key = m.group(1) if m else None
-    arr_start = m.end() if m else raw.find("[") + 1
-    if arr_start <= 0:
-        return {}, "unparseable"
+        return None
+
+
+def _decode_truncated_array(raw: str, start: int) -> list[Any]:
     decoder = json.JSONDecoder()
     items: list[Any] = []
-    i = arr_start
+    i = start
     n = len(raw)
     while i < n:
         while i < n and raw[i] in " \t\r\n,":
@@ -602,6 +574,35 @@ def salvage_json(raw: str) -> tuple[Any, str | None]:
         except json.JSONDecodeError:
             break
         items.append(item)
+    return items
+
+
+def salvage_json(raw: str) -> tuple[Any, str | None]:
+    """Parse a VLM JSON reply, salvaging what a truncated reply left intact.
+
+    Returns (payload, failure). failure is None on a clean parse; otherwise a
+    short reason for the caller to LOG — silence is how the located=0 bug
+    hid. A max_tokens-truncated reply cuts mid-array, but every complete
+    element before the cut is still valid JSON: walk them with raw_decode
+    instead of collapsing the whole reply to {} (partial detections beat
+    none). Pure — no I/O, no logging."""
+    # Clean paths first: full parse, then the brace-slice (prose-wrapped JSON).
+    coerced = _try_json_dict(raw)
+    if coerced is not None:
+        return coerced, None
+    start, end = raw.find("{"), raw.rfind("}")
+    if start >= 0 and end > start:
+        coerced = _try_json_dict(raw[start : end + 1])
+        if coerced is not None:
+            return coerced, None
+    # Salvage: locate the first top-level array — keyed ({"detections": [...)
+    # or bare ([...) — and decode complete elements until the cut.
+    m = re.search(r'"([^"\\]+)"\s*:\s*\[', raw)
+    key = m.group(1) if m else None
+    arr_start = m.end() if m else raw.find("[") + 1
+    if arr_start <= 0:
+        return {}, "unparseable"
+    items = _decode_truncated_array(raw, arr_start)
     if not items:
         return {}, "unparseable"
     payload: Any = {key: items} if key else items
@@ -677,6 +678,81 @@ async def _create_with_retry(
     raise last
 
 
+def _plan_tier_attempts(
+    model: str, schema: dict[str, Any] | None
+) -> tuple[str, list[str]]:
+    tier = _resolve_structured_tier(_llm_provider(), model)
+    attempts = _tier_attempts(tier)
+    if (
+        schema is not None
+        and attempts[0] == "json_object"
+        and model not in _JSON_SCHEMA_DEMOTED
+        and env_flag("LLM_JSON_SCHEMA", "true")
+        and _schema_strictifiable(schema)
+    ):
+        attempts.insert(0, "json_schema")
+        tier = "json_schema"
+    return tier, attempts
+
+
+def _record_completion_meta(
+    span_ctx: dict[str, Any] | None,
+    response_sink: list[Any] | None,
+    response: Any,
+) -> None:
+    if span_ctx is not None:
+        _log_cache_usage(span_ctx, response)
+        finish_reason = (
+            getattr(response.choices[0], "finish_reason", None)
+            if response.choices
+            else None
+        )
+        if finish_reason:
+            span_ctx["finish_reason"] = finish_reason
+    if response_sink is not None:
+        response_sink.append(response)
+
+
+async def _run_json_rung(
+    client: Any,
+    *,
+    rung: str,
+    model: str,
+    messages: list[Any],
+    max_tokens: int,
+    temperature: float,
+    schema: dict[str, Any] | None,
+    schema_name: str,
+    extra_body: dict[str, Any] | None,
+) -> tuple[dict[str, Any], Any]:
+    kw = _rung_kwargs(rung, schema, schema_name)
+    call_messages = (
+        _with_json_hint(messages, _JSON_ONLY_HINT) if rung == "prompt" else messages
+    )
+    response = await _create_with_retry(
+        client,
+        model=model,
+        messages=call_messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        extra_body=extra_body,
+        **kw,
+    )
+    parsed = _parse_tool_json(response) if rung == "tool" else _parse_choice_json(response)
+    if rung == "prompt" and not parsed and _choice_content(response).strip():
+        # ONE repair retry — the model emitted prose, nudge harder.
+        response = await _create_with_retry(
+            client,
+            model=model,
+            messages=_with_json_hint(messages, _JSON_REPAIR_HINT),
+            temperature=temperature,
+            max_tokens=max_tokens,
+            extra_body=extra_body,
+        )
+        parsed = _parse_choice_json(response)
+    return parsed, response
+
+
 async def _complete_json(
     *,
     model: str,
@@ -710,61 +786,26 @@ async def _complete_json(
     OpenRouter citation annotations) can reach it without changing the return.
     """
     client = _llm._client()
-    provider = _llm_provider()
-    tier = _resolve_structured_tier(provider, model)
-    attempts = _tier_attempts(tier)
-    if (
-        schema is not None
-        and attempts[0] == "json_object"
-        and model not in _JSON_SCHEMA_DEMOTED
-        and env_flag("LLM_JSON_SCHEMA", "true")
-        and _schema_strictifiable(schema)
-    ):
-        attempts.insert(0, "json_schema")
-        tier = "json_schema"
+    tier, attempts = _plan_tier_attempts(model, schema)
     if span_ctx is not None:
         span_ctx["structured_tier"] = tier
     eb = extra_body or None
     last_error: BadRequestError | None = None
 
     for i, rung in enumerate(attempts):
-        kw = _rung_kwargs(rung, schema, schema_name)
-        call_messages = (
-            _with_json_hint(messages, _JSON_ONLY_HINT) if rung == "prompt" else messages
-        )
         try:
-            response = await _create_with_retry(
+            parsed, response = await _run_json_rung(
                 client,
+                rung=rung,
                 model=model,
-                messages=call_messages,
-                temperature=temperature,
+                messages=messages,
                 max_tokens=max_tokens,
+                temperature=temperature,
+                schema=schema,
+                schema_name=schema_name,
                 extra_body=eb,
-                **kw,
             )
-            parsed = _parse_tool_json(response) if rung == "tool" else _parse_choice_json(response)
-            if rung == "prompt" and not parsed and _choice_content(response).strip():
-                # ONE repair retry — the model emitted prose, nudge harder.
-                response = await _create_with_retry(
-                    client,
-                    model=model,
-                    messages=_with_json_hint(messages, _JSON_REPAIR_HINT),
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    extra_body=eb,
-                )
-                parsed = _parse_choice_json(response)
-            if span_ctx is not None:
-                _log_cache_usage(span_ctx, response)
-                finish_reason = (
-                    getattr(response.choices[0], "finish_reason", None)
-                    if response.choices
-                    else None
-                )
-                if finish_reason:
-                    span_ctx["finish_reason"] = finish_reason
-            if response_sink is not None:
-                response_sink.append(response)
+            _record_completion_meta(span_ctx, response_sink, response)
             return parsed
         except BadRequestError as err:
             last_error = err

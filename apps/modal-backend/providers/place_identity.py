@@ -61,6 +61,140 @@ class VerifiedRender:
         }
 
 
+@dataclass
+class _AttemptEvaluation:
+    scores: dict[str, float | None]
+    report: dict[str, Any] | None
+    arrival_result: Any
+    failures: list[str]
+
+
+def _identity_limits(*, map_zoom: bool) -> dict[str, float]:
+    return {
+        "same_place": floor("WORLD_IDENTITY_ACCEPT_PLACE", 7),
+        "medium": floor("WORLD_IDENTITY_ACCEPT_MEDIUM", 7),
+        "conformance": floor("WORLD_IDENTITY_ACCEPT_CONFORMANCE", 7),
+        "detail": floor("TAP_ZOOM_DETAIL_ACCEPT" if map_zoom else "VIEW_LOOP_ACCEPT_DETAIL", 6),
+        "interior": floor("INTERIOR_ACCEPT", 6),
+    }
+
+
+def _build_judge_calls(
+    image: GeneratedImage,
+    *,
+    reference: bytes,
+    label: str,
+    visual: str,
+    projection: str,
+    facts: list[str],
+    interior: bool,
+    exterior: bool,
+    zoom: bool,
+    map_zoom: bool,
+    outward: bool,
+    grounding: Callable[[GeneratedImage], Awaitable[dict[str, Any] | None]] | None,
+) -> dict[str, Awaitable[Any]]:
+    calls: dict[str, Awaitable[Any]] = {
+        "medium": judge.score_style_pair(reference, image.jpeg_bytes),
+        "conformance": judge.score_view_conformance(image.jpeg_bytes, projection),
+    }
+    if outward:
+        calls["same_place"] = judge.score_outward_place(reference, image.jpeg_bytes)
+    elif interior:
+        calls["interior"] = judge.score_interior(reference, image.jpeg_bytes)
+    else:
+        calls["same_place"] = judge.score_entity_consistency(label, visual, reference, image.jpeg_bytes)
+    if not outward:
+        calls["detail"] = (
+            judge.score_map_legibility(image.jpeg_bytes)
+            if map_zoom
+            else judge.score_feature_articulation(image.jpeg_bytes, label, facts)
+        )
+    if zoom:
+        calls["direction"] = judge.score_step_in(reference, image.jpeg_bytes)
+    if grounding:
+        calls["spatial"] = grounding(image)
+    if exterior:
+        calls["arrival"] = arrival.check_exterior(reference, image.jpeg_bytes, label)
+    return calls
+
+
+def _evaluate_spatial(result: Any, failures: list[str]) -> dict[str, Any] | None:
+    report = result if isinstance(result, dict) else None
+    value = report.get("score") if report else None
+    ok = (
+        report is not None
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and 0.7 <= value <= 1
+        and not report.get("missing")
+    )
+    if not ok:
+        failures.append("Spatial layout could not be verified")
+    return report
+
+
+def _evaluate_judge_results(
+    axes: list[str],
+    results: list[Any],
+    limits: dict[str, float],
+    *,
+    zoom: bool,
+) -> _AttemptEvaluation:
+    scores: dict[str, float | None] = {}
+    report: dict[str, Any] | None = None
+    failures: list[str] = []
+    arrival_result: Any = None
+    for axis, result in zip(axes, results, strict=True):
+        if axis == "arrival":
+            arrival_result = arrival.parse_arrival(result)
+            if arrival_result["status"] != "pass":
+                failed_axes = [key for key, state in arrival_result["checks"].items() if state != "pass"]
+                failures.append(f"Arrival ({', '.join(failed_axes)}): {arrival_result['rationale']}")
+            continue
+        if axis == "spatial":
+            report = _evaluate_spatial(result, failures)
+            continue
+        value = getattr(result, "score", None)
+        score = float(value) if isinstance(value, (float, int)) and math.isfinite(value) and 0 <= value <= 10 else None
+        scores[axis] = score
+        if score is None or score < limits.get(axis, limits["same_place"]):
+            failures.append(
+                f"{axis.replace('_', ' ').capitalize()}: {getattr(result, 'rationale', 'judge unavailable')[:180]}"
+            )
+    if zoom:
+        present = [v for v in (scores.get("conformance"), scores.get("direction")) if v is not None]
+        scores["conformance"] = min(present) if len(present) == 2 else None
+    return _AttemptEvaluation(scores=scores, report=report, arrival_result=arrival_result, failures=failures)
+
+
+def _build_verified_render(
+    image: GeneratedImage,
+    evaluation: _AttemptEvaluation,
+    attempts: int,
+) -> tuple[VerifiedRender, float]:
+    scores = evaluation.scores
+    receipt: ViewVerdict = {
+        "same_place": scores.get("same_place"),
+        "conformance": scores.get("conformance"),
+        "medium": scores.get("medium"),
+        "detail": scores.get("detail"),
+        "interior": scores.get("interior"),
+        "attempts": attempts,
+        "accepted": not evaluation.failures,
+    }
+    if evaluation.arrival_result is not None:
+        receipt["arrival"] = evaluation.arrival_result
+    candidate = VerifiedRender(
+        image,
+        receipt,
+        evaluation.report,
+        "Quality checks did not pass." if evaluation.failures else "",
+    )
+    score = float(min((v if v is not None else -1.0) for v in scores.values()))
+    return candidate, score
+
+
 async def verify_and_render(
     render: Callable[[str, int], Awaitable[GeneratedImage]],
     *,
@@ -78,13 +212,7 @@ async def verify_and_render(
     outward: bool = False,
     grounding: Callable[[GeneratedImage], Awaitable[dict[str, Any] | None]] | None = None,
 ) -> VerifiedRender:
-    limits = {
-        "same_place": floor("WORLD_IDENTITY_ACCEPT_PLACE", 7),
-        "medium": floor("WORLD_IDENTITY_ACCEPT_MEDIUM", 7),
-        "conformance": floor("WORLD_IDENTITY_ACCEPT_CONFORMANCE", 7),
-        "detail": floor("TAP_ZOOM_DETAIL_ACCEPT" if map_zoom else "VIEW_LOOP_ACCEPT_DETAIL", 6),
-        "interior": floor("INTERIOR_ACCEPT", 6),
-    }
+    limits = _identity_limits(map_zoom=map_zoom)
     best: VerifiedRender | None = None
     best_score = -1.0
     suffix = ""
@@ -99,71 +227,39 @@ async def verify_and_render(
                 raise
             break
         await abort("strict-verify")
-        calls: dict[str, Awaitable[Any]] = {
-            "medium": judge.score_style_pair(reference, image.jpeg_bytes),
-            "conformance": judge.score_view_conformance(image.jpeg_bytes, projection),
-        }
-        if outward:
-            calls["same_place"] = judge.score_outward_place(reference, image.jpeg_bytes)
-        elif interior:
-            calls["interior"] = judge.score_interior(reference, image.jpeg_bytes)
-        else:
-            calls["same_place"] = judge.score_entity_consistency(label, visual, reference, image.jpeg_bytes)
-        if not outward:
-            calls["detail"] = judge.score_map_legibility(image.jpeg_bytes) if map_zoom else judge.score_feature_articulation(image.jpeg_bytes, label, facts)
-        if zoom:
-            calls["direction"] = judge.score_step_in(reference, image.jpeg_bytes)
-        if grounding:
-            calls["spatial"] = grounding(image)
-        if exterior:
-            calls["arrival"] = arrival.check_exterior(reference, image.jpeg_bytes, label)
+        calls = _build_judge_calls(
+            image,
+            reference=reference,
+            label=label,
+            visual=visual,
+            projection=projection,
+            facts=facts,
+            interior=interior,
+            exterior=exterior,
+            zoom=zoom,
+            map_zoom=map_zoom,
+            outward=outward,
+            grounding=grounding,
+        )
         # All judges review these exact final bytes. No corrective edit runs
         # after this gate; a retry is a new attempt through the entire gate.
-        results = await asyncio.gather(*(
-            asyncio.wait_for(call, timeout=max(0.01, min(75.0, budget.deadline - time.monotonic())))
-            for call in calls.values()
-        ), return_exceptions=True)
-        scores: dict[str, float | None] = {}
-        report = None
-        failures: list[str] = []
-        arrival_result = None
-        for axis, result in zip(calls, results, strict=True):
-            if axis == "arrival":
-                arrival_result = arrival.parse_arrival(result)
-                if arrival_result["status"] != "pass":
-                    failed_axes = [key for key, state in arrival_result["checks"].items() if state != "pass"]
-                    failures.append(f"Arrival ({', '.join(failed_axes)}): {arrival_result['rationale']}")
-                continue
-            if axis == "spatial":
-                report = result if isinstance(result, dict) else None
-                value = report.get("score") if report else None
-                ok = report is not None and isinstance(value, (int, float)) and math.isfinite(value) and 0.7 <= value <= 1 and not report.get("missing")
-                if not ok:
-                    failures.append("Spatial layout could not be verified")
-                continue
-            value = getattr(result, "score", None)
-            score = float(value) if isinstance(value, (float, int)) and math.isfinite(value) and 0 <= value <= 10 else None
-            scores[axis] = score
-            if score is None or score < limits.get(axis, limits["same_place"]):
-                failures.append(f"{axis.replace('_', ' ').capitalize()}: {getattr(result, 'rationale', 'judge unavailable')[:180]}")
-        if zoom:
-            values = [scores.get("conformance"), scores.get("direction")]
-            present = [v for v in values if v is not None]
-            scores["conformance"] = min(present) if len(present) == 2 else None
-        receipt: ViewVerdict = {
-            "same_place": scores.get("same_place"), "conformance": scores.get("conformance"),
-            "medium": scores.get("medium"), "detail": scores.get("detail"), "interior": scores.get("interior"),
-            "attempts": max(index + 1, budget.attempts), "accepted": not failures,
-        }
-        if arrival_result is not None:
-            receipt["arrival"] = arrival_result
-        candidate = VerifiedRender(image, receipt, report, "Quality checks did not pass." if failures else "")
-        score = min((v if v is not None else -1) for v in scores.values())
-        if not failures:
+        results = await asyncio.gather(
+            *(
+                asyncio.wait_for(call, timeout=max(0.01, min(75.0, budget.deadline - time.monotonic())))
+                for call in calls.values()
+            ),
+            return_exceptions=True,
+        )
+        evaluation = _evaluate_judge_results(list(calls), list(results), limits, zoom=zoom)
+        candidate, score = _build_verified_render(image, evaluation, max(index + 1, budget.attempts))
+        if not evaluation.failures:
             return candidate
         if best is None or score > best_score:
             best, best_score = candidate, score
-        suffix = "The previous attempt failed verification. Correct these issues without changing the established place: " + "; ".join(failures)
+        suffix = (
+            "The previous attempt failed verification. Correct these issues without changing the established place: "
+            + "; ".join(evaluation.failures)
+        )
         if budget.deadline - time.monotonic() < 45:
             break
     if best is None:

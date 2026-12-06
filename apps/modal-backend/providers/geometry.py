@@ -126,24 +126,14 @@ def _size_bin(s: float) -> str:
     return "huge"
 
 
-def project(
-    entity: ProjectInput, observer: ObserverPose, aspect: float
-) -> ProjectedEntity | None:
-    """Project one entity into the observer's frame, or None if not visible."""
-    if aspect <= 0:
-        return None  # degenerate frame — no vertical frustum
-    ex, ey = entity["pos"]["x"], entity["pos"]["y"]
-    ox, oy = observer["pos"]["x"], observer["pos"]["y"]
-    dx, dy = ex - ox, ey - oy
-    dist = math.hypot(dx, dy)
-    if dist < 1e-6:
-        return None  # degenerate: entity sits on the observer
-    half_fov = observer["fov"] / 2.0
-    rel = _norm_angle(math.atan2(dy, dx) - observer["gaze"])
-    if abs(rel) >= half_fov:
-        return None  # outside the horizontal field of view
-    t_half = math.tan(half_fov)
-    x_pct = 0.5 + math.tan(rel) / (2.0 * t_half)
+def _project_vertical(
+    entity: ProjectInput,
+    observer: ObserverPose,
+    dist: float,
+    t_half: float,
+    aspect: float,
+) -> tuple[float, float] | None:
+    """Project an entity's vertical span (base to top) into normalized frame y."""
     # Vertical FOV from the aspect ratio (width / height).
     half_vfov = math.atan(t_half / aspect)
     tv = math.tan(half_vfov)
@@ -165,8 +155,31 @@ def project(
     # projection golden and the grounding diff.
     if max(y_top, y_base) < 0.0 or min(y_top, y_base) > 1.0:
         return None
-    y_pct = (y_top + y_base) / 2.0
-    h_pct = abs(y_base - y_top)
+    return (y_top + y_base) / 2.0, abs(y_base - y_top)
+
+
+def project(
+    entity: ProjectInput, observer: ObserverPose, aspect: float
+) -> ProjectedEntity | None:
+    """Project one entity into the observer's frame, or None if not visible."""
+    if aspect <= 0:
+        return None  # degenerate frame — no vertical frustum
+    ex, ey = entity["pos"]["x"], entity["pos"]["y"]
+    ox, oy = observer["pos"]["x"], observer["pos"]["y"]
+    dx, dy = ex - ox, ey - oy
+    dist = math.hypot(dx, dy)
+    if dist < 1e-6:
+        return None  # degenerate: entity sits on the observer
+    half_fov = observer["fov"] / 2.0
+    rel = _norm_angle(math.atan2(dy, dx) - observer["gaze"])
+    if abs(rel) >= half_fov:
+        return None  # outside the horizontal field of view
+    t_half = math.tan(half_fov)
+    x_pct = 0.5 + math.tan(rel) / (2.0 * t_half)
+    vertical = _project_vertical(entity, observer, dist, t_half, aspect)
+    if vertical is None:
+        return None
+    y_pct, h_pct = vertical
     w_pct = (entity["footprint"]["w"] / dist) / (2.0 * t_half)
     return {
         "id": entity["id"],

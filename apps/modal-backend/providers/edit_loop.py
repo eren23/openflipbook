@@ -142,6 +142,97 @@ def _is_accepted(
     return not (medium is not None and medium.score < config.accept_medium)
 
 
+async def _render_edit_attempt[ImageT: Rendered](
+    render: Callable[[str], Awaitable[ImageT]], suffix: str, index: int
+) -> ImageT | None:
+    from obs import log
+
+    if index == 0:
+        return await render(suffix)
+    try:
+        return await render(suffix)
+    except Exception as exc:
+        log(
+            "warn",
+            "edit.loop.render_failed",
+            attempt=index,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return None
+
+
+def _measure_outside_change(
+    source_bytes: bytes,
+    jpeg_bytes: bytes,
+    mask_png: bytes | None,
+    index: int,
+) -> tuple[float | None, bool]:
+    if mask_png is None:
+        return None, True
+    from obs import log
+
+    try:
+        return changed_fraction(source_bytes, jpeg_bytes, mask_png, invert_mask=True), True
+    except Exception as exc:
+        log(
+            "warn",
+            "edit.loop.diff_failed",
+            attempt=index,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return None, False
+
+
+def _should_stop_retrying(
+    *,
+    index: int,
+    accepted: bool,
+    latency: float,
+    started: float,
+    config: EditLoopConfig,
+    clock: Callable[[], float],
+    deadline_s: float | None,
+) -> bool:
+    from obs import log
+
+    if accepted:
+        return True
+    if config.retry_budget_s > 0 and latency > config.retry_budget_s:
+        log("info", "edit.loop.budget_stop", attempt=index, latency_s=round(latency, 1))
+        return True
+    if deadline_s is not None:
+        # Cumulative wall-clock guard — mirror of render_loop: this
+        # attempt's total predicts the next; stop before the container
+        # deadline and keep the best attempt so far.
+        now = clock()
+        if now + (now - started) > deadline_s:
+            log("info", "edit.loop.deadline_stop", attempt=index)
+            return True
+    return False
+
+
+def _build_edit_feedback(
+    feedback: Callable[..., str],
+    alignment: JudgeResult | None,
+    medium: JudgeResult | None,
+    outside: float | None,
+    config: EditLoopConfig,
+) -> str:
+    return feedback(
+        alignment_rationale=(
+            alignment.rationale
+            if alignment is not None and alignment.score < config.accept_alignment
+            else None
+        ),
+        medium_rationale=(
+            medium.rationale
+            if medium is not None and medium.score < config.accept_medium
+            else None
+        ),
+        outside_exceeded=outside is not None and outside > config.outside_change_max,
+    )
+
+
 async def iter_edit_attempts[ImageT: Rendered](
     render: Callable[[str], Awaitable[ImageT]],
     *,
@@ -167,44 +258,19 @@ async def iter_edit_attempts[ImageT: Rendered](
         if abort is not None:
             await abort("edit-loop-render")
         started = clock()
-        if index == 0:
-            image = await render(suffix)
-        else:
-            try:
-                image = await render(suffix)
-            except Exception as exc:
-                log(
-                    "warn",
-                    "edit.loop.render_failed",
-                    attempt=index,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-                return
+        image = await _render_edit_attempt(render, suffix, index)
+        if image is None:
+            return
         latency = clock() - started
 
-        outside: float | None = None
-        alignment: JudgeResult | None = None
-        medium: JudgeResult | None = None
-        if mask_png is not None:
-            try:
-                outside = changed_fraction(
-                    source_bytes, image.jpeg_bytes, mask_png, invert_mask=True
-                )
-            except Exception as exc:
-                log(
-                    "warn",
-                    "edit.loop.diff_failed",
-                    attempt=index,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-                yield EditAttempt(index, image, suffix, None, None, None, False, latency)
-                return
+        outside, diff_ok = _measure_outside_change(source_bytes, image.jpeg_bytes, mask_png, index)
+        if not diff_ok:
+            yield EditAttempt(index, image, suffix, None, None, None, False, latency)
+            return
         # Both critics look at the same result independently — judged
         # concurrently (see render_loop.judge_concurrently).
         judged, failure = await judge_concurrently(
-            judge_alignment(
-                instruction, inside_crop_bytes(image.jpeg_bytes, region_box)
-            ),
+            judge_alignment(instruction, inside_crop_bytes(image.jpeg_bytes, region_box)),
             judge_medium(source_bytes, image.jpeg_bytes),
         )
         alignment, medium = judged
@@ -231,32 +297,17 @@ async def iter_edit_attempts[ImageT: Rendered](
             latency_s=round(latency, 1),
         )
         yield EditAttempt(index, image, suffix, outside, alignment, medium, accepted, latency)
-        if accepted:
+        if _should_stop_retrying(
+            index=index,
+            accepted=accepted,
+            latency=latency,
+            started=started,
+            config=config,
+            clock=clock,
+            deadline_s=deadline_s,
+        ):
             return
-        if config.retry_budget_s > 0 and latency > config.retry_budget_s:
-            log("info", "edit.loop.budget_stop", attempt=index, latency_s=round(latency, 1))
-            return
-        if deadline_s is not None:
-            # Cumulative wall-clock guard — mirror of render_loop: this
-            # attempt's total predicts the next; stop before the container
-            # deadline and keep the best attempt so far.
-            now = clock()
-            if now + (now - started) > deadline_s:
-                log("info", "edit.loop.deadline_stop", attempt=index)
-                return
-        suffix = feedback(
-            alignment_rationale=(
-                alignment.rationale
-                if alignment is not None and alignment.score < config.accept_alignment
-                else None
-            ),
-            medium_rationale=(
-                medium.rationale
-                if medium is not None and medium.score < config.accept_medium
-                else None
-            ),
-            outside_exceeded=outside is not None and outside > config.outside_change_max,
-        )
+        suffix = _build_edit_feedback(feedback, alignment, medium, outside, config)
 
 
 def conclude_edit(attempts: list[EditAttempt]) -> EditLoopResult:

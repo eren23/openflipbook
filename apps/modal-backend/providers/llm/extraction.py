@@ -7,6 +7,7 @@ that monkeypatch it (or `_client`) on `providers.llm` still intercept.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -265,6 +266,31 @@ def _build_extraction(parsed: dict[str, Any]) -> EntityExtractionResult:
     return EntityExtractionResult(added=added, updated=updated)
 
 
+def _coerce_str_list(raw: Any, cap: int | None = None) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out = [str(item).strip() for item in raw if isinstance(item, str) and item.strip()]
+    return out[:cap] if cap is not None else out
+
+
+def _coerce_state(raw: Any) -> dict[str, str | int | float | bool]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        k: v
+        for k, v in raw.items()
+        if isinstance(k, str) and isinstance(v, (str, int, float, bool))
+    }
+
+
+def _coerce_confidence(raw: Any) -> float:
+    try:
+        confidence = float(raw)
+    except (TypeError, ValueError):
+        confidence = 0.5
+    return max(0.0, min(1.0, confidence))
+
+
 def _coerce_extracted_entity(entry: Any) -> ExtractedEntity | None:
     if not isinstance(entry, dict):
         return None
@@ -276,42 +302,40 @@ def _coerce_extracted_entity(entry: Any) -> ExtractedEntity | None:
     appearance = str(entry.get("appearance", "")).strip()[:280]
     if kind not in ENTITY_KINDS or not name or not appearance:
         return None
-    aliases_raw = entry.get("aliases", []) or []
-    aliases = (
-        [str(a).strip() for a in aliases_raw if isinstance(a, str) and a.strip()]
-        if isinstance(aliases_raw, list)
-        else []
-    )
-    facts_raw = entry.get("facts", []) or []
-    facts = (
-        [str(f).strip() for f in facts_raw if isinstance(f, str) and f.strip()][:6]
-        if isinstance(facts_raw, list)
-        else []
-    )
-    state_raw = entry.get("state", {}) or {}
-    state: dict[str, str | int | float | bool] = {}
-    if isinstance(state_raw, dict):
-        for k, v in state_raw.items():
-            if not isinstance(k, str):
-                continue
-            if isinstance(v, (str, int, float, bool)):
-                state[k] = v
-    try:
-        confidence = float(entry.get("confidence", 0.5))
-    except (TypeError, ValueError):
-        confidence = 0.5
-    confidence = max(0.0, min(1.0, confidence))
-    bbox = _coerce_bbox(entry.get("bbox"))
     return ExtractedEntity(
         kind=kind,
         name=name,
         appearance=appearance,
-        aliases=aliases,
-        facts=facts,
-        state=state,
-        confidence=confidence,
-        bbox=bbox,
+        aliases=_coerce_str_list(entry.get("aliases", []) or []),
+        facts=_coerce_str_list(entry.get("facts", []) or [], cap=6),
+        state=_coerce_state(entry.get("state", {}) or {}),
+        confidence=_coerce_confidence(entry.get("confidence", 0.5)),
+        bbox=_coerce_bbox(entry.get("bbox")),
     )
+
+
+def _coerce_update_changes(changes_raw: Any) -> dict[str, Any]:
+    """Only allow whitelisted keys so the VLM can't sneak fields the
+    downstream merge layer doesn't know how to apply."""
+    if not isinstance(changes_raw, dict):
+        return {}
+    coercers: dict[str, Callable[[Any], Any]] = {
+        "name": lambda v: v.strip()[:120] if isinstance(v, str) and v.strip() else None,
+        "appearance": lambda v: v.strip()[:280] if isinstance(v, str) and v.strip() else None,
+        "facts": lambda v: _coerce_str_list(v, cap=6) if isinstance(v, list) else None,
+        "aliases": lambda v: _coerce_str_list(v) if isinstance(v, list) else None,
+        # EntityState sub-bag (primitive-only), mirroring packages/config.
+        "state": lambda v: (_coerce_state(v) or None) if isinstance(v, dict) else None,
+    }
+    changes: dict[str, Any] = {}
+    for k, v in changes_raw.items():
+        coercer = coercers.get(k)
+        if coercer is None:
+            continue
+        coerced = coercer(v)
+        if coerced is not None:
+            changes[k] = coerced
+    return changes
 
 
 def _coerce_entity_update(entry: Any) -> EntityUpdate | None:
@@ -330,42 +354,11 @@ def _coerce_entity_update(entry: Any) -> EntityUpdate | None:
     match_name = str(entry.get("match_name", "")).strip()
     if not match_name:
         return None
-    changes_raw = entry.get("changes", {}) or {}
-    if not isinstance(changes_raw, dict):
-        changes_raw = {}
-    # Only allow whitelisted keys so the VLM can't sneak fields the
-    # downstream merge layer doesn't know how to apply.
-    allowed = {"name", "appearance", "facts", "state", "aliases"}
-    changes: dict[str, Any] = {}
-    for k, v in changes_raw.items():
-        if k not in allowed:
-            continue
-        if k == "name" and isinstance(v, str) and v.strip():
-            changes[k] = v.strip()[:120]
-        elif k == "appearance" and isinstance(v, str) and v.strip():
-            changes[k] = v.strip()[:280]
-        elif k == "facts" and isinstance(v, list):
-            changes[k] = [
-                str(f).strip() for f in v if isinstance(f, str) and f.strip()
-            ][:6]
-        elif k == "aliases" and isinstance(v, list):
-            changes[k] = [
-                str(a).strip() for a in v if isinstance(a, str) and a.strip()
-            ]
-        elif k == "state" and isinstance(v, dict):
-            # EntityState sub-bag (primitive-only), mirroring packages/config.
-            state: dict[str, str | int | float | bool] = {}
-            for sk, sv in v.items():
-                if isinstance(sk, str) and isinstance(sv, (str, int, float, bool)):
-                    state[sk] = sv
-            if state:
-                changes[k] = state
-    try:
-        confidence = float(entry.get("confidence", 0.5))
-    except (TypeError, ValueError):
-        confidence = 0.5
-    confidence = max(0.0, min(1.0, confidence))
-    return EntityUpdate(match_name=match_name, changes=changes, confidence=confidence)
+    return EntityUpdate(
+        match_name=match_name,
+        changes=_coerce_update_changes(entry.get("changes", {}) or {}),
+        confidence=_coerce_confidence(entry.get("confidence", 0.5)),
+    )
 
 
 def _coerce_bbox(raw: Any) -> dict[str, float] | None:

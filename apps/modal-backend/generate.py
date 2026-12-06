@@ -890,45 +890,164 @@ def _note_duplicate_generate(body: GenerateBody) -> bool:
 
 
 def _friendly_error(exc: BaseException) -> tuple[str, str]:
-    """(short human message, detail ≤300 chars) for the SSE error frame.
-
-    The raw exception used to reach the browser verbatim — for fal failures
-    that includes the ENTIRE prompt echoed back in the validation body, which
-    rendered as a wall of leaked internals. The mapping keeps the user-facing
-    message short and actionable; the capped `detail` plus the untouched
-    log/record_error calls keep full diagnosability server-side. String/attr
-    matching on purpose (no fal imports here); the error_type attr is the
-    stable half, wording matches are best-effort.
-    """
+    """(short human message, detail ≤300 chars) for the SSE error frame."""
     s = str(exc).lower()
     name = type(exc).__name__
     detail = f"{name}: {exc}"[:300]
-    if (
-        getattr(exc, "error_type", None) == "no_media_generated"
-        or "no_media_generated" in s
-        or "returned no images" in s
-        or name == "_EmptyImageResponse"
-    ):
-        return (
+    rules: tuple[tuple[bool, str], ...] = (
+        (
+            getattr(exc, "error_type", None) == "no_media_generated"
+            or "no_media_generated" in s
+            or "returned no images" in s
+            or name == "_EmptyImageResponse",
             "The image model declined this one — hit retry or tap somewhere else.",
-            detail,
-        )
-    if "exhausted balance" in s or "top up your balance" in s:
-        # Retrying cannot help until the provider account is topped up.
-        return (
+        ),
+        (
+            "exhausted balance" in s or "top up your balance" in s,
             "The image service is out of credit — top up the provider balance, then retry.",
-            detail,
-        )
-    if isinstance(exc, TimeoutError) or "timed out" in s or "timeout" in name.lower():
-        return ("That page took too long to draw — hit retry.", detail)
-    if getattr(exc, "status_code", None) == 429 or "rate limit" in s:
-        return ("The image service is busy right now — retry in a moment.", detail)
-    if "content_policy" in s or "moderation" in s:
-        return (
+        ),
+        (
+            isinstance(exc, TimeoutError) or "timed out" in s or "timeout" in name.lower(),
+            "That page took too long to draw — hit retry.",
+        ),
+        (
+            getattr(exc, "status_code", None) == 429 or "rate limit" in s,
+            "The image service is busy right now — retry in a moment.",
+        ),
+        (
+            "content_policy" in s or "moderation" in s,
             "Blocked by the image model's safety filter — try a different spot or wording.",
-            detail,
-        )
+        ),
+    )
+    for matched, message in rules:
+        if matched:
+            return (message, detail)
     return ("Generation failed — hit retry.", detail)
+
+
+def _make_disconnect_guard(
+    is_disconnected: Callable[[], Awaitable[bool]] | None,
+    *,
+    started: float,
+    trace_id: str,
+    mode: str,
+) -> Callable[[str], Awaitable[None]]:
+    import time as _time
+
+    from obs import log, record_abort
+
+    async def _abort_if_disconnected(stage: str) -> None:
+        if is_disconnected is None:
+            return
+        try:
+            if await is_disconnected():
+                elapsed_ms = (_time.perf_counter() - started) * 1000.0
+                log(
+                    "info",
+                    "sse.generate.client_disconnect",
+                    stage=stage,
+                    elapsed_ms=round(elapsed_ms, 2),
+                )
+                record_abort(stage, elapsed_ms, trace_id=trace_id, extra={"mode": mode})
+                raise _asyncio.CancelledError()
+        except _asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+    return _abort_if_disconnected
+
+
+async def _stream_sketch(body: GenerateBody, trace_id: str) -> AsyncIterator[bytes]:
+    from providers.sketch import SketchInput, render_sketch
+
+    if not env_flag("SKETCH_ENABLED"):
+        yield _sse(
+            {"type": "error", "message": "Sketch rendering is not enabled on the image backend"},
+            trace_id,
+        )
+        return
+    sketch = SketchInput.model_validate(body.sketch_input)
+    yield _sse({"type": "status", "stage": "generating_image"}, trace_id)
+    result, outside = await render_sketch(
+        sketch,
+        body.image,
+        body.query,
+        body.image_model or "openai/gpt-image-2.5/flare/edit",
+        body.session_id,
+    )
+    yield _sse(
+        {
+            "type": "final",
+            "image_data_url": "data:image/png;base64,"
+            + base64.b64encode(result.jpeg_bytes).decode(),
+            "page_title": body.query,
+            "session_id": body.session_id,
+            "image_model": result.model,
+            "prompt_author_model": "sketch",
+            "outside_changed": outside,
+            "mock": result.provider_request_id == "mock-sketch",
+        },
+        trace_id,
+    )
+
+
+def _select_generate_stream(
+    body: GenerateBody,
+    trace_id: str,
+    *,
+    started: float,
+    abort_if_disconnected: Callable[[str], Awaitable[None]],
+) -> AsyncIterator[bytes]:
+    if body.sketch_input is not None:
+        return _stream_sketch(body, trace_id)
+    if body.mode == "edit":
+        from providers.generate_modes.edit import stream_edit
+
+        return stream_edit(
+            body,
+            trace_id,
+            _sse=_sse,
+            _abort_if_disconnected=abort_if_disconnected,
+            _condition_url_for_role=_condition_url_for_role,
+        )
+    if body.mode == "ascend":
+        from providers.generate_modes.ascend import stream_ascend
+
+        return stream_ascend(
+            body, trace_id, _sse=_sse, _abort_if_disconnected=abort_if_disconnected
+        )
+    if body.mode == "expand":
+        from providers.generate_modes.expand import stream_expand
+
+        return stream_expand(
+            body, trace_id, _sse=_sse, _abort_if_disconnected=abort_if_disconnected
+        )
+    from providers.generate_modes.tap import stream_tap
+
+    effective_web_search = body.web_search and (
+        body.mode != "tap" or env_flag("WEB_SEARCH_ON_TAP")
+    )
+    return stream_tap(
+        body,
+        trace_id,
+        started=started,
+        effective_web_search=effective_web_search,
+        ingress_timeout_s=INGRESS_TIMEOUT_S,
+        _sse=_sse,
+        _abort_if_disconnected=abort_if_disconnected,
+        _condition_url_for_role=_condition_url_for_role,
+        _world_mode_on=_world_mode_on,
+        _match_world_entity=_match_world_entity,
+        _view_spec_for=_view_spec_for,
+        _layout_register_mismatch=_layout_register_mismatch,
+        _layout_clause_for=_layout_clause_for,
+        _camera_clause_for=_camera_clause_for,
+        _same_place_judge=_same_place_judge,
+        _vlm_grounding_on=_vlm_grounding_on,
+        _vlm_grounding_repair_on=_vlm_grounding_repair_on,
+        _run_grounding=_run_grounding,
+    )
 
 
 async def _event_stream(
@@ -942,19 +1061,13 @@ async def _event_stream(
     from providers import decisions, spend
 
     bind_trace(trace_id)
-    decisions.begin()  # this request's shadow decisions, drained at `final`
+    decisions.begin()
     started = _time.perf_counter()
     log("info", "sse.generate.start", mode=body.mode, locale=body.output_locale)
 
-    # Observability for client-guard regressions: the web's in-flight ref
-    # should make identical back-to-back generates impossible — if one shows
-    # up anyway, say so loudly (log-only; never blocks a legitimate retry).
     if _note_duplicate_generate(body):
         log("warn", "sse.generate.duplicate", mode=body.mode)
 
-    # The daily spend gate (MAX_DAILY_SPEND, providers/spend.py): refuse with
-    # a clean error frame BEFORE any model call once today's estimate crosses
-    # the cap. Absent/0 -> uncapped, byte-identical to before.
     if spend.cap_exceeded():
         log(
             "warn",
@@ -976,124 +1089,12 @@ async def _event_stream(
         )
         return
 
-    async def _abort_if_disconnected(stage: str) -> None:
-        """Raise CancelledError when the client has dropped the SSE socket.
-
-        FastAPI exposes `Request.is_disconnected()` which polls the underlying
-        asgi receive channel. Calling it between expensive stages means a
-        client `AbortController.abort()` actually halts the planner / image-gen
-        path instead of letting it run to completion (and burn fal credits)
-        with no one listening.
-
-        Each abort is recorded in obs so /trace/abort-stats can show how
-        much wall-time (and $) we save by polling here.
-        """
-        if is_disconnected is None:
-            return
-        try:
-            if await is_disconnected():
-                from obs import record_abort
-
-                elapsed_ms = (_time.perf_counter() - started) * 1000.0
-                log(
-                    "info",
-                    "sse.generate.client_disconnect",
-                    stage=stage,
-                    elapsed_ms=round(elapsed_ms, 2),
-                )
-                record_abort(
-                    stage,
-                    elapsed_ms,
-                    trace_id=trace_id,
-                    extra={"mode": body.mode},
-                )
-                raise _asyncio.CancelledError()
-        except _asyncio.CancelledError:
-            raise
-        except Exception:
-            # Polling failure shouldn't block the pipeline.
-            pass
-
-    # Tap-mode disables web search by default. The planner already has the
-    # parent illustration, parent title, and subject_context as constraints,
-    # so an online lookup adds 500-2000ms of variance for marginal value and
-    # tends to drift the page out of the parent domain. Override with
-    # WEB_SEARCH_ON_TAP=true if you want the legacy behaviour back.
-    web_search_on_tap = env_flag("WEB_SEARCH_ON_TAP")
-    effective_web_search = body.web_search and (body.mode != "tap" or web_search_on_tap)
+    abort_if_disconnected = _make_disconnect_guard(
+        is_disconnected, started=started, trace_id=trace_id, mode=body.mode
+    )
     try:
-        if body.sketch_input is not None:
-            from providers.sketch import SketchInput, render_sketch
-
-            if not env_flag("SKETCH_ENABLED"):
-                yield _sse({"type": "error", "message": "Sketch rendering is not enabled on the image backend"}, trace_id)
-                return
-            sketch = SketchInput.model_validate(body.sketch_input)
-            yield _sse({"type": "status", "stage": "generating_image"}, trace_id)
-            result, outside = await render_sketch(sketch, body.image, body.query, body.image_model or "openai/gpt-image-2.5/flare/edit", body.session_id)
-            yield _sse({"type": "final", "image_data_url": "data:image/png;base64," + base64.b64encode(result.jpeg_bytes).decode(), "page_title": body.query, "session_id": body.session_id, "image_model": result.model, "prompt_author_model": "sketch", "outside_changed": outside, "mock": result.provider_request_id == "mock-sketch"}, trace_id)
-            return
-        # Edit mode short-circuits the planner: we already have an image, the
-        # user just wants to mutate it. Persisted as a child node so the
-        # original is preserved in history + world map.
-        if body.mode == "edit":
-            from providers.generate_modes.edit import stream_edit
-
-            async for frame in stream_edit(
-                body,
-                trace_id,
-                _sse=_sse,
-                _abort_if_disconnected=_abort_if_disconnected,
-                _condition_url_for_role=_condition_url_for_role,
-            ):
-                yield frame
-            return
-
-        if body.mode == "ascend":
-            from providers.generate_modes.ascend import stream_ascend
-
-            async for frame in stream_ascend(
-                body,
-                trace_id,
-                _sse=_sse,
-                _abort_if_disconnected=_abort_if_disconnected,
-            ):
-                yield frame
-            return
-
-        if body.mode == "expand":
-            from providers.generate_modes.expand import stream_expand
-
-            async for frame in stream_expand(
-                body,
-                trace_id,
-                _sse=_sse,
-                _abort_if_disconnected=_abort_if_disconnected,
-            ):
-                yield frame
-            return
-
-        from providers.generate_modes.tap import stream_tap
-
-        async for frame in stream_tap(
-            body,
-            trace_id,
-            started=started,
-            effective_web_search=effective_web_search,
-            ingress_timeout_s=INGRESS_TIMEOUT_S,
-            _sse=_sse,
-            _abort_if_disconnected=_abort_if_disconnected,
-            _condition_url_for_role=_condition_url_for_role,
-            _world_mode_on=_world_mode_on,
-            _match_world_entity=_match_world_entity,
-            _view_spec_for=_view_spec_for,
-            _layout_register_mismatch=_layout_register_mismatch,
-            _layout_clause_for=_layout_clause_for,
-            _camera_clause_for=_camera_clause_for,
-            _same_place_judge=_same_place_judge,
-            _vlm_grounding_on=_vlm_grounding_on,
-            _vlm_grounding_repair_on=_vlm_grounding_repair_on,
-            _run_grounding=_run_grounding,
+        async for frame in _select_generate_stream(
+            body, trace_id, started=started, abort_if_disconnected=abort_if_disconnected
         ):
             yield frame
     except _asyncio.CancelledError:
@@ -1102,7 +1103,6 @@ async def _event_stream(
             "sse.generate.cancelled",
             duration_ms=round((_time.perf_counter() - started) * 1000, 2),
         )
-        return
     except Exception as exc:
         log(
             "error",
@@ -1638,22 +1638,126 @@ class EditEntitiesBody(BaseModel):
     trace_id: str | None = None
 
 
+def _decode_extract_image(image_data_url: str) -> bytes:
+    from obs import log
+
+    try:
+        _, _, b64 = image_data_url.partition(",")
+        return base64.b64decode(b64) if b64 else b""
+    except Exception as exc:
+        log(
+            "warn",
+            "extract_entities.image_decode_failed",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return b""
+
+
+def _box_from_det(d: Detection) -> dict[str, float]:
+    cx, cy = float(d["x_pct"]), float(d["y_pct"])
+    bw, bh = float(d["w_pct"]), float(d["h_pct"])
+    x1, y1 = max(0.0, cx - bw / 2.0), max(0.0, cy - bh / 2.0)
+    x2, y2 = min(1.0, cx + bw / 2.0), min(1.0, cy + bh / 2.0)
+    return {
+        "x_pct": x1,
+        "y_pct": y1,
+        "w_pct": max(0.0, x2 - x1),
+        "h_pct": max(0.0, y2 - y1),
+    }
+
+
+def _match_by_label(by_label: dict[str, Any], name: str) -> Any:
+    key = name.lower().strip()
+    return by_label.get(key) or next(
+        (v for k, v in by_label.items() if k and (k in key or key in k)),
+        None,
+    )
+
+
+async def _apply_segment_borders(
+    geo_img_bytes: bytes,
+    labels: list[str],
+    dets: list[Detection],
+    result: Any,
+) -> None:
+    from obs import log
+
+    try:
+        from providers.segmenter import segment as _segment
+
+        segs = await _segment(geo_img_bytes, labels, boxes=dets)
+        seg_by = {str(s.get("label", "")).lower().strip(): s for s in segs}
+        for item, name in [
+            *((e, e.name) for e in result.added),
+            *((u, u.match_name) for u in result.updated),
+        ]:
+            seg = _match_by_label(seg_by, name)
+            poly = seg.get("polygon") if seg else None
+            if poly and len(poly) >= 3:
+                item.border = poly
+    except Exception as exc:
+        log("info", "extract.segment_failed", error=f"{type(exc).__name__}: {exc}")
+
+
+async def _localize_extracted_entities(geo_img_bytes: bytes, result: Any) -> None:
+    from obs import log
+    from providers import detector as _detector
+
+    labels = [e.name for e in result.added] + [u.match_name for u in result.updated]
+    if not labels:
+        return
+    try:
+        dets = await _detector.detect(geo_img_bytes, labels)
+        by_label = {str(d.get("label", "")).lower().strip(): d for d in dets}
+        for item, name in [
+            *((e, e.name) for e in result.added),
+            *((u, u.match_name) for u in result.updated),
+        ]:
+            det = _match_by_label(by_label, name)
+            item.bbox = _box_from_det(det) if det else None
+        if _segment_borders_on():
+            await _apply_segment_borders(geo_img_bytes, labels, dets, result)
+        located = sum(1 for e in result.added if e.bbox) + sum(
+            1 for u in result.updated if u.bbox
+        )
+        total = len(result.added) + len(result.updated)
+        log(
+            "warn" if total and not located else "info",
+            "extract.localized",
+            located=located,
+            total=total,
+        )
+    except Exception as exc:
+        log("warn", "extract.localize_failed", error=f"{type(exc).__name__}: {exc}")
+
+
+async def _await_view_estimate(
+    view_task: _asyncio.Task[ViewEstimate] | None,
+) -> ViewEstimate | None:
+    from obs import log
+
+    if view_task is None:
+        return None
+    try:
+        view = await view_task
+        log(
+            "info",
+            "extract.view",
+            view_level=view["level"],
+            projection=view["projection"],
+            pitch_deg=view["pitch_deg"],
+        )
+        return view
+    except Exception as exc:
+        log("warn", "extract.view_failed", error=f"{type(exc).__name__}: {exc}")
+        return None
+
+
 @fastapi_app.post("/extract-entities")
 async def extract_entities_endpoint(
     req: Request, body: ExtractEntitiesBody
 ) -> JSONResponse:
-    """Run the world-memory extractor on a freshly-rendered page.
-
-    Web-side flow: after /sse/generate emits `final` and the image is
-    persisted as a node, the web layer posts here with the node id, image
-    data URL, page caption, and a small slice of the existing entity
-    registry. We return a diff (`added` + `updated`) which the web layer
-    merges into the `world_state` Mongo collection.
-
-    Pure read on the backend — no Mongo, no R2; the diff is just structured
-    JSON. Cost: one VLM call per page (default Gemini 3 Flash). Web side
-    runs this off the critical path so it doesn't block the next click.
-    """
+    """Run the world-memory extractor on a freshly-rendered page."""
     from obs import TRACE_HEADER, bind_trace, log, record_error
     from providers import llm as llm_provider
     from providers import spend
@@ -1663,7 +1767,6 @@ async def extract_entities_endpoint(
     if guard is not None:
         return guard
     spend.record_vlm_call(body.session_id)
-    img_size_kb = len(body.image_data_url) // 1024
     log(
         "info",
         "extract_entities.request",
@@ -1672,32 +1775,14 @@ async def extract_entities_endpoint(
         prior_count=len(body.prior_entities),
         caption_len=len(body.caption or ""),
         scene_desc_len=len(body.scene_description or ""),
-        image_kb=img_size_kb,
+        image_kb=len(body.image_data_url) // 1024,
     )
-    # Decode the image once for the localize + view-estimate passes. Detector
-    # localization runs in BOTH modes (chips exist without the geo world);
-    # only the camera estimate is geometry-gated. Start the estimate NOW —
-    # it needs only pixels + caption, so it overlaps the whole
-    # extract→detect→segment chain instead of tailing it.
-    geo_img_bytes = b""
-    try:
-        _, _, _gb64 = body.image_data_url.partition(",")
-        geo_img_bytes = base64.b64decode(_gb64) if _gb64 else b""
-    except Exception as exc:
-        log(
-            "warn",
-            "extract_entities.image_decode_failed",
-            error=f"{type(exc).__name__}: {exc}",
-        )
-        geo_img_bytes = b""
+    geo_img_bytes = _decode_extract_image(body.image_data_url)
     view_task: _asyncio.Task[ViewEstimate] | None = None
     if geo_img_bytes:
         from providers import view_estimator as _view
 
-        view_task = _asyncio.create_task(
-            _view.estimate_view(geo_img_bytes, body.caption)
-        )
-
+        view_task = _asyncio.create_task(_view.estimate_view(geo_img_bytes, body.caption))
     try:
         result = await llm_provider.extract_entities(
             image_data_url=body.image_data_url,
@@ -1711,156 +1796,36 @@ async def extract_entities_endpoint(
             view_task.cancel()
         return _err_json(exc, trace_id)
 
-    # A stored bbox is DETECTOR-verified or absent — discard the extractor's
-    # self-reported boxes up front so no code path (including the detector-
-    # failure degrade below) can store an unverified anchor. Gemini returns
-    # centre-anchored boxes despite the top-left prompt; a wrong box poisons
-    # the overlay and the geo seeding, a missing one just shows the "not yet
-    # localized" note until a later pass lands.
-    for _e in result.added:
-        _e.bbox = None
-    for _u in result.updated:
-        _u.bbox = None
-
-    # Localize the catalogued entities so the world map can seed and the overlay
-    # can draw. The purpose-built detector reliably returns one box per label.
-    # Detector boxes are centre-based → store top-left for the EntityBBox shape.
-    # Best-effort: a failure here never blocks the extract response.
+    for entity in result.added:
+        entity.bbox = None
+    for update in result.updated:
+        update.bbox = None
     if geo_img_bytes and (result.added or result.updated):
-        try:
-            from providers import detector as _detector
+        await _localize_extracted_entities(geo_img_bytes, result)
 
-            def _box_from_det(d: Detection) -> dict[str, float]:
-                # Centre-based → top-left, clipped to the frame on all four edges.
-                # A naive `max(0, c - s/2)` leaves w/h unclipped, so an edge box
-                # overflows past 1.0 or shifts its recomputed centre.
-                cx, cy = float(d["x_pct"]), float(d["y_pct"])
-                bw, bh = float(d["w_pct"]), float(d["h_pct"])
-                x1, y1 = max(0.0, cx - bw / 2.0), max(0.0, cy - bh / 2.0)
-                x2, y2 = min(1.0, cx + bw / 2.0), min(1.0, cy + bh / 2.0)
-                return {
-                    "x_pct": x1,
-                    "y_pct": y1,
-                    "w_pct": max(0.0, x2 - x1),
-                    "h_pct": max(0.0, y2 - y1),
-                }
-
-            # Localize NEW *and* recurring entities: a re-appearance must keep a
-            # per-node box or it drops out of geometry + the overlay every time
-            # it's seen again. One detector call covers both lists.
-            # A stored bbox comes from the DETECTOR or not at all: the extractor
-            # VLM's self-reported boxes are anchor-unreliable (Gemini returns
-            # centre-anchored despite the top-left prompt — the displaced-
-            # overlay-box bug), and a wrong box poisons the overlay AND the geo
-            # seeding, while a missing one just shows the "not yet localized"
-            # note and re-tries on the client's next extract pass. A detector
-            # miss sets bbox=None, which the web merge treats as keep-existing.
-            need_added = list(result.added)
-            need_updated = list(result.updated)
-            labels = [e.name for e in need_added] + [
-                u.match_name for u in need_updated
-            ]
-            if labels:
-                dets = await _detector.detect(geo_img_bytes, labels)
-                by_label = {str(d.get("label", "")).lower().strip(): d for d in dets}
-
-                def _match(name: str) -> dict[str, float] | None:
-                    key = name.lower().strip()
-                    d = by_label.get(key) or next(
-                        (v for k, v in by_label.items() if k and (k in key or key in k)),
-                        None,
-                    )
-                    return _box_from_det(d) if d else None
-
-                for e in need_added:
-                    e.bbox = _match(e.name)
-                for u in need_updated:
-                    u.bbox = _match(u.match_name)
-
-                # SAM3 outline pass (best-effort, flag-gated): one segment call
-                # box-prompted with the detector boxes -> a tight border polygon
-                # per entity for the overlay. A failure leaves boxes intact.
-                if _segment_borders_on():
-                    try:
-                        from providers.segmenter import segment as _segment
-
-                        segs = await _segment(geo_img_bytes, labels, boxes=dets)
-                        seg_by = {
-                            str(s.get("label", "")).lower().strip(): s for s in segs
-                        }
-
-                        def _border(name: str) -> list[list[float]] | None:
-                            key = name.lower().strip()
-                            s = seg_by.get(key) or next(
-                                (v for k, v in seg_by.items() if k and (k in key or key in k)),
-                                None,
-                            )
-                            poly = s.get("polygon") if s else None
-                            return poly if poly and len(poly) >= 3 else None
-
-                        for e in need_added:
-                            b = _border(e.name)
-                            if b:
-                                e.border = b
-                        for u in need_updated:
-                            b = _border(u.match_name)
-                            if b:
-                                u.border = b
-                    except Exception as exc:  # outlines are optional
-                        log(
-                            "info",
-                            "extract.segment_failed",
-                            error=f"{type(exc).__name__}: {exc}",
-                        )
-            located = sum(1 for e in result.added if e.bbox) + sum(
-                1 for u in result.updated if u.bbox
-            )
-            total = len(result.added) + len(result.updated)
-            # Zero located out of a non-empty catalogue means the overlay and
-            # the world map get nothing this pass — that's a warn, not a stat.
-            log(
-                "warn" if total and not located else "info",
-                "extract.localized",
-                located=located,
-                total=total,
-            )
-        except Exception as exc:  # best-effort — geometry localization is optional
-            log("warn", "extract.localize_failed", error=f"{type(exc).__name__}: {exc}")
-
-    # Estimate the camera instead of assuming top-down (maps are often 2.5D).
-    # Returned on the response so the web side can store it on the node and
-    # back-project the localized boxes at the right angle. Best-effort.
-    view: ViewEstimate | None = None
-    if view_task is not None:
-        try:
-            view = await view_task
-            log(
-                "info",
-                "extract.view",
-                view_level=view["level"],
-                projection=view["projection"],
-                pitch_deg=view["pitch_deg"],
-            )
-        except Exception as exc:
-            log("warn", "extract.view_failed", error=f"{type(exc).__name__}: {exc}")
-
-    def _entity_payload(e: llm_provider.ExtractedEntity) -> dict:
-        return {
-            "kind": e.kind,
-            "name": e.name,
-            "appearance": e.appearance,
-            "aliases": e.aliases,
-            "facts": e.facts,
-            "state": e.state,
-            "confidence": e.confidence,
-            "bbox": e.bbox,
-            "border": e.border,
-        }
-
+    view = await _await_view_estimate(view_task)
+    view_spec = (
+        _estimate_view_spec(cast("dict[str, object]", view))
+        if view is not None and float(view.get("confidence", 0.0)) >= 0.7
+        else None
+    )
     return JSONResponse(
         {
             "result": {
-                "added": [_entity_payload(e) for e in result.added],
+                "added": [
+                    {
+                        "kind": e.kind,
+                        "name": e.name,
+                        "appearance": e.appearance,
+                        "aliases": e.aliases,
+                        "facts": e.facts,
+                        "state": e.state,
+                        "confidence": e.confidence,
+                        "bbox": e.bbox,
+                        "border": e.border,
+                    }
+                    for e in result.added
+                ],
                 "updated": [
                     {
                         "match_name": u.match_name,
@@ -1873,15 +1838,7 @@ async def extract_entities_endpoint(
                 ],
             },
             "view": view,
-            # C12: the estimator's read as a ViewSpec, ONLY when confident
-            # enough to become node truth (>= 0.7). The web extract route
-            # PATCHes it onto the node's scene_view.view (never over a user
-            # pin) so later zooms/ascends inherit the image's REAL projection.
-            "view_spec": (
-                _estimate_view_spec(cast("dict[str, object]", view))
-                if view is not None and float(view.get("confidence", 0.0)) >= 0.7
-                else None
-            ),
+            "view_spec": view_spec,
             "trace_id": trace_id,
         },
         headers={"X-Trace-Id": trace_id},

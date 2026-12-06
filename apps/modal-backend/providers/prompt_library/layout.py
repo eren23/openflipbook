@@ -14,6 +14,11 @@ from __future__ import annotations
 
 from providers.geometry import ProjectedEntity
 
+_SMALL_RATIOS: tuple[tuple[float, str], ...] = (
+    (0.4, "a third"),
+    (0.55, "half"),
+)
+
 
 def _ratio_words(r: float) -> str:
     """Coarse word-ratios only — absolute units are dead on arrival
@@ -22,13 +27,10 @@ def _ratio_words(r: float) -> str:
         half = round(r * 2.0) / 2.0
         if abs(half - 1.5) < 1e-9:
             return "one and a half times"
-        if half == int(half):
-            return f"{int(half)}x"
-        return f"{half:g}x"
-    if r <= 0.4:
-        return "a third"
-    if r <= 0.55:
-        return "half"
+        return f"{int(half)}x" if half == int(half) else f"{half:g}x"
+    for ceiling, label in _SMALL_RATIOS:
+        if r <= ceiling:
+            return label
     return "two thirds"
 
 

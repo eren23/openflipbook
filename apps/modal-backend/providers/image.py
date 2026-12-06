@@ -152,7 +152,7 @@ def _args_for(
     model: str,
     prompt: str,
     aspect_ratio: str,
-    reference_urls: list[str] | None = None,
+    _reference_urls: list[str] | None = None,
 ) -> dict[str, Any]:
     if "seedream" in model or "gpt-image" in model:
         # seedream + fal-hosted gpt-image-2 take `image_size` presets (same
@@ -304,7 +304,7 @@ async def _generate_with_slug(
     model: str,
     prompt: str,
     aspect_ratio: str,
-    reference_urls: list[str] | None,
+    _reference_urls: list[str] | None,
 ) -> GeneratedImage:
     """One slug, one attempt (plus its own transient retries). The dispatch
     body of generate_image, extracted so the failover chain can call it per
@@ -620,6 +620,40 @@ async def _openrouter_image(
     raise RuntimeError("unreachable")  # pragma: no cover
 
 
+_ALWAYS_RETRYABLE_ERRORS = (
+    fal_client.FalClientTimeoutError,
+    openai.APIConnectionError,  # APITimeoutError subclasses this
+    httpx.TransportError,
+)
+
+
+def _is_transient_http_status(code: int) -> bool:
+    return code == 429 or 500 <= code < 600
+
+
+def _is_retryable_fal_http_error(exc: fal_client.FalClientHTTPError) -> bool:
+    from _env import env_flag
+
+    # fal's no_media_generated (a 422 with a marker) is empirically
+    # STOCHASTIC — a retried identical request succeeds most of the time
+    # (verified live: a wander tap failed 422-no-media then rendered on
+    # retry). Other 4xx stay fail-fast.
+    if env_flag("RETRY_NO_MEDIA", "true") and (
+        getattr(exc, "error_type", None) == "no_media_generated"
+        or "no_media_generated" in str(exc)
+    ):
+        return True
+    return _is_transient_http_status(exc.status_code)
+
+
+def _http_status_code(exc: BaseException) -> int | None:
+    if isinstance(exc, openai.APIStatusError):  # RateLimitError subclasses this
+        return exc.status_code
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    return None
+
+
 def _is_retryable(exc: BaseException) -> bool:
     """fal/openai/transport transients worth retrying. 4xx-other fails fast.
 
@@ -640,30 +674,12 @@ def _is_retryable(exc: BaseException) -> bool:
         # fal's empty-images results are stochastic (the same request usually
         # succeeds on retry) — kill-switch shared with the no_media class below.
         return env_flag("RETRY_NO_MEDIA", "true")
+    if isinstance(exc, _ALWAYS_RETRYABLE_ERRORS):
+        return True
     if isinstance(exc, fal_client.FalClientHTTPError):
-        # fal's no_media_generated (a 422 with a marker) is empirically
-        # STOCHASTIC — a retried identical request succeeds most of the time
-        # (verified live: a wander tap failed 422-no-media then rendered on
-        # retry). Other 4xx stay fail-fast.
-        if env_flag("RETRY_NO_MEDIA", "true") and (
-            getattr(exc, "error_type", None) == "no_media_generated"
-            or "no_media_generated" in str(exc)
-        ):
-            return True
-        code = exc.status_code
-        return code == 429 or 500 <= code < 600
-    if isinstance(exc, fal_client.FalClientTimeoutError):
-        return True
-    if isinstance(exc, openai.APIStatusError):  # RateLimitError subclasses this
-        return exc.status_code == 429 or 500 <= exc.status_code < 600
-    if isinstance(exc, openai.APIConnectionError):  # APITimeoutError subclasses this
-        return True
-    if isinstance(exc, httpx.TransportError):
-        return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        code = exc.response.status_code
-        return code == 429 or 500 <= code < 600
-    return False
+        return _is_retryable_fal_http_error(exc)
+    status_code = _http_status_code(exc)
+    return status_code is not None and _is_transient_http_status(status_code)
 
 
 async def _fal_subscribe(

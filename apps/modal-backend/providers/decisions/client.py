@@ -68,6 +68,14 @@ def _backend() -> tuple[str, str, str, str | None]:
 
 # ---------------------------------------------------------------- answers
 
+def _score_verdict(q: Question, a: dict[str, Any]) -> str | None:
+    levels = q.get("criteria") or []
+    if not isinstance(levels, list) or not levels:
+        return None
+    i = max(0, min(len(levels) - 1, round(float(a.get("score", 0.0)))))
+    return str(levels[i]).split(": ", 1)[0]
+
+
 def verdict(q: Question, a: dict[str, Any] | None) -> str | None:
     """One comparable string per answer: yes/no, the option, or the level name."""
     if not a:
@@ -78,11 +86,7 @@ def verdict(q: Question, a: dict[str, Any] | None) -> str | None:
     if kind == "choice":
         return str(a.get("choice"))
     if kind == "score":
-        levels = q.get("criteria") or []
-        if not isinstance(levels, list) or not levels:
-            return None
-        i = max(0, min(len(levels) - 1, round(float(a.get("score", 0.0)))))
-        return str(levels[i]).split(": ", 1)[0]
+        return _score_verdict(q, a)
     return None
 
 
@@ -140,7 +144,7 @@ async def _run(site_id: str, state: str | dict[str, Any], incumbent: dict[str, s
         "backend": backend, "model": model, "mock": False,
         "state": _truncate(state, site.state_max_chars), "questions": dict(site.questions),
         "answers": None, "usage": None,
-        "verdict": {k: None for k in site.questions}, "incumbent": dict(incumbent),
+        "verdict": dict.fromkeys(site.questions), "incumbent": dict(incumbent),
         "agree": None, "p": {}, "applied": False, "latency_ms": 0, "cost_usd": 0.0, "error": None,
     }
     t0 = time.perf_counter()

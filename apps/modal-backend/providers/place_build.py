@@ -254,30 +254,33 @@ separate props/details where useful. Omit meshes for a structure-only request.
 """
 
 
-@router.post("/plan")
-async def plan(body: PlanInput) -> dict[str, Any]:
-    config = configuration()
-    if not config["enabled"]:
-        raise HTTPException(503, "Layout generation is not configured")
-    if body.model != config["model"] or body.reservation != config["reservation"]:
-        raise HTTPException(409, "Layout generation configuration changed")
-    context = {"request": body.prompt, "saved_place": body.definition}
+def _validate_target_floor(target: FloorTarget, definition: dict[str, Any]) -> None:
+    buildings = definition.get("objects", [])
+    if not isinstance(buildings, list):
+        raise HTTPException(400, "Invalid saved place objects")
+    building = next(
+        (
+            o
+            for o in buildings
+            if isinstance(o, dict)
+            and o.get("id") == target.building_id
+            and o.get("kind") == "building"
+        ),
+        None,
+    )
+    structure = building.get("structure") if building else None
+    floors = structure.get("floors") if isinstance(structure, dict) else None
+    if not isinstance(floors, list) or not any(
+        isinstance(f, dict) and f.get("id") == target.floor_id for f in floors
+    ):
+        raise HTTPException(400, "The target floor is not in the saved place")
+
+
+def _build_plan_context(body: PlanInput) -> dict[str, Any]:
+    context: dict[str, Any] = {"request": body.prompt, "saved_place": body.definition}
     if body.target_floor is not None:
-        target = body.target_floor
-        buildings = body.definition.get("objects", [])
-        if not isinstance(buildings, list):
-            raise HTTPException(400, "Invalid saved place objects")
-        building = next((o for o in buildings if isinstance(o, dict)
-                         and o.get("id") == target.building_id
-                         and o.get("kind") == "building"), None)
-        structure = building.get("structure") if building else None
-        floors = structure.get("floors") if isinstance(structure, dict) else None
-        if not isinstance(floors, list) or not any(
-            isinstance(f, dict) and f.get("id") == target.floor_id
-            for f in floors
-        ):
-            raise HTTPException(400, "The target floor is not in the saved place")
-        context["target_floor"] = target.model_dump()
+        _validate_target_floor(body.target_floor, body.definition)
+        context["target_floor"] = body.target_floor.model_dump()
     if body.connection_input is not None:
         context["connection_input"] = body.connection_input.model_dump()
     if body.image_input is not None:
@@ -285,30 +288,68 @@ async def plan(body: PlanInput) -> dict[str, Any]:
         context["image_input"] = body.image_input.model_dump(exclude={"data_url"})
     if not body.prompt.strip() or len(json.dumps(context)) > 250_000:
         raise HTTPException(400, "Invalid planning input")
+    return context
+
+
+def _parse_plan_response(model: str, response: Any) -> dict[str, Any]:
+    request_id = getattr(response, "id", None)
+    choice = response.choices[0] if response.choices else None
+    usage = getattr(response, "usage", None)
+    receipt: dict[str, Any] = {
+        "model": model,
+        "request_id": request_id,
+        "usage": {
+            k: getattr(usage, k, None)
+            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+        },
+    }
+    if not choice or choice.finish_reason != "stop":
+        return {
+            **receipt,
+            "status": "invalid",
+            "error": "Layout response was incomplete; no repair call was submitted.",
+        }
+    try:
+        result = json.loads(choice.message.content or "")
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("objects"), list)
+            or not 1 <= len(result["objects"]) <= 100
+        ):
+            raise ValueError("Invalid object list")
+    except (ValueError, TypeError):
+        return {
+            **receipt,
+            "status": "invalid",
+            "error": "Layout response was not valid scene JSON; no repair call was submitted.",
+        }
+    return {**receipt, "status": "ready", "result": result}
+
+
+@router.post("/plan")
+async def plan(body: PlanInput) -> dict[str, Any]:
+    config = configuration()
+    if not config["enabled"]:
+        raise HTTPException(503, "Layout generation is not configured")
+    if body.model != config["model"] or body.reservation != config["reservation"]:
+        raise HTTPException(409, "Layout generation configuration changed")
+    context = _build_plan_context(body)
     # The shared client has SDK retries disabled. Do not call _complete_json:
     # its format fallback/repair ladder can make additional billable calls.
     user_content: Any = json.dumps(context)
     if body.image_input is not None:
-        user_content = [{"type": "text", "text": user_content},
-                        {"type": "image_url", "image_url": {"url": body.image_input.data_url}}]
+        user_content = [
+            {"type": "text", "text": user_content},
+            {"type": "image_url", "image_url": {"url": body.image_input.data_url}},
+        ]
     async with asyncio.timeout(150):
         response = await llm._client().chat.completions.create(
-            model=body.model, max_tokens=16384,
-            messages=[{"role": "system", "content": SYSTEM},
-                      {"role": "user", "content": user_content}],
+            model=body.model,
+            max_tokens=16384,
+            messages=[
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": user_content},
+            ],
             **llm._maybe_response_format(body.model),
         )
-    request_id = getattr(response, "id", None)
-    choice = response.choices[0] if response.choices else None
-    usage = getattr(response, "usage", None)
-    receipt = {"model": body.model, "request_id": request_id,
-               "usage": {k: getattr(usage, k, None) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}}
-    if not choice or choice.finish_reason != "stop":
-        return {**receipt, "status": "invalid", "error": "Layout response was incomplete; no repair call was submitted."}
-    try:
-        result = json.loads(choice.message.content or "")
-        if not isinstance(result, dict) or not isinstance(result.get("objects"), list) or not 1 <= len(result["objects"]) <= 100:
-            raise ValueError("Invalid object list")
-    except (ValueError, TypeError):
-        return {**receipt, "status": "invalid", "error": "Layout response was not valid scene JSON; no repair call was submitted."}
-    return {**receipt, "status": "ready", "result": result}
+    return _parse_plan_response(body.model, response)

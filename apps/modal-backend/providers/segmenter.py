@@ -125,31 +125,23 @@ def _visual_point(mask: Image.Image, y0: int, y1: int) -> tuple[int, int] | None
     return min(points, key=lambda p: ((p[0] * count - sx) ** 2 + (p[1] * count - sy) ** 2, p[1], p[0]))
 
 
-def sam3_visual_prompts(
-    objects_bytes: bytes, box: Sequence[int], subject_rgb: Sequence[int],
-    other_building_rgbs: Sequence[Sequence[int]], road_rgb: Sequence[int],
-) -> dict[str, Any]:
-    """Derive visual prompts from the saved canonical pass, never from candidate pixels.
-
-    This private profile requires three other building IDs and one known road ID.
-    Occluded or thin objects contribute no negative point. Road points must also
-    lie in the bottom fifth and outside every building mask. No returned SAM mask
-    is intersected with these inputs: overflow must remain visible to the gate.
-    """
-    from PIL import Image
-
-    if (len(box) != 4 or any(type(v) is not int for v in box)
-            or not (0 <= box[0] < box[2] <= 688 and 0 <= box[1] < box[3] <= 384)):
-        raise ValueError("Visual subject box must use exact registered pixel corners")
-    if not 0 < len(objects_bytes) <= SAM3_VISUAL_OBJECTS_MAX_BYTES:
-        raise ValueError("Visual objects pass exceeds its byte limit")
+def _validate_visual_colors(
+    subject_rgb: Sequence[int],
+    other_building_rgbs: Sequence[Sequence[int]],
+    road_rgb: Sequence[int],
+) -> tuple[tuple[int, int, int], list[tuple[int, int, int]], tuple[int, int, int]]:
     subject, road = _visual_rgb(subject_rgb), _visual_rgb(road_rgb)
     if len(other_building_rgbs) != 3:
         raise ValueError("Visual profile requires all four building identifiers")
     others = [_visual_rgb(rgb) for rgb in other_building_rgbs]
-    colors = [subject, *others, road]
-    if len(set(colors)) != 5:
+    if len({subject, *others, road}) != 5:
         raise ValueError("Visual object and road identifiers must be distinct")
+    return subject, others, road
+
+
+def _decode_visual_objects(objects_bytes: bytes) -> bytes:
+    from PIL import Image
+
     with Image.open(io.BytesIO(objects_bytes)) as image:
         if (image.format != "PNG" or image.size != SAM3_VISUAL_SIZE or image.mode not in {"RGB", "RGBA"}
                 or getattr(image, "n_frames", 1) != 1 or image.getexif().get(274, 1) != 1):
@@ -157,12 +149,19 @@ def sam3_visual_prompts(
         image.load()
         if image.mode == "RGBA" and image.getchannel("A").getextrema() != (255, 255):
             raise ValueError("Visual objects pass must be opaque")
-        pixels = image.convert("RGB").tobytes()
-    masks = [Image.frombytes("L", SAM3_VISUAL_SIZE,
-                            bytes(255 if tuple(pixels[n:n + 3]) == rgb else 0
-                                  for n in range(0, len(pixels), 3))) for rgb in colors]
-    if masks[0].getbbox() != tuple(box):
-        raise ValueError("Visual subject box differs from the saved object mask")
+        return image.convert("RGB").tobytes()
+
+
+def _color_mask(pixels: bytes, rgb: tuple[int, int, int]) -> Image.Image:
+    from PIL import Image
+
+    data = bytes(255 if tuple(pixels[n:n + 3]) == rgb else 0 for n in range(0, len(pixels), 3))
+    return Image.frombytes("L", SAM3_VISUAL_SIZE, data)
+
+
+def _collect_visual_points(masks: list[Image.Image], box: Sequence[int]) -> list[dict[str, int]]:
+    from PIL import Image
+
     w, h = SAM3_VISUAL_SIZE
     interior = _visual_interior(masks[0])
     middle = (box[1] + box[3]) // 2
@@ -185,6 +184,32 @@ def sam3_visual_prompts(
     road_point = _visual_point(_visual_interior(road_mask), math.ceil(h * 0.8), h)
     if road_point is not None:
         point_prompts.append({"x": road_point[0], "y": road_point[1], "label": 0, "object_id": 1})
+    return point_prompts
+
+
+def sam3_visual_prompts(
+    objects_bytes: bytes, box: Sequence[int], subject_rgb: Sequence[int],
+    other_building_rgbs: Sequence[Sequence[int]], road_rgb: Sequence[int],
+) -> dict[str, Any]:
+    """Derive visual prompts from the saved canonical pass, never from candidate pixels.
+
+    This private profile requires three other building IDs and one known road ID.
+    Occluded or thin objects contribute no negative point. Road points must also
+    lie in the bottom fifth and outside every building mask. No returned SAM mask
+    is intersected with these inputs: overflow must remain visible to the gate.
+    """
+    if (len(box) != 4 or any(type(v) is not int for v in box)
+            or not (0 <= box[0] < box[2] <= 688 and 0 <= box[1] < box[3] <= 384)):
+        raise ValueError("Visual subject box must use exact registered pixel corners")
+    if not 0 < len(objects_bytes) <= SAM3_VISUAL_OBJECTS_MAX_BYTES:
+        raise ValueError("Visual objects pass exceeds its byte limit")
+    subject, others, road = _validate_visual_colors(subject_rgb, other_building_rgbs, road_rgb)
+    pixels = _decode_visual_objects(objects_bytes)
+    masks = [_color_mask(pixels, rgb) for rgb in (subject, *others, road)]
+    if masks[0].getbbox() != tuple(box):
+        raise ValueError("Visual subject box differs from the saved object mask")
+    w, h = SAM3_VISUAL_SIZE
+    point_prompts = _collect_visual_points(masks, box)
     return {
         "box_prompts": [{"x_min": box[0], "y_min": box[1], "x_max": box[2], "y_max": box[3], "object_id": 1}],
         "point_prompts": point_prompts,
@@ -376,16 +401,9 @@ def refine_detections_with_masks(
     return out
 
 
-def polygon_from_mask(
-    mask_img: Any, n_vertices: int = 20, thresh: int = 127, max_dim: int = 256
-) -> list[list[float]]:
-    """Trace a binary mask's outline as a normalized polygon (0..1 image coords),
-    pure PIL — no cv2/numpy. Radial method: from the foreground centroid, cast
-    `n_vertices` rays and take the farthest foreground pixel along each. Exact for
-    star-convex blobs (mountains, islands, buildings — the corpus's targets) and a
-    graceful approximation otherwise; the SAM3 mask + box stay the source of truth
-    for tight IoU. Returns [] for an empty mask. Output matches SegmentEntity's
-    polygon: <=MAX_VERTICES vertices, clockwise-ish by ray order."""
+def _mask_foreground(
+    mask_img: Any, thresh: int, max_dim: int
+) -> tuple[list[list[bool]], int, int, tuple[float, float]] | None:
     g = mask_img.convert("L")
     w0, h0 = g.size
     scale = min(1.0, max_dim / max(w0, h0)) if max(w0, h0) else 1.0
@@ -396,32 +414,32 @@ def polygon_from_mask(
     fg = [[bool(px[x, y] > thresh) for x in range(w)] for y in range(h)]
     pts = [(x, y) for y in range(h) for x in range(w) if fg[y][x]]
     if not pts:
-        return []
-
+        return None
     cx = sum(p[0] for p in pts) / len(pts)
     cy = sum(p[1] for p in pts) / len(pts)
     # if the centroid sits in a hole (crescent/donut), snap to the nearest fg pixel
     if not fg[min(h - 1, max(0, int(cy)))][min(w - 1, max(0, int(cx)))]:
         ox, oy = min(pts, key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
         cx, cy = float(ox), float(oy)
+    return fg, w, h, (cx, cy)
 
-    max_r = math.hypot(w, h)
-    verts: list[list[float]] = []
-    for i in range(max(3, n_vertices)):
-        ang = 2.0 * math.pi * i / max(3, n_vertices)
-        dx, dy = math.cos(ang), math.sin(ang)
-        last: tuple[int, int] | None = None
-        r = 0.0
-        while r <= max_r:
-            x, y = round(cx + dx * r), round(cy + dy * r)
-            if 0 <= x < w and 0 <= y < h and fg[y][x]:
-                last = (x, y)
-                r += 1.0
-            else:
-                break
-        if last is not None:
-            verts.append([round(last[0] / w, 4), round(last[1] / h, 4)])
 
+def _cast_mask_ray(
+    fg: list[list[bool]], w: int, h: int, cx: float, cy: float, ang: float, max_r: float
+) -> tuple[int, int] | None:
+    dx, dy = math.cos(ang), math.sin(ang)
+    last: tuple[int, int] | None = None
+    r = 0.0
+    while r <= max_r:
+        x, y = round(cx + dx * r), round(cy + dy * r)
+        if not (0 <= x < w and 0 <= y < h and fg[y][x]):
+            break
+        last = (x, y)
+        r += 1.0
+    return last
+
+
+def _dedupe_ring(verts: list[list[float]]) -> list[list[float]]:
     # drop consecutive duplicates + a closing vertex equal to the first
     out: list[list[float]] = []
     for v in verts:
@@ -429,6 +447,31 @@ def polygon_from_mask(
             out.append(v)
     if len(out) > 1 and out[0] == out[-1]:
         out.pop()
+    return out
+
+
+def polygon_from_mask(
+    mask_img: Any, n_vertices: int = 20, thresh: int = 127, max_dim: int = 256
+) -> list[list[float]]:
+    """Trace a binary mask's outline as a normalized polygon (0..1 image coords),
+    pure PIL — no cv2/numpy. Radial method: from the foreground centroid, cast
+    `n_vertices` rays and take the farthest foreground pixel along each. Exact for
+    star-convex blobs (mountains, islands, buildings — the corpus's targets) and a
+    graceful approximation otherwise; the SAM3 mask + box stay the source of truth
+    for tight IoU. Returns [] for an empty mask. Output matches SegmentEntity's
+    polygon: <=MAX_VERTICES vertices, clockwise-ish by ray order."""
+    extracted = _mask_foreground(mask_img, thresh, max_dim)
+    if extracted is None:
+        return []
+    fg, w, h, (cx, cy) = extracted
+    max_r = math.hypot(w, h)
+    rays = max(3, n_vertices)
+    verts: list[list[float]] = []
+    for i in range(rays):
+        last = _cast_mask_ray(fg, w, h, cx, cy, 2.0 * math.pi * i / rays, max_r)
+        if last is not None:
+            verts.append([round(last[0] / w, 4), round(last[1] / h, 4)])
+    out = _dedupe_ring(verts)
     return out[:MAX_VERTICES] if len(out) >= MIN_VERTICES else []
 
 
@@ -518,6 +561,81 @@ async def segment(
     return await _segment_vlm(image_bytes, labels)
 
 
+async def _fetch_sam3_polygon(url: str, label: str) -> list[list[float]] | None:
+    from PIL import Image
+
+    from providers.image import _fetch_url_bytes
+
+    try:
+        mask_bytes, _ = await _fetch_url_bytes(url)
+        polygon = polygon_from_mask(Image.open(io.BytesIO(mask_bytes)))
+    except Exception as exc:
+        from obs import log
+
+        log(
+            "warn",
+            "segmenter.sam3.label_failed",
+            label=label,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return None
+    return polygon if len(polygon) >= MIN_VERTICES else None
+
+
+async def _sam3_segment_label(
+    label: str,
+    *,
+    model: str,
+    data_uri: str,
+    det: Detection | None,
+    img_w: int,
+    img_h: int,
+) -> tuple[SegmentEntity, float] | None:
+    from providers.image import _fal_subscribe
+
+    arguments: dict[str, Any] = {
+        "image_url": data_uri,
+        "prompt": label,
+        "apply_mask": False,
+        "include_boxes": True,
+        "include_scores": True,
+        "max_masks": 1,
+    }
+    if det is not None:
+        arguments["box_prompts"] = [detector_box_to_sam_box(det, img_w, img_h)]
+    try:
+        result = await _fal_subscribe(model, arguments)
+    except Exception as exc:
+        from obs import log
+
+        log(
+            "warn",
+            "segmenter.sam3.label_failed",
+            label=label,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return None
+    masks = result.get("masks") or []
+    url = masks[0].get("url") if masks and isinstance(masks[0], dict) else None
+    if not url:
+        return None
+    polygon = await _fetch_sam3_polygon(url, label)
+    if polygon is None:
+        return None
+    boxes = result.get("boxes") or []
+    scores = result.get("scores") or []
+    box_h = float(boxes[0][3]) if boxes and len(boxes[0]) >= 4 else 0.0
+    score = _clamp01(scores[0]) if scores else 1.0
+    seg: SegmentEntity = {
+        "label": label,
+        "polygon": polygon,
+        "rel_height": 0.0,  # filled below, once we know the tallest
+        "est_height_m": None,
+        "score": score,
+    }
+    return seg, box_h
+
+
 async def _segment_sam3(
     image_bytes: bytes,
     labels: list[str],
@@ -533,70 +651,10 @@ async def _segment_sam3(
     SAM3 can't ground is omitted, same contract as the VLM path."""
     from PIL import Image
 
-    from providers.image import _fal_subscribe, _fetch_url_bytes
-
     data_uri = f"data:image/jpeg;base64,{base64.b64encode(image_bytes).decode('ascii')}"
     model = _sam_model()
     img_w, img_h = Image.open(io.BytesIO(image_bytes)).size
     box_by = {str(b.get("label", "")).lower(): b for b in (boxes or [])}
-
-    async def one(label: str) -> tuple[SegmentEntity, float] | None:
-        arguments: dict[str, Any] = {
-            "image_url": data_uri,
-            "prompt": label,
-            "apply_mask": False,
-            "include_boxes": True,
-            "include_scores": True,
-            "max_masks": 1,
-        }
-        det = box_by.get(label.lower())
-        if det is not None:
-            arguments["box_prompts"] = [detector_box_to_sam_box(det, img_w, img_h)]
-        try:
-            result = await _fal_subscribe(model, arguments)
-        except Exception as exc:
-            from obs import log
-
-            log(
-                "warn",
-                "segmenter.sam3.label_failed",
-                label=label,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            return None
-        masks = result.get("masks") or []
-        if not masks:
-            return None  # SAM3 found no instance of this concept
-        url = masks[0].get("url") if isinstance(masks[0], dict) else None
-        if not url:
-            return None
-        try:
-            mask_bytes, _ = await _fetch_url_bytes(url)
-            polygon = polygon_from_mask(Image.open(io.BytesIO(mask_bytes)))
-        except Exception as exc:
-            from obs import log
-
-            log(
-                "warn",
-                "segmenter.sam3.label_failed",
-                label=label,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            return None
-        if len(polygon) < MIN_VERTICES:
-            return None
-        boxes = result.get("boxes") or []
-        scores = result.get("scores") or []
-        box_h = float(boxes[0][3]) if boxes and len(boxes[0]) >= 4 else 0.0
-        score = _clamp01(scores[0]) if scores else 1.0
-        seg: SegmentEntity = {
-            "label": label,
-            "polygon": polygon,
-            "rel_height": 0.0,  # filled below, once we know the tallest
-            "est_height_m": None,
-            "score": score,
-        }
-        return seg, box_h
 
     # Bound the fan-out: a busy scene can emit many labels, and one paid fal SAM3
     # job per label (unbounded) is both a cost and a provider rate-limit hazard.
@@ -610,7 +668,14 @@ async def _segment_sam3(
 
     async def _bounded(label: str) -> tuple[SegmentEntity, float] | None:
         async with sem:
-            return await one(label)
+            return await _sam3_segment_label(
+                label,
+                model=model,
+                data_uri=data_uri,
+                det=box_by.get(label.lower()),
+                img_w=img_w,
+                img_h=img_h,
+            )
 
     results = [r for r in await asyncio.gather(*[_bounded(label) for label in capped]) if r]
     if not results:

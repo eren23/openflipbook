@@ -316,6 +316,44 @@ def build_route_intent(route: Route, source_sha256: str, width: int, height: int
             "checkpoints": checkpoints}
 
 
+def _validate_anchor_rectangles(
+    anchors: Sequence[RoutePoint],
+    rectangles: Sequence[SourceRectangle],
+    width: int,
+    height: int,
+) -> None:
+    for anchor, rectangle in zip(anchors, rectangles, strict=True):
+        expected_anchor = (
+            (rectangle.left + rectangle.width / 2) / width,
+            (rectangle.top + rectangle.height / 2) / height,
+        )
+        if abs(anchor.x - expected_anchor[0]) > 1e-12 or abs(anchor.y - expected_anchor[1]) > 1e-12:
+            raise ValueError("Route intent landmark anchor differs from its whole-building source crop")
+
+
+def _validate_checkpoint_intent(
+    actual: RouteCheckpointIntent, wanted: dict[str, Any], landmark_count: int
+) -> None:
+    if actual.index != wanted["index"] or actual.point.model_dump() != wanted["point"] or actual.turn != wanted["turn"]:
+        raise ValueError("Route intent local direction or turn differs from the source route")
+    if (
+        abs(actual.heading_degrees - wanted["heading_degrees"]) > 1e-5
+        or abs(actual.turn_from_previous_degrees - wanted["turn_from_previous_degrees"]) > 1e-5
+    ):
+        raise ValueError("Route intent heading differs from the source pixel aspect")
+    if len(actual.landmark_relations) != landmark_count:
+        raise ValueError("Route intent landmark inventory differs")
+    for relation, reference in zip(actual.landmark_relations, wanted["landmark_relations"], strict=True):
+        if (
+            relation.id != reference["id"]
+            or relation.label != reference["label"]
+            or relation.anchor.model_dump() != reference["anchor"]
+            or relation.sector != reference["sector"]
+            or abs(relation.relative_bearing_degrees - reference["relative_bearing_degrees"]) > 1e-5
+        ):
+            raise ValueError("Route intent landmark bearing or source association changed")
+
+
 def validate_route_intent(intent: RouteIntent, route: Route, source_sha256: str,
                           landmarks: Sequence[LandmarkIdentity], *, source: SourceImage | None = None,
                           rectangles: Sequence[SourceRectangle] | None = None) -> None:
@@ -331,24 +369,10 @@ def validate_route_intent(intent: RouteIntent, route: Route, source_sha256: str,
         raise ValueError("Route intent landmark inventory differs")
     anchors = [relation.anchor for relation in first]
     if rectangles:
-        for anchor, rectangle in zip(anchors, rectangles, strict=True):
-            expected_anchor = ((rectangle.left + rectangle.width / 2) / width, (rectangle.top + rectangle.height / 2) / height)
-            if abs(anchor.x - expected_anchor[0]) > 1e-12 or abs(anchor.y - expected_anchor[1]) > 1e-12:
-                raise ValueError("Route intent landmark anchor differs from its whole-building source crop")
+        _validate_anchor_rectangles(anchors, rectangles, width, height)
     expected = build_route_intent(route, source_sha256, width, height, landmarks, anchors)
     for actual, wanted in zip(intent.checkpoints, expected["checkpoints"], strict=True):
-        if actual.index != wanted["index"] or actual.point.model_dump() != wanted["point"] or actual.turn != wanted["turn"]:
-            raise ValueError("Route intent local direction or turn differs from the source route")
-        if (abs(actual.heading_degrees - wanted["heading_degrees"]) > 1e-5
-                or abs(actual.turn_from_previous_degrees - wanted["turn_from_previous_degrees"]) > 1e-5):
-            raise ValueError("Route intent heading differs from the source pixel aspect")
-        if len(actual.landmark_relations) != len(landmarks):
-            raise ValueError("Route intent landmark inventory differs")
-        for relation, reference in zip(actual.landmark_relations, wanted["landmark_relations"], strict=True):
-            if (relation.id != reference["id"] or relation.label != reference["label"]
-                    or relation.anchor.model_dump() != reference["anchor"] or relation.sector != reference["sector"]
-                    or abs(relation.relative_bearing_degrees - reference["relative_bearing_degrees"]) > 1e-5):
-                raise ValueError("Route intent landmark bearing or source association changed")
+        _validate_checkpoint_intent(actual, wanted, len(landmarks))
 
 
 class ReviewedPrior(StrictInput):
@@ -383,18 +407,7 @@ class ImageLedInput(StrictInput):
     repair: StillRepair | None = None
     context_features: list[str] = Field(default_factory=list, max_length=12)
 
-    @model_validator(mode="after")
-    def validate_bindings(self) -> Self:
-        if any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 200 for item in self.context_features):
-            raise ValueError("Context features must be non-empty strings within 200 characters")
-        if len(self.prompt.strip()) < 3:
-            raise ValueError("An appearance description is required")
-        if self.route.map_sha256 != self.source.sha256:
-            raise ValueError("The route must refer to the original source image")
-        if self.route.checkpoint_index >= len(self.route.points):
-            raise ValueError("The target checkpoint is outside this route")
-        if any(a == b for a, b in zip(self.route.points, self.route.points[1:], strict=False)):
-            raise ValueError("Adjacent route checkpoints must differ")
+    def _validate_landmarks(self) -> None:
         ids = [landmark.id for landmark in self.landmarks]
         labels = [unicodedata.normalize("NFKC", landmark.label.strip()).lower() for landmark in self.landmarks]
         if len(set(ids)) != len(ids) or len(set(labels)) != len(labels) or not all(labels):
@@ -403,6 +416,8 @@ class ImageLedInput(StrictInput):
             r = landmark.source_rectangle
             if not landmark.visual.strip() or r.left + r.width > self.source.width or r.top + r.height > self.source.height:
                 raise ValueError("A named architectural reference is outside the original image")
+
+    def _validate_prior_and_repair(self) -> list[SourceImage]:
         index = self.route.checkpoint_index
         if index > 0 and self.prior is None:
             raise ValueError("Later views need the immediately preceding reviewed artwork")
@@ -415,18 +430,43 @@ class ImageLedInput(StrictInput):
         if self.prior:
             images.append(self.prior.image)
         if self.repair:
-            if (self.repair.checkpoint_index != index or self.repair.source_sha256 != self.source.sha256
-                    or self.repair.target_sha256 != self.repair.image.sha256):
+            if (
+                self.repair.checkpoint_index != index
+                or self.repair.source_sha256 != self.source.sha256
+                or self.repair.target_sha256 != self.repair.image.sha256
+            ):
                 raise ValueError("Repair provenance differs from its exact source, target or checkpoint")
             images.append(self.repair.image)
             if self.repair.mask:
                 if (self.repair.mask.width, self.repair.mask.height) != (self.repair.image.width, self.repair.image.height):
                     raise ValueError("The repair mask must have the exact target dimensions")
                 images.append(self.repair.mask)
+        return images
+
+    @model_validator(mode="after")
+    def validate_bindings(self) -> Self:
+        if any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 200 for item in self.context_features):
+            raise ValueError("Context features must be non-empty strings within 200 characters")
+        if len(self.prompt.strip()) < 3:
+            raise ValueError("An appearance description is required")
+        if self.route.map_sha256 != self.source.sha256:
+            raise ValueError("The route must refer to the original source image")
+        if self.route.checkpoint_index >= len(self.route.points):
+            raise ValueError("The target checkpoint is outside this route")
+        if any(a == b for a, b in zip(self.route.points, self.route.points[1:], strict=False)):
+            raise ValueError("Adjacent route checkpoints must differ")
+        self._validate_landmarks()
+        images = self._validate_prior_and_repair()
         if sum(image.bytes for image in images) > MAX_INPUT_BYTES:
             raise ValueError("The image-led input exceeds its total byte limit")
-        validate_route_intent(self.route_intent, self.route, self.source.sha256, self.landmarks,
-                              source=self.source, rectangles=[landmark.source_rectangle for landmark in self.landmarks])
+        validate_route_intent(
+            self.route_intent,
+            self.route,
+            self.source.sha256,
+            self.landmarks,
+            source=self.source,
+            rectangles=[landmark.source_rectangle for landmark in self.landmarks],
+        )
         return self
 
 
@@ -623,16 +663,9 @@ def image_led_prompt(body: ImageLedInput) -> str:
     )
 
 
-@router.post("/generate")
-async def submit(body: ImageLedInput) -> dict[str, object]:
-    """Call only after the web durably marks its owned quoted job as submitting."""
-    config = configuration()
-    if not config["enabled"]:
-        raise HTTPException(503, "Image-led walking is not configured")
-    if (body.model != config["model"] or body.reservation != config["reservation"]
-            or json.dumps(body.parameters, sort_keys=True) != json.dumps(config["parameters"], sort_keys=True)):
-        raise HTTPException(409, "Image-led walk configuration changed")
-    selected = STILL_PROFILES[body.model]
+def _collect_and_validate_still_images(
+    body: ImageLedInput, selected: dict[str, Any]
+) -> list[SourceImage]:
     images = [body.source, *(landmark.image for landmark in body.landmarks)]
     if body.prior:
         images.insert(0, body.prior.image)
@@ -655,7 +688,12 @@ async def submit(body: ImageLedInput) -> dict[str, object]:
         validate_image(image)
     if body.repair and body.repair.mask:
         validate_image(body.repair.mask, mask=True)
-    fingerprint = input_fingerprint(body)
+    return images
+
+
+async def _build_still_payload(
+    body: ImageLedInput, images: list[SourceImage]
+) -> dict[str, Any]:
     payload = {key: value for key, value in body.parameters.items() if key != "prompt_version"}
     if body.model == FLUX_FILL_MODEL:
         assert body.repair is not None and body.repair.mask is not None
@@ -664,12 +702,30 @@ async def submit(body: ImageLedInput) -> dict[str, object]:
             mask_url=await to_fal_url(body.repair.mask.url),
             prompt=body.prompt.strip(),
         )
-    else:
-        prompt = image_led_prompt(body)
-        image_urls = [await to_fal_url(image.url) for image in images]
-        payload.update(image_urls=image_urls, prompt=prompt)
-        if body.repair and body.repair.mask:
-            payload["mask_url"] = await to_fal_url(body.repair.mask.url)
+        return payload
+    prompt = image_led_prompt(body)
+    image_urls = [await to_fal_url(image.url) for image in images]
+    payload.update(image_urls=image_urls, prompt=prompt)
+    if body.repair and body.repair.mask:
+        payload["mask_url"] = await to_fal_url(body.repair.mask.url)
+    return payload
+
+
+@router.post("/generate")
+async def submit(body: ImageLedInput) -> dict[str, object]:
+    """Call only after the web durably marks its owned quoted job as submitting."""
+    config = configuration()
+    if not config["enabled"]:
+        raise HTTPException(503, "Image-led walking is not configured")
+    if (
+        body.model != config["model"]
+        or body.reservation != config["reservation"]
+        or json.dumps(body.parameters, sort_keys=True) != json.dumps(config["parameters"], sort_keys=True)
+    ):
+        raise HTTPException(409, "Image-led walk configuration changed")
+    images = _collect_and_validate_still_images(body, STILL_PROFILES[body.model])
+    fingerprint = input_fingerprint(body)
+    payload = await _build_still_payload(body, images)
     request_id = await post_once(body.model, payload)
     return {
         "request_id": request_id,
@@ -816,6 +872,34 @@ async def raw_output_metadata(url: str) -> dict[str, object]:
     return raw
 
 
+def _poll_walk_state(state: object) -> str | None:
+    if isinstance(state, fal_client.Queued):
+        return "queued"
+    if isinstance(state, fal_client.InProgress):
+        return "running"
+    if isinstance(state, fal_client.Completed):
+        return "failed" if state.error else None
+    raise HTTPException(502, "Unknown image-led provider status")
+
+
+def _extract_ready_image_url(result: object, model: str) -> str | None:
+    if not isinstance(result, dict):
+        return None
+    # The depth preprocessor returns one "image"; still models return "images".
+    images = [result.get("image")] if model == DEPTH_MODEL else result.get("images")
+    flags = result.get("has_nsfw_concepts")
+    if (
+        not isinstance(images, list)
+        or len(images) != 1
+        or (flags is not None and (not isinstance(flags, list) or any(flags)))
+    ):
+        return None
+    image = images[0]
+    if not isinstance(image, dict) or not output_url(image.get("url")):
+        return None
+    return str(image["url"])
+
+
 @router.get("/requests/{request_id}")
 async def status(request_id: str, model: str = MODEL) -> dict[str, object]:
     if not valid_request_id(request_id):
@@ -826,37 +910,30 @@ async def status(request_id: str, model: str = MODEL) -> dict[str, object]:
     if not os.environ.get("SHARED_TOKEN") or not os.environ.get("FAL_KEY") or env_flag("MOCK_PROVIDERS"):
         raise HTTPException(503, "Image-led provider unavailable")
     state = await fal_client.status_async(model, request_id)
-    base = {"request_id": request_id, "model": model, "profile": PROFILE}
-    if isinstance(state, fal_client.Queued):
-        return {**base, "status": "queued"}
-    if isinstance(state, fal_client.InProgress):
-        return {**base, "status": "running"}
-    if not isinstance(state, fal_client.Completed):
-        raise HTTPException(502, "Unknown image-led provider status")
-    if state.error:
-        return {**base, "status": "failed"}
+    base: dict[str, object] = {"request_id": request_id, "model": model, "profile": PROFILE}
+    pending = _poll_walk_state(state)
+    if pending is not None:
+        return {**base, "status": pending}
     try:
         result = await fal_client.result_async(model, request_id)
     except FalClientHTTPError as error:
         if error.status_code == 422:
             return {**base, "status": "failed"}
         raise
-    # The depth preprocessor returns one "image"; still models return "images".
-    images = (None if not isinstance(result, dict)
-              else [result.get("image")] if model == DEPTH_MODEL else result.get("images"))
-    flags = result.get("has_nsfw_concepts") if isinstance(result, dict) else None
-    if (not isinstance(images, list) or len(images) != 1
-            or (flags is not None and (not isinstance(flags, list) or any(flags)))):
+    image_url = _extract_ready_image_url(result, model)
+    if image_url is None:
         return {**base, "status": "failed"}
-    image = images[0]
-    if not isinstance(image, dict) or not output_url(image.get("url")):
-        return {**base, "status": "failed"}
-    raw = await raw_output_metadata(str(image["url"]))
-    original = {"url": image["url"], "content_type": "image/png"}
+    raw = await raw_output_metadata(image_url)
+    original: dict[str, object] = {"url": image_url, "content_type": "image/png"}
     if "width" in raw and "height" in raw:
         original.update(width=raw["width"], height=raw["height"])
     return {
-        **base, "status": "ready", "image": original, "images": [original], "raw_image": raw,
-        "spatial_validation": "unmeasured", "identity_validation": "owner_review_required",
+        **base,
+        "status": "ready",
+        "image": original,
+        "images": [original],
+        "raw_image": raw,
+        "spatial_validation": "unmeasured",
+        "identity_validation": "owner_review_required",
         "accepted": False,
     }

@@ -9,6 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 
+def _parse_float(value: Any) -> float | None:
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if f != f else f
+
+
 def coerce_unit(
     value: Any,
     *,
@@ -22,20 +30,16 @@ def coerce_unit(
     per-mille, and values beyond 1000 can be dropped instead of clamped when the
     caller cannot know the source image pixel dimensions.
     """
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
+    f = _parse_float(value)
+    if f is None:
         return None
-    if f != f:  # NaN
-        return None
-    if percent and 2.0 < f <= 100.0:
-        f = f / 100.0
-    elif percent and 100.0 < f <= 1000.0:
-        f = f / 1000.0
-    elif percent and drop_beyond_ladder and abs(f) > 1000.0:
-        return None
-    if f < 0.0:
-        return 0.0 if clamp else None
-    if f > 1.0:
-        return 1.0 if clamp else None
+    if percent:
+        if 2.0 < f <= 100.0:
+            f /= 100.0
+        elif 100.0 < f <= 1000.0:
+            f /= 1000.0
+        elif drop_beyond_ladder and abs(f) > 1000.0:
+            return None
+    if not (0.0 <= f <= 1.0):
+        return max(0.0, min(1.0, f)) if clamp else None
     return f

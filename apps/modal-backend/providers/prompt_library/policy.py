@@ -160,10 +160,6 @@ def default_view(
             from_closeup=from_closeup,
             enter_index=enter_index,
         )
-    if rmode == "place_closeup":
-        # A closeup of something inside a SCENE: the reference pixels dictate
-        # the register (Kontext preserve-form) — never state a camera.
-        return None
     if rmode == "place_submap":
         # WITH a region crop this is a Kontext zoom-continue: projection is
         # dictated by the reference pixels (preserve-form rides the inherited
@@ -171,16 +167,14 @@ def default_view(
         # — the describe-a-place ROOT lands here (V1 finding 1) — and gets the
         # locked flat top-down camera. Non-world callers never see camera
         # text (the invariant), whatever render_mode they claim.
-        if not world_mode:
-            return None
-        return None if has_region else top_down_map()
+        return top_down_map() if (world_mode and not has_region) else None
     if rmode == "":
         # Query path: the only world-map cell. Map-shaped = no observer pose.
         is_map_shaped = not has_observer and level in (None, "map")
-        if world_mode and is_map_shaped:
-            return top_down_map()
-        return None
-    return None  # explainer, unknown render modes: legacy bytes
+        return top_down_map() if (world_mode and is_map_shaped) else None
+    # place_closeup (reference pixels dictate the register), explainer, and
+    # unknown render modes: legacy bytes.
+    return None
 
 
 def _scene_view(
@@ -216,6 +210,62 @@ def _scene_view(
     return base
 
 
+_SCENE_SPEC_FACTORIES = {
+    "eye_level": eye_level_scene,
+    "oblique": oblique_establishing,
+}
+
+
+def _scene_register_from_place(
+    place_form: str | None,
+    subject: str | None,
+    subject_context: str | None,
+) -> str | None:
+    """S3'/S4' (locale-proof place_form) then S3/S4 (English word tables;
+    interior beats complex on conflict)."""
+    pk = (place_form or "").strip().lower()
+    if pk == "interior":
+        return "eye_level"
+    if pk in ("complex", "landscape"):
+        return "oblique"
+    text = " ".join(s for s in (subject, subject_context) if s).lower()
+    if text and _matches(text, _INTERIOR_WORDS):
+        return "eye_level"
+    if text and _matches(text, _COMPLEX_WORDS):
+        return "oblique"
+    return None
+
+
+def _scene_register_from_footprint(
+    focus_footprint: tuple[float, float] | None,
+) -> str | None:
+    """S5 — footprint is the ONE trustworthy geometric size signal (A1), and
+    only when it isn't the perspective-seed constant."""
+    if not focus_footprint:
+        return None
+    w, d = float(focus_footprint[0]), float(focus_footprint[1])
+    if w <= 0 or d <= 0 or (w, d) == _PERSPECTIVE_SEED_FOOTPRINT:
+        return None
+    frac = max(w, d) / _MAP_FRAME_W
+    if frac >= _COMPLEX_FRAC:
+        return "oblique"
+    if frac <= _TINY_FRAC:
+        return "eye_level"
+    return None
+
+
+def _scene_register_from_tier(scale_tier: str | None) -> str | None:
+    """S6 — the scale-ladder rung (conservative set, see _ESTABLISHING_TIERS)."""
+    tier = (scale_tier or "").strip().lower()
+    if tier in _EYE_TIERS:
+        return "eye_level"
+    if tier in _ESTABLISHING_TIERS:
+        return "oblique"
+    if tier in _ASTRO_TIERS:
+        return "none"
+    return None
+
+
 def _scene_base(
     level: str | None,
     scale_tier: str | None,
@@ -226,54 +276,23 @@ def _scene_base(
     focus_footprint: tuple[float, float] | None,
     from_closeup: bool = False,
 ) -> ViewSpec | None:
-    # The ladder's descent rule: entering FROM a closeup always goes to
-    # GROUND LEVEL — the closeup already was the establishing shot, so a
-    # complex/landscape place lands in its grounds/courtyard instead of yet
-    # another aerial (the live failure: step_in=2.0 on every loop attempt
-    # because nothing ever descended the camera).
-    if from_closeup:
+    # Descent from a closeup, explicit "eye" level pill (S1), or non-place
+    # focus (S2) always lands at ground / eye level.
+    if (
+        from_closeup
+        or (level or "").lower() == "eye"
+        or (focus_kind or "").lower() in _NON_PLACE_KINDS
+    ):
         return eye_level_scene()
-    # S1 — the only meaningful level pill (street/building are dead constants).
-    if (level or "").lower() == "eye":
-        return eye_level_scene()
-    # S2 — you don't establish-shot a character/item.
-    if (focus_kind or "").lower() in _NON_PLACE_KINDS:
-        return eye_level_scene()
-    # S3'/S4' — the classifier's locale-proof read (V1 finding 6) beats words.
-    pk = (place_form or "").strip().lower()
-    if pk == "interior":
-        return eye_level_scene()
-    if pk in ("complex", "landscape"):
-        return oblique_establishing()
-    # S3/S4 — English word-table fallback; interior beats complex on conflict
-    # ("the castle's great hall" -> eye level).
-    text = " ".join(s for s in (subject, subject_context) if s).lower()
-    if text and _matches(text, _INTERIOR_WORDS):
-        return eye_level_scene()
-    if text and _matches(text, _COMPLEX_WORDS):
-        return oblique_establishing()
-    # S5 — footprint is the ONE trustworthy geometric size signal (A1), and
-    # only when it isn't the perspective-seed constant.
-    if focus_footprint:
-        w, d = float(focus_footprint[0]), float(focus_footprint[1])
-        if w > 0 and d > 0 and (w, d) != _PERSPECTIVE_SEED_FOOTPRINT:
-            frac = max(w, d) / _MAP_FRAME_W
-            if frac >= _COMPLEX_FRAC:
-                return oblique_establishing()
-            if frac <= _TINY_FRAC:
-                return eye_level_scene()
-    # S6 — the scale-ladder rung (conservative set, see _ESTABLISHING_TIERS).
-    tier = (scale_tier or "").strip().lower()
-    if tier in _EYE_TIERS:
-        return eye_level_scene()
-    if tier in _ESTABLISHING_TIERS:
-        return oblique_establishing()
-    if tier in _ASTRO_TIERS:
-        return None
-    # S7 — the unknown default: eye level, stated explicitly. Today's
-    # eval-proven enter behavior (9.33/10 medium), now deliberate; escalation
-    # to an establishing shot requires positive large-scale evidence.
-    return eye_level_scene()
+    # S3'/S4' -> S3/S4 -> S5 -> S6 -> S7 (default eye level).
+    register = (
+        _scene_register_from_place(place_form, subject, subject_context)
+        or _scene_register_from_footprint(focus_footprint)
+        or _scene_register_from_tier(scale_tier)
+        or "eye_level"
+    )
+    factory = _SCENE_SPEC_FACTORIES.get(register)
+    return factory() if factory is not None else None
 
 
 # --- The estimator bridge -----------------------------------------------------

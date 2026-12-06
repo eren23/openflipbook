@@ -54,6 +54,57 @@ def _vec2_ok(v: Any) -> bool:
     return isinstance(v, dict) and _num(v.get("x")) is not None and _num(v.get("y")) is not None
 
 
+def _check_footprint(eid: str, fp: Any) -> GeoIssue | None:
+    if not isinstance(fp, dict):
+        return GeoIssue("geo.bad_footprint", f"{eid}: footprint must be finite {{w,d}}")
+    fw, fd = _num(fp.get("w")), _num(fp.get("d"))
+    if fw is None or fd is None:
+        return GeoIssue("geo.bad_footprint", f"{eid}: footprint must be finite {{w,d}}")
+    if fw <= 0 or fd <= 0:
+        return GeoIssue("geo.nonpositive_footprint", f"{eid}: footprint must be > 0 ({fw}x{fd})")
+    return None
+
+
+def _check_geo_dimensions(eid: str, e: dict[str, Any]) -> list[GeoIssue]:
+    issues: list[GeoIssue] = []
+    if not _vec2_ok(e.get("pos")):
+        issues.append(GeoIssue("geo.bad_pos", f"{eid}: pos must be finite {{x,y}}"))
+    fp_issue = _check_footprint(eid, e.get("footprint"))
+    if fp_issue is not None:
+        issues.append(fp_issue)
+    h = _num(e.get("height"))
+    if h is None or h < 0:
+        issues.append(GeoIssue("geo.bad_height", f"{eid}: height must be finite and >= 0"))
+    for opt in ("elevation", "heading"):
+        if e.get(opt) is not None and _num(e[opt]) is None:
+            issues.append(GeoIssue("geo.bad_number", f"{eid}: {opt} must be finite when set"))
+    if e.get("scale") is not None:
+        s = _num(e["scale"])
+        if s is None or s <= 0:
+            issues.append(GeoIssue("geo.bad_scale", f"{eid}: scale must be finite and > 0 when set"))
+    return issues
+
+
+def _check_geo_metadata(
+    eid: str, e: dict[str, Any], ids: set[str], valid_tiers: frozenset[str] | None
+) -> list[GeoIssue]:
+    issues: list[GeoIssue] = []
+    c = _num(e.get("confidence"))
+    if c is None or not (0.0 <= c <= 1.0):
+        issues.append(GeoIssue("geo.bad_confidence", f"{eid}: confidence must be in [0,1]"))
+    if e.get("kind") not in ENTITY_KINDS:
+        issues.append(GeoIssue("geo.bad_kind", f"{eid}: kind {e.get('kind')!r} invalid"))
+    if e.get("source") not in GEO_SOURCES:
+        issues.append(GeoIssue("geo.bad_source", f"{eid}: source {e.get('source')!r} invalid"))
+    tier = e.get("scale_tier")
+    if tier is not None and valid_tiers is not None and tier not in valid_tiers:
+        issues.append(GeoIssue("geo.bad_tier", f"{eid}: scale_tier {tier!r} invalid"))
+    pid = e.get("parent_id")
+    if pid is not None and str(pid) not in ids:
+        issues.append(GeoIssue("geo.dangling_parent", f"{eid}: parent_id {pid!r} not in the set"))
+    return issues
+
+
 def check_geo_entities(
     entities: list[dict[str, Any]], *, valid_tiers: frozenset[str] | None = None
 ) -> list[GeoIssue]:
@@ -71,41 +122,8 @@ def check_geo_entities(
         elif eid in seen:
             issues.append(GeoIssue("geo.dup_id", f"duplicate entity id {eid!r}"))
         seen.add(eid)
-
-        if not _vec2_ok(e.get("pos")):
-            issues.append(GeoIssue("geo.bad_pos", f"{eid}: pos must be finite {{x,y}}"))
-        fp = e.get("footprint")
-        fw = _num(fp.get("w")) if isinstance(fp, dict) else None
-        fd = _num(fp.get("d")) if isinstance(fp, dict) else None
-        if fw is None or fd is None:
-            issues.append(GeoIssue("geo.bad_footprint", f"{eid}: footprint must be finite {{w,d}}"))
-        elif fw <= 0 or fd <= 0:
-            issues.append(
-                GeoIssue("geo.nonpositive_footprint", f"{eid}: footprint must be > 0 ({fw}x{fd})")
-            )
-        h = _num(e.get("height"))
-        if h is None or h < 0:
-            issues.append(GeoIssue("geo.bad_height", f"{eid}: height must be finite and >= 0"))
-        for opt in ("elevation", "heading"):
-            if e.get(opt) is not None and _num(e[opt]) is None:
-                issues.append(GeoIssue("geo.bad_number", f"{eid}: {opt} must be finite when set"))
-        if e.get("scale") is not None:
-            s = _num(e["scale"])
-            if s is None or s <= 0:
-                issues.append(GeoIssue("geo.bad_scale", f"{eid}: scale must be finite and > 0 when set"))
-        c = _num(e.get("confidence"))
-        if c is None or not (0.0 <= c <= 1.0):
-            issues.append(GeoIssue("geo.bad_confidence", f"{eid}: confidence must be in [0,1]"))
-        if e.get("kind") not in ENTITY_KINDS:
-            issues.append(GeoIssue("geo.bad_kind", f"{eid}: kind {e.get('kind')!r} invalid"))
-        if e.get("source") not in GEO_SOURCES:
-            issues.append(GeoIssue("geo.bad_source", f"{eid}: source {e.get('source')!r} invalid"))
-        tier = e.get("scale_tier")
-        if tier is not None and valid_tiers is not None and tier not in valid_tiers:
-            issues.append(GeoIssue("geo.bad_tier", f"{eid}: scale_tier {tier!r} invalid"))
-        pid = e.get("parent_id")
-        if pid is not None and str(pid) not in ids:
-            issues.append(GeoIssue("geo.dangling_parent", f"{eid}: parent_id {pid!r} not in the set"))
+        issues.extend(_check_geo_dimensions(eid, e))
+        issues.extend(_check_geo_metadata(eid, e, ids, valid_tiers))
     issues.extend(_parent_cycles(entities))
     return issues
 
@@ -129,6 +147,30 @@ def _parent_cycles(entities: list[dict[str, Any]]) -> list[GeoIssue]:
     return list({(i.code, i.detail): i for i in issues}.values())
 
 
+_PROJECTED_ENUM_CHECKS: tuple[tuple[str, str, frozenset[str]], ...] = (
+    ("h_pos", "proj.bad_hpos", H_POS),
+    ("v_pos", "proj.bad_vpos", V_POS),
+    ("size", "proj.bad_size", SIZE_BINS),
+)
+
+
+def _check_projected_item(pid: str, p: dict[str, Any]) -> list[GeoIssue]:
+    issues: list[GeoIssue] = []
+    for k in ("x_pct", "y_pct", "w_pct", "h_pct"):
+        v = _num(p.get(k))
+        if v is None:
+            issues.append(GeoIssue("proj.bad_pct", f"{pid}: {k} must be finite"))
+        elif not (-_PCT_EPS <= v <= 1.0 + _PCT_EPS):
+            issues.append(GeoIssue("proj.pct_range", f"{pid}: {k}={v} outside [0,1]"))
+    d = _num(p.get("depth"))
+    if d is None or d < 0:
+        issues.append(GeoIssue("proj.bad_depth", f"{pid}: depth must be finite and >= 0"))
+    for key, code, allowed in _PROJECTED_ENUM_CHECKS:
+        if p.get(key) not in allowed:
+            issues.append(GeoIssue(code, f"{pid}: {key} {p.get(key)!r} invalid"))
+    return issues
+
+
 def check_projected(layout: list[dict[str, Any]]) -> list[GeoIssue]:
     """Validate a ProjectedEntity[] (expected_layout — the prompt-injection input)."""
     issues: list[GeoIssue] = []
@@ -141,21 +183,7 @@ def check_projected(layout: list[dict[str, Any]]) -> list[GeoIssue]:
         if pid in seen:
             issues.append(GeoIssue("proj.dup_id", f"duplicate projected id {pid!r}"))
         seen.add(pid)
-        for k in ("x_pct", "y_pct", "w_pct", "h_pct"):
-            v = _num(p.get(k))
-            if v is None:
-                issues.append(GeoIssue("proj.bad_pct", f"{pid}: {k} must be finite"))
-            elif not (-_PCT_EPS <= v <= 1.0 + _PCT_EPS):
-                issues.append(GeoIssue("proj.pct_range", f"{pid}: {k}={v} outside [0,1]"))
-        d = _num(p.get("depth"))
-        if d is None or d < 0:
-            issues.append(GeoIssue("proj.bad_depth", f"{pid}: depth must be finite and >= 0"))
-        if p.get("h_pos") not in H_POS:
-            issues.append(GeoIssue("proj.bad_hpos", f"{pid}: h_pos {p.get('h_pos')!r} invalid"))
-        if p.get("v_pos") not in V_POS:
-            issues.append(GeoIssue("proj.bad_vpos", f"{pid}: v_pos {p.get('v_pos')!r} invalid"))
-        if p.get("size") not in SIZE_BINS:
-            issues.append(GeoIssue("proj.bad_size", f"{pid}: size {p.get('size')!r} invalid"))
+        issues.extend(_check_projected_item(pid, p))
     return issues
 
 

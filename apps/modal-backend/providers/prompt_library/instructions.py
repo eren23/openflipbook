@@ -426,6 +426,94 @@ def _enter_nano(
     return text.strip()
 
 
+def _gpt_change_sentence(
+    title: str, ctx: str, proj: str, view: ViewSpec, *, interior: bool
+) -> str:
+    if interior:
+        # INTERIOR ENTERS: the change-first sentence goes INDOORS — the
+        # camera doesn't just drop to eye level in front of the facade.
+        return (
+            f'Change the scene: step through the entrance INTO "{title}"{ctx} '
+            "and render the INDOOR view from ground level within it — an "
+            "enclosed interior with its inner walls, floor and ceiling or "
+            "rafters visible; NOT the building's exterior, NOT its facade, "
+            "NOT the surrounding streets or grounds."
+        )
+    if proj == "eye_level":
+        return (
+            "Change only the camera: move it from the overhead map view "
+            "(Image 1) to eye level, about 1.7 m up, standing inside "
+            f'"{title}"{ctx}{_facing_fragment(view)}.'
+        )
+    if proj == "top_down":
+        return (
+            "Change only the framing: re-render Image 1 as a flat top-down "
+            f'plan map of "{title}"{ctx}, closer in, looking straight down.'
+        )
+    if proj == "oblique":
+        pd = abs(float(view.get("pitch_deg") or 45.0))
+        return (
+            "Change only the camera: re-render Image 1 as a high-angle "
+            f"oblique aerial view{_corner_fragment(view)}, pitched about "
+            f"{pd:.0f} degrees below horizontal, rooftops and front facades "
+            "both visible."
+        )
+    # isometric
+    return (
+        "Change only the camera: re-render Image 1 as an isometric "
+        f"illustration{_corner_fragment(view)}, parallel edges, no "
+        "perspective convergence."
+    )
+
+
+def _gpt_preserve_sentence(
+    named: list[str],
+    view: ViewSpec,
+    *,
+    interior: bool,
+    exterior_appearance: str | None,
+) -> str:
+    if interior:
+        return _interior_invariants_sentence(named, exterior_appearance)
+    text = (
+        "Preserve: the architecture and building shapes, "
+        "materials, colour palette"
+    )
+    if named:
+        text += f", this exact landmark set ({'; '.join(named[:8])})"
+    if _lr_consistent_with_map(view):
+        return text + ", and their left/right relations as the map implies."
+    return text + ", and their relative positions as seen from this viewpoint."
+
+
+def _gpt_surroundings_sentence(
+    surroundings: str | None,
+    *,
+    pov: bool,
+    behind: str | None,
+    interior: bool,
+) -> str:
+    if pov:
+        return _pov_surroundings_text(surroundings, behind)
+    if interior:
+        return _surroundings_sentence(surroundings, interior=True)
+    if not (surroundings and surroundings.strip()):
+        return ""
+    part = (
+        " Keep the neighbours where the map placed them (map bearings): "
+        f"{surroundings.strip()}"
+    )
+    if not part.endswith("."):
+        part += "."
+    # Anti-widen (see _surroundings_sentence): neighbours are context,
+    # not subjects — never a reason to pull the camera back.
+    return (
+        part
+        + " The neighbours stay distant glimpses at the edges of frame — do "
+        "NOT widen or pull back the framing to include them."
+    )
+
+
 def _enter_gpt(
     title: str,
     named: list[str],
@@ -447,79 +535,22 @@ def _enter_gpt(
         if subject_context and subject_context.strip()
         else ""
     )
-    if interior:
-        # INTERIOR ENTERS: the change-first sentence goes INDOORS — the
-        # camera doesn't just drop to eye level in front of the facade.
-        change = (
-            f'Change the scene: step through the entrance INTO "{title}"{ctx} '
-            "and render the INDOOR view from ground level within it — an "
-            "enclosed interior with its inner walls, floor and ceiling or "
-            "rafters visible; NOT the building's exterior, NOT its facade, "
-            "NOT the surrounding streets or grounds."
-        )
-    elif proj == "eye_level":
-        change = (
-            "Change only the camera: move it from the overhead map view "
-            "(Image 1) to eye level, about 1.7 m up, standing inside "
-            f'"{title}"{ctx}{_facing_fragment(view)}.'
-        )
-    elif proj == "top_down":
-        change = (
-            "Change only the framing: re-render Image 1 as a flat top-down "
-            f'plan map of "{title}"{ctx}, closer in, looking straight down.'
-        )
-    elif proj == "oblique":
-        pd = abs(float(view.get("pitch_deg") or 45.0))
-        change = (
-            "Change only the camera: re-render Image 1 as a high-angle "
-            f"oblique aerial view{_corner_fragment(view)}, pitched about "
-            f"{pd:.0f} degrees below horizontal, rooftops and front facades "
-            "both visible."
-        )
-    else:  # isometric
-        change = (
-            "Change only the camera: re-render Image 1 as an isometric "
-            f"illustration{_corner_fragment(view)}, parallel edges, no "
-            "perspective convergence."
-        )
+    change = _gpt_change_sentence(title, ctx, proj, view, interior=interior)
     refs = "Image 1 is the map — the place itself."
     ref_name = "the reference"
     if style_ref:
         refs += " Image 2 is a style reference only — take no content from it."
         ref_name = "Image 2"
-    if interior:
-        text = (
-            f"{change} {refs} "
-            + _interior_invariants_sentence(named, exterior_appearance)
-        )
-    else:
-        text = (
-            f"{change} {refs} Preserve: the architecture and building shapes, "
-            "materials, colour palette"
-        )
-        if named:
-            text += f", this exact landmark set ({'; '.join(named[:8])})"
-        if _lr_consistent_with_map(view):
-            text += ", and their left/right relations as the map implies."
-        else:
-            text += ", and their relative positions as seen from this viewpoint."
-    if surroundings_pov:
-        text += _pov_surroundings_text(surroundings, surroundings_behind)
-    elif interior:
-        text += _surroundings_sentence(surroundings, interior=True)
-    elif surroundings and surroundings.strip():
-        text += (
-            " Keep the neighbours where the map placed them (map bearings): "
-            f"{surroundings.strip()}"
-        )
-        if not text.endswith("."):
-            text += "."
-        # Anti-widen (see _surroundings_sentence): neighbours are context,
-        # not subjects — never a reason to pull the camera back.
-        text += (
-            " The neighbours stay distant glimpses at the edges of frame — do "
-            "NOT widen or pull back the framing to include them."
-        )
+    preserve = _gpt_preserve_sentence(
+        named, view, interior=interior, exterior_appearance=exterior_appearance
+    )
+    text = f"{change} {refs} {preserve}"
+    text += _gpt_surroundings_sentence(
+        surroundings,
+        pov=surroundings_pov,
+        behind=surroundings_behind,
+        interior=interior,
+    )
     text += " " + _medium_sentence(proj, style_anchor, ref_name)
     text += (
         " Constraints: "
@@ -530,6 +561,73 @@ def _enter_gpt(
     if layout_clause.strip():
         text += "\n\n" + layout_clause.strip()
     return text.strip()
+
+
+def _kontext_lead(
+    title: str,
+    ctx: str,
+    proj: str,
+    *,
+    interior: bool,
+    exterior_appearance: str | None,
+) -> str:
+    if interior:
+        # Interior enter, Kontext grammar (frugal): one change sentence, the
+        # belongs-to-this-building preserve list, the medium.
+        text = (
+            f'Step through the entrance INTO this exact "{title}"{ctx} and '
+            "change the view to its enclosed INDOOR interior seen from ground "
+            "level — inner walls, floor and ceiling or rafters visible, NOT "
+            "the building's exterior, NOT its facade, NOT the surrounding "
+            "streets or grounds — while keeping an interior that plausibly "
+            "belongs to it: same materials, palette and construction"
+        )
+        if exterior_appearance and exterior_appearance.strip():
+            text += f" — {exterior_appearance.strip()}"
+        return text + (
+            ", an inner space that fits the building's shell (a round tower "
+            "encloses a round chamber; a tall building implies stairs, "
+            "galleries or upper floors)"
+        )
+    heads = {
+        "eye_level": f'Change the view to ground level inside this exact "{title}"{ctx}',
+        "top_down": (
+            f'Change the view of this exact "{title}"{ctx} to a flat '
+            "top-down plan view, looking straight down"
+        ),
+        "isometric": (
+            f'Change the view of this exact "{title}"{ctx} to an isometric '
+            "illustration with parallel edges and no perspective convergence"
+        ),
+    }
+    head = heads.get(
+        proj,
+        f'Change the view of this exact "{title}"{ctx} to a high-angle '
+        "three-quarter aerial view",
+    )
+    return (
+        f"{head} while preserving its exact architecture, walls, materials, "
+        "colours and landmarks"
+    )
+
+
+def _kontext_surroundings(
+    surroundings: str | None,
+    *,
+    pov: bool,
+    behind: str | None,
+    interior: bool,
+) -> str:
+    if pov:
+        return _pov_surroundings_text(surroundings, behind)
+    if not (surroundings and surroundings.strip()):
+        return ""
+    part = (
+        f" Through windows and doorways keep: {surroundings.strip()}"
+        if interior
+        else f" Beyond the walls keep: {surroundings.strip()}"
+    )
+    return part if part.endswith(".") else part + "."
 
 
 def _enter_kontext(
@@ -556,62 +654,25 @@ def _enter_kontext(
         else ""
     )
     medium = (style_anchor or "").strip() or "hand-drawn illustration"
-    if interior:
-        # Interior enter, Kontext grammar (frugal): one change sentence, the
-        # belongs-to-this-building preserve list, the medium.
-        text = (
-            f'Step through the entrance INTO this exact "{title}"{ctx} and '
-            "change the view to its enclosed INDOOR interior seen from ground "
-            "level — inner walls, floor and ceiling or rafters visible, NOT "
-            "the building's exterior, NOT its facade, NOT the surrounding "
-            "streets or grounds — while keeping an interior that plausibly "
-            "belongs to it: same materials, palette and construction"
-        )
-        if exterior_appearance and exterior_appearance.strip():
-            text += f" — {exterior_appearance.strip()}"
-        text += (
-            ", an inner space that fits the building's shell (a round tower "
-            "encloses a round chamber; a tall building implies stairs, "
-            "galleries or upper floors)"
-        )
-    elif proj == "eye_level":
-        head = f'Change the view to ground level inside this exact "{title}"{ctx}'
-    elif proj == "top_down":
-        head = (
-            f'Change the view of this exact "{title}"{ctx} to a flat '
-            "top-down plan view, looking straight down"
-        )
-    elif proj == "isometric":
-        head = (
-            f'Change the view of this exact "{title}"{ctx} to an isometric '
-            "illustration with parallel edges and no perspective convergence"
-        )
-    else:
-        head = (
-            f'Change the view of this exact "{title}"{ctx} to a high-angle '
-            "three-quarter aerial view"
-        )
-    if not interior:
-        text = (
-            f"{head} while preserving its exact architecture, walls, materials, "
-            "colours and landmarks"
-        )
+    text = _kontext_lead(
+        title,
+        ctx,
+        proj,
+        interior=interior,
+        exterior_appearance=exterior_appearance,
+    )
     if named:
         text += f" ({'; '.join(named[:8])})"
     text += (
         f", and the same {medium} medium — not a photograph, no photorealism. "
         + LETTERING_GUARD
     )
-    if surroundings_pov:
-        text += _pov_surroundings_text(surroundings, surroundings_behind)
-    elif surroundings and surroundings.strip():
-        text += (
-            f" Through windows and doorways keep: {surroundings.strip()}"
-            if interior
-            else f" Beyond the walls keep: {surroundings.strip()}"
-        )
-        if not text.endswith("."):
-            text += "."
+    text += _kontext_surroundings(
+        surroundings,
+        pov=surroundings_pov,
+        behind=surroundings_behind,
+        interior=interior,
+    )
     if layout_clause.strip():
         text += "\n\n" + layout_clause.strip()
     return text.strip()
@@ -709,46 +770,24 @@ def _redraw_zoom_instruction(
     return text.strip()
 
 
-def build_zoom_instruction(
+def _apply_label_free(text: str) -> str:
+    if LETTERING_GUARD in text:
+        return text.replace(LETTERING_GUARD, NO_LETTERING)
+    return f"{text} {NO_LETTERING}"
+
+
+def _build_zoom_body(
     page_title: str,
     facts: list[str],
-    layout_clause: str = "",
+    layout_clause: str,
     *,
-    style_anchor: str | None = None,
-    view: ViewSpec | None = None,
-    family: str | None = None,
-    label_free: bool = False,
-    register: str = "map",
-    faithful: bool = False,
-    redraw: bool = False,
+    style_anchor: str | None,
+    view: ViewSpec | None,
+    family: str | None,
+    register: str,
+    faithful: bool,
+    redraw: bool,
 ) -> str:
-    """Zoom-continue: same place, SAME camera, finer detail. view=None ->
-    today's exact string. With a view, the keep-camera fragment is spelled per
-    projection in PRESERVE form — any projection is honored, none is ever a
-    change (Kontext's native grammar; harmless on nano/gpt). label_free
-    (DOM-labels mode) swaps the lettering guard for the full no-text
-    directive. register="view" (place_closeup: the source is a perspective
-    SCENE, not a map) swaps the cartographic words on the legacy skeleton.
-    faithful (closeup rung) switches to pure magnification — no facts, no
-    elaboration. redraw (SUBMAP_REDRAW: world-mode map zooms rendered fresh
-    instead of crop-upscaled) switches to the re-render wording — map register
-    by construction, so view/family/register don't apply. Defaults keep every
-    instruction byte-identical."""
-    if label_free:
-        text = build_zoom_instruction(
-            page_title,
-            facts,
-            layout_clause,
-            style_anchor=style_anchor,
-            view=view,
-            family=family,
-            register=register,
-            faithful=faithful,
-            redraw=redraw,
-        )
-        if LETTERING_GUARD in text:
-            return text.replace(LETTERING_GUARD, NO_LETTERING)
-        return f"{text} {NO_LETTERING}"
     if redraw:
         return _redraw_zoom_instruction(
             page_title, facts, layout_clause, style_anchor=style_anchor
@@ -758,12 +797,10 @@ def build_zoom_instruction(
         # reference pixels carry the camera, and facts never ride a
         # magnification.
         return _faithful_zoom_instruction(page_title, layout_clause, register)
-    if view is None:
+    keep = camera.keep_view_fragment(view)
+    if view is None or not keep:
         return _legacy_zoom_instruction(page_title, facts, layout_clause, register)
     proj = str(view.get("projection") or "")
-    keep = camera.keep_view_fragment(view)
-    if not keep:
-        return _legacy_zoom_instruction(page_title, facts, layout_clause, register)
     title = page_title.strip() or "this place"
     noun = "map" if proj == "top_down" else "view"
     drift = (
@@ -795,6 +832,45 @@ def build_zoom_instruction(
     if layout_clause.strip():
         text += "\n\n" + layout_clause.strip()
     return text.strip()
+
+
+def build_zoom_instruction(
+    page_title: str,
+    facts: list[str],
+    layout_clause: str = "",
+    *,
+    style_anchor: str | None = None,
+    view: ViewSpec | None = None,
+    family: str | None = None,
+    label_free: bool = False,
+    register: str = "map",
+    faithful: bool = False,
+    redraw: bool = False,
+) -> str:
+    """Zoom-continue: same place, SAME camera, finer detail. view=None ->
+    today's exact string. With a view, the keep-camera fragment is spelled per
+    projection in PRESERVE form — any projection is honored, none is ever a
+    change (Kontext's native grammar; harmless on nano/gpt). label_free
+    (DOM-labels mode) swaps the lettering guard for the full no-text
+    directive. register="view" (place_closeup: the source is a perspective
+    SCENE, not a map) swaps the cartographic words on the legacy skeleton.
+    faithful (closeup rung) switches to pure magnification — no facts, no
+    elaboration. redraw (SUBMAP_REDRAW: world-mode map zooms rendered fresh
+    instead of crop-upscaled) switches to the re-render wording — map register
+    by construction, so view/family/register don't apply. Defaults keep every
+    instruction byte-identical."""
+    text = _build_zoom_body(
+        page_title,
+        facts,
+        layout_clause,
+        style_anchor=style_anchor,
+        view=view,
+        family=family,
+        register=register,
+        faithful=faithful,
+        redraw=redraw,
+    )
+    return _apply_label_free(text) if label_free else text
 
 
 def build_enter_instruction(

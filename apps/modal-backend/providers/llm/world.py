@@ -13,7 +13,13 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 
 from providers import llm as _llm
 
-from .client import ENTITY_KINDS, _coerce_scale, _system_message, _text_model, _vlm_model
+from .client import (
+    ENTITY_KINDS,
+    _coerce_scale,
+    _system_message,
+    _text_model,
+    _vlm_model,
+)
 
 if TYPE_CHECKING:
     # Annotation-only. The SceneGraph dataclasses are imported lazily at runtime
@@ -234,6 +240,44 @@ def _is_vec2(v: Any) -> TypeGuard[dict[str, Any]]:
     return isinstance(v, dict) and _is_number(v.get("x")) and _is_number(v.get("y"))
 
 
+def _parse_add_edit(d: dict[str, Any]) -> dict[str, Any] | None:
+    label = str(d.get("label", "")).strip()
+    pos = d.get("pos")
+    if not label or not _is_vec2(pos):
+        return None
+    edit: dict[str, Any] = {
+        "op": "add",
+        "label": label,
+        "pos": {"x": float(pos["x"]), "y": float(pos["y"])},
+    }
+    if _is_number(d.get("height")):
+        edit["height"] = float(d["height"])
+    fp = d.get("footprint")
+    if isinstance(fp, dict) and _is_number(fp.get("w")) and _is_number(fp.get("d")):
+        edit["footprint"] = {"w": float(fp["w"]), "d": float(fp["d"])}
+    return edit
+
+
+def _parse_targeted_edit(
+    op: str, target: str, d: dict[str, Any]
+) -> dict[str, Any] | None:
+    if op == "move" and _is_number(d.get("dx")) and _is_number(d.get("dy")):
+        return {
+            "op": "move",
+            "target": target,
+            "dx": float(d["dx"]),
+            "dy": float(d["dy"]),
+        }
+    if op == "set_height" and _is_number(d.get("height")):
+        return {"op": "set_height", "target": target, "height": float(d["height"])}
+    if op == "set_appearance":
+        visual = str(d.get("visual", "")).strip()
+        return {"op": "set_appearance", "target": target, "visual": visual} if visual else None
+    if op == "remove":
+        return {"op": "remove", "target": target}
+    return None
+
+
 def parse_entity_edits(payload: Any, valid_ids: set[str]) -> list[dict[str, Any]]:
     """Coerce an NL-edit reply into validated EntityGeoEdit dicts. Tolerant: an
     edit with an unknown op, a `target` not in `valid_ids`, or a missing/ill-typed
@@ -248,43 +292,12 @@ def parse_entity_edits(payload: Any, valid_ids: set[str]) -> list[dict[str, Any]
             continue
         op = str(d.get("op", "")).strip()
         if op == "add":
-            label = str(d.get("label", "")).strip()
-            pos = d.get("pos")
-            if not label or not _is_vec2(pos):
-                continue
-            edit: dict[str, Any] = {
-                "op": "add",
-                "label": label,
-                "pos": {"x": float(pos["x"]), "y": float(pos["y"])},
-            }
-            if _is_number(d.get("height")):
-                edit["height"] = float(d["height"])
-            fp = d.get("footprint")
-            if isinstance(fp, dict) and _is_number(fp.get("w")) and _is_number(fp.get("d")):
-                edit["footprint"] = {"w": float(fp["w"]), "d": float(fp["d"])}
+            edit = _parse_add_edit(d)
+        else:
+            target = str(d.get("target", "")).strip()
+            edit = _parse_targeted_edit(op, target, d) if target in valid_ids else None
+        if edit is not None:
             out.append(edit)
-            continue
-        target = str(d.get("target", "")).strip()
-        if op not in ("move", "set_height", "set_appearance", "remove"):
-            continue
-        if target not in valid_ids:
-            continue
-        if op == "move":
-            if not (_is_number(d.get("dx")) and _is_number(d.get("dy"))):
-                continue
-            out.append({"op": "move", "target": target,
-                        "dx": float(d["dx"]), "dy": float(d["dy"])})
-        elif op == "set_height":
-            if not _is_number(d.get("height")):
-                continue
-            out.append({"op": "set_height", "target": target, "height": float(d["height"])})
-        elif op == "set_appearance":
-            visual = str(d.get("visual", "")).strip()
-            if not visual:
-                continue
-            out.append({"op": "set_appearance", "target": target, "visual": visual})
-        else:  # remove
-            out.append({"op": "remove", "target": target})
     return out
 
 
@@ -331,6 +344,7 @@ async def edit_entities_nl(
     completion degrades to a thinner/empty plan rather than a wrong mutation."""
     from obs import span
 
+    del scene_view
     references = references or {}
     valid_ids = {str(e["id"]) for e in entities if e.get("id")}
     roster = _edit_roster(entities)
@@ -420,28 +434,9 @@ PLAN_WORLD_SYSTEM = (
 )
 
 
-def parse_scene_graph(payload: Any) -> SceneGraph:
-    """Coerce a planner reply into a SceneGraph. Tolerant: an entity missing
-    ref/label/visual or with an unknown kind is dropped; a relation whose subject
-    isn't a known entity ref, whose relation is unknown, or whose object resolves
-    to neither a known ref, a wall side, nor an empty region is dropped; clarifiers
-    capped at 2. Never raises — a weak completion degrades to a thinner graph."""
-    from ..layout_solver import EmptyRegion, PlannedEntity, PlannedRelation, SceneGraph
+def _parse_planned_entities(raw_entities: Any) -> tuple[list[PlannedEntity], set[str]]:
+    from ..layout_solver import PlannedEntity
 
-    if isinstance(payload, list):
-        # The same list-wrapping drift _safe_json tolerates — unwrap, don't discard.
-        payload = next((p for p in payload if isinstance(p, dict)), None)
-    if not isinstance(payload, dict):
-        payload = {}
-    kind = str(payload.get("place_kind", "place")).strip().lower()
-    if kind not in ENTITY_KINDS:
-        kind = "place"
-    bounds = payload.get("bounds_hint")
-    bounds_hint = None
-    if isinstance(bounds, dict) and _is_number(bounds.get("w")) and _is_number(bounds.get("h")):
-        bounds_hint = {"w": float(bounds["w"]), "h": float(bounds["h"])}
-
-    raw_entities = payload.get("entities")
     entities: list[PlannedEntity] = []
     refs: set[str] = set()
     for e in raw_entities if isinstance(raw_entities, list) else []:
@@ -455,15 +450,30 @@ def parse_scene_graph(payload: Any) -> SceneGraph:
             continue
         refs.add(ref)
         fp = e.get("footprint")
-        footprint = None
-        if isinstance(fp, dict) and _is_number(fp.get("w")) and _is_number(fp.get("d")):
-            footprint = {"w": float(fp["w"]), "d": float(fp["d"])}
+        footprint = (
+            {"w": float(fp["w"]), "d": float(fp["d"])}
+            if isinstance(fp, dict) and _is_number(fp.get("w")) and _is_number(fp.get("d"))
+            else None
+        )
         height = float(e["height"]) if _is_number(e.get("height")) else None
         count = max(1, int(e["count"])) if _is_number(e.get("count")) else 1
-        entities.append(PlannedEntity(ref=ref, kind=ekind, label=label, visual=visual,
-                                      footprint=footprint, height=height, count=count))
+        entities.append(
+            PlannedEntity(
+                ref=ref,
+                kind=ekind,
+                label=label,
+                visual=visual,
+                footprint=footprint,
+                height=height,
+                count=count,
+            )
+        )
+    return entities, refs
 
-    raw_regions = payload.get("empty_regions")
+
+def _parse_empty_regions(raw_regions: Any) -> tuple[list[EmptyRegion], set[str]]:
+    from ..layout_solver import EmptyRegion
+
     empty_regions: list[EmptyRegion] = []
     region_refs: set[str] = set()
     for r in raw_regions if isinstance(raw_regions, list) else []:
@@ -475,18 +485,28 @@ def parse_scene_graph(payload: Any) -> SceneGraph:
             continue
         region_refs.add(rref)
         approx = r.get("approx")
-        ap = None
-        if isinstance(approx, dict) and all(_is_number(approx.get(k)) for k in ("x", "y", "w", "h")):
-            ap = {k: float(approx[k]) for k in ("x", "y", "w", "h")}
+        ap = (
+            {k: float(approx[k]) for k in ("x", "y", "w", "h")}
+            if isinstance(approx, dict)
+            and all(_is_number(approx.get(k)) for k in ("x", "y", "w", "h"))
+            else None
+        )
         empty_regions.append(EmptyRegion(ref=rref, note=note, approx=ap))
+    return empty_regions, region_refs
 
-    def _ok_object(o: str) -> bool:
-        if o in refs or o in region_refs:
-            return True
-        toks = o.lower().replace("_", " ").replace("-", " ").split()
-        return any(t in _WALL_WORDS for t in toks)
 
-    raw_relations = payload.get("relations")
+def _ok_relation_object(obj: str, refs: set[str], region_refs: set[str]) -> bool:
+    if obj in refs or obj in region_refs:
+        return True
+    toks = obj.lower().replace("_", " ").replace("-", " ").split()
+    return any(t in _WALL_WORDS for t in toks)
+
+
+def _parse_planned_relations(
+    raw_relations: Any, refs: set[str], region_refs: set[str]
+) -> list[PlannedRelation]:
+    from ..layout_solver import PlannedRelation
+
     relations: list[PlannedRelation] = []
     for rel in raw_relations if isinstance(raw_relations, list) else []:
         if not isinstance(rel, dict):
@@ -494,21 +514,54 @@ def parse_scene_graph(payload: Any) -> SceneGraph:
         subj = str(rel.get("subject", "")).strip()
         relation = str(rel.get("relation", "")).strip().lower()
         obj = str(rel.get("object", "")).strip()
-        if subj not in refs or relation not in _PLAN_RELATIONS or not _ok_object(obj):
+        if subj not in refs or relation not in _PLAN_RELATIONS or not _ok_relation_object(obj, refs, region_refs):
             continue
         gap = float(rel["gap"]) if _is_number(rel.get("gap")) else None
         relations.append(PlannedRelation(subject=subj, relation=relation, object=obj, gap=gap))
+    return relations
 
-    def _strs(key: str, cap: int | None = None) -> list[str]:
-        v = payload.get(key, [])
-        out = [str(s).strip() for s in v if isinstance(s, str) and str(s).strip()] if isinstance(v, list) else []
-        return out[:cap] if cap is not None else out
 
+def _coerce_str_list(raw: Any, cap: int | None = None) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out = [str(s).strip() for s in raw if isinstance(s, str) and str(s).strip()]
+    return out[:cap] if cap is not None else out
+
+
+def parse_scene_graph(payload: Any) -> SceneGraph:
+    """Coerce a planner reply into a SceneGraph. Tolerant: an entity missing
+    ref/label/visual or with an unknown kind is dropped; a relation whose subject
+    isn't a known entity ref, whose relation is unknown, or whose object resolves
+    to neither a known ref, a wall side, nor an empty region is dropped; clarifiers
+    capped at 2. Never raises — a weak completion degrades to a thinner graph."""
+    from ..layout_solver import SceneGraph
+
+    if isinstance(payload, list):
+        # The same list-wrapping drift _safe_json tolerates — unwrap, don't discard.
+        payload = next((p for p in payload if isinstance(p, dict)), None)
+    if not isinstance(payload, dict):
+        payload = {}
+    kind = str(payload.get("place_kind", "place")).strip().lower()
+    if kind not in ENTITY_KINDS:
+        kind = "place"
+    bounds = payload.get("bounds_hint")
+    bounds_hint = (
+        {"w": float(bounds["w"]), "h": float(bounds["h"])}
+        if isinstance(bounds, dict) and _is_number(bounds.get("w")) and _is_number(bounds.get("h"))
+        else None
+    )
+    entities, refs = _parse_planned_entities(payload.get("entities"))
+    empty_regions, region_refs = _parse_empty_regions(payload.get("empty_regions"))
+    relations = _parse_planned_relations(payload.get("relations"), refs, region_refs)
     return SceneGraph(
         place_label=str(payload.get("place_label", "")).strip() or "the place",
-        place_kind=kind, bounds_hint=bounds_hint, entities=entities,
-        relations=relations, empty_regions=empty_regions,
-        clarifiers=_strs("clarifiers", 2), contradictions=_strs("contradictions"),
+        place_kind=kind,
+        bounds_hint=bounds_hint,
+        entities=entities,
+        relations=relations,
+        empty_regions=empty_regions,
+        clarifiers=_coerce_str_list(payload.get("clarifiers"), 2),
+        contradictions=_coerce_str_list(payload.get("contradictions")),
     )
 
 

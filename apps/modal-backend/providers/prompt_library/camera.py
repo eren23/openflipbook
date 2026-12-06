@@ -238,20 +238,23 @@ def pitch_bucket(pitch_deg: float) -> str:
     return "eye_level"
 
 
+def _numeric_height_register(height: float) -> str:
+    if height <= 0.6:
+        return "ground"
+    if height < 10.0:
+        return "eye"
+    if height < 30.0:
+        return "rooftop"
+    return "aerial"
+
+
 def height_register(camera_height: str | float | None) -> str | None:
     """camera_height (register string or world units) -> register, or None."""
     if camera_height is None:
         return None
     if isinstance(camera_height, str):
         return camera_height if camera_height in HEIGHT_PHRASES else None
-    h = float(camera_height)
-    if h <= 0.6:
-        return "ground"
-    if h < 10.0:
-        return "eye"
-    if h < 30.0:
-        return "rooftop"
-    return "aerial"
+    return _numeric_height_register(float(camera_height))
 
 
 def keep_view_clause(view: ViewSpec | None) -> str:
@@ -352,6 +355,42 @@ def _fov_fragment(view: ViewSpec, photo: bool) -> str:
     return "the framing is " + _FOV_DRAWN[bucket]
 
 
+def _pose_sentence(
+    view: ViewSpec,
+    observer: ObserverPoseDict | None,
+    proj: str,
+    landmark: str | None,
+    photo: bool,
+    height_phrase: str,
+) -> str:
+    if proj == "top_down":
+        # The north pin only when the spec stamped a map orientation
+        # (policy's TOP_DOWN_MAP sets azimuth_deg=0); a pinned plan view of a
+        # scene has no compass claim to make.
+        return (
+            "North is at the top of the map."
+            if view.get("azimuth_deg") == 0.0
+            else ""
+        )
+    main = [
+        f
+        for f in (
+            height_phrase,
+            _pitch_fragment(view, observer, proj),
+            _azimuth_fragment(view, observer, landmark),
+        )
+        if f
+    ]
+    fov = _fov_fragment(view, photo)
+    if main and fov:
+        return "The view is " + ", ".join(main) + "; " + fov + "."
+    if main:
+        return "The view is " + ", ".join(main) + "."
+    if fov:
+        return fov[0].upper() + fov[1:] + "."
+    return ""
+
+
 def camera_clause(
     view: ViewSpec | None,
     observer: ObserverPoseDict | None = None,
@@ -381,41 +420,15 @@ def camera_clause(
         return _KEEP_VIEW[proj]
 
     medium_name = (medium or "").strip() or "hand-drawn illustration"
-    photo = is_photo_medium(medium)
-
     reg, height_phrase = _height_fragment(view, observer, proj)
-    if proj == "top_down":
-        # The north pin only when the spec stamped a map orientation
-        # (policy's TOP_DOWN_MAP sets azimuth_deg=0); a pinned plan view of a
-        # scene has no compass claim to make.
-        pose = (
-            "North is at the top of the map."
-            if view.get("azimuth_deg") == 0.0
-            else ""
-        )
-    else:
-        main = [
-            f
-            for f in (
-                height_phrase,
-                _pitch_fragment(view, observer, proj),
-                _azimuth_fragment(view, observer, landmark),
-            )
-            if f
-        ]
-        fov = _fov_fragment(view, photo)
-        if main and fov:
-            pose = "The view is " + ", ".join(main) + "; " + fov + "."
-        elif main:
-            pose = "The view is " + ", ".join(main) + "."
-        elif fov:
-            pose = fov[0].upper() + fov[1:] + "."
-        else:
-            pose = ""
-
-    negative = lang["negative"]
-    if proj == "eye_level" and reg in ("rooftop", "aerial"):
-        negative = _EYE_LEVEL_RAISED_NEGATIVE
+    pose = _pose_sentence(
+        view, observer, proj, landmark, is_photo_medium(medium), height_phrase
+    )
+    negative = (
+        _EYE_LEVEL_RAISED_NEGATIVE
+        if proj == "eye_level" and reg in ("rooftop", "aerial")
+        else lang["negative"]
+    )
 
     parts: list[str] = []
     if fam == "gpt_image" and proj in _GPT_LEAD:
@@ -424,10 +437,9 @@ def camera_clause(
     if pose:
         parts.append(pose)
     parts.append(lang["medium_rider"].format(medium=medium_name))
-    if fam == "gpt_image":
-        parts.append("Constraints: " + GPT_CONSTRAINTS[proj])
-    else:
-        parts.append(negative)
+    parts.append(
+        "Constraints: " + GPT_CONSTRAINTS[proj] if fam == "gpt_image" else negative
+    )
     return " ".join(parts)
 
 

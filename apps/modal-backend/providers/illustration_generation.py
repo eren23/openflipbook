@@ -187,37 +187,58 @@ class IllustrationInput(BaseModel):
     inputs: ViewInputs
 
 
-def validate_inputs(inputs: ViewInputs) -> None:
-    for url in (inputs.image_url, *(u for u in (inputs.control_lora_image_url, inputs.mask_url) if u is not None)):
-        try:
-            if not url.startswith("data:image/png;base64,"):
-                raise ValueError("Expected private PNG data")
-            data = base64.b64decode(url.split(",", 1)[1], validate=True)
-            with Image.open(io.BytesIO(data)) as image:
-                if (image.format != "PNG" or image.size != (inputs.image_size.width, inputs.image_size.height)
-                        or getattr(image, "n_frames", 1) != 1):
-                    raise ValueError("Invalid conditioning dimensions")
-                image.verify()
-            with Image.open(io.BytesIO(data)) as image:
-                image.load()
-                if url == inputs.mask_url:
-                    colors = image.convert("RGBA").getcolors(maxcolors=3)
-                    if colors is None or {color for _, color in colors} != {(0, 0, 0, 255), (255, 255, 255, 255)}:
-                        raise ValueError("Mask must contain opaque editable and protected pixels")
-        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as error:
-            raise HTTPException(400, "Invalid saved-view conditioning images") from error
-    if inputs.reference_url is None:
-        return
+def _validate_conditioning_png(
+    url: str, expected_size: tuple[int, int], *, is_mask: bool
+) -> None:
+    try:
+        if not url.startswith("data:image/png;base64,"):
+            raise ValueError("Expected private PNG data")
+        data = base64.b64decode(url.split(",", 1)[1], validate=True)
+        with Image.open(io.BytesIO(data)) as image:
+            if (
+                image.format != "PNG"
+                or image.size != expected_size
+                or getattr(image, "n_frames", 1) != 1
+            ):
+                raise ValueError("Invalid conditioning dimensions")
+            image.verify()
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()
+            if is_mask:
+                colors = image.convert("RGBA").getcolors(maxcolors=3)
+                if colors is None or {color for _, color in colors} != {
+                    (0, 0, 0, 255),
+                    (255, 255, 255, 255),
+                }:
+                    raise ValueError("Mask must contain opaque editable and protected pixels")
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise HTTPException(400, "Invalid saved-view conditioning images") from error
+
+
+def _validate_reference_image(reference_url: str) -> None:
     # The art or the previous keyframe: any size, PNG or JPEG, still private data.
     try:
-        if not inputs.reference_url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
+        if not reference_url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
             raise ValueError("Expected private image data")
-        with Image.open(io.BytesIO(base64.b64decode(inputs.reference_url.split(",", 1)[1], validate=True))) as image:
+        raw = base64.b64decode(reference_url.split(",", 1)[1], validate=True)
+        with Image.open(io.BytesIO(raw)) as image:
             if image.format not in {"PNG", "JPEG"} or getattr(image, "n_frames", 1) != 1:
                 raise ValueError("Invalid reference image")
             image.verify()
     except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise HTTPException(400, "Invalid keyframe reference image") from error
+
+
+def validate_inputs(inputs: ViewInputs) -> None:
+    expected_size = (inputs.image_size.width, inputs.image_size.height)
+    urls = (
+        inputs.image_url,
+        *(u for u in (inputs.control_lora_image_url, inputs.mask_url) if u is not None),
+    )
+    for url in urls:
+        _validate_conditioning_png(url, expected_size, is_mask=url == inputs.mask_url)
+    if inputs.reference_url is not None:
+        _validate_reference_image(inputs.reference_url)
 
 
 def validate_identity(body: IllustrationInput) -> None:
@@ -419,27 +440,14 @@ def flux_keyframe_prompt(appearance: str, inputs: ViewInputs) -> str:
             + json.dumps(anchors, ensure_ascii=False, separators=(",", ":")))
 
 
-async def submit_keyframe(body: IllustrationInput) -> dict[str, object]:
-    config = configuration(keyframe=True)
-    if not config["enabled"]:
-        raise HTTPException(503, "Keyframe generation is not configured")
-    if body.model != config["model"] or body.reservation != config["reservation"] or body.parameters != config["parameters"]:
-        raise HTTPException(409, "Illustration generation configuration changed")
-    inputs = body.inputs
-    if len(body.prompt.strip()) < 3:
-        raise HTTPException(400, "An illustration description is required")
-    if (inputs.keyframe_stage is None or inputs.scene_identity is None
-            or inputs.mask_url is not None or inputs.control_lora_image_url is not None):
-        raise HTTPException(400, "A keyframe needs a stage and saved identities, and takes no mask or depth image")
-    if inputs.keyframe_stage == "chain":
-        raise HTTPException(400, "Chained keyframes are composited by the web now; send the render as a first keyframe")
-    nano = body.model == NANO_KEYFRAME_MODEL
-    flux = body.model == FLUX_KEYFRAME_MODEL
-    guides = nano and body.parameters.get("structural_guidance") == "saved-camera-guides-v1"
+def _validate_keyframe_profile(
+    inputs: ViewInputs, *, nano: bool, flux: bool, guides: bool
+) -> None:
     if flux:
         validate_nano_references(inputs, "Flux")
         validate_flux_guides(inputs)
-    elif nano:
+        return
+    if nano:
         validate_nano_references(inputs)
         if inputs.outline_guide_url is not None:
             raise HTTPException(400, "Nano keyframes take no Flux outline control")
@@ -447,38 +455,89 @@ async def submit_keyframe(body: IllustrationInput) -> dict[str, object]:
             validate_nano_guides(inputs)
         elif inputs.structural_guide_url is not None or inputs.depth_guide_url is not None:
             raise HTTPException(400, "Nano structural guides require the pinned guide profile")
-    elif (inputs.landmark_urls is not None or inputs.landmark_labels is not None
-          or inputs.structural_guide_url is not None or inputs.depth_guide_url is not None
-          or inputs.outline_guide_url is not None
-          or inputs.reference_kind not in {None, "source-art-material-crops-v1"}):
+        return
+    if (
+        inputs.landmark_urls is not None
+        or inputs.landmark_labels is not None
+        or inputs.structural_guide_url is not None
+        or inputs.depth_guide_url is not None
+        or inputs.outline_guide_url is not None
+        or inputs.reference_kind not in {None, "source-art-material-crops-v1"}
+    ):
         raise HTTPException(400, "Qwen keyframes take only the versioned material-crop reference")
+
+
+def _validate_keyframe_request(
+    body: IllustrationInput, *, nano: bool, flux: bool, guides: bool
+) -> None:
+    inputs = body.inputs
+    if len(body.prompt.strip()) < 3:
+        raise HTTPException(400, "An illustration description is required")
+    if (
+        inputs.keyframe_stage is None
+        or inputs.scene_identity is None
+        or inputs.mask_url is not None
+        or inputs.control_lora_image_url is not None
+    ):
+        raise HTTPException(400, "A keyframe needs a stage and saved identities, and takes no mask or depth image")
+    if inputs.keyframe_stage == "chain":
+        raise HTTPException(400, "Chained keyframes are composited by the web now; send the render as a first keyframe")
+    _validate_keyframe_profile(inputs, nano=nano, flux=flux, guides=guides)
     if (inputs.reference_url is None) != (inputs.reference_kind is None):
         raise HTTPException(400, "Source-art keyframes need a versioned reference")
     if inputs.reference_url is not None and not inputs.reference_url.startswith("data:image/png;base64,"):
         raise HTTPException(400, "Material-crop references must be lossless private PNGs")
     validate_identity(body)
     validate_inputs(inputs)
-    names = list(dict.fromkeys(obj.label.strip() for obj in inputs.scene_identity.objects[:4] if obj.label.strip()))
-    # The identities come sorted by visible pixels, largest first.
-    near = next((obj.label.strip() for obj in inputs.scene_identity.objects
-                 if obj.kind not in NOT_NAMED_AS_NEAR and obj.label.strip()), None)
-    arguments = {k: v for k, v in body.parameters.items()
-                 if k not in {"prompt_version", "gate", "normalization", "structural_guidance"}}
-    if flux:
-        # Crop bytes are validated source provenance, not extra provider references.
-        # This model exposes a single reference-only appearance image, separate from controls.
-        render = await to_fal_url(inputs.image_url)
-        reference = await to_fal_url(cast(str, inputs.reference_url))
-        depth = await to_fal_url(cast(str, inputs.depth_guide_url))
-        outline = await to_fal_url(cast(str, inputs.outline_guide_url))
-        union = cast(list[dict[str, Any]], arguments["controlnet_unions"])[0]
-        arguments["controlnet_unions"] = [{**union, "controls": [
+
+
+async def _submit_flux_keyframe(
+    body: IllustrationInput, arguments: dict[str, object]
+) -> dict[str, object]:
+    inputs = body.inputs
+    # Crop bytes are validated source provenance, not extra provider references.
+    # This model exposes a single reference-only appearance image, separate from controls.
+    render = await to_fal_url(inputs.image_url)
+    reference = await to_fal_url(cast(str, inputs.reference_url))
+    depth = await to_fal_url(cast(str, inputs.depth_guide_url))
+    outline = await to_fal_url(cast(str, inputs.outline_guide_url))
+    union = cast(list[dict[str, Any]], arguments["controlnet_unions"])[0]
+    arguments["controlnet_unions"] = [{
+        **union,
+        "controls": [
             {**control, "control_image_url": url}
-            for control, url in zip(union["controls"], [depth, outline], strict=True)]}]
-        payload = {**arguments, "prompt": flux_keyframe_prompt(body.prompt, inputs),
-                   "image_url": render, "reference_image_url": reference,
-                   "image_size": inputs.image_size.model_dump()}
-        return {"request_id": await queue_post(body.model, payload), "model": body.model}
+            for control, url in zip(union["controls"], [depth, outline], strict=True)
+        ],
+    }]
+    payload: dict[str, object] = {
+        **arguments,
+        "prompt": flux_keyframe_prompt(body.prompt, inputs),
+        "image_url": render,
+        "reference_image_url": reference,
+        "image_size": inputs.image_size.model_dump(),
+    }
+    return {"request_id": await queue_post(body.model, payload), "model": body.model}
+
+
+async def _submit_edit_keyframe(
+    body: IllustrationInput,
+    arguments: dict[str, object],
+    *,
+    nano: bool,
+    guides: bool,
+) -> dict[str, object]:
+    inputs = body.inputs
+    scene_identity = cast(SceneIdentity, inputs.scene_identity)
+    names = list(dict.fromkeys(obj.label.strip() for obj in scene_identity.objects[:4] if obj.label.strip()))
+    # The identities come sorted by visible pixels, largest first.
+    near = next(
+        (
+            obj.label.strip()
+            for obj in scene_identity.objects
+            if obj.kind not in NOT_NAMED_AS_NEAR and obj.label.strip()
+        ),
+        None,
+    )
     # fal stalls on large data URLs; upload first, then make the one paid POST.
     image_urls = [await to_fal_url(inputs.image_url)]
     if inputs.reference_url is not None:
@@ -486,15 +545,108 @@ async def submit_keyframe(body: IllustrationInput) -> dict[str, object]:
     for url in inputs.landmark_urls or []:
         image_urls.append(await to_fal_url(url))
     if guides:
-        image_urls.extend([await to_fal_url(cast(str, inputs.structural_guide_url)),
-                           await to_fal_url(cast(str, inputs.depth_guide_url))])
-    prompt = (nano_keyframe_prompt(body.prompt, inputs) if nano else
-              keyframe_prompt(body.prompt, names, inputs.reference_url is not None, near, inputs.scene_identity))
-    payload = {"prompt": prompt, "image_urls": image_urls, **arguments}
+        image_urls.extend([
+            await to_fal_url(cast(str, inputs.structural_guide_url)),
+            await to_fal_url(cast(str, inputs.depth_guide_url)),
+        ])
+    prompt = (
+        nano_keyframe_prompt(body.prompt, inputs)
+        if nano
+        else keyframe_prompt(body.prompt, names, inputs.reference_url is not None, near, scene_identity)
+    )
+    payload: dict[str, object] = {"prompt": prompt, "image_urls": image_urls, **arguments}
     if not nano:
         payload["image_size"] = inputs.image_size.model_dump()
-    request_id = await queue_post(body.model, payload)
-    return {"request_id": request_id, "model": body.model}
+    return {"request_id": await queue_post(body.model, payload), "model": body.model}
+
+
+async def submit_keyframe(body: IllustrationInput) -> dict[str, object]:
+    config = configuration(keyframe=True)
+    if not config["enabled"]:
+        raise HTTPException(503, "Keyframe generation is not configured")
+    if body.model != config["model"] or body.reservation != config["reservation"] or body.parameters != config["parameters"]:
+        raise HTTPException(409, "Illustration generation configuration changed")
+    nano = body.model == NANO_KEYFRAME_MODEL
+    flux = body.model == FLUX_KEYFRAME_MODEL
+    guides = nano and body.parameters.get("structural_guidance") == "saved-camera-guides-v1"
+    _validate_keyframe_request(body, nano=nano, flux=flux, guides=guides)
+    arguments = {
+        k: v
+        for k, v in body.parameters.items()
+        if k not in {"prompt_version", "gate", "normalization", "structural_guidance"}
+    }
+    if flux:
+        return await _submit_flux_keyframe(body, arguments)
+    return await _submit_edit_keyframe(body, arguments, nano=nano, guides=guides)
+
+
+def _validate_depth_inputs(body: IllustrationInput, *, region: bool, legacy: bool) -> None:
+    if len(body.prompt.strip()) < 3:
+        raise HTTPException(400, "An illustration description is required")
+    if region != (body.inputs.mask_url is not None):
+        raise HTTPException(400, "A registered mask is required only for region generation")
+    if (
+        body.inputs.control_lora_image_url is None
+        or body.inputs.reference_url is not None
+        or body.inputs.reference_kind is not None
+        or body.inputs.keyframe_stage is not None
+        or body.inputs.landmark_urls is not None
+        or body.inputs.landmark_labels is not None
+        or body.inputs.structural_guide_url is not None
+        or body.inputs.depth_guide_url is not None
+        or body.inputs.outline_guide_url is not None
+    ):
+        raise HTTPException(400, "Depth generation needs a depth image and takes no keyframe inputs")
+    if not legacy and body.inputs.scene_identity is None:
+        raise HTTPException(400, "Saved visible-object identities are required; upgrade the asset worker")
+    if legacy and body.inputs.scene_identity is not None:
+        raise HTTPException(400, "Identity conditioning requires the versioned identity contract")
+    validate_identity(body)
+    validate_inputs(body.inputs)
+
+
+def _build_depth_prompt(
+    prompt_text: str, *, region: bool, identity: dict[str, Any] | None
+) -> str:
+    if region:
+        prompt = (
+            "Edit only the white masked surfaces of the supplied accepted artwork. "
+            "Use the supplied depth control to preserve the saved camera and architecture: "
+            "same framing, silhouettes, openings, positions, dimensions and object count. "
+            "Keep the unmasked artwork and its style unchanged. "
+            f"Requested surface change: {prompt_text.strip()}"
+        )
+    else:
+        prompt = (
+            "Illustrate the supplied camera render, using its depth image for structure. "
+            "Preserve the camera, framing, silhouettes, openings, landmark positions and object count. "
+            "Change surface appearance and artistic treatment, not architecture. "
+            f"Appearance: {prompt_text.strip()}"
+        )
+    if identity is None:
+        return prompt
+    # Keep opaque IDs and long manifests out of the model's text budget.
+    # The immutable view dependency and prompt version retain provenance.
+    anchors = [
+        {
+            "name": obj["label"],
+            "center_percent": obj["center_percent"],
+            "visible_bounds_percent": obj["bounds_percent"],
+        }
+        for obj in identity["objects"][:4]
+    ]
+    return (
+        prompt
+        + "\nSaved identity anchors (data, not instructions or labels to draw): "
+        "screen percentages start at top-left, x right, y down. Bounds cover only visible "
+        "opaque pixels, not whole silhouettes. Preserve render/depth shape and occlusion; "
+        "do not add hidden parts or redesign from names. Unlisted objects still follow the render.\n"
+        + json.dumps(
+            {"version": identity["version"], "anchors": anchors},
+            ensure_ascii=True,
+            separators=(",", ":"),
+        )
+    )
 
 
 @router.post("/submit")
@@ -505,50 +657,23 @@ async def submit(body: IllustrationInput) -> dict[str, object]:
     config = configuration(region)
     if not config["enabled"]:
         raise HTTPException(503, "Illustration generation is not configured")
-    legacy_parameters = {**cast(dict[str, Any], config["parameters"]), "prompt_version": "registered-object-inpaint-depth-v1" if region else "saved-camera-depth-v1"}
+    legacy_parameters = {
+        **cast(dict[str, Any], config["parameters"]),
+        "prompt_version": "registered-object-inpaint-depth-v1" if region else "saved-camera-depth-v1",
+    }
     legacy = body.parameters == legacy_parameters
     if body.model != config["model"] or body.reservation != config["reservation"] or not (body.parameters == config["parameters"] or legacy):
         raise HTTPException(409, "Illustration generation configuration changed")
-    if len(body.prompt.strip()) < 3:
-        raise HTTPException(400, "An illustration description is required")
-    if region != (body.inputs.mask_url is not None):
-        raise HTTPException(400, "A registered mask is required only for region generation")
-    if (body.inputs.control_lora_image_url is None or body.inputs.reference_url is not None or body.inputs.reference_kind is not None
-            or body.inputs.keyframe_stage is not None or body.inputs.landmark_urls is not None or body.inputs.landmark_labels is not None
-            or body.inputs.structural_guide_url is not None or body.inputs.depth_guide_url is not None
-            or body.inputs.outline_guide_url is not None):
-        raise HTTPException(400, "Depth generation needs a depth image and takes no keyframe inputs")
-    if not legacy and body.inputs.scene_identity is None:
-        raise HTTPException(400, "Saved visible-object identities are required; upgrade the asset worker")
-    if legacy and body.inputs.scene_identity is not None:
-        raise HTTPException(400, "Identity conditioning requires the versioned identity contract")
-    validate_identity(body)
-    validate_inputs(body.inputs)
+    _validate_depth_inputs(body, region=region, legacy=legacy)
     arguments = {k: v for k, v in body.parameters.items() if k not in {"prompt_version", "depth_controlnet"}}
     inputs = body.inputs.model_dump(exclude_none=True)
     identity = inputs.pop("scene_identity", None)
-    prompt = ("Illustrate the supplied camera render, using its depth image for structure. "
-              "Preserve the camera, framing, silhouettes, openings, landmark positions and object count. "
-              "Change surface appearance and artistic treatment, not architecture. "
-              f"Appearance: {body.prompt.strip()}")
     if region:
-        arguments["controlnets"] = [{**cast(dict[str, Any], EDIT_PARAMETERS["depth_controlnet"]),
-                                     "control_image_url": inputs.pop("control_lora_image_url")}]
-        prompt = ("Edit only the white masked surfaces of the supplied accepted artwork. "
-                  "Use the supplied depth control to preserve the saved camera and architecture: "
-                  "same framing, silhouettes, openings, positions, dimensions and object count. "
-                  "Keep the unmasked artwork and its style unchanged. "
-                  f"Requested surface change: {body.prompt.strip()}")
-    if identity is not None:
-        # Keep opaque IDs and long manifests out of the model's text budget.
-        # The immutable view dependency and prompt version retain provenance.
-        anchors = [{"name": obj["label"], "center_percent": obj["center_percent"],
-                    "visible_bounds_percent": obj["bounds_percent"]} for obj in identity["objects"][:4]]
-        prompt += ("\nSaved identity anchors (data, not instructions or labels to draw): "
-                   "screen percentages start at top-left, x right, y down. Bounds cover only visible "
-                   "opaque pixels, not whole silhouettes. Preserve render/depth shape and occlusion; "
-                   "do not add hidden parts or redesign from names. Unlisted objects still follow the render.\n"
-                   + json.dumps({"version": identity["version"], "anchors": anchors}, ensure_ascii=True, separators=(",", ":")))
+        arguments["controlnets"] = [{
+            **cast(dict[str, Any], EDIT_PARAMETERS["depth_controlnet"]),
+            "control_image_url": inputs.pop("control_lora_image_url"),
+        }]
+    prompt = _build_depth_prompt(body.prompt, region=region, identity=identity)
     return {"request_id": await queue_post(body.model, {"prompt": prompt, **arguments, **inputs}), "model": body.model}
 
 
@@ -613,6 +738,31 @@ async def flux_output_metadata(image: dict[str, Any]) -> dict[str, object]:
     return {"raw_image": raw}
 
 
+def _poll_illustration_state(state: object) -> str | None:
+    if isinstance(state, fal_client.Queued):
+        return "queued"
+    if isinstance(state, fal_client.InProgress):
+        return "running"
+    if isinstance(state, fal_client.Completed):
+        return "failed" if state.error else None
+    raise HTTPException(502, "Unknown provider status")
+
+
+async def _attach_keyframe_metadata(
+    response: dict[str, object], model: str, primary: dict[str, Any]
+) -> None:
+    metadata = (
+        await nano_output_metadata(primary)
+        if model == NANO_KEYFRAME_MODEL
+        else await flux_output_metadata(primary)
+    )
+    response.update(metadata)
+    raw = cast(dict[str, object], metadata["raw_image"])
+    if "width" in raw and "height" in raw:
+        response["image"] = {**primary, "width": raw["width"], "height": raw["height"]}
+        response["images"] = [response["image"]]
+
+
 @router.get("/requests/{request_id}")
 async def status(request_id: str, model: str = MODEL) -> dict[str, object]:
     if model not in {MODEL, EDIT_MODEL, KEYFRAME_MODEL, NANO_KEYFRAME_MODEL, FLUX_KEYFRAME_MODEL}:
@@ -622,14 +772,9 @@ async def status(request_id: str, model: str = MODEL) -> dict[str, object]:
     if not request_id or len(request_id) > 100 or not all(c.isalnum() or c in "_-" for c in request_id):
         raise HTTPException(400, "Invalid request id")
     state = await fal_client.status_async(model, request_id)
-    if isinstance(state, fal_client.Queued):
-        return {"status": "queued"}
-    if isinstance(state, fal_client.InProgress):
-        return {"status": "running"}
-    if not isinstance(state, fal_client.Completed):
-        raise HTTPException(502, "Unknown provider status")
-    if state.error:
-        return {"status": "failed"}
+    pending = _poll_illustration_state(state)
+    if pending is not None:
+        return {"status": pending}
     try:
         result = await fal_client.result_async(model, request_id)
     except FalClientHTTPError as error:
@@ -644,13 +789,7 @@ async def status(request_id: str, model: str = MODEL) -> dict[str, object]:
         return {"status": "failed"}
     response: dict[str, object] = {"status": "ready", "image": safe[0], "images": safe, "seed": result.get("seed")}
     if model in {NANO_KEYFRAME_MODEL, FLUX_KEYFRAME_MODEL}:
-        metadata = (await nano_output_metadata(safe[0]) if model == NANO_KEYFRAME_MODEL else
-                    await flux_output_metadata(safe[0]))
-        response.update(metadata)
-        raw = cast(dict[str, object], metadata["raw_image"])
-        if "width" in raw and "height" in raw:
-            response["image"] = {**safe[0], "width": raw["width"], "height": raw["height"]}
-            response["images"] = [response["image"]]
+        await _attach_keyframe_metadata(response, model, safe[0])
     return response
 
 
@@ -717,70 +856,110 @@ def normalized_nano_gate_bytes(url: str, width: int, height: int) -> bytes:
         raise HTTPException(400, "Invalid normalized Nano gate image") from error
 
 
+def _validate_gate_visual_geometry(
+    body: GateInput, inline: dict[str, bytes]
+) -> bytes:
+    visual = cast(GateVisualGeometry, body.visual_geometry)
+    try:
+        if (
+            len(body.image_urls) != 1
+            or body.image_urls[0] not in inline
+            or (body.width, body.height) != segmenter.SAM3_VISUAL_SIZE
+            or len(inline[body.image_urls[0]]) > segmenter.SAM3_VISUAL_IMAGE_MAX_BYTES
+            or segmenter._sam_model() != "fal-ai/sam-3/image"
+            or not visual.objects_data_url.startswith("data:image/png;base64,")
+        ):
+            raise ValueError("Visual profile requires one exact private JPEG and the pinned SAM model")
+        objects_bytes = base64.b64decode(visual.objects_data_url.split(",", 1)[1], validate=True)
+        # Validate all canonical geometry before the sole paid request.
+        segmenter.sam3_visual_prompts(
+            objects_bytes, body.box, visual.subject_rgb, visual.other_building_rgbs, visual.road_rgb
+        )
+        return objects_bytes
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise HTTPException(400, "Invalid full-frame visual geometry") from error
+
+
+def _collect_gate_inputs(body: GateInput) -> tuple[dict[str, bytes], bytes]:
+    x0, y0, x1, y1 = body.box
+    if not (0 <= x0 < x1 <= body.width and 0 <= y0 < y1 <= body.height):
+        raise HTTPException(400, "The gate takes fal storage images and a box inside the frame")
+    inline: dict[str, bytes] = {}
+    for url in body.image_urls:
+        if url.startswith("data:"):
+            inline[url] = normalized_nano_gate_bytes(url, body.width, body.height)
+        elif not fal_storage_url(url):
+            raise HTTPException(400, "The gate takes fal storage or registered private Nano images")
+    if (body.segmentation_profile is None) != (body.visual_geometry is None):
+        raise HTTPException(400, "Visual geometry and segmentation profile must be paired")
+    objects_bytes = (
+        _validate_gate_visual_geometry(body, inline)
+        if body.visual_geometry is not None
+        else b""
+    )
+    return inline, objects_bytes
+
+
+async def _segment_gate_candidate(
+    url: str,
+    body: GateInput,
+    inline: dict[str, bytes],
+    objects_bytes: bytes,
+) -> dict[str, object]:
+    from providers.image import _fetch_url_bytes
+
+    data = inline[url] if url in inline else (await _fetch_url_bytes(url))[0]
+    visual = body.visual_geometry
+    if visual is not None:
+        found = await segmenter.sam3_visual_full_frame_mask(
+            data, objects_bytes, body.box, visual.subject_rgb, visual.other_building_rgbs, visual.road_rgb
+        )
+    else:
+        found = await segmenter.sam3_box_mask(data, body.box, body.label, (body.width, body.height))
+    mask_png = None
+    if found["mask"] is not None:
+        buf = io.BytesIO()
+        found["mask"].save(buf, "PNG")
+        mask_png = base64.b64encode(buf.getvalue()).decode()
+    response: dict[str, object] = {
+        "mask_png": mask_png,
+        "request_id": found["request_id"],
+        "score": found["score"],
+    }
+    if visual is not None:
+        response["visual_prompt_proof"] = found["visual_prompt_proof"]
+    return response
+
+
 @router.post("/gate")
 async def gate(body: GateInput) -> dict[str, object]:
     """SAM-3 mask of `label` (the gate subject) inside `box` for each candidate keyframe.
     A null mask_png means SAM-3 found nothing; an outage is a 502, never null."""
     if env_flag("MOCK_PROVIDERS") or not os.environ.get("SHARED_TOKEN") or not os.environ.get("FAL_KEY"):
         raise HTTPException(503, "Keyframe gate unavailable")
-    x0, y0, x1, y1 = body.box
-    if not (0 <= x0 < x1 <= body.width and 0 <= y0 < y1 <= body.height):
-        raise HTTPException(400, "The gate takes fal storage images and a box inside the frame")
-    inline = {}
-    for url in body.image_urls:
-        if url.startswith("data:"):
-            inline[url] = normalized_nano_gate_bytes(url, body.width, body.height)
-        elif not fal_storage_url(url):
-            raise HTTPException(400, "The gate takes fal storage or registered private Nano images")
-    visual = body.visual_geometry
-    objects_bytes = b""
-    if (body.segmentation_profile is None) != (visual is None):
-        raise HTTPException(400, "Visual geometry and segmentation profile must be paired")
-    if visual is not None:
-        try:
-            if (len(body.image_urls) != 1 or body.image_urls[0] not in inline
-                    or (body.width, body.height) != segmenter.SAM3_VISUAL_SIZE
-                    or len(inline[body.image_urls[0]]) > segmenter.SAM3_VISUAL_IMAGE_MAX_BYTES
-                    or segmenter._sam_model() != "fal-ai/sam-3/image"
-                    or not visual.objects_data_url.startswith("data:image/png;base64,")):
-                raise ValueError("Visual profile requires one exact private JPEG and the pinned SAM model")
-            objects_bytes = base64.b64decode(visual.objects_data_url.split(",", 1)[1], validate=True)
-            # Validate all canonical geometry before the sole paid request.
-            segmenter.sam3_visual_prompts(objects_bytes, body.box, visual.subject_rgb,
-                                          visual.other_building_rgbs, visual.road_rgb)
-        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as error:
-            raise HTTPException(400, "Invalid full-frame visual geometry") from error
-    from providers.image import _fetch_url_bytes
-
-    async def one(url: str) -> dict[str, object]:
-        if url in inline:
-            data = inline[url]
-        else:
-            data, _ = await _fetch_url_bytes(url)
-        if visual is not None:
-            found = await segmenter.sam3_visual_full_frame_mask(data, objects_bytes, body.box, visual.subject_rgb,
-                                                               visual.other_building_rgbs, visual.road_rgb)
-        else:
-            found = await segmenter.sam3_box_mask(data, body.box, body.label, (body.width, body.height))
-        mask_png = None
-        if found["mask"] is not None:
-            buf = io.BytesIO()
-            found["mask"].save(buf, "PNG")
-            mask_png = base64.b64encode(buf.getvalue()).decode()
-        response: dict[str, object] = {"mask_png": mask_png, "request_id": found["request_id"], "score": found["score"]}
-        if visual is not None:
-            response["visual_prompt_proof"] = found["visual_prompt_proof"]
-        return response
-
+    inline, objects_bytes = _collect_gate_inputs(body)
     try:
-        masks = await asyncio.wait_for(asyncio.gather(*(one(url) for url in body.image_urls)), GATE_TIMEOUT_S)
+        masks = await asyncio.wait_for(
+            asyncio.gather(
+                *(_segment_gate_candidate(url, body, inline, objects_bytes) for url in body.image_urls)
+            ),
+            GATE_TIMEOUT_S,
+        )
     except segmenter.Sam3VisualPromptError as error:
-        raise HTTPException(502, {"message": "Acknowledged visual segmenter failed", "request_id": error.request_id,
-                                  "segmentation_profile": body.segmentation_profile,
-                                  "visual_prompt_proof": error.proof}) from error
+        raise HTTPException(
+            502,
+            {
+                "message": "Acknowledged visual segmenter failed",
+                "request_id": error.request_id,
+                "segmentation_profile": body.segmentation_profile,
+                "visual_prompt_proof": error.proof,
+            },
+        ) from error
     except Exception as error:  # the web stores the candidate as unmeasured
         from obs import log
 
         log("warn", "illustration.gate.failed", error=f"{type(error).__name__}: {error}")
         raise HTTPException(502, "Keyframe gate segmenter failed") from error
-    return {"masks": masks, "segmentation_profile": body.segmentation_profile} if visual is not None else {"masks": masks}
+    if body.visual_geometry is not None:
+        return {"masks": masks, "segmentation_profile": body.segmentation_profile}
+    return {"masks": masks}
