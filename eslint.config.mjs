@@ -2,7 +2,19 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import nextPlugin from "@next/eslint-plugin-next";
 import reactHooks from "eslint-plugin-react-hooks";
+import sonarjs from "eslint-plugin-sonarjs";
 import globals from "globals";
+import { LEGACY_COMPLEXITY_FILES } from "./eslint.complexity-ratchet.mjs";
+
+const COMPLEXITY_RULES = {
+  complexity: ["error", { max: 10 }],
+  "max-depth": ["error", 3],
+  "sonarjs/cognitive-complexity": ["error", 15],
+  "sonarjs/no-duplicated-branches": "error",
+  "sonarjs/no-collapsible-if": "error",
+  "sonarjs/no-dead-store": "error",
+  "sonarjs/no-redundant-jump": "error",
+};
 
 export default tseslint.config(
   {
@@ -19,7 +31,6 @@ export default tseslint.config(
       "apps/web/next-env.d.ts",
       "apps/web/public/**",
       "scripts/perfbudget/report.json",
-      "scripts/record-demo/**",
     ],
   },
   js.configs.recommended,
@@ -33,9 +44,11 @@ export default tseslint.config(
     },
     plugins: {
       "react-hooks": reactHooks,
+      sonarjs,
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      ...COMPLEXITY_RULES,
       "@typescript-eslint/no-unused-vars": [
         "warn",
         {
@@ -44,7 +57,7 @@ export default tseslint.config(
           caughtErrorsIgnorePattern: "^_",
         },
       ],
-      "@typescript-eslint/no-explicit-any": "warn",
+      "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/consistent-type-imports": [
         "warn",
         { prefer: "type-imports", fixStyle: "inline-type-imports" },
@@ -65,11 +78,32 @@ export default tseslint.config(
     },
   },
   {
+    files: ["**/*.test.{ts,tsx,mjs,mts}", "apps/web/e2e/**/*.ts"],
+    rules: {
+      complexity: "off",
+      "max-depth": "off",
+      "sonarjs/cognitive-complexity": "off",
+      "sonarjs/no-duplicated-branches": "off",
+      "sonarjs/no-dead-store": "off",
+    },
+  },
+  {
+    files: LEGACY_COMPLEXITY_FILES,
+    rules: {
+      complexity: "off",
+      "max-depth": "off",
+      "sonarjs/cognitive-complexity": "off",
+    },
+  },
+  {
     files: ["scripts/**/*.{ts,mjs}", "apps/*/scripts/**/*.mjs", "**/*.config.{js,mjs,cjs,ts}"],
     // Recorders drive a browser, so page.evaluate bodies use DOM globals.
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
     rules: {
       "no-console": "off",
+      complexity: "off",
+      "max-depth": "off",
+      "sonarjs/cognitive-complexity": "off",
     },
   },
 );
