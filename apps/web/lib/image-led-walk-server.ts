@@ -195,7 +195,8 @@ async function forkImageLedWalk(db: Db, walk: ImageLedWalkDoc, input: Record<str
     if (read.image.width !== file.width || read.image.height !== file.height || read.image.content_type !== file.content_type) fail("Preserved artwork dimensions or format changed");
   }
   const priorLegs = walk.legs.slice(0, Math.max(0, index - 1));
-  for (const leg of priorLegs) if (leg.status === "ready") {
+  for (const leg of priorLegs) {
+    if (leg.status !== "ready") continue;
     if (!leg.video || !leg.original || leg.review.sha256 !== undefined && leg.review.sha256 !== leg.video.sha256 || !await verified(leg.video) || !await verified(leg.original)) fail("Preserved clip bytes changed", 503);
   }
   const seed = index > 0 ? walk.seed : undefined;

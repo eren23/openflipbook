@@ -102,8 +102,11 @@ export async function updateCreatorWorld(sessionId: string, body: unknown) {
   if (!patch) throw new CreatorError("Invalid world update", 400);
   if (patch.resume_place_id) {
     if (!await db.collection("place_scenes").findOne({ session_id: sessionId, place_id: patch.resume_place_id })) throw new CreatorError("Saved place not found", 404);
-  } else if (!await db.collection<NodeDoc>("nodes").findOne({ session_id: sessionId, ...(patch.resume_node_id ? { _id: patch.resume_node_id } : {}) })) {
-    if (patch.resume_node_id || !await db.collection("place_scenes").findOne({ session_id: sessionId })) throw new CreatorError("Saved view not found", 404);
+  } else if (
+    !await db.collection<NodeDoc>("nodes").findOne({ session_id: sessionId, ...(patch.resume_node_id ? { _id: patch.resume_node_id } : {}) })
+    && (patch.resume_node_id || !await db.collection("place_scenes").findOne({ session_id: sessionId }))
+  ) {
+    throw new CreatorError("Saved view not found", 404);
   }
   await db.collection<{ _id: string }>("creator_worlds").updateOne(
     { _id: sessionId }, { $set: { ...patch, ...(patch.resume_node_id || patch.resume_place_id ? { last_opened_at: new Date(), resume_view:null, ...(patch.resume_node_id ? { resume_place_id: null, artwork_node_id: patch.resume_node_id } : { resume_node_id: null }) } : {}) } }, { upsert: true },

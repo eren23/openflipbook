@@ -1,32 +1,31 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [
+    "apps/web/.next-*/**",
+    "apps/web/test-results/**",
+    "apps/modal-backend/**",
+    "scripts/blender/**"
+  ],
+  "ignoreDependencies": [
+    "tailwindcss",
+    "eslint-plugin-sonarjs",
+    "playwright"
+  ],
+  "ignoreBinaries": [
+    "modal",
+    "e2e"
+  ],
   "workspaces": {
     "apps/web": {
       "entry": [
-        "app/**/{page,layout,route,loading,error,not-found,template,default,global-error}.{ts,tsx}",
-        "next.config.{js,mjs,cjs,ts}",
-        "tests/**/*.{ts,tsx}",
-        "e2e/**/*.{ts,tsx}",
-        "**/*.test.{ts,tsx}"
-      ],
-      "project": ["**/*.{ts,tsx}"]
+        "app/**/{page,layout,loading,error,not-found,route,global-error}.{ts,tsx}",
+        "instrumentation*.ts",
+        "scripts/*.{ts,mjs}",
+        "e2e/**/*.spec.ts"
+      ]
     },
     "packages/config": {
-      "entry": ["src/index.ts"],
-      "project": ["src/**/*.ts"],
-      "includeEntryExports": false
-    },
-    "scripts/record-demo": {
-      "entry": ["record.ts", "record-geo.ts", "record-features.ts"],
-      "project": ["*.ts"]
-    },
-    "scripts/perfbudget": {
-      "entry": ["run.ts"],
-      "project": ["*.ts"]
-    },
-    "scripts/ux-bench": {
-      "entry": ["run.ts"],
-      "project": ["*.ts"]
+      "entry": ["src/index.ts"]
     }
   }
 }

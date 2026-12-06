@@ -232,8 +232,8 @@ async function verifyGoal(screenshotB64: string, goal: string): Promise<GoalVerd
 
 function evaluateSuccess(task: Task, finalUrl: string, trace: StepTrace[]): boolean {
   for (const criterion of task.success_criteria) {
-    if (criterion.includes("url contains") && criterion.includes("/n/")) {
-      if (!finalUrl.includes("/n/")) return false;
+    if (criterion.includes("url contains") && criterion.includes("/n/") && !finalUrl.includes("/n/")) {
+      return false;
     }
     if (criterion === "page has generated image" && trace.length < 2) return false;
   }

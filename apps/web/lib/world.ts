@@ -578,10 +578,8 @@ function reconcileAddedIntoExisting(
   now: Date
 ): void {
   // Only fill blanks for non-pinned entries; never blow away curated values.
-  if (!target.pinned_by_user) {
-    if (!target.appearance.trim() && added.appearance.trim()) {
-      target.appearance = added.appearance.trim();
-    }
+  if (!target.pinned_by_user && !target.appearance.trim() && added.appearance.trim()) {
+    target.appearance = added.appearance.trim();
   }
   if (added.aliases && added.aliases.length) {
     target.aliases = dedupeStrings([...target.aliases, ...added.aliases]);
