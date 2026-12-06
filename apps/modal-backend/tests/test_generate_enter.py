@@ -125,44 +125,20 @@ async def test_enter_routes_through_edit_with_region_source(
     assert any(e["type"] == "final" for e in events)
 
 
-async def test_enter_kill_switch_reverts_to_fresh(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # ENTER_EDIT_REF=false must be byte-identical to the old behaviour: fresh
-    # text-to-image with the (inert) reference stack.
-    monkeypatch.setenv("ENTER_EDIT_REF", "false")
-    monkeypatch.setenv("PROGRESSIVE_DRAFT", "false")
-    _mock_plan(monkeypatch)
-    edit = _mock_edit(monkeypatch)
-    gen = _mock_fresh(monkeypatch)
-
-    events = await _collect(_event_stream(_tap_body(), "t1"))
-
-    edit.assert_not_awaited()
-    gen.assert_awaited_once()
-    assert gen.await_args.kwargs["reference_urls"] == ["data:r", "data:p", "data:s"]
-    final = next(e for e in events if e["type"] == "final")
-    assert "image_op" not in final  # fresh path: additive key stays absent
-
-
 async def test_enter_skips_progressive_draft(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A text-only nano draft can't preview a conditioned edit — it would be a
     # second unconditioned reinvention flashing before the faithful render.
-    # VIEW_LOOP_PREVIEW is killed here so the assertion isolates the DRAFT
-    # race (the judged preview is a different, legitimate frame source).
     monkeypatch.setenv("PROGRESSIVE_DRAFT", "true")
-    monkeypatch.setenv("VIEW_LOOP_PREVIEW", "0")
     _mock_plan(monkeypatch)
     edit = _mock_edit(monkeypatch)
     gen = _mock_fresh(monkeypatch)
 
-    events = await _collect(_event_stream(_tap_body(image_tier="balanced"), "t1"))
+    await _collect(_event_stream(_tap_body(image_tier="balanced", verify=False), "t1"))
 
     edit.assert_awaited_once()
     gen.assert_not_awaited()  # the draft would have used generate_image
-    assert not [e for e in events if e["type"] == "progress"]
 
 
 async def test_enter_without_source_falls_back_to_fresh(
@@ -194,20 +170,16 @@ async def test_enter_final_event_shows_edit_route(
 ) -> None:
     # The final event must make the route machine-checkable: the edit model,
     # the enter instruction as final_prompt, and the additive image_op key.
-    # (View grammar off: this test pins the ROUTING, not the camera wording —
-    # tests/test_generate_view.py owns the view-aware instruction content.)
-    monkeypatch.setenv("VIEW_GRAMMAR", "false")
     _mock_plan(monkeypatch)
     _mock_edit(monkeypatch)
     _mock_fresh(monkeypatch)
 
-    events = await _collect(_event_stream(_tap_body(), "t1"))
+    events = await _collect(_event_stream(_tap_body(verify=False), "t1"))
 
     final = next(e for e in events if e["type"] == "final")
     assert final["image_model"] == "fal-ai/nano-banana-pro/edit"
     assert final["image_op"] == "enter_scene"
-    assert "Step INSIDE" in final["final_prompt"]
-    assert "ground level" in final["final_prompt"]
+    assert "The Stone Castle" in final["final_prompt"]
 
 
 async def test_enter_explicit_image_model_wins(
@@ -283,17 +255,12 @@ async def test_world_off_submap_request_still_zoom_continues(
     gen.assert_not_awaited()
 
 
-def test_same_place_judge_defaults_to_step_in(monkeypatch) -> None:
-    """The loop's same-place axis is zoom-aware by default — a city-wide
-    redraw of a tapped courtyard must not pass as 'the same place'.
-    ENTER_STEP_IN_JUDGE=false reverts to the plain continuation judge."""
+def test_same_place_judge_uses_step_in() -> None:
+    """The loop's same-place axis is zoom-aware: score_step_in."""
     import generate
     from providers import judge
 
-    monkeypatch.delenv("ENTER_STEP_IN_JUDGE", raising=False)
     assert generate._same_place_judge(judge) is judge.score_step_in
-    monkeypatch.setenv("ENTER_STEP_IN_JUDGE", "false")
-    assert generate._same_place_judge(judge) is judge.score_continuation
 
 
 # ---------- classic tap-zoom (TAP_ZOOM_CONTINUE, default ON) ------------------
@@ -380,22 +347,6 @@ async def test_classic_tap_prefetched_enter_as_explainer_stays_fresh(
     gen.assert_awaited_once()
     cont.assert_not_awaited()
     edit.assert_not_awaited()
-
-
-async def test_classic_tap_zoom_kill_switch_stays_fresh(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("TAP_ZOOM_CONTINUE", "false")
-    monkeypatch.setenv("PROGRESSIVE_DRAFT", "false")
-    _mock_plan(monkeypatch)
-    _mock_edit(monkeypatch)
-    cont = _mock_continue(monkeypatch)
-    gen = _mock_fresh(monkeypatch)
-
-    await _collect(_event_stream(_classic_body(), "t1"))
-
-    gen.assert_awaited_once()
-    cont.assert_not_awaited()
 
 
 async def test_classic_cold_tap_classified_scene_zoom_continues(
@@ -724,10 +675,9 @@ async def test_zoom_judge_keep_best_prefers_first_when_retry_worse(
     assert _b64.b64encode(b"jpeg-first").decode() in final["image_data_url"]
 
 
-async def test_zoom_judge_kill_switch_skips_judge(
+async def test_zoom_judge_verify_false_skips_judge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TAP_ZOOM_JUDGE", "false")
     _mock_plan(monkeypatch)
     _mock_edit(monkeypatch)
     cont = _mock_continue(monkeypatch)
@@ -737,6 +687,7 @@ async def test_zoom_judge_kill_switch_skips_judge(
     await _collect(
         _event_stream(
             _classic_body(
+                verify=False,
                 condition_image_urls=[_region_data_url(), "data:p"],
                 condition_roles=["region", "parent"],
             ),
@@ -863,25 +814,6 @@ async def test_interior_place_form_flips_instruction_to_indoor(
     assert "INDOOR" in instruction
     assert "NOT the building's exterior" in instruction
     assert "black basalt, no windows" in instruction
-
-
-async def test_interior_kill_switch_reverts_to_exterior_enter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("INTERIOR_ENTERS", "false")
-    monkeypatch.setenv("VIEW_LOOP", "false")
-    _mock_plan(monkeypatch)
-    edit = _mock_edit(monkeypatch)
-    _mock_fresh(monkeypatch)
-    _interior_resolution(monkeypatch, "interior")
-    captured = _spy_enter_instruction(monkeypatch)
-
-    events = await _collect(_event_stream(_interior_body(), "t1"))
-
-    assert captured["interior"] is False
-    assert "INDOOR" not in edit.await_args.args[1]
-    final = next(e for e in events if e["type"] == "final")
-    assert "scene_view" not in final  # no stamp when off
 
 
 async def test_complex_place_form_keeps_exterior_enter(
@@ -1104,34 +1036,11 @@ async def test_submap_redraw_model_env_override(
     assert cont.await_args.kwargs["model_override"] == "fal-ai/nano-banana-2/edit"
 
 
-async def test_submap_redraw_kill_switch_is_todays_kontext(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("WORLD_MODE", "true")
-    monkeypatch.setenv("SUBMAP_REDRAW", "false")
-    _mock_plan(monkeypatch)
-    _mock_edit(monkeypatch)
-    cont = _mock_continue(monkeypatch)
-    gen = _mock_fresh(monkeypatch)
-
-    events = await _collect(_event_stream(_world_submap_body(), "t1"))
-
-    cont.assert_awaited_once()
-    gen.assert_not_awaited()
-    assert cont.await_args.args[0] == "data:r"
-    assert cont.await_args.args[1].startswith("Zoom into")  # the legacy wording
-    assert cont.await_args.kwargs["model_override"] is None  # default Kontext
-    final = next(e for e in events if e["type"] == "final")
-    assert final["image_op"] == "zoom_continue"
-
-
 async def test_classic_submap_redraws_too(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Classic (world env off) submap zooms mush exactly like world ones —
-    # since the follow-up to #164 the redraw arms in classic mode as well:
-    # empty layout/topdown clauses, same loose-refs model, same judges.
-    monkeypatch.setenv("SUBMAP_REDRAW", "true")
+    # redraw arms in classic mode as well.
     _mock_plan(monkeypatch)
     _mock_edit(monkeypatch)
     cont = _mock_continue(monkeypatch)
@@ -1148,30 +1057,12 @@ async def test_classic_submap_redraws_too(
     assert final["image_op"] == "map_redraw"
 
 
-async def test_classic_submap_kill_switch_restores_kontext(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("SUBMAP_REDRAW", "false")
-    _mock_plan(monkeypatch)
-    _mock_edit(monkeypatch)
-    cont = _mock_continue(monkeypatch)
-
-    events = await _collect(_event_stream(_world_submap_body(), "t1"))
-
-    cont.assert_awaited_once()
-    assert cont.await_args.kwargs["model_override"] is None  # default Kontext
-    final = next(e for e in events if e["type"] == "final")
-    assert final["image_op"] == "zoom_continue"
-
-
 async def test_redraw_prompt_carries_clauses_and_style(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The redraw instruction = closer-richer wording + medium/style lock +
-    # lettering guard (+ the top-down map lever when armed), and it is also
-    # the reported final_prompt.
+    # lettering guard, and it is also the reported final_prompt.
     monkeypatch.setenv("WORLD_MODE", "true")
-    monkeypatch.setenv("WORLD_TOPDOWN_MAPS", "true")
     _mock_plan(monkeypatch)
     _mock_edit(monkeypatch)
     cont = _mock_continue(monkeypatch)
@@ -1185,7 +1076,6 @@ async def test_redraw_prompt_carries_clauses_and_style(
     assert "The Inner Bailey" not in prompt  # facts pulled the render off the crop
     assert "hand-drawn engraving, sepia ink" in prompt  # the medium lock
     assert "garbled" in prompt  # the lettering guard
-    assert "FLAT TOP-DOWN" in prompt  # the map lever rides the redraw
     final = next(e for e in events if e["type"] == "final")
     assert "EXACTLY the same framing" in final["final_prompt"]
 
@@ -1314,31 +1204,6 @@ async def test_zoom_detail_keep_best_spans_both_axes(
     assert cont.await_count == 2
     final = next(e for e in events if e["type"] == "final")
     assert _b64.b64encode(b"jpeg-first").decode() in final["image_data_url"]
-
-
-async def test_zoom_detail_kill_switch_never_calls_legibility(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("TAP_ZOOM_DETAIL", "false")
-    _mock_plan(monkeypatch)
-    _mock_edit(monkeypatch)
-    cont = _mock_continue(monkeypatch)
-    _mock_fresh(monkeypatch)
-    _mock_step_in(monkeypatch, [9.0])
-    leg = _mock_legibility(monkeypatch, [9.0])  # would pass — must not be asked
-
-    await _collect(
-        _event_stream(
-            _classic_body(
-                condition_image_urls=[_region_data_url(), "data:p"],
-                condition_roles=["region", "parent"],
-            ),
-            "t1",
-        )
-    )
-
-    cont.assert_awaited_once()
-    leg.assert_not_awaited()
 
 
 async def test_zoom_detail_skips_view_register_closeups(
@@ -1705,18 +1570,6 @@ async def test_interior_enter_drops_the_layout(
     assert "INDOOR" in edit.await_args.args[1]
     assert edit.await_args.kwargs["layout_ref_url"] is None
     assert "block layout" not in edit.await_args.args[1]
-
-
-async def test_observer_facing_flag_off_states_no_facing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("VIEW_LOOP", "false")
-    monkeypatch.setenv("ENTER_OBSERVER_FACING", "false")
-    _mock_plan(monkeypatch)
-    edit = _mock_edit(monkeypatch)
-    _mock_fresh(monkeypatch)
-    await _collect(_event_stream(_eye_level_body(), "t1"))
-    assert "facing" not in edit.await_args.args[1]
 
 
 async def test_re_enter_angle_beats_observer_gaze(

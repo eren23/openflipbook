@@ -427,12 +427,6 @@ def _grounding_sam3_on() -> bool:
     return env_flag("GROUNDING_SAM3")
 
 
-def _geometric_world_on() -> bool:
-    """Master gate for the geometric world (GEOMETRIC_WORLD). Off → the geo
-    endpoints (e.g. /edit-entities) are disabled and behave as if absent."""
-    return env_flag("GEOMETRIC_WORLD", "true")
-
-
 def _world_geometry_gen_on(world_mode: bool = False) -> bool:
     """Geometry steers generation (WORLD_GEOMETRY_GEN). Defaults ON under an
     active world mode — the layout clause is the only thing pinning the map's
@@ -465,23 +459,16 @@ def _layout_clause_for(body: GenerateBody, *, view_grammar: bool = False) -> str
         return ""
     from providers import geometry_prompt
 
-    # model_dump() erases the static type, but a ProjectedEntity Pydantic model
-    # dumps to exactly the ProjectedEntity TypedDict shape the prompt consumes.
     expected = cast(
         "list[ProjectedEntityDict]", [e.model_dump() for e in body.expected_layout]
     )
-    # LAYOUT_REGISTER_PIN (default off): append the strict-grid register
-    # sentence — the committed recon_base.v2 A/B winner against the pos_raw
-    # drift (AUDIT_BOX §4). Bench-blessed (#132: pos_raw 0.308 -> 0.604, no
-    # cell hurt) and default ON since the world-mode graduation; =0 reverts.
-    pin = env_flag("LAYOUT_REGISTER_PIN", "true")
     if not view_grammar:
-        return geometry_prompt.layout_constraints(expected, register_pin=pin)
+        return geometry_prompt.layout_constraints(expected, register_pin=True)
     return geometry_prompt.layout_constraints(
         expected,
         depth_layers=True,
         heights=_heights_for_view(body),
-        register_pin=pin,
+        register_pin=True,
     )
 
 
@@ -507,20 +494,8 @@ def _heights_for_view(body: GenerateBody) -> list[tuple[str, float, str]] | None
 def _same_place_judge(
     judge_mod: Any,
 ) -> Callable[[bytes, bytes], Awaitable[JudgeResult]]:
-    """The render loop's same-place axis. Default: the zoom-aware step-in
-    judge (a city-wide redraw of a tapped courtyard scores 10/10 on plain
-    same-place — a wider view of a place IS that place — and sailed through
-    the loop live). ENTER_STEP_IN_JUDGE=false reverts byte-for-byte to the
-    plain continuation judge."""
-    if env_flag("ENTER_STEP_IN_JUDGE", "true"):
-        return judge_mod.score_step_in
-    return judge_mod.score_continuation
-
-
-def _view_grammar_on() -> bool:
-    """The view grammar (a deliberate camera per render). Default ON; =false
-    is a strict kill-switch — every render byte-identical to pre-grammar."""
-    return env_flag("VIEW_GRAMMAR", "true")
+    """The render loop's zoom-aware same-place judge."""
+    return judge_mod.score_step_in
 
 
 # Words that carry no identity — dropped before token comparison so "the
@@ -627,12 +602,8 @@ def _view_spec_for(
     """Resolve the deliberate camera: user/persisted pin > policy > None.
     VIEW_GRAMMAR=false -> None unconditionally (the strict kill-switch:
     byte-identical legacy renders, V1 must-fix 3)."""
-    if not _view_grammar_on():
-        return None
     sv = body.scene_view
     if sv and sv.view is not None:
-        # model_dump() erases the static type; the Pydantic ViewSpec wire model
-        # dumps to exactly the provider-side TypedDict (parity-locked).
         return cast("ViewSpecDict", sv.view.model_dump(exclude_none=True))
     from providers.prompt_library import policy as view_policy
 
@@ -642,14 +613,7 @@ def _view_spec_for(
         f = focus["footprint"]
         if f.get("w") and f.get("d"):
             fp = (float(f["w"]), float(f["d"]))
-    # Another-angle on re-enter (default ON; ENTER_AZIMUTH_ROTATE=false is the
-    # kill switch): the client's revisit count rotates a scene enter to a new
-    # side. Off ⇒ 0 ⇒ byte-identical.
-    enter_index = (
-        int(sv.enter_index)
-        if sv and sv.enter_index and sv.enter_index > 0 and env_flag("ENTER_AZIMUTH_ROTATE", "true")
-        else 0
-    )
+    enter_index = int(sv.enter_index) if sv and sv.enter_index and sv.enter_index > 0 else 0
     return view_policy.default_view(
         render_mode=render_mode or None,
         world_mode=world_mode,
@@ -704,25 +668,6 @@ def _layout_register_mismatch(body: GenerateBody, view: ViewSpecDict | None) -> 
     if sv is not None and sv.observer is not None:
         return proj != "eye_level"
     return proj != "top_down"
-
-
-def _topdown_clause_for(body: GenerateBody) -> str:
-    """Force a flat top-down map render (WORLD_TOPDOWN_MAPS). A genuine overhead
-    map makes bbox→world geometry EXACT (the box IS the footprint) instead of
-    guessing an oblique camera — the metric path. Only applies to MAP renders (a
-    fresh world or an explicit map_crop view); a scene/observer render is left
-    alone. Off (default) keeps the model's usual, often-2.5D, map aesthetic."""
-    if not env_flag("WORLD_TOPDOWN_MAPS"):
-        return ""
-    sv = body.scene_view
-    is_map = sv is None or (sv.observer is None and sv.level == "map")
-    if not is_map:
-        return ""
-    return (
-        "Render this as a FLAT TOP-DOWN overhead map — orthographic, looking "
-        "straight down, NO perspective or isometric tilt — so every place sits "
-        "at an unambiguous map position."
-    )
 
 
 def _vlm_grounding_on() -> bool:
@@ -1104,10 +1049,6 @@ async def _event_stream(
                 yield frame
             return
 
-        # OUTWARD / zoom-out (SCALE_LADDER_NAV + SCALE_OUTWARD): synthesize the
-        # CONTAINER that holds the current root and stream it back as `ascend_ready`
-        # — the web /ascend route persists the reparent. Isolated like edit/expand:
-        # returns early, never touches the tap/query single-`final` path below.
         if body.mode == "ascend":
             from providers.generate_modes.ascend import stream_ascend
 
@@ -1115,18 +1056,11 @@ async def _event_stream(
                 body,
                 trace_id,
                 _sse=_sse,
-                _frame_dims=_frame_dims,
-                _view_grammar_on=_view_grammar_on,
                 _abort_if_disconnected=_abort_if_disconnected,
             ):
                 yield frame
             return
 
-        # Expand mode blooms the world AROUND the focal subject: propose a few
-        # neighbouring subjects across scales (component/peer/container), then
-        # generate their pages concurrently and stream one `neighbor` event per
-        # page as it lands. Self-contained like edit — the tap/query single-
-        # `final` path below is untouched.
         if body.mode == "expand":
             from providers.generate_modes.expand import stream_expand
 
@@ -1134,16 +1068,11 @@ async def _event_stream(
                 body,
                 trace_id,
                 _sse=_sse,
-                _frame_dims=_frame_dims,
-                _view_grammar_on=_view_grammar_on,
                 _abort_if_disconnected=_abort_if_disconnected,
             ):
                 yield frame
             return
 
-        # Tap/query single-`final` path: click resolution, planning, the
-        # enter_scene / zoom_continue / fresh op split, the judged render loop
-        # on deliberate-camera enters, grounding, and final assembly.
         from providers.generate_modes.tap import stream_tap
 
         async for frame in stream_tap(
@@ -1161,7 +1090,6 @@ async def _event_stream(
             _layout_register_mismatch=_layout_register_mismatch,
             _layout_clause_for=_layout_clause_for,
             _camera_clause_for=_camera_clause_for,
-            _topdown_clause_for=_topdown_clause_for,
             _same_place_judge=_same_place_judge,
             _vlm_grounding_on=_vlm_grounding_on,
             _vlm_grounding_repair_on=_vlm_grounding_repair_on,
@@ -1169,10 +1097,6 @@ async def _event_stream(
         ):
             yield frame
     except _asyncio.CancelledError:
-        # Client dropped the SSE socket — bail out cleanly without firing
-        # an `error` event into the (now-dead) stream and without paging
-        # Sentry. The downstream socket is already closed, so any further
-        # yield would no-op anyway.
         log(
             "info",
             "sse.generate.cancelled",
@@ -1187,13 +1111,8 @@ async def _event_stream(
             error=f"{type(exc).__name__}: {exc}",
         )
         record_error("sse_generate", exc)
-        if env_flag("FRIENDLY_ERRORS", "true"):
-            msg, detail = _friendly_error(exc)
-            yield _sse(
-                {"type": "error", "message": msg, "detail": detail}, trace_id
-            )
-        else:
-            yield _sse({"type": "error", "message": str(exc)}, trace_id)
+        msg, detail = _friendly_error(exc)
+        yield _sse({"type": "error", "message": msg, "detail": detail}, trace_id)
 
 
 @fastapi_app.post("/sse/generate")
@@ -1772,7 +1691,7 @@ async def extract_entities_endpoint(
         )
         geo_img_bytes = b""
     view_task: _asyncio.Task[ViewEstimate] | None = None
-    if geo_img_bytes and _geometric_world_on():
+    if geo_img_bytes:
         from providers import view_estimator as _view
 
         view_task = _asyncio.create_task(
@@ -1989,8 +1908,6 @@ async def edit_entities_endpoint(req: Request, body: EditEntitiesBody) -> JSONRe
     from providers import spend
 
     trace_id = bind_trace(req.headers.get(TRACE_HEADER) or body.trace_id)
-    if not _geometric_world_on():
-        return _gate_json("geometric world disabled (set GEOMETRIC_WORLD=1)", trace_id)
     guard = _paid_guard(req, trace_id, body.session_id)
     if guard is not None:
         return guard
@@ -2059,13 +1976,7 @@ async def plan_world_endpoint(req: Request, body: PlanWorldBody) -> JSONResponse
         description_len=len(body.description or ""), answers=len(body.answers))
     try:
         graph = await llm_provider.plan_world_from_description(body.description, body.answers or None)
-        # WORLD_NEST_INSIDE (P4, default ON since 2026-08-23 — live-validated
-        # on real planner output incl. a two-level chain, worst drift 2e-5):
-        # `inside` children come back as true sub-frame nests (parent_id +
-        # local pos + learned scale) instead of flat-v1 same-frame stacking.
-        # Absolute geometry is identical either way — the nested form is a
-        # pure re-expression. =0 restores flat v1.
-        result = solve_layout(graph, nest_inside=env_flag("WORLD_NEST_INSIDE", "true"))
+        result = solve_layout(graph, nest_inside=True)
     except Exception as exc:
         record_error("plan_world", exc, session_id=body.session_id)
         return _err_json(exc, trace_id)

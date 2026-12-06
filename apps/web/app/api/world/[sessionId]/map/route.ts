@@ -6,7 +6,6 @@ import {
   upsertEntityGeos,
 } from "@/lib/world-map";
 import { readServerEnv } from "@/lib/env";
-import { envFlag } from "@/lib/env-flag";
 import { requireOwner } from "@/lib/session-owner";
 import { requireWorldRead } from "@/lib/world-access";
 import { CreatorError } from "@/lib/creator";
@@ -16,10 +15,6 @@ export const dynamic = "force-dynamic";
 
 interface Params {
   params: Promise<{ sessionId: string }>;
-}
-
-function geometricWorldEnabled(): boolean {
-  return envFlag("GEOMETRIC_WORLD", "true");
 }
 
 function emptyMap(sessionId: string) {
@@ -32,13 +27,10 @@ function emptyMap(sessionId: string) {
   };
 }
 
-// Hydrate a session's geometric world map. Inert (empty) when GEOMETRIC_WORLD is
-// off or persistence is unconfigured — never errors the caller.
+// Hydrate a session's geometric world map. Inert (empty) when persistence is
+// unconfigured — never errors the caller.
 export async function GET(_req: Request, { params }: Params) {
   const { sessionId } = await params;
-  if (!geometricWorldEnabled()) {
-    return NextResponse.json({ ...emptyMap(sessionId), geometric_world_disabled: true });
-  }
   const env = readServerEnv();
   if (!env.MONGODB_URI || !env.MONGODB_DB) {
     return NextResponse.json({ ...emptyMap(sessionId), persistence_disabled: true });
@@ -52,14 +44,11 @@ export async function GET(_req: Request, { params }: Params) {
 }
 
 // Mutate the map: `op:"derive"` seeds from an extraction pass (view + items);
-// anything else upserts explicit `geos`. Gated behind GEOMETRIC_WORLD.
+// anything else upserts explicit `geos`.
 export async function POST(req: Request, { params }: Params) {
   const { sessionId } = await params;
   const owner = await requireOwner(sessionId);
   if (!owner.ok) return owner.res;
-  if (!geometricWorldEnabled()) {
-    return NextResponse.json({ error: "geometric world disabled" }, { status: 403 });
-  }
   const env = readServerEnv();
   if (!env.MONGODB_URI || !env.MONGODB_DB) {
     return NextResponse.json({ error: "persistence disabled" }, { status: 503 });

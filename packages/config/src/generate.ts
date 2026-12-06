@@ -1,0 +1,320 @@
+import type {
+  AspectRatio,
+  Autonomy,
+  EnterAs,
+  ImageTier,
+  RenderMode,
+  ScaleKind,
+  ScaleTier,
+} from "./scale";
+import type {
+  EntityKind,
+  EntityState,
+  PlaceRenderReference,
+  ProjectedEntity,
+  SceneView,
+} from "./world";
+
+export type GenerateMode = "query" | "tap" | "edit" | "expand" | "ascend";
+
+export interface GenerateRequestBody {
+  target_geo_id?: string;
+  place_reference?: PlaceRenderReference;
+  strict_world?: boolean;
+  arrival_intent?: "exterior" | "interior";
+  query: string;
+  aspect_ratio: AspectRatio;
+  web_search: boolean;
+  session_id: string;
+  current_node_id: string;
+  mode?: GenerateMode;
+  image?: string;
+  parent_query?: string;
+  parent_title?: string;
+  click?: { x_pct: number; y_pct: number };
+  click_hint?: string;
+  image_tier?: ImageTier;
+  image_model?: string;
+  max_attempts?: number;
+  verify?: boolean;
+  edit_instruction?: string;
+  sketch_input?: Record<string, unknown> | null;
+  edit_mask?: string;
+  edit_region?: { x: number; y: number; w: number; h: number };
+  output_locale?: string;
+  prefetched_subject?: string;
+  prefetched_style?: string;
+  prefetched_subject_context?: string;
+  prefetched_enter_as?: EnterAs;
+  prefetched_place_form?: string;
+  prefetched_surroundings?: string;
+  surroundings_pov?: boolean;
+  surroundings_behind?: string;
+  prior_rejected_subject?: string;
+  session_style_anchor?: string;
+  world_context?: WorldContextEntity[];
+  condition_image_urls?: string[];
+  condition_roles?: string[];
+  world_mode?: boolean;
+  autonomy?: Autonomy;
+  render_mode?: RenderMode;
+  suppress_map_labels?: boolean;
+  outward_depth?: number;
+  outward_context?: string;
+  from_closeup?: boolean;
+  known_neighbors?: string[];
+  around_tier?: ScaleTier;
+  scene_view?: SceneView;
+  expected_layout?: ProjectedEntity[];
+  layout_legend?: { color: string; label: string }[];
+  trace_id?: string;
+}
+
+// Strict discriminated union view of a generate command by mode.
+export type GenerateCommand =
+  | (GenerateRequestBody & { mode: "query" })
+  | (GenerateRequestBody & { mode: "tap"; click: { x_pct: number; y_pct: number }; image: string })
+  | (GenerateRequestBody & { mode: "edit"; image: string; edit_instruction: string })
+  | (GenerateRequestBody & { mode: "expand"; image?: string })
+  | (GenerateRequestBody & { mode: "ascend"; image: string });
+
+export interface WorldContextEntity {
+  id: string;
+  kind: EntityKind;
+  name: string;
+  aliases: string[];
+  appearance: string;
+  reference_image_url?: string | null;
+  state?: EntityState;
+  footprint?: { w: number; d: number };
+  height?: number;
+  location_hint?: string;
+}
+
+export interface ResolveClickRequestBody {
+  image_data_url: string;
+  x_pct: number;
+  y_pct: number;
+  parent_title?: string;
+  parent_query?: string;
+  output_locale?: string;
+  prior_rejected_subject?: string;
+  world_mode?: boolean;
+  autonomy?: Autonomy;
+  trace_id?: string;
+}
+
+export interface ResolveClickPoint {
+  x: number;
+  y: number;
+}
+
+export interface ResolveClickBBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ResolveClickResponse {
+  subject: string;
+  style: string;
+  subject_context?: string;
+  groundable?: boolean;
+  confidence?: number;
+  point?: ResolveClickPoint | null;
+  bbox?: ResolveClickBBox | null;
+  enter_as?: EnterAs;
+  place_form?: string;
+  clarifiers?: string[];
+  surroundings?: string;
+}
+
+export interface GenerateProgressEvent {
+  type: "progress";
+  frame_index: number;
+  jpeg_b64: string;
+  trace_id?: string;
+}
+
+export interface Citation {
+  url: string;
+  title?: string | null;
+}
+
+export interface GroundingSummary {
+  score: number;
+  mean_iou: number;
+  matched: string[];
+  missing: string[];
+  extra: string[];
+  repaired: boolean;
+  iterations: number;
+}
+
+export interface EditVerdict {
+  alignment: number | null;
+  medium: number | null;
+  outside_change: number | null;
+  attempts: number;
+  accepted: boolean;
+}
+
+export interface DecisionReceipt {
+  id: string;
+  site: string;
+  mode: string;
+  verdict: Record<string, string | null>;
+  incumbent: Record<string, string | null>;
+  agree: boolean | null;
+  p: Record<string, number>;
+  applied: boolean;
+  latency_ms: number;
+  cost_usd: number;
+  error: string | null;
+}
+
+export interface ViewVerdict {
+  arrival?: {
+    status: "pass" | "fail" | "unknown";
+    checks: Record<
+      "near_target" | "exterior" | "single_target" | "scene_not_map",
+      "pass" | "fail" | "unknown"
+    >;
+    rationale: string;
+  };
+  same_place: number | null;
+  conformance: number | null;
+  medium: number | null;
+  detail: number | null;
+  interior: number | null;
+  attempts: number;
+  accepted: boolean;
+}
+
+export interface GenerateFinalEvent {
+  type: "final";
+  image_data_url: string;
+  page_title: string;
+  image_model: string;
+  prompt_author_model: string;
+  session_id: string;
+  final_prompt: string;
+  sources?: Citation[];
+  image_op?: string;
+  grounding?: GroundingSummary;
+  edit_verdict?: EditVerdict;
+  view_verdict?: ViewVerdict;
+  render_unjudged?: boolean;
+  layout_suppressed?: boolean;
+  scene_view?: Partial<SceneView>;
+  session_spend_estimate?: number;
+  decisions?: DecisionReceipt[];
+  trace_id?: string;
+}
+
+export interface GenerateErrorEvent {
+  type: "error";
+  candidate_image_data_url?: string;
+  view_verdict?: ViewVerdict;
+  session_spend_estimate?: number;
+  message: string;
+  detail?: string;
+  trace_id?: string;
+}
+
+export type GenerateStage =
+  | "click_resolving"
+  | "click_resolved"
+  | "planning"
+  | "generating_image"
+  | "draft"
+  | "verifying";
+
+export interface GenerateStatusEvent {
+  type: "status";
+  stage: GenerateStage;
+  page_title?: string;
+  subject?: string;
+  groundable?: boolean;
+  confidence?: number;
+  point?: ResolveClickPoint | null;
+  bbox?: ResolveClickBBox | null;
+  trace_id?: string;
+}
+
+export interface GenerateNeighborEvent {
+  type: "neighbor";
+  subject: string;
+  scale: ScaleKind;
+  page_title: string;
+  image_data_url: string;
+  image_model: string;
+  prompt_author_model: string;
+  final_prompt: string;
+  session_id: string;
+  index: number;
+  total: number;
+  scene_view?: SceneView;
+  trace_id?: string;
+}
+
+export interface GenerateExpandDoneEvent {
+  type: "expand_done";
+  count: number;
+  failed?: number;
+  trace_id?: string;
+}
+
+export interface GenerateAscendReadyEvent {
+  type: "ascend_ready";
+  view_verdict?: ViewVerdict;
+  page_title: string;
+  image_data_url: string;
+  image_model: string;
+  prompt_author_model: string;
+  final_prompt: string;
+  scale_tier: ScaleTier;
+  from_tier: ScaleTier;
+  session_id: string;
+  render_unjudged?: boolean;
+  source_rect?: {
+    x_pct: number;
+    y_pct: number;
+    w_pct: number;
+    h_pct: number;
+    score: number;
+  };
+  trace_id?: string;
+}
+
+export type GenerateEvent =
+  | GenerateStatusEvent
+  | GenerateProgressEvent
+  | GenerateFinalEvent
+  | GenerateErrorEvent
+  | GenerateNeighborEvent
+  | GenerateExpandDoneEvent
+  | GenerateAscendReadyEvent;
+
+export interface NodeRecord {
+  id: string;
+  parent_id: string | null;
+  session_id: string;
+  query: string;
+  page_title: string;
+  image_url: string;
+  image_model: string;
+  prompt_author_model: string;
+  created_at: string;
+}
+
+export interface NodeCreateRequest {
+  parent_id: string | null;
+  session_id: string;
+  query: string;
+  page_title: string;
+  image_variants: Record<AspectRatio, string>;
+  image_model: string;
+  prompt_author_model: string;
+}

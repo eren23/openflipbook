@@ -57,9 +57,12 @@ def test_pydantic_mirror_validates_sample(shape: str) -> None:
 # slipped exactly because nothing asserted those paths. These parse the TS
 # interfaces in packages/config and assert the Pydantic mirrors keep up. FREE.
 
-_CONFIG_TS = (
-    Path(__file__).resolve().parents[3] / "packages/config/src/index.ts"
-).read_text()
+_CONFIG_DIR = Path(__file__).resolve().parents[3] / "packages/config/src"
+_CONFIG_TS = "\n".join(
+    p.read_text()
+    for p in sorted(_CONFIG_DIR.glob("*.ts"))
+    if not p.name.endswith(".test.ts")
+)
 
 
 def _ts_interface_fields(name: str) -> set[str]:
