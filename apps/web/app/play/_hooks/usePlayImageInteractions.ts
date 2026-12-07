@@ -52,14 +52,14 @@ import {
   WORLD_LAYOUT_CONTROL_ENABLED,
   type ClientGenerateBody,
   type Phase,
-} from "@/lib/play-helpers";
+} from "@/app/play/_lib/play-helpers";
 import {
   buildTapGenerateBody,
   isHoverPointEnterable,
   resolveWorldTapRouting,
   type PlaceIntent,
   type WorldResolvedClick,
-} from "@/lib/play-tap-body";
+} from "@/app/play/_lib/play-tap-body";
 import { sceneCloseupSpec, type SceneCloseupSpec } from "@/lib/scene-closeup";
 import type { Page } from "@/lib/session-pages";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";

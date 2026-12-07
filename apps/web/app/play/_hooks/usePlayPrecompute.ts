@@ -3,7 +3,7 @@ import type { MutableRefObject } from "react";
 import { resolveOutputLocale, type SupportedLocale } from "@/lib/i18n";
 import type { Page } from "@/lib/session-pages";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
-import type { Phase } from "@/lib/play-helpers";
+import type { Phase } from "@/app/play/_lib/play-helpers";
 import {
   PRECOMPUTE_PER_PAGE,
   PREFETCH_LRU_MAX,

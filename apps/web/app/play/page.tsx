@@ -104,14 +104,14 @@ import {
   WORLD_ROUTE_DRAW_ENABLED,
   type ClientGenerateBody,
   type Phase,
-} from "@/lib/play-helpers";
-import { buildPlayContextMenuItems } from "@/lib/play-context-menu";
-import { usePlayClipAndDescent } from "@/hooks/usePlayClipAndDescent";
-import { usePlayGenerate } from "@/hooks/usePlayGenerate";
-import { usePlayImageInteractions } from "@/hooks/usePlayImageInteractions";
-import { usePlayPrecompute } from "@/hooks/usePlayPrecompute";
-import { usePlayUploadsAndEdits } from "@/hooks/usePlayUploadsAndEdits";
-import { usePlayWorldActions } from "@/hooks/usePlayWorldActions";
+} from "@/app/play/_lib/play-helpers";
+import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
+import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
+import { usePlayGenerate } from "@/app/play/_hooks/usePlayGenerate";
+import { usePlayImageInteractions } from "@/app/play/_hooks/usePlayImageInteractions";
+import { usePlayPrecompute } from "@/app/play/_hooks/usePlayPrecompute";
+import { usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUploadsAndEdits";
+import { usePlayWorldActions } from "@/app/play/_hooks/usePlayWorldActions";
 
 export default function PlayPage() {
   const [input, setInput] = useState(() => {

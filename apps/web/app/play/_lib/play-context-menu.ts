@@ -4,7 +4,7 @@ import type { EditRegionBox } from "@/lib/edit-mask";
 import { padBox, type EntityHit } from "@/lib/entity-hit";
 import type { NormalizedClick } from "@/lib/image-click";
 import { cropBox } from "@/lib/image-condition";
-import { EDIT_REGION_ENABLED, type Phase } from "@/lib/play-helpers";
+import { EDIT_REGION_ENABLED, type Phase } from "@/app/play/_lib/play-helpers";
 import type { Page } from "@/lib/session-pages";
 import { zoomModeForLevel } from "@/lib/world-mode";
 

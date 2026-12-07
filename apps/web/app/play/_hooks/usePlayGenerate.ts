@@ -22,7 +22,7 @@ import {
   type ClientGenerateBody,
   type PersistedNodeResult,
   type Phase,
-} from "@/lib/play-helpers";
+} from "@/app/play/_lib/play-helpers";
 
 interface HistoryState {
   items: Page[];

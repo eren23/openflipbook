@@ -27,7 +27,7 @@ import {
   TAP_ENTER_DIRECT_ENABLED,
   WORLD_TAP_DEGRADE_ENABLED,
   type ClientGenerateBody,
-} from "@/lib/play-helpers";
+} from "@/app/play/_lib/play-helpers";
 import type { SceneCloseupSpec } from "@/lib/scene-closeup";
 import type { Page } from "@/lib/session-pages";
 import { captureTransition } from "@/lib/transition-context";

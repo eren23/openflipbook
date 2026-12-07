@@ -28,7 +28,7 @@ import {
   triggerExtraction,
   type ClientGenerateBody,
   type Phase,
-} from "@/lib/play-helpers";
+} from "@/app/play/_lib/play-helpers";
 import { playNodeUrl } from "@/lib/play-url";
 import type { Page } from "@/lib/session-pages";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";

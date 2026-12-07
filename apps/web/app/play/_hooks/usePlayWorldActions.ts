@@ -20,8 +20,8 @@ import {
   triggerExtraction,
   type ClientGenerateBody,
   type Phase,
-} from "@/lib/play-helpers";
-import type { PlaceIntent } from "@/lib/play-tap-body";
+} from "@/app/play/_lib/play-helpers";
+import type { PlaceIntent } from "@/app/play/_lib/play-tap-body";
 import { playNodeUrl } from "@/lib/play-url";
 import { selectNeighbors } from "@/lib/scale-neighbors";
 import type { Page } from "@/lib/session-pages";
