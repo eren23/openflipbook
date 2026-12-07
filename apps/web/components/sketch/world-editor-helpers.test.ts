@@ -100,9 +100,8 @@ describe("world-editor-helpers", () => {
         place_id: "p1",
         revision: 1,
         definition: def,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      },
+        saved_at: "2026-01-01T00:00:00Z",
+      } as unknown as Context["scene"],
       history: [],
       drawing: null,
     };
@@ -144,7 +143,7 @@ describe("world-editor-helpers", () => {
           { id: "shape-1", type: "rectangle", x: 10, y: 20, width: 30, height: 40, angle: 0.5 },
         ],
       },
-    } as Parameters<typeof extractBindableShapes>[0];
+    } as unknown as Parameters<typeof extractBindableShapes>[0];
     const shapes = extractBindableShapes(drawing);
     expect(shapes.map((s) => s.id)).toEqual(["shape-1"]);
 
