@@ -42,6 +42,13 @@ export interface KeyboardShortcutHandlers {
  *   ?        Toggle help overlay
  *   Esc      Close any open overlay
  */
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return Boolean(
+    el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable),
+  );
+}
+
 export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
   const {
     onBack,
@@ -58,15 +65,20 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
   } = handlers;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inField =
-        !!target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable);
+    const keyActions: Record<string, (e: KeyboardEvent) => void> = {
+      arrowleft: () => onBack(),
+      arrowright: () => onForward(),
+      backspace: (e) => (e.shiftKey ? onForward() : onBack()),
+      m: () => onToggleMap(),
+      t: () => onToggleScrubber(),
+      k: () => onToggleCodex(),
+      g: () => onToggleGeoOverlay(),
+      e: () => onExpandOutward(),
+      "/": () => onOpenQuickbar(),
+      "?": () => onToggleHelp(),
+    };
 
-      // Esc always closes overlays even when typing in the quickbar.
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (anyOverlayOpen) {
           e.preventDefault();
@@ -74,42 +86,11 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
         }
         return;
       }
-
-      if (inField) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        onBack();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        onForward();
-      } else if (e.key === "Backspace") {
-        e.preventDefault();
-        if (e.shiftKey) onForward();
-        else onBack();
-      } else if (e.key.toLowerCase() === "m") {
-        e.preventDefault();
-        onToggleMap();
-      } else if (e.key.toLowerCase() === "t") {
-        e.preventDefault();
-        onToggleScrubber();
-      } else if (e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        onToggleCodex();
-      } else if (e.key.toLowerCase() === "g") {
-        e.preventDefault();
-        onToggleGeoOverlay();
-      } else if (e.key.toLowerCase() === "e") {
-        e.preventDefault();
-        onExpandOutward();
-      } else if (e.key === "/") {
-        e.preventDefault();
-        onOpenQuickbar();
-      } else if (e.key === "?") {
-        e.preventDefault();
-        onToggleHelp();
-      }
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const action = keyActions[e.key.toLowerCase()];
+      if (!action) return;
+      e.preventDefault();
+      action(e);
     };
 
     window.addEventListener("keydown", onKey);

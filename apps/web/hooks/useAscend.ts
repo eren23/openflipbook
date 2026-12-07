@@ -78,6 +78,81 @@ async function readAscendReady(
  * route (which atomically inserts the parent node, re-roots the geo store, and
  * re-points the old root), then `onAscended` updates the live session.
  */
+function buildAscendRequestBody(sessionId: string, root: AscendRoot, traceId: string) {
+  return {
+    query: root.query,
+    session_id: sessionId,
+    current_node_id: root.nodeId,
+    mode: "ascend",
+    ...(STRICT_WORLD ? { strict_world: true, world_mode: true } : {}),
+    image: root.imageDataUrl,
+    scene_view: root.sceneView ?? null,
+    aspect_ratio: root.aspectRatio,
+    web_search: false,
+    ...(root.styleAnchor ? { session_style_anchor: root.styleAnchor } : {}),
+    ...(root.suppressMapLabels ? { suppress_map_labels: true } : {}),
+    ...(root.outwardDepth ? { outward_depth: root.outwardDepth } : {}),
+    ...(root.outwardContext ? { outward_context: root.outwardContext } : {}),
+    trace_id: traceId,
+  };
+}
+
+async function generateAscendContainer(
+  sessionId: string,
+  root: AscendRoot,
+  traceId: string,
+  signal: AbortSignal,
+): Promise<GenerateAscendReadyEvent | null> {
+  const res = await fetch("/api/generate-page", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [TRACE_HEADER]: traceId, "Idempotency-Key": traceId },
+    body: JSON.stringify(buildAscendRequestBody(sessionId, root, traceId)),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(`ascend failed: HTTP ${res.status}`);
+  const ready = await readAscendReady(res.body, signal);
+  if (signal.aborted) return null;
+  if (!ready) throw new Error("no container was produced");
+  if (STRICT_WORLD && (!isVerifiedView(ready.view_verdict, { outward: true }) || ready.render_unjudged)) {
+    throw new RejectedAscend({
+      type: "error",
+      message: "The wider view could not be verified. Your world is unchanged.",
+      candidate_image_data_url: ready.image_data_url,
+    });
+  }
+  return ready;
+}
+
+async function persistAscendParent(
+  sessionId: string,
+  root: AscendRoot,
+  ready: GenerateAscendReadyEvent,
+  traceId: string,
+  signal: AbortSignal,
+): Promise<{ parent_node_id: string; map_crop?: MapCrop }> {
+  const saveRes = await fetch(`/api/world/${sessionId}/ascend`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [TRACE_HEADER]: traceId },
+    body: JSON.stringify({
+      child_node_id: root.nodeId,
+      image_data_url: ready.image_data_url,
+      parent_tier: ready.scale_tier,
+      page_title: ready.page_title,
+      query: ready.page_title,
+      image_model: ready.image_model,
+      final_prompt: ready.final_prompt,
+      aspect_ratio: root.aspectRatio,
+      ...(ready.source_rect ? { source_rect: ready.source_rect } : {}),
+    }),
+    signal,
+  });
+  if (!saveRes.ok) {
+    const errBody = (await saveRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `persist failed: HTTP ${saveRes.status}`);
+  }
+  return (await saveRes.json()) as { parent_node_id: string; map_crop?: MapCrop };
+}
+
 export function useAscend(onAscended: (a: Ascended) => void, activeNodeId?: string | null): {
   start: (sessionId: string, root: AscendRoot) => void;
   pending: boolean;
@@ -110,60 +185,9 @@ export function useAscend(onAscended: (a: Ascended) => void, activeNodeId?: stri
       void (async () => {
         const traceId = newTraceId();
         try {
-          // 1. Backend: synthesize the container image (outpaint / fresh).
-          const res = await fetch("/api/generate-page", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", [TRACE_HEADER]: traceId, "Idempotency-Key": traceId },
-            body: JSON.stringify({
-              query: root.query,
-              session_id: sessionId,
-              current_node_id: root.nodeId,
-              mode: "ascend",
-              ...(STRICT_WORLD ? { strict_world: true, world_mode: true } : {}),
-              image: root.imageDataUrl,
-              scene_view: root.sceneView ?? null,
-              aspect_ratio: root.aspectRatio,
-              web_search: false,
-              ...(root.styleAnchor
-                ? { session_style_anchor: root.styleAnchor }
-                : {}),
-              ...(root.suppressMapLabels ? { suppress_map_labels: true } : {}),
-              ...(root.outwardDepth ? { outward_depth: root.outwardDepth } : {}),
-              ...(root.outwardContext ? { outward_context: root.outwardContext } : {}),
-              trace_id: traceId,
-            }),
-            signal: ac.signal,
-          });
-          if (!res.ok || !res.body) throw new Error(`ascend failed: HTTP ${res.status}`);
-          const ready = await readAscendReady(res.body, ac.signal);
-          if (ac.signal.aborted) return;
-          if (!ready) throw new Error("no container was produced");
-          if (STRICT_WORLD && (!isVerifiedView(ready.view_verdict, { outward: true }) || ready.render_unjudged)) {
-            throw new RejectedAscend({ type: "error", message: "The wider view could not be verified. Your world is unchanged.", candidate_image_data_url: ready.image_data_url });
-          }
-
-          // 2. Web route: persist the reparent atomically (both stores).
-          const saveRes = await fetch(`/api/world/${sessionId}/ascend`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", [TRACE_HEADER]: traceId },
-            body: JSON.stringify({
-              child_node_id: root.nodeId,
-              image_data_url: ready.image_data_url,
-              parent_tier: ready.scale_tier,
-              page_title: ready.page_title,
-              query: ready.page_title,
-              image_model: ready.image_model,
-              final_prompt: ready.final_prompt,
-              aspect_ratio: root.aspectRatio,
-              ...(ready.source_rect ? { source_rect: ready.source_rect } : {}),
-            }),
-            signal: ac.signal,
-          });
-          if (!saveRes.ok) {
-            const errBody = (await saveRes.json().catch(() => ({}))) as { error?: string };
-            throw new Error(errBody.error || `persist failed: HTTP ${saveRes.status}`);
-          }
-          const saved = (await saveRes.json()) as { parent_node_id: string; map_crop?: MapCrop };
+          const ready = await generateAscendContainer(sessionId, root, traceId, ac.signal);
+          if (!ready) return;
+          const saved = await persistAscendParent(sessionId, root, ready, traceId, ac.signal);
           if (ac.signal.aborted) return;
 
           onAscended({

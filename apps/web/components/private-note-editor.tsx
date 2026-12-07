@@ -4,6 +4,12 @@ import { useEffect, useState } from "react";
 import { Lock, Save } from "lucide-react";
 import { NOTE_LIMIT, type AuthorNote } from "@/lib/creator-types";
 
+function noteStatusLabel(saving: boolean, dirty: boolean, updatedAt: string | null): string {
+  if (saving) return "Saving...";
+  if (dirty) return "Unsaved changes";
+  return updatedAt ? "Saved" : "No saved note";
+}
+
 export default function PrivateNoteEditor({ sessionId, placeId = null, onDirtyChange, onSaved }: {
   sessionId: string; placeId?: string | null; onDirtyChange?: (dirty: boolean) => void; onSaved?: () => void;
 }) {
@@ -48,7 +54,7 @@ export default function PrivateNoteEditor({ sessionId, placeId = null, onDirtyCh
     <div className="flex items-center gap-2 text-xs opacity-70"><Lock size={14} />Private</div>
     {loading ? <p role="status" className="text-sm">Loading note...</p> : note && <>
       <textarea aria-label="Private notes" maxLength={NOTE_LIMIT} value={text} disabled={saving} onChange={e => setText(e.target.value)} className="block min-h-60 w-full resize-y rounded border border-[var(--color-edge)] bg-transparent p-3 text-sm leading-relaxed" />
-      <div className="flex items-center justify-between gap-3 text-xs"><span role="status">{saving ? "Saving..." : dirty ? "Unsaved changes" : note.updated_at ? "Saved" : "No saved note"}</span><span>{text.length.toLocaleString()} / 20,000</span></div>
+      <div className="flex items-center justify-between gap-3 text-xs"><span role="status">{noteStatusLabel(saving, dirty, note.updated_at)}</span><span>{text.length.toLocaleString()} / 20,000</span></div>
       <button type="button" disabled={saving || !dirty || remote !== null} onClick={() => void save()} className="flex min-h-9 items-center gap-2 rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-40"><Save size={16} />Save note</button>
     </>}
     {error && <div role="alert" className="text-sm text-red-700">{error}{!note && <button className="ml-2 underline" onClick={() => setRefresh(v => v + 1)}>Retry</button>}</div>}

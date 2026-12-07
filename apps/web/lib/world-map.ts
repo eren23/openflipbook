@@ -91,19 +91,30 @@ export function ladderDisagreement(
   return null;
 }
 
-function geoDiffers(a: WorldEntityGeo, b: WorldEntityGeo): boolean {
+function geoTopologyDiffers(a: WorldEntityGeo, b: WorldEntityGeo): boolean {
+  // Topology + rung: an equal-rank write that re-points (or re-tiers) an entity
+  // must register as a change, or an OUTWARD reparent could be silently undone
+  // by a later same-source edit that carries the stale parent_id.
+  return (
+    (a.scale ?? 1) !== (b.scale ?? 1) ||
+    (a.parent_id ?? null) !== (b.parent_id ?? null) ||
+    a.scale_tier !== b.scale_tier
+  );
+}
+
+function geoSpatialDiffers(a: WorldEntityGeo, b: WorldEntityGeo): boolean {
   return (
     a.pos.x !== b.pos.x ||
     a.pos.y !== b.pos.y ||
     a.height !== b.height ||
     a.footprint.w !== b.footprint.w ||
     a.footprint.d !== b.footprint.d ||
-    (a.scale ?? 1) !== (b.scale ?? 1) ||
-    // Topology + rung: an equal-rank write that re-points (or re-tiers) an entity
-    // must register as a change, or an OUTWARD reparent could be silently undone
-    // by a later same-source edit that carries the stale parent_id.
-    (a.parent_id ?? null) !== (b.parent_id ?? null) ||
-    a.scale_tier !== b.scale_tier ||
+    geoTopologyDiffers(a, b)
+  );
+}
+
+function geoMetadataDiffers(a: WorldEntityGeo, b: WorldEntityGeo): boolean {
+  return (
     a.label !== b.label ||
     a.visual !== b.visual ||
     a.kind !== b.kind ||
@@ -112,6 +123,10 @@ function geoDiffers(a: WorldEntityGeo, b: WorldEntityGeo): boolean {
     a.confidence !== b.confidence ||
     JSON.stringify(a.state) !== JSON.stringify(b.state)
   );
+}
+
+function geoDiffers(a: WorldEntityGeo, b: WorldEntityGeo): boolean {
+  return geoSpatialDiffers(a, b) || geoMetadataDiffers(a, b);
 }
 
 /** Upsert geometry entries by id, honouring source authority. Truly idempotent:
@@ -276,12 +291,10 @@ export function blastRadius(
     for (const n of references[geoId] ?? []) nodes.add(n);
   };
   for (const e of edits) {
-    if ("target" in e) {
-      stale(e.target);
-      if (geos) {
-        for (const sib of siblingsOf(geos, e.target)) stale(sib.id);
-      }
-    }
+    if (!("target" in e)) continue;
+    stale(e.target);
+    if (!geos) continue;
+    for (const sib of siblingsOf(geos, e.target)) stale(sib.id);
   }
   return [...nodes].sort();
 }
@@ -464,6 +477,85 @@ export function extractionSeedTarget(
   return estimatedLevel === "map" ? { frame: "map" } : null;
 }
 
+function derivedBorderExtras(
+  item: ExtractedGeoItem,
+  view: SceneView,
+  projection: ViewProjection,
+  bordersOn: boolean,
+): Partial<Pick<WorldEntityGeo, "border" | "height_m">> {
+  if (!bordersOn) return {};
+  const canMapBorder =
+    !!item.border &&
+    item.border.length >= 3 &&
+    projection === "top_down" &&
+    view.level === "map" &&
+    !!view.map_crop;
+  return {
+    ...(canMapBorder ? { border: mapPolygonToCrop(item.border!, view.map_crop!) } : {}),
+    ...(item.height_m && item.height_m > 0 ? { height_m: item.height_m } : {}),
+  };
+}
+
+function buildDerivedGeo(
+  item: ExtractedGeoItem,
+  view: SceneView,
+  aspect: number,
+  projection: ViewProjection,
+  pitchDeg: number,
+  parentId: string | null,
+  scaleTier: ScaleTier | undefined,
+  bordersOn: boolean,
+  nowIso: string,
+): WorldEntityGeo {
+  const est = estimateGeoFromBBox(item.bbox, view, aspect, projection, pitchDeg);
+  return {
+    id: `geo_${item.entity_id}`,
+    entity_id: item.entity_id,
+    parent_id: parentId,
+    kind: item.kind,
+    label: item.label,
+    pos: est.pos,
+    height: est.height,
+    footprint: est.footprint,
+    ...(scaleTier ? { scale_tier: scaleTier } : {}),
+    ...derivedBorderExtras(item, view, projection, bordersOn),
+    visual: item.visual ?? "",
+    state: item.state ?? {},
+    // Derived placements are discounted so a later user/extracted write wins.
+    confidence: (item.confidence ?? 0.5) * 0.6,
+    source: "derived",
+    updated_at: nowIso,
+  };
+}
+
+async function learnParentFrameScale(
+  sessionId: string,
+  parentId: string,
+  existing: WorldEntityGeo[],
+  geos: WorldEntityGeo[],
+  scaleTier: ScaleTier | undefined,
+): Promise<WorldEntityGeo | null> {
+  const parent = existing.find((e) => e.id === parentId);
+  if (!parent) return null;
+  const footprint = Math.max(parent.footprint.w, parent.footprint.d);
+  const scale = Math.min(Math.max(footprint / localExtent(geos), 1e-3), 10);
+  // INV-4: warn (never block) if the learned scale contradicts the rung step.
+  const warn = ladderDisagreement(parent.scale_tier, scaleTier, scale);
+  if (warn) {
+    // Route to the errors collection (not just console) so a mis-seed is
+    // queryable in prod instead of invisible. Best-effort; seeding proceeds.
+    await recordError({
+      trace_id: null,
+      kind: "world-map.inv4",
+      message: `${warn} — keeping the learned scale`,
+      stack: null,
+      body_excerpt: `session=${sessionId} parent=${parentId}`,
+      source: "backend",
+    }).catch(() => {});
+  }
+  return (parent.scale ?? 1) !== scale ? { ...parent, scale } : null;
+}
+
 /** Map an extraction pass (entities that have a bbox on this scene) into derived
  *  world geometry and upsert it — the world map populates for free. */
 export async function deriveGeoFromExtraction(
@@ -484,37 +576,9 @@ export async function deriveGeoFromExtraction(
   const nowIso = new Date().toISOString();
   // B2 segmenter persistence — storage only, nothing renders these yet.
   const bordersOn = envFlag("WORLD_SEGMENT_BORDERS");
-  const geos: WorldEntityGeo[] = items.map((item) => {
-    const est = estimateGeoFromBBox(item.bbox, view, aspect, projection, pitchDeg);
-    return {
-      id: `geo_${item.entity_id}`,
-      entity_id: item.entity_id,
-      parent_id: parentId,
-      kind: item.kind,
-      label: item.label,
-      pos: est.pos,
-      height: est.height,
-      footprint: est.footprint,
-      ...(scaleTier ? { scale_tier: scaleTier } : {}),
-      ...(bordersOn &&
-      item.border &&
-      item.border.length >= 3 &&
-      projection === "top_down" &&
-      view.level === "map" &&
-      view.map_crop
-        ? { border: mapPolygonToCrop(item.border, view.map_crop) }
-        : {}),
-      ...(bordersOn && item.height_m && item.height_m > 0
-        ? { height_m: item.height_m }
-        : {}),
-      visual: item.visual ?? "",
-      state: item.state ?? {},
-      // Derived placements are discounted so a later user/extracted write wins.
-      confidence: (item.confidence ?? 0.5) * 0.6,
-      source: "derived",
-      updated_at: nowIso,
-    };
-  });
+  const geos: WorldEntityGeo[] = items.map((item) =>
+    buildDerivedGeo(item, view, aspect, projection, pitchDeg, parentId, scaleTier, bordersOn, nowIso),
+  );
   if (geos.length === 0) return getWorldMap(sessionId);
   const existing = (await getWorldMap(sessionId)).entities;
   // Seeding INTO a place's frame → LEARN that place's `scale` so its children
@@ -523,26 +587,8 @@ export async function deriveGeoFromExtraction(
   // extent ÷ the interior's local extent. Best-effort + clamped so a bad extent
   // can't explode the map; the parent keeps its source authority (scale-only).
   if (parentId) {
-    const parent = existing.find((e) => e.id === parentId);
-    if (parent) {
-      const footprint = Math.max(parent.footprint.w, parent.footprint.d);
-      const scale = Math.min(Math.max(footprint / localExtent(geos), 1e-3), 10);
-      // INV-4: warn (never block) if the learned scale contradicts the rung step.
-      const warn = ladderDisagreement(parent.scale_tier, scaleTier, scale);
-      if (warn) {
-        // Route to the errors collection (not just console) so a mis-seed is
-        // queryable in prod instead of invisible. Best-effort; seeding proceeds.
-        await recordError({
-          trace_id: null,
-          kind: "world-map.inv4",
-          message: `${warn} — keeping the learned scale`,
-          stack: null,
-          body_excerpt: `session=${sessionId} parent=${parentId}`,
-          source: "backend",
-        }).catch(() => {});
-      }
-      if ((parent.scale ?? 1) !== scale) geos.push({ ...parent, scale });
-    }
+    const scaledParent = await learnParentFrameScale(sessionId, parentId, existing, geos, scaleTier);
+    if (scaledParent) geos.push(scaledParent);
   }
   const fresh = unmappedSeeds(existing, geos);
   return fresh.length ? upsertEntityGeos(sessionId, fresh) : getWorldMap(sessionId);
@@ -579,6 +625,33 @@ export function unmappedSeeds(
   });
 }
 
+const GENERIC_LABEL_TOKENS = new Set([
+  "the", "and", "old", "new", "big", "small", "great", "little",
+  "north", "south", "east", "west", "upper", "lower", "inner", "outer",
+  "central", "grand", "dark", "white", "black", "red", "blue", "green",
+  "golden", "silver", "point", "side", "shore", "ridge", "district",
+]);
+
+function significantLabelTokens(normalizedLabel: string): Set<string> {
+  return new Set(
+    normalizedLabel
+      .split(/[^a-z0-9]+/)
+      .map((t) => t.replace(/s$/, ""))
+      .filter((t) => t.length > 2 && !GENERIC_LABEL_TOKENS.has(t)),
+  );
+}
+
+function labelMatchScore(a: string, ta: Set<string>, b: string): number {
+  if (a === b) return Infinity;
+  if (a.includes(b) || b.includes(a)) return 100;
+  const tb = significantLabelTokens(b);
+  let shared = 0;
+  for (const t of ta) {
+    if (tb.has(t)) shared++;
+  }
+  return shared;
+}
+
 /** Label-match two sets of places and return the position pairs to fit.
  *
  *  The painter RENAMES features (live case, 2026-07-05 fishing village: plan
@@ -592,32 +665,15 @@ function labelPairs(
   from: readonly WorldEntityGeo[],
   to: readonly WorldEntityGeo[],
 ): [WorldVec2, WorldVec2][] {
-  const norm = (s: string) => s.toLowerCase().trim();
-  const GENERIC = new Set([
-    "the", "and", "old", "new", "big", "small", "great", "little",
-    "north", "south", "east", "west", "upper", "lower", "inner", "outer",
-    "central", "grand", "dark", "white", "black", "red", "blue", "green",
-    "golden", "silver", "point", "side", "shore", "ridge", "district",
-  ]);
-  const sig = (s: string) =>
-    new Set(
-      norm(s)
-        .split(/[^a-z0-9]+/)
-        .map((t) => t.replace(/s$/, ""))
-        .filter((t) => t.length > 2 && !GENERIC.has(t)),
-    );
   const candidates: { p: WorldEntityGeo; g: WorldEntityGeo; score: number }[] = [];
   for (const p of from) {
-    const a = norm(p.label);
+    const a = p.label.toLowerCase().trim();
     if (!a) continue;
-    const ta = sig(a);
+    const ta = significantLabelTokens(a);
     for (const g of to) {
-      const b = norm(g.label);
+      const b = g.label.toLowerCase().trim();
       if (!b) continue;
-      let score = 0;
-      if (a === b) score = Infinity;
-      else if (a.includes(b) || b.includes(a)) score = 100;
-      else for (const t of ta) if (sig(b).has(t)) score++;
+      const score = labelMatchScore(a, ta, b);
       if (score > 0) candidates.push({ p, g, score });
     }
   }
@@ -632,6 +688,47 @@ function labelPairs(
     pairs.push([c.p.pos, c.g.pos]);
   }
   return pairs;
+}
+
+function isNearIdentityFit(fit: SimilarityFit): boolean {
+  return (
+    !fit.flipX &&
+    Math.abs(fit.scale - 1) < 0.02 &&
+    Math.abs(fit.tx) < 0.5 &&
+    Math.abs(fit.ty) < 0.5
+  );
+}
+
+function fitAndApplyRegister(
+  from: readonly WorldEntityGeo[],
+  to: readonly WorldEntityGeo[],
+  nowIso: string,
+  opts?: { gate?: boolean },
+): { updated: WorldEntityGeo[]; fit: SimilarityFit } | null {
+  if (from.length === 0 || to.length === 0) return null;
+  // Gated runs fit down to REGISTER_MIN_SCALE (0.40) to rescue coherent deep
+  // compressions the 0.5 clamp would reject; legacy keeps the 0.5 default.
+  const fit = fitSimilarity(
+    labelPairs(from, to),
+    opts?.gate ? { minScale: REGISTER_MIN_SCALE } : undefined,
+  );
+  // Already registered (or trivially in register): skip the churn.
+  if (fit === null || isNearIdentityFit(fit)) return null;
+  // §4 fit-health gate (WORLD_REGISTER_GATE, default on): a fit whose scale
+  // saturated the [0.5,2] clamp, whose residual is high, or that rode only 2
+  // anchors is untrustworthy — applying it re-expresses EVERY plan geo through
+  // a bad transform and corrupts the world (phase-1 probe: doubles error).
+  // Skip it and keep the plan positions. WORLD_REGISTER_GATE=0 restores the
+  // legacy behaviour: apply any non-identity fit with ≥2 matches.
+  if (opts?.gate && !isFitHealthy(fit)) return null;
+  const updated = from.map((g) => ({
+    ...g,
+    pos: applySimilarity(fit, g.pos),
+    footprint: { w: g.footprint.w * fit.scale, d: g.footprint.d * fit.scale },
+    height: g.height * fit.scale,
+    updated_at: nowIso,
+  }));
+  return { updated, fit };
 }
 
 // ── Plan→image register (AUDIT_BOX §4, the tractable half of metric pose) ────
@@ -655,46 +752,13 @@ export function registerPlanToImage(
   const plans = geos.filter(
     (g) => g.id.startsWith("geo_plan_") && (g.parent_id ?? null) === null,
   );
-  if (plans.length === 0) return null;
   const images = geos.filter(
     (g) =>
       !g.id.startsWith("geo_plan_") &&
       (g.parent_id ?? null) === null &&
       g.entity_id !== null,
   );
-  if (images.length === 0) return null;
-  const pairs = labelPairs(plans, images);
-  // Gated runs fit down to REGISTER_MIN_SCALE (0.40) to rescue coherent deep
-  // compressions the 0.5 clamp would reject; legacy keeps the 0.5 default.
-  const fit = fitSimilarity(pairs, opts?.gate ? { minScale: REGISTER_MIN_SCALE } : undefined);
-  if (fit === null) return null;
-  // Already registered (or trivially in register): skip the churn.
-  if (
-    !fit.flipX &&
-    Math.abs(fit.scale - 1) < 0.02 &&
-    Math.abs(fit.tx) < 0.5 &&
-    Math.abs(fit.ty) < 0.5
-  ) {
-    return null;
-  }
-  // §4 fit-health gate (WORLD_REGISTER_GATE, default on): a fit whose scale
-  // saturated the [0.5,2] clamp, whose residual is high, or that rode only 2
-  // anchors is untrustworthy — applying it re-expresses EVERY plan geo through
-  // a bad transform and corrupts the world (phase-1 probe: doubles error).
-  // Skip it and keep the plan positions. WORLD_REGISTER_GATE=0 restores the
-  // legacy behaviour: apply any non-identity fit with ≥2 matches.
-  if (opts?.gate && !isFitHealthy(fit)) return null;
-  const updated = plans.map((p) => ({
-    ...p,
-    pos: applySimilarity(fit, p.pos),
-    footprint: {
-      w: p.footprint.w * fit.scale,
-      d: p.footprint.d * fit.scale,
-    },
-    height: p.height * fit.scale,
-    updated_at: nowIso,
-  }));
-  return { updated, fit };
+  return fitAndApplyRegister(plans, images, nowIso, opts);
 }
 
 /** Move one frame's places onto another frame's, by label.
@@ -721,32 +785,7 @@ export function registerFrames(
   if (fromFrame === toFrame) return null;
   const inFrame = (f: string | null) =>
     geos.filter((g) => (g.parent_id ?? null) === f && g.kind === "place");
-  const from = inFrame(fromFrame);
-  const to = inFrame(toFrame);
-  if (from.length === 0 || to.length === 0) return null;
-  const fit = fitSimilarity(
-    labelPairs(from, to),
-    opts?.gate ? { minScale: REGISTER_MIN_SCALE } : undefined,
-  );
-  if (fit === null) return null;
-  // Already in register: keep the write path idempotent.
-  if (
-    !fit.flipX &&
-    Math.abs(fit.scale - 1) < 0.02 &&
-    Math.abs(fit.tx) < 0.5 &&
-    Math.abs(fit.ty) < 0.5
-  ) {
-    return null;
-  }
-  if (opts?.gate && !isFitHealthy(fit)) return null;
-  const updated = from.map((g) => ({
-    ...g,
-    pos: applySimilarity(fit, g.pos),
-    footprint: { w: g.footprint.w * fit.scale, d: g.footprint.d * fit.scale },
-    height: g.height * fit.scale,
-    updated_at: nowIso,
-  }));
-  return { updated, fit };
+  return fitAndApplyRegister(inFrame(fromFrame), inFrame(toFrame), nowIso, opts);
 }
 
 /** Bulk entity counts for the gallery shelf — one projected read over the

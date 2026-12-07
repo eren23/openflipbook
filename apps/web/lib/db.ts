@@ -265,48 +265,73 @@ export interface NodeRow {
   created_at: string;
 }
 
+function nodeRowLayoutFields(doc: NodeDoc) {
+  return {
+    click_in_parent: doc.click_in_parent ?? null,
+    sources: Array.isArray(doc.sources) ? doc.sources : [],
+    relation: doc.relation ?? "descend",
+    scale: doc.scale ?? "peer",
+    scale_tier: doc.scale_tier ?? null,
+    scene_view: doc.scene_view ?? null,
+    view_verdict: doc.view_verdict ?? null,
+  };
+}
+
+function nodeRowMetadataFields(doc: NodeDoc) {
+  return {
+    forked_from: doc.forked_from ?? null,
+    geo_extracted: doc.geo_extracted_at != null,
+    descent_video_url: doc.descent_video ? descentVideoPath(doc._id) : doc.descent_video_url ?? null,
+    walk: doc.walk ?? null,
+    transition_context: doc.transition_context ?? null,
+  };
+}
+
 export function toRow(doc: NodeDoc): NodeRow {
   const {
     _id,
     created_at,
-    click_in_parent,
-    sources,
-    relation,
-    scale,
-    scale_tier,
-    scene_view,
-    view_verdict,
+    click_in_parent: _clickInParent,
+    sources: _sources,
+    relation: _relation,
+    scale: _scale,
+    scale_tier: _scaleTier,
+    scene_view: _sceneView,
+    view_verdict: _viewVerdict,
     grounding: _grounding,
-    forked_from,
-    geo_extracted_at,
-    descent_video_url,
-    walk,
-    transition_context,
+    forked_from: _forkedFrom,
+    geo_extracted_at: _geoExtractedAt,
+    descent_video_url: _descentVideoUrl,
+    walk: _walk,
+    transition_context: _transitionContext,
     ...rest
   } = doc;
   return {
     id: _id,
     ...rest,
-    click_in_parent: click_in_parent ?? null,
-    sources: Array.isArray(sources) ? sources : [],
-    relation: relation ?? "descend",
-    scale: scale ?? "peer",
-    scale_tier: scale_tier ?? null,
-    scene_view: scene_view ?? null,
-    view_verdict: view_verdict ?? null,
-    forked_from: forked_from ?? null,
-    geo_extracted: geo_extracted_at != null,
-    descent_video_url: doc.descent_video ? descentVideoPath(_id) : descent_video_url ?? null,
-    walk: walk ?? null,
-    transition_context: transition_context ?? null,
+    ...nodeRowLayoutFields(doc),
+    ...nodeRowMetadataFields(doc),
     created_at: created_at.toISOString(),
+  };
+}
+
+function nodeInsertOptionalFields(n: NodeInsert) {
+  return {
+    transition_context: n.transition_context ?? null,
+    click_in_parent: n.click_in_parent ?? null,
+    sources: n.sources ?? null,
+    relation: n.relation ?? "descend",
+    scale: n.scale ?? "peer",
+    scale_tier: n.scale_tier ?? null,
+    scene_view: n.scene_view ?? null,
+    view_verdict: n.view_verdict ?? null,
+    ...(n.grounding ? { grounding: n.grounding } : {}),
   };
 }
 
 export async function insertNode(n: NodeInsert, session?: ClientSession): Promise<NodeRow> {
   const collection = await nodes();
   const doc: NodeDoc = {
-    transition_context: n.transition_context ?? null,
     _id: n.id ?? crypto.randomUUID(),
     parent_id: n.parent_id,
     session_id: n.session_id,
@@ -317,14 +342,7 @@ export async function insertNode(n: NodeInsert, session?: ClientSession): Promis
     prompt_author_model: n.prompt_author_model,
     aspect_ratio: n.aspect_ratio,
     final_prompt: n.final_prompt,
-    click_in_parent: n.click_in_parent ?? null,
-    sources: n.sources ?? null,
-    relation: n.relation ?? "descend",
-    scale: n.scale ?? "peer",
-    scale_tier: n.scale_tier ?? null,
-    scene_view: n.scene_view ?? null,
-    view_verdict: n.view_verdict ?? null,
-    ...(n.grounding ? { grounding: n.grounding } : {}),
+    ...nodeInsertOptionalFields(n),
     created_at: new Date(),
   };
   if (session) await collection.insertOne(doc, { session });

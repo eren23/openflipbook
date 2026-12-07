@@ -32,6 +32,43 @@ interface Props {
  * ADDED for known entities; old maps with baked lettering keep it (a DOM
  * duplicate over a baked name resolves itself as label-free renders accrue).
  */
+function collectBboxLabels(
+  entities: Entity[],
+  nodeId: string | null,
+): LabelInput[] {
+  if (!nodeId) return [];
+  const labels: LabelInput[] = [];
+  for (const e of entities) {
+    const bbox = e.appearance_bboxes?.[nodeId];
+    const name = e.name.trim();
+    if (!bbox || !name) continue;
+    labels.push({
+      id: e.id,
+      name,
+      xPct: bbox.x_pct + bbox.w_pct / 2,
+      yPct: bbox.y_pct + bbox.h_pct / 2,
+    });
+  }
+  return labels;
+}
+
+function resolvePlacedLabels(
+  nodeId: string | null,
+  entities: Entity[],
+  geoEntities: WorldEntityGeo[],
+  currentView: SceneView | null,
+) {
+  if (currentView && currentView.level !== "map") return [];
+  // Preferred: codex entities localized on THIS page (bbox centres).
+  const fromBBoxes = collectBboxLabels(entities, nodeId);
+  if (fromBBoxes.length > 0) return layoutLabels(fromBBoxes);
+  // Fallback: geo anchors through the seeded map frame — nested entities
+  // resolved to absolute pos (anchorsFromGeo culls what lands outside).
+  const frame = currentView?.map_crop ?? MAP_IMAGE_FRAME;
+  const roots = geoEntities.filter((e) => !e.scene_id);
+  return layoutLabels(anchorsFromGeo(toAbsoluteEntities(roots, geoEntities), frame));
+}
+
 export function MapLabelOverlay({
   nodeId,
   entities,
@@ -40,30 +77,10 @@ export function MapLabelOverlay({
   imgRef,
 }: Props) {
   const content = useContainRect(imgRef);
-  const placed = useMemo(() => {
-    if (currentView && currentView.level !== "map") return [];
-    // Preferred: codex entities localized on THIS page (bbox centres).
-    const fromBBoxes: LabelInput[] = [];
-    if (nodeId) {
-      for (const e of entities) {
-        const bbox = e.appearance_bboxes?.[nodeId];
-        if (!bbox || !e.name.trim()) continue;
-        fromBBoxes.push({
-          id: e.id,
-          name: e.name.trim(),
-          xPct: bbox.x_pct + bbox.w_pct / 2,
-          yPct: bbox.y_pct + bbox.h_pct / 2,
-        });
-      }
-    }
-    if (fromBBoxes.length > 0) return layoutLabels(fromBBoxes);
-    // Fallback: geo anchors through the seeded map frame — nested entities
-    // resolved to absolute pos (anchorsFromGeo culls what lands outside).
-    const frame = currentView?.map_crop ?? MAP_IMAGE_FRAME;
-    return layoutLabels(
-      anchorsFromGeo(toAbsoluteEntities(geoEntities.filter((e) => !e.scene_id), geoEntities), frame),
-    );
-  }, [nodeId, entities, geoEntities, currentView]);
+  const placed = useMemo(
+    () => resolvePlacedLabels(nodeId, entities, geoEntities, currentView),
+    [nodeId, entities, geoEntities, currentView],
+  );
 
   if (placed.length === 0) return null;
 

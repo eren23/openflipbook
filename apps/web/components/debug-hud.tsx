@@ -42,6 +42,59 @@ interface WorldEntry {
   t: number;
 }
 
+function DebugHudWorldSection({
+  worldEntities,
+}: {
+  worldEntities: {
+    total: number;
+    recent: WorldEntry[];
+    last_error: { status: number; t: number } | null;
+  };
+}) {
+  if (worldEntities.recent.length === 0 && !worldEntities.last_error) return null;
+  return (
+    <div className="mt-1 border-t border-green-200/20 pt-1">
+      <div className="mb-0.5 opacity-70">
+        world{" "}
+        <span className="opacity-60">({worldEntities.total} added total)</span>
+      </div>
+      {worldEntities.recent.map((entry, i) => (
+        <div key={i} className="truncate">
+          <span className="opacity-60">+{entry.dur_ms}ms</span>{" "}
+          <span className="text-green-200">+{entry.added}</span>/
+          <span className="text-green-200">~{entry.updated}</span>{" "}
+          <span className="opacity-80">
+            {[...entry.added_names, ...entry.updated_names].slice(0, 4).join(", ") || "—"}
+          </span>
+        </div>
+      ))}
+      {worldEntities.last_error && (
+        <div className="truncate text-red-300">
+          extract err: HTTP {worldEntities.last_error.status}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DebugHudSseSection({ sse }: { sse: SseEntry[] }) {
+  if (sse.length === 0) return null;
+  const t0 = sse[0]?.t ?? 0;
+  return (
+    <div className="mt-1 border-t border-green-200/20 pt-1">
+      <div className="mb-0.5 opacity-70">sse timeline</div>
+      {sse.map((e, i) => (
+        <div key={i} className="truncate">
+          <span className="opacity-60">+{Math.round(e.t - t0)}ms</span>{" "}
+          <span className="text-green-200">{e.stage}</span>{" "}
+          {e.subject && <span className="opacity-80">{e.subject}</span>}
+          {e.page_title && <span className="opacity-80">{e.page_title}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function DebugHud() {
   const [enabled, setEnabled] = useState(false);
   const [trace, setTrace] = useState<string | null>(null);
@@ -154,7 +207,6 @@ export default function DebugHud() {
 
   const total = prefetchHits + prefetchMisses;
   const hitRate = total === 0 ? "—" : `${Math.round((prefetchHits / total) * 100)}%`;
-  const t0 = sse[0]?.t ?? 0;
 
   return (
     <div className="pointer-events-auto fixed bottom-3 right-3 z-[70] w-72 rounded-md border border-black/40 bg-black/85 p-3 font-mono text-[11px] leading-tight text-green-300 shadow-xl">
@@ -199,48 +251,8 @@ export default function DebugHud() {
         <div>steer-drop {layoutSuppressed}</div>
         <div>commits {commitCountRef.current}</div>
       </div>
-      {sse.length > 0 && (
-        <div className="mt-1 border-t border-green-200/20 pt-1">
-          <div className="mb-0.5 opacity-70">sse timeline</div>
-          {sse.map((e, i) => (
-            <div key={i} className="truncate">
-              <span className="opacity-60">+{Math.round(e.t - t0)}ms</span>{" "}
-              <span className="text-green-200">{e.stage}</span>{" "}
-              {e.subject && <span className="opacity-80">{e.subject}</span>}
-              {e.page_title && (
-                <span className="opacity-80">{e.page_title}</span>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {(worldEntities.recent.length > 0 || worldEntities.last_error) && (
-        <div className="mt-1 border-t border-green-200/20 pt-1">
-          <div className="mb-0.5 opacity-70">
-            world{" "}
-            <span className="opacity-60">
-              ({worldEntities.total} added total)
-            </span>
-          </div>
-          {worldEntities.recent.map((entry, i) => (
-            <div key={i} className="truncate">
-              <span className="opacity-60">+{entry.dur_ms}ms</span>{" "}
-              <span className="text-green-200">+{entry.added}</span>/
-              <span className="text-green-200">~{entry.updated}</span>{" "}
-              <span className="opacity-80">
-                {[...entry.added_names, ...entry.updated_names]
-                  .slice(0, 4)
-                  .join(", ") || "—"}
-              </span>
-            </div>
-          ))}
-          {worldEntities.last_error && (
-            <div className="truncate text-red-300">
-              extract err: HTTP {worldEntities.last_error.status}
-            </div>
-          )}
-        </div>
-      )}
+      <DebugHudSseSection sse={sse} />
+      <DebugHudWorldSection worldEntities={worldEntities} />
     </div>
   );
 }

@@ -66,23 +66,115 @@ function buildRows(env: ReturnType<typeof readServerEnv>): Row[] {
   ];
 }
 
+async function checkPersistence(env: ReturnType<typeof readServerEnv>) {
+  if (!env.MONGODB_URI || !env.MONGODB_DB) return { reachable: false, workers: 0 };
+  try {
+    const db = await getDb();
+    await db.command({ ping: 1 }, { timeoutMS: 4000 });
+    const workers = await db
+      .collection("generation_workers")
+      .countDocuments({ last_seen: { $gt: new Date(Date.now() - 30_000) } }, { maxTimeMS: 4000 });
+    return { reachable: true, workers };
+  } catch {
+    return { reachable: false, workers: 0 };
+  }
+}
+
+function EnvRowBadge({ row }: { row: Row }) {
+  const cls = row.ok
+    ? "bg-green-600 text-white"
+    : row.required
+      ? "bg-red-600 text-white"
+      : "bg-gray-300 text-black";
+  const label = row.ok ? "set" : row.required ? "missing" : "not set";
+  return <span className={`rounded-full px-3 py-1 text-xs ${cls}`}>{label}</span>;
+}
+
+function ProviderStatusLine({ name, ok }: { name: string; ok: boolean }) {
+  return (
+    <li>
+      {name}:{" "}
+      <span className={ok ? "text-green-700" : "text-amber-700"}>
+        {ok ? "ok" : "down"}
+      </span>
+    </li>
+  );
+}
+
+function BackendHealthSection({ backend }: { backend: BackendStatus | null }) {
+  if (!backend) {
+    return (
+      <p className="mt-2 text-sm opacity-70">
+        MODAL_API_URL not set; backend health check skipped.
+      </p>
+    );
+  }
+  if (backend.error) {
+    return <p className="mt-2 text-sm text-red-700">Backend unreachable: {backend.error}</p>;
+  }
+  return (
+    <ul className="mt-3 grid grid-cols-2 gap-2 text-sm">
+      <ProviderStatusLine name="fal" ok={Boolean(backend.providers?.fal)} />
+      <ProviderStatusLine name="openrouter" ok={Boolean(backend.providers?.openrouter)} />
+      <li>uptime: {backend.uptime_s ?? "—"}s</li>
+      <li>in-flight: {backend.in_flight ?? 0}</li>
+      <li className="col-span-2 opacity-70">
+        version <code>{backend.version ?? "dev"}</code>
+      </li>
+    </ul>
+  );
+}
+
+function RecentErrorsSection({
+  debugAllowed,
+  recentErrors,
+}: {
+  debugAllowed: boolean;
+  recentErrors: Awaited<ReturnType<typeof listRecentErrors>>;
+}) {
+  if (!debugAllowed) {
+    return (
+      <p className="mt-2 text-sm opacity-70">
+        Operator debug access is required to view error details.
+      </p>
+    );
+  }
+  if (recentErrors.length === 0) {
+    return <p className="mt-2 text-sm opacity-70">No errors logged.</p>;
+  }
+  return (
+    <ul className="mt-3 space-y-2 text-xs">
+      {recentErrors.map((e, i) => (
+        <li
+          key={`${e.trace_id ?? "no-trace"}-${i}`}
+          className="rounded-md border border-[var(--color-ink)]/15 bg-white/70 p-2"
+        >
+          <div className="flex justify-between gap-2">
+            <code>{e.kind}</code>
+            <span className="opacity-60">{e.ts}</span>
+          </div>
+          <div className="mt-1 break-words font-mono">{e.message}</div>
+          {e.trace_id && <div className="opacity-60">trace {e.trace_id}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default async function StatusPage() {
   const env = readServerEnv();
   const rows = buildRows(env);
   const allRequired = rows.filter((r) => r.required).every((r) => r.ok);
 
-  const debugAllowed = debugAccessAllowed(new Request("http://localhost/status", { headers: await headers() }));
+  const debugAllowed = debugAccessAllowed(
+    new Request("http://localhost/status", { headers: await headers() }),
+  );
+  const hasDb = Boolean(env.MONGODB_URI && env.MONGODB_DB);
   const [backend, recentErrors, bucket, persistence] = await Promise.all([
     fetchBackendStatus(),
-    debugAllowed && env.MONGODB_URI && env.MONGODB_DB
-      ? listRecentErrors(20).catch(() => [])
-      : Promise.resolve([]),
+    debugAllowed && hasDb ? listRecentErrors(20).catch(() => []) : Promise.resolve([]),
     storedBucketReachable(),
-    env.MONGODB_URI && env.MONGODB_DB ? getDb().then(async db => {
-      await db.command({ ping: 1 }, { timeoutMS: 4000 });
-      const workers = await db.collection("generation_workers").countDocuments({ last_seen: { $gt: new Date(Date.now() - 30_000) } }, { maxTimeMS: 4000 });
-      return { reachable: true, workers };
-    }).catch(() => ({ reachable: false, workers: 0 })) : Promise.resolve({ reachable: false, workers: 0 }),
+    checkPersistence(env),
   ]);
 
   return (
@@ -115,63 +207,13 @@ export default async function StatusPage() {
               <code className="font-mono text-sm">{r.key}</code>
               <p className="mt-1 text-xs opacity-70">{r.hint}</p>
             </div>
-            <span
-              className={`rounded-full px-3 py-1 text-xs ${
-                r.ok
-                  ? "bg-green-600 text-white"
-                  : r.required
-                    ? "bg-red-600 text-white"
-                    : "bg-gray-300 text-black"
-              }`}
-            >
-              {r.ok ? "set" : r.required ? "missing" : "not set"}
-            </span>
+            <EnvRowBadge row={r} />
           </li>
         ))}
       </ul>
 
       <h2 className="mt-10 text-xl font-semibold">Backend health</h2>
-      {!backend ? (
-        <p className="mt-2 text-sm opacity-70">
-          MODAL_API_URL not set; backend health check skipped.
-        </p>
-      ) : backend.error ? (
-        <p className="mt-2 text-sm text-red-700">
-          Backend unreachable: {backend.error}
-        </p>
-      ) : (
-        <ul className="mt-3 grid grid-cols-2 gap-2 text-sm">
-          <li>
-            fal:{" "}
-            <span
-              className={
-                backend.providers?.fal
-                  ? "text-green-700"
-                  : "text-amber-700"
-              }
-            >
-              {backend.providers?.fal ? "ok" : "down"}
-            </span>
-          </li>
-          <li>
-            openrouter:{" "}
-            <span
-              className={
-                backend.providers?.openrouter
-                  ? "text-green-700"
-                  : "text-amber-700"
-              }
-            >
-              {backend.providers?.openrouter ? "ok" : "down"}
-            </span>
-          </li>
-          <li>uptime: {backend.uptime_s ?? "—"}s</li>
-          <li>in-flight: {backend.in_flight ?? 0}</li>
-          <li className="col-span-2 opacity-70">
-            version <code>{backend.version ?? "dev"}</code>
-          </li>
-        </ul>
-      )}
+      <BackendHealthSection backend={backend} />
 
       <h2 className="mt-10 text-xl font-semibold">Stores and workers</h2>
       <ul className="mt-3 space-y-2 text-sm">
@@ -179,30 +221,12 @@ export default async function StatusPage() {
         <li>Private bucket: {bucket ? "reachable" : "unreachable or not configured"}</li>
         <li>Worker heartbeat: {persistence.workers ? "fresh" : "no fresh worker"}</li>
       </ul>
-      <p className="mt-2 text-xs opacity-70">These checks do not submit model jobs. Individual generation features also require a compatible worker and configured provider quote.</p>
+      <p className="mt-2 text-xs opacity-70">
+        These checks do not submit model jobs. Individual generation features also require a compatible worker and configured provider quote.
+      </p>
 
       <h2 className="mt-10 text-xl font-semibold">Recent errors</h2>
-      {!debugAllowed ? <p className="mt-2 text-sm opacity-70">Operator debug access is required to view error details.</p> : recentErrors.length === 0 ? (
-        <p className="mt-2 text-sm opacity-70">No errors logged.</p>
-      ) : (
-        <ul className="mt-3 space-y-2 text-xs">
-          {recentErrors.map((e, i) => (
-            <li
-              key={`${e.trace_id ?? "no-trace"}-${i}`}
-              className="rounded-md border border-[var(--color-ink)]/15 bg-white/70 p-2"
-            >
-              <div className="flex justify-between gap-2">
-                <code>{e.kind}</code>
-                <span className="opacity-60">{e.ts}</span>
-              </div>
-              <div className="mt-1 break-words font-mono">{e.message}</div>
-              {e.trace_id && (
-                <div className="opacity-60">trace {e.trace_id}</div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <RecentErrorsSection debugAllowed={debugAllowed} recentErrors={recentErrors} />
 
       <p className="mt-8 text-sm">
         See <code>docs/BYO-KEYS.md</code> for the full setup walkthrough.

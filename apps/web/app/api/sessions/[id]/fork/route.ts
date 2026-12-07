@@ -12,6 +12,32 @@ interface Params {
   params: Promise<{ id: string }>;
 }
 
+interface ForkBody {
+  node_id?: string | null;
+  request_id?: string;
+}
+
+const MAX_FORK_BYTES = 4096;
+
+async function parseForkBody(req: Request): Promise<ForkBody> {
+  if (!req.body) return {};
+  checkCreatorWrite(req);
+  const text = await req.text();
+  if (text.length > MAX_FORK_BYTES) {
+    throw new CreatorError("Fork request is too large", 413);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new CreatorError("Invalid fork JSON", 400);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new CreatorError("Invalid fork request", 400);
+  }
+  return parsed as ForkBody;
+}
+
 /** Fork a session into a fresh one the caller can extend as their own.
  * Openness matches the existing share surfaces: anyone who can reach a
  * session (a /n/ link, ?continue=) can fork it — forking is the SAFER
@@ -24,23 +50,20 @@ export async function POST(req: Request, { params }: Params) {
   if (!env.MONGODB_URI || !env.MONGODB_DB) {
     return NextResponse.json(
       { error: "persistence not configured" },
-      { status: 503 }
+      { status: 503 },
     );
   }
   try {
     checkCreatorOrigin(req);
-    let body: { node_id?: string | null; request_id?: string } = {};
-    if (req.body) {
-      checkCreatorWrite(req);
-      const text = await req.text();
-      if (text.length > 4096) throw new CreatorError("Fork request is too large", 413);
-      try { body = JSON.parse(text); } catch { throw new CreatorError("Invalid fork JSON", 400); }
-      if (!body || typeof body !== "object" || Array.isArray(body)) throw new CreatorError("Invalid fork request", 400);
-    }
+    const body = await parseForkBody(req);
     await getOrCreateOwnerToken();
     const forked = await forkSession(id, body.node_id ?? null, body.request_id);
     return forked ? creatorJson(forked) : creatorJson({ error: "session not found" }, 404);
   } catch (e) {
-    return creatorJson({ error: e instanceof CreatorError ? e.message : "Fork unavailable. Retry the same request." }, e instanceof CreatorError ? e.status : 503);
+    const isCreator = e instanceof CreatorError;
+    return creatorJson(
+      { error: isCreator ? e.message : "Fork unavailable. Retry the same request." },
+      isCreator ? e.status : 503,
+    );
   }
 }

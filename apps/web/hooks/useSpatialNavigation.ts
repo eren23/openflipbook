@@ -20,6 +20,20 @@ export async function decodeSpatialImage(url: string): Promise<HTMLImageElement>
   } finally { clearTimeout(timer); }
 }
 
+async function resolveSourceImage(
+  plan: ReframePlan,
+  fromImage: string,
+  destination: HTMLImageElement,
+  decode: (url: string) => Promise<HTMLImageElement>,
+): Promise<HTMLImageElement | null> {
+  if (plan.kind === "back") return destination;
+  try {
+    return await decode(fromImage);
+  } catch {
+    return null;
+  }
+}
+
 /** Latest navigation wins. A failed destination never replaces the current page. */
 export function useSpatialNavigation(decode = decodeSpatialImage) {
   const [motion, setMotion] = useState<SpatialMotion | null>(null);
@@ -43,28 +57,22 @@ export function useSpatialNavigation(decode = decodeSpatialImage) {
     cancel();
     const current = token.current;
     const alive = () => current === token.current;
+    const finishCut = () => {
+      commit(); setPending(false); retryRef.current = null;
+      return true;
+    };
     setPending(true);
     retryRef.current = () => navigate(from, to, commit);
     try {
       const destination = await decode(to.image);
       if (!alive()) return false;
       const plan = planSpatialTransition(from, to, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      if (plan.kind === "cut") {
-        commit(); setPending(false); retryRef.current = null;
-        return true;
-      }
-      let source: HTMLImageElement;
-      try { source = plan.kind === "back" ? destination : await decode(from.image); }
-      catch {
-        if (!alive()) return false;
-        commit(); setPending(false); retryRef.current = null;
-        return true;
-      }
+      if (plan.kind === "cut") return finishCut();
+      const source = await resolveSourceImage(plan, from.image, destination, decode);
       if (!alive()) return false;
+      if (!source) return finishCut();
       const frame = { plan, width: source.naturalWidth, height: source.naturalHeight };
       setMotion({ ...frame, progress: plan.kind === "back" ? 1 : 0 });
-      // Back cuts to the real cropped parent before pulling out. Metadata
-      // commits at that same cut, not at the end of the reverse reframe.
       if (plan.kind === "back") commit();
       return await new Promise<boolean>(resolve => {
         settle.current = resolve;

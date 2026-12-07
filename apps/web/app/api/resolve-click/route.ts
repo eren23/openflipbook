@@ -6,6 +6,25 @@ import { TRACE_HEADER, newTraceId } from "@/lib/trace";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+async function inlineResolveClickImage(body: string): Promise<string> {
+  // Reopened nodes resolve clicks against their STORE URL — on the docker
+  // stack a localhost minio URL the VLM providers refuse to fetch. Inline
+  // our own stored bytes (best-effort; see lib/r2.inlineStoredImage).
+  try {
+    const parsed = JSON.parse(body) as { image_data_url?: string } | null;
+    if (!parsed?.image_data_url || parsed.image_data_url.startsWith("data:")) {
+      return body;
+    }
+    const inlined = await inlineStoredImage(parsed.image_data_url);
+    if (!inlined) return body;
+    parsed.image_data_url = inlined;
+    return JSON.stringify(parsed);
+  } catch {
+    // malformed body -> forward verbatim, the backend surfaces the error
+    return body;
+  }
+}
+
 export async function POST(req: Request) {
   const modalUrl = process.env.MODAL_API_URL;
   if (!modalUrl) {
@@ -15,22 +34,7 @@ export async function POST(req: Request) {
     );
   }
   const traceId = req.headers.get(TRACE_HEADER) || newTraceId();
-  let body = await req.text();
-  // Reopened nodes resolve clicks against their STORE URL — on the docker
-  // stack a localhost minio URL the VLM providers refuse to fetch. Inline
-  // our own stored bytes (best-effort; see lib/r2.inlineStoredImage).
-  try {
-    const parsed = JSON.parse(body) as { image_data_url?: string };
-    if (parsed?.image_data_url && !parsed.image_data_url.startsWith("data:")) {
-      const inlined = await inlineStoredImage(parsed.image_data_url);
-      if (inlined) {
-        parsed.image_data_url = inlined;
-        body = JSON.stringify(parsed);
-      }
-    }
-  } catch {
-    // malformed body -> forward verbatim, the backend surfaces the error
-  }
+  const body = await inlineResolveClickImage(await req.text());
   let upstream: Response;
   try {
     upstream = await fetch(joinModalUrl(modalUrl, "/resolve-click"), {

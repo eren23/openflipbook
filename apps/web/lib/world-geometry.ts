@@ -65,21 +65,13 @@ export function sizeBin(s: number): string {
   return "huge";
 }
 
-export function project(
+function projectVerticalSpan(
   entity: ProjectInput,
   observer: ObserverPose,
+  dist: number,
+  tHalf: number,
   aspect: number,
-): ProjectedEntity | null {
-  if (aspect <= 0) return null; // degenerate frame — no vertical frustum
-  const dx = entity.pos.x - observer.pos.x;
-  const dy = entity.pos.y - observer.pos.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 1e-6) return null; // degenerate: entity sits on the observer
-  const halfFov = observer.fov / 2.0;
-  const rel = normAngle(Math.atan2(dy, dx) - observer.gaze);
-  if (Math.abs(rel) >= halfFov) return null; // outside the horizontal FOV
-  const tHalf = Math.tan(halfFov);
-  const xPct = 0.5 + Math.tan(rel) / (2.0 * tHalf);
+): { yTop: number; yBase: number } | null {
   // Vertical FOV from the aspect ratio (width / height).
   const halfVfov = Math.atan(tHalf / aspect);
   const tv = Math.tan(halfVfov);
@@ -99,8 +91,28 @@ export function project(
   // Without it, an unbounded y_pct lets off-image boxes leak into the
   // projection golden and the grounding diff.
   if (Math.max(yTop, yBase) < 0 || Math.min(yTop, yBase) > 1) return null;
-  const yPct = (yTop + yBase) / 2.0;
-  const hPct = Math.abs(yBase - yTop);
+  return { yTop, yBase };
+}
+
+export function project(
+  entity: ProjectInput,
+  observer: ObserverPose,
+  aspect: number,
+): ProjectedEntity | null {
+  if (aspect <= 0) return null; // degenerate frame — no vertical frustum
+  const dx = entity.pos.x - observer.pos.x;
+  const dy = entity.pos.y - observer.pos.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-6) return null; // degenerate: entity sits on the observer
+  const halfFov = observer.fov / 2.0;
+  const rel = normAngle(Math.atan2(dy, dx) - observer.gaze);
+  if (Math.abs(rel) >= halfFov) return null; // outside the horizontal FOV
+  const tHalf = Math.tan(halfFov);
+  const xPct = 0.5 + Math.tan(rel) / (2.0 * tHalf);
+  const vertical = projectVerticalSpan(entity, observer, dist, tHalf, aspect);
+  if (!vertical) return null;
+  const yPct = (vertical.yTop + vertical.yBase) / 2.0;
+  const hPct = Math.abs(vertical.yBase - vertical.yTop);
   const wPct = entity.footprint.w / dist / (2.0 * tHalf);
   return {
     id: entity.id,
@@ -416,34 +428,61 @@ export function resolveAbsoluteFrame(
  *  inside the rect on screen, preferring the finer one when they tie, since a
  *  street frame nested in a quarter covers the same ground in more detail.
  *  Null (the root frame) when nothing covers the view. */
-export function frameForView(
-  entities: readonly (FrameNode & { kind?: string; height?: number; scene_id?: string | null; footprint: { w: number; d: number } })[],
-  crop: { x: number; y: number; w: number; h: number } | null | undefined,
-): string | null {
-  if (!crop || !entities.length) return null;
+type ViewFrameEntity = FrameNode & {
+  kind?: string;
+  height?: number;
+  scene_id?: string | null;
+  footprint: { w: number; d: number };
+};
+
+function isPlaceInCrop(
+  e: ViewFrameEntity,
+  crop: { x: number; y: number; w: number; h: number },
+): boolean {
+  // The 3D scene editor's objects describe its own scene, not the map: live,
+  // its authored town out-counted the district frame and walled a route with
+  // buildings standing where the map shows none (2026-09-24).
+  if (e.kind !== "place" || (e.height ?? 0) <= 0.5 || e.scene_id) return false;
+  return (
+    e.pos.x >= crop.x &&
+    e.pos.x <= crop.x + crop.w &&
+    e.pos.y >= crop.y &&
+    e.pos.y <= crop.y + crop.h
+  );
+}
+
+function countFrameCoverage(
+  entities: readonly ViewFrameEntity[],
+  crop: { x: number; y: number; w: number; h: number },
+): Map<string | null, number> {
   const absolute = toAbsoluteEntities([...entities], [...entities]);
-  const byId = new Map(entities.map((e) => [e.id, e]));
   const inView = new Map<string | null, number>();
   for (const e of absolute) {
-    // The 3D scene editor's objects describe its own scene, not the map: live,
-    // its authored town out-counted the district frame and walled a route with
-    // buildings standing where the map shows none (2026-09-24).
-    if (e.kind !== "place" || (e.height ?? 0) <= 0.5 || e.scene_id) continue;
-    if (e.pos.x < crop.x || e.pos.x > crop.x + crop.w) continue;
-    if (e.pos.y < crop.y || e.pos.y > crop.y + crop.h) continue;
+    if (!isPlaceInCrop(e, crop)) continue;
     const frame = e.parent_id ?? null;
     inView.set(frame, (inView.get(frame) ?? 0) + 1);
   }
-  if (!inView.size) return null;
-  const most = Math.max(...inView.values());
+  return inView;
+}
+
+function frameArea(frame: string | null, byId: Map<string, ViewFrameEntity>): number {
   // A frame's own footprint says how much ground it describes, so between two
   // that both cover the view the SMALLER one is the finer account of it -- a
   // street frame inside a quarter. Depth cannot tell them apart when both hang
   // off the root, which is how a live world stored them.
-  const extent = (frame: string | null) => {
-    const f = frame ? byId.get(frame) : undefined;
-    return f ? f.footprint.w * f.footprint.d : Infinity;
-  };
+  const f = frame ? byId.get(frame) : undefined;
+  return f ? f.footprint.w * f.footprint.d : Infinity;
+}
+
+export function frameForView(
+  entities: readonly ViewFrameEntity[],
+  crop: { x: number; y: number; w: number; h: number } | null | undefined,
+): string | null {
+  if (!crop || !entities.length) return null;
+  const inView = countFrameCoverage(entities, crop);
+  if (!inView.size) return null;
+  const byId = new Map(entities.map((e) => [e.id, e]));
+  const minCount = Math.max(...inView.values()) * 0.5;
   let best: string | null = null;
   let bestArea = Infinity;
   let bestCount = 0;
@@ -451,8 +490,8 @@ export function frameForView(
     // Coverage is a gate, not the ranking: a frame holding less than half of
     // what the best one holds is not describing this view. Proportional, so a
     // view with one building in it still resolves to that building's frame.
-    if (count < most * 0.5) continue;
-    const area = extent(frame);
+    if (count < minCount) continue;
+    const area = frameArea(frame, byId);
     if (area < bestArea || (area === bestArea && count > bestCount)) {
       best = frame;
       bestArea = area;

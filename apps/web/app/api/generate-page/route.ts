@@ -24,6 +24,265 @@ import { creatorRoute } from "@/lib/creator";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type GuardRequestBody = GenerateRequestBody & {
+  sketch_id?: string;
+  sketch_revision?: number;
+  sketch_exports?: { guide: string; mask?: string };
+};
+
+type GuardResult =
+  | { ok: true; guardBody: GuardRequestBody | null; rawText: string }
+  | { ok: false; res: Response };
+
+type WorldContextEntry = Awaited<ReturnType<typeof resolveEntitiesForPrompt>>[number];
+
+function parseGuardBody(rawText: string): GuardRequestBody | null {
+  try {
+    return JSON.parse(rawText) as GuardRequestBody;
+  } catch {
+    return null;
+  }
+}
+
+async function handleSketchGenerate(req: Request, body: GuardRequestBody): Promise<Response> {
+  try {
+    return await generateSketch(req, body);
+  } catch (error) {
+    console.error("[sketch] generation preparation failed", error);
+    return creatorRoute(async () => {
+      throw error;
+    });
+  }
+}
+
+function needsPlaceResolution(body: GuardRequestBody | null): body is GuardRequestBody {
+  return Boolean(body && (body.target_geo_id || body.strict_world || body.place_reference));
+}
+
+async function resolvePlaceBody(guardBody: GuardRequestBody): Promise<GuardResult> {
+  try {
+    const resolved = await resolvePlaceGeneration(guardBody);
+    return { ok: true, guardBody: resolved, rawText: JSON.stringify(resolved) };
+  } catch (error) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        { error: error instanceof PlaceError ? error.message : "Could not load this place" },
+        { status: error instanceof PlaceError ? error.status : 503 },
+      ),
+    };
+  }
+}
+
+async function validateAndPrepareGuard(req: Request, rawText: string): Promise<GuardResult> {
+  // Ownership gate BEFORE any paid model call: the first generate claims the
+  // session, later ones must own it (blocks a stranger spending on / poisoning
+  // someone else's session). Parsed separately from the enrichment try below so
+  // a Mongo error here fails CLOSED (500) instead of silently bypassing.
+  const guardBody = parseGuardBody(rawText);
+  if (guardBody?.sketch_id) {
+    return { ok: false, res: await handleSketchGenerate(req, guardBody) };
+  }
+  if (guardBody && "sketch_input" in guardBody) {
+    return {
+      ok: false,
+      res: NextResponse.json({ error: "Sketch inputs must be bound to a saved draft" }, { status: 400 }),
+    };
+  }
+  if (guardBody?.session_id) {
+    // Verify-only (no claim/cookie on this streaming response); the claim +
+    // cookie happen on the reliable /api/nodes write.
+    const auth = await verifyOwnerReadonly(guardBody.session_id);
+    if (!auth.ok) return { ok: false, res: auth.res };
+  }
+  if (needsPlaceResolution(guardBody)) {
+    return resolvePlaceBody(guardBody);
+  }
+  return { ok: true, guardBody, rawText };
+}
+
+async function enforceSpendLimit(guardBody: GuardRequestBody | null): Promise<NextResponse | null> {
+  if (!guardBody?.session_id) return null;
+  // Durable global + per-session spend cap (Mongo-backed; shared across
+  // replicas and restart-proof — the backend meter is only per-container).
+  const reason = await spendOverCap(guardBody.session_id);
+  if (reason) {
+    return NextResponse.json(
+      {
+        error: `spend cap reached — ${reason}. Raise/unset MAX_DAILY_SPEND / MAX_SESSION_SPEND.`,
+      },
+      { status: 429 },
+    );
+  }
+  await recordSpend(guardBody.session_id, estimateGenerationCost(guardBody));
+  return null;
+}
+
+async function inlineConditionImages(parsed: GenerateRequestBody): Promise<boolean> {
+  if (!parsed.condition_image_urls?.length) return false;
+  // The conditioning stack (style/parent/region refs) has the same problem:
+  // a reopened session's refs arrive as STORE URLs — on the docker stack
+  // that's a localhost minio URL fal's servers can't fetch, and the whole
+  // edit fails with invalid_request. Inline each (best-effort, per entry;
+  // a foreign/public URL passes through unchanged).
+  const refs = parsed.condition_image_urls;
+  const inlinedRefs = await Promise.all(
+    refs.map(async (u) =>
+      u && !u.startsWith("data:") ? ((await inlineStoredImage(u)) ?? u) : u,
+    ),
+  );
+  if (!inlinedRefs.some((u, i) => u !== refs[i])) return false;
+  parsed.condition_image_urls = inlinedRefs;
+  return true;
+}
+
+async function inlineRequestImages(parsed: GenerateRequestBody): Promise<boolean> {
+  let mutated = false;
+  // A reopened node's page image arrives as its STORE URL; on the docker
+  // stack that's a localhost minio URL the VLM providers refuse to fetch.
+  // Inline our own stored bytes to a data URL (best-effort; see
+  // inlineStoredImage).
+  if (parsed.image && !parsed.image.startsWith("data:")) {
+    const inlined = await inlineStoredImage(parsed.image);
+    if (inlined) {
+      parsed.image = inlined;
+      mutated = true;
+    }
+  }
+  if (await inlineConditionImages(parsed)) mutated = true;
+  return mutated;
+}
+
+async function attachGeoHints(sessionId: string, worldContext: WorldContextEntry[]): Promise<void> {
+  // FIX C: join geometric size (footprint/height) from the session's
+  // world_map so the planner can keep recurring entities at a consistent
+  // relative scale across pages. Best-effort — a missing/empty map just
+  // omits sizes and the planner behaves exactly as before.
+  try {
+    const geo = await getWorldMap(sessionId);
+    const sizeById = new Map(
+      geo.entities
+        .filter((g) => g.entity_id)
+        .map((g) => [g.entity_id as string, { footprint: g.footprint, height: g.height }]),
+    );
+    // Spatial half of continuity: a compass phrase from the TOP-LEVEL
+    // geos only (a nested geo's pos is in its parent's local frame —
+    // a phrase from it would claim the wrong place on the city map).
+    const hintById = new Map(
+      geo.entities
+        .filter((g) => g.entity_id && !g.parent_id)
+        .map((g) => [g.entity_id as string, locationPhrase(g, geo.bounds)]),
+    );
+    for (const wc of worldContext) {
+      const s = sizeById.get(wc.id);
+      if (s) {
+        wc.footprint = s.footprint;
+        wc.height = s.height;
+      }
+      const hint = hintById.get(wc.id);
+      if (hint) wc.location_hint = hint;
+    }
+  } catch {
+    // size enrichment is best-effort; never block generation
+  }
+}
+
+async function resolveWorldContext(parsed: GenerateRequestBody): Promise<WorldContextEntry[] | null> {
+  if (!parsed.session_id || !parsed.query || parsed.world_context) return null;
+  const worldContext = await resolveEntitiesForPrompt({
+    sessionId: parsed.session_id,
+    query: parsed.query,
+    parentTitle: parsed.parent_title ?? null,
+    parentQuery: parsed.parent_query ?? null,
+    parentNodeId: parsed.current_node_id || null,
+  });
+  if (worldContext.length === 0) return null;
+  await attachGeoHints(parsed.session_id, worldContext);
+  return worldContext;
+}
+
+async function enrichUpstreamBody(rawText: string): Promise<string> {
+  try {
+    const parsed = JSON.parse(rawText) as GenerateRequestBody | null;
+    if (!parsed) return rawText;
+    const mutated = await inlineRequestImages(parsed);
+    const worldContext = await resolveWorldContext(parsed);
+    if (worldContext) {
+      return JSON.stringify({ ...parsed, world_context: worldContext });
+    }
+    return mutated ? JSON.stringify(parsed) : rawText;
+  } catch {
+    // Body is presumably already the right shape (or malformed enough
+    // that the backend will surface the error). Forward verbatim.
+    return rawText;
+  }
+}
+
+async function streamFromModal(
+  modalUrl: string,
+  upstreamBody: string,
+  traceId: string,
+  signal: AbortSignal,
+): Promise<{ ok: true; res: Response } | { ok: false; res: NextResponse }> {
+  const upstream = await fetch(joinModalUrl(modalUrl, "/sse/generate"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      [TRACE_HEADER]: traceId,
+      ...modalAuthHeaders(),
+    },
+    body: upstreamBody,
+    signal,
+  });
+
+  if (!upstream.ok || !upstream.body) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        { error: `Upstream returned HTTP ${upstream.status}`, trace_id: traceId },
+        { status: 502, headers: { [TRACE_HEADER]: traceId } },
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    res: new Response(upstream.body, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        [TRACE_HEADER]: traceId,
+      },
+    }),
+  };
+}
+
+async function executeGeneration(
+  modalUrl: string,
+  guardBody: GuardRequestBody | null,
+  rawText: string,
+  traceId: string,
+  genKey: string | null,
+  signal: AbortSignal,
+): Promise<Response> {
+  let keepClaim = false;
+  try {
+    const capError = await enforceSpendLimit(guardBody);
+    if (capError) return capError;
+
+    const upstreamBody = await enrichUpstreamBody(rawText);
+    const result = await streamFromModal(modalUrl, upstreamBody, traceId, signal);
+    if (result.ok) keepClaim = true;
+    return result.res;
+  } finally {
+    // Release on every non-success exit (429 cap, 502 upstream, or a thrown
+    // error) so a stuck key never permanently 409s a legitimate retry.
+    if (genKey && !keepClaim) await releaseIdempotencyKey(genKey);
+  }
+}
+
 /**
  * Proxies to the user's Modal-hosted generate endpoint as SSE.
  *
@@ -40,7 +299,7 @@ export async function POST(req: Request) {
         error:
           "MODAL_API_URL is not set. Run `modal deploy` in apps/modal-backend and paste the printed URL into .env.local.",
       },
-      { status: 503 }
+      { status: 503 },
     );
   }
 
@@ -48,43 +307,9 @@ export async function POST(req: Request) {
   // Parse once so we can inject world_context. Fall back to the raw text
   // path if anything looks malformed — we don't want this enrichment to
   // ever block generation.
-  let rawText = await req.text();
-  let upstreamBody = rawText;
-  // Ownership gate BEFORE any paid model call: the first generate claims the
-  // session, later ones must own it (blocks a stranger spending on / poisoning
-  // someone else's session). Parsed separately from the enrichment try below so
-  // a Mongo error here fails CLOSED (500) instead of silently bypassing.
-  let guardBody: (GenerateRequestBody & { sketch_id?: string; sketch_revision?: number; sketch_exports?: { guide: string; mask?: string } }) | null = null;
-  try {
-    guardBody = JSON.parse(rawText) as GenerateRequestBody;
-  } catch {
-    guardBody = null;
-  }
-  if (guardBody?.sketch_id) {
-    try { return await generateSketch(req, guardBody); }
-    catch (error) {
-      console.error("[sketch] generation preparation failed", error);
-      return creatorRoute(async () => { throw error; });
-    }
-  }
-  if (guardBody && "sketch_input" in guardBody) {
-    return NextResponse.json({ error: "Sketch inputs must be bound to a saved draft" }, { status: 400 });
-  }
-  if (guardBody?.session_id) {
-    // Verify-only (no claim/cookie on this streaming response); the claim +
-    // cookie happen on the reliable /api/nodes write.
-    const auth = await verifyOwnerReadonly(guardBody.session_id);
-    if (!auth.ok) return auth.res;
-  }
-  if (guardBody && (guardBody.target_geo_id || guardBody.strict_world || guardBody.place_reference)) {
-    try {
-      guardBody = await resolvePlaceGeneration(guardBody);
-      rawText = JSON.stringify(guardBody);
-      upstreamBody = rawText;
-    } catch (error) {
-      return NextResponse.json({ error: error instanceof PlaceError ? error.message : "Could not load this place" }, { status: error instanceof PlaceError ? error.status : 503 });
-    }
-  }
+  const prepared = await validateAndPrepareGuard(req, await req.text());
+  if (!prepared.ok) return prepared.res;
+
   // Idempotency: refuse a re-sent generation (same key) BEFORE any paid work, so
   // a retry / double-submit / proxy replay can't re-run the model stack. The key
   // is RELEASED on every non-success exit below (spend cap, upstream failure, a
@@ -98,142 +323,6 @@ export async function POST(req: Request) {
       { status: 409 },
     );
   }
-  let keepClaim = false;
-  try {
-    if (guardBody?.session_id) {
-      // Durable global + per-session spend cap (Mongo-backed; shared across
-      // replicas and restart-proof — the backend meter is only per-container).
-      const reason = await spendOverCap(guardBody.session_id);
-      if (reason) {
-        return NextResponse.json(
-          {
-            error: `spend cap reached — ${reason}. Raise/unset MAX_DAILY_SPEND / MAX_SESSION_SPEND.`,
-          },
-          { status: 429 },
-        );
-      }
-      await recordSpend(guardBody.session_id, estimateGenerationCost(guardBody));
-    }
-    try {
-      const parsed = JSON.parse(rawText) as GenerateRequestBody;
-      let mutated = false;
-      // A reopened node's page image arrives as its STORE URL; on the docker
-      // stack that's a localhost minio URL the VLM providers refuse to fetch.
-      // Inline our own stored bytes to a data URL (best-effort; see
-      // inlineStoredImage).
-      if (parsed?.image && !parsed.image.startsWith("data:")) {
-        const inlined = await inlineStoredImage(parsed.image);
-        if (inlined) {
-          parsed.image = inlined;
-          mutated = true;
-        }
-      }
-      // The conditioning stack (style/parent/region refs) has the same problem:
-      // a reopened session's refs arrive as STORE URLs — on the docker stack
-      // that's a localhost minio URL fal's servers can't fetch, and the whole
-      // edit fails with invalid_request. Inline each (best-effort, per entry;
-      // a foreign/public URL passes through unchanged).
-      if (parsed?.condition_image_urls?.length) {
-        const refs = parsed.condition_image_urls;
-        const inlinedRefs = await Promise.all(
-          refs.map(async (u) =>
-            u && !u.startsWith("data:") ? ((await inlineStoredImage(u)) ?? u) : u,
-          ),
-        );
-        if (inlinedRefs.some((u, i) => u !== refs[i])) {
-          parsed.condition_image_urls = inlinedRefs;
-          mutated = true;
-        }
-      }
-      if (parsed && parsed.session_id && parsed.query && !parsed.world_context) {
-        const world_context = await resolveEntitiesForPrompt({
-          sessionId: parsed.session_id,
-          query: parsed.query,
-          parentTitle: parsed.parent_title ?? null,
-          parentQuery: parsed.parent_query ?? null,
-          parentNodeId: parsed.current_node_id || null,
-        });
-        if (world_context.length > 0) {
-          // FIX C: join geometric size (footprint/height) from the session's
-          // world_map so the planner can keep recurring entities at a consistent
-          // relative scale across pages. Best-effort — a missing/empty map just
-          // omits sizes and the planner behaves exactly as before.
-          try {
-            const geo = await getWorldMap(parsed.session_id);
-            const sizeById = new Map(
-              geo.entities
-                .filter((g) => g.entity_id)
-                .map((g) => [
-                  g.entity_id as string,
-                  { footprint: g.footprint, height: g.height },
-                ])
-            );
-            // Spatial half of continuity: a compass phrase from the TOP-LEVEL
-            // geos only (a nested geo's pos is in its parent's local frame —
-            // a phrase from it would claim the wrong place on the city map).
-            const hintById = new Map(
-              geo.entities
-                .filter((g) => g.entity_id && !g.parent_id)
-                .map((g) => [
-                  g.entity_id as string,
-                  locationPhrase(g, geo.bounds),
-                ])
-            );
-            for (const wc of world_context) {
-              const s = sizeById.get(wc.id);
-              if (s) {
-                wc.footprint = s.footprint;
-                wc.height = s.height;
-              }
-              const hint = hintById.get(wc.id);
-              if (hint) wc.location_hint = hint;
-            }
-          } catch {
-            // size enrichment is best-effort; never block generation
-          }
-          upstreamBody = JSON.stringify({ ...parsed, world_context });
-          mutated = false; // serialized above, inlined image included
-        }
-      }
-      if (mutated) upstreamBody = JSON.stringify(parsed);
-    } catch {
-      // Body is presumably already the right shape (or malformed enough
-      // that the backend will surface the error). Forward verbatim.
-      upstreamBody = rawText;
-    }
 
-    const upstream = await fetch(joinModalUrl(modalUrl, "/sse/generate"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        [TRACE_HEADER]: traceId,
-        ...modalAuthHeaders(),
-      },
-      body: upstreamBody,
-      signal: req.signal,
-    });
-
-    if (!upstream.ok || !upstream.body) {
-      return NextResponse.json(
-        { error: `Upstream returned HTTP ${upstream.status}`, trace_id: traceId },
-        { status: 502, headers: { [TRACE_HEADER]: traceId } }
-      );
-    }
-
-    // Work has started upstream — keep the key so a replay is refused.
-    keepClaim = true;
-    return new Response(upstream.body, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        [TRACE_HEADER]: traceId,
-      },
-    });
-  } finally {
-    // Release on every non-success exit (429 cap, 502 upstream, or a thrown
-    // error) so a stuck key never permanently 409s a legitimate retry.
-    if (genKey && !keepClaim) await releaseIdempotencyKey(genKey);
-  }
+  return executeGeneration(modalUrl, prepared.guardBody, prepared.rawText, traceId, genKey, req.signal);
 }

@@ -20,6 +20,31 @@ export default function TourPlayer(props: TourPlayerProps) {
   return SPATIAL_TRANSITIONS_ENABLED ? <SpatialTourPlayer {...props} /> : <LegacyTourPlayer {...props} />;
 }
 
+function computeTourFrameStyle(
+  step: TourStep,
+  phase: "hold" | "exit" | "done",
+  reduced: boolean,
+): React.CSSProperties {
+  const origin = step.target
+    ? `${step.target.x_pct * 100}% ${step.target.y_pct * 100}%`
+    : "50% 50%";
+  const transform = reduced
+    ? "none"
+    : phase === "exit" && step.exit === "dive"
+      ? "scale(2.4)"
+      : phase === "hold"
+        ? "scale(1.06)"
+        : "scale(1)";
+  const transitionMs =
+    phase === "hold" ? HOLD_MS + 200 : step.exit === "dive" ? DIVE_MS : CUT_MS;
+  return {
+    transform,
+    transformOrigin: origin,
+    transition: `transform ${transitionMs}ms ease-in, opacity ${CUT_MS}ms`,
+    opacity: phase === "exit" && step.exit !== "dive" ? 0 : 1,
+  };
+}
+
 function LegacyTourPlayer({ nodes, continueUrl, onClose }: TourPlayerProps) {
   const steps = useMemo(() => buildTour(nodes), [nodes]);
   const [i, setI] = useState(0);
@@ -75,22 +100,6 @@ function LegacyTourPlayer({ nodes, continueUrl, onClose }: TourPlayerProps) {
     }
   };
 
-  // The current frame's transform. Hold = gentle drift toward the exit
-  // target; dive = hard zoom anchored on the tap point. Reduced motion
-  // keeps every frame static and rides opacity alone.
-  const origin = step.target
-    ? `${step.target.x_pct * 100}% ${step.target.y_pct * 100}%`
-    : "50% 50%";
-  const transform = reduced
-    ? "none"
-    : phase === "exit" && step.exit === "dive"
-      ? "scale(2.4)"
-      : phase === "hold"
-        ? "scale(1.06)"
-        : "scale(1)";
-  const transitionMs =
-    phase === "hold" ? HOLD_MS + 200 : step.exit === "dive" ? DIVE_MS : CUT_MS;
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black"
@@ -106,12 +115,7 @@ function LegacyTourPlayer({ nodes, continueUrl, onClose }: TourPlayerProps) {
         src={step.node.image_url}
         alt={step.node.page_title}
         className="h-full w-full object-contain"
-        style={{
-          transform,
-          transformOrigin: origin,
-          transition: `transform ${transitionMs}ms ease-in, opacity ${CUT_MS}ms`,
-          opacity: phase === "exit" && step.exit !== "dive" ? 0 : 1,
-        }}
+        style={computeTourFrameStyle(step, phase, reduced)}
         draggable={false}
       />
       {next && (

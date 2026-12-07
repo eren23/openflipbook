@@ -8,6 +8,52 @@ import { requireOwner } from "@/lib/session-owner";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type PublishBodyResult =
+  | { ok: true; sessionId: string; nodeId: string }
+  | { ok: false; res: NextResponse };
+
+async function parsePublishBody(req: Request): Promise<PublishBodyResult> {
+  let body: { session_id?: string; node_id?: string };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return { ok: false, res: NextResponse.json({ error: "invalid JSON" }, { status: 400 }) };
+  }
+  if (!body.session_id || !body.node_id) {
+    return {
+      ok: false,
+      res: NextResponse.json({ error: "missing session_id / node_id" }, { status: 400 }),
+    };
+  }
+  return { ok: true, sessionId: body.session_id, nodeId: body.node_id };
+}
+
+async function checkModeration(
+  modalApiUrl: string | undefined,
+  node: { page_title: string; query: string; final_prompt?: string | null },
+): Promise<NextResponse | null> {
+  if (!modalApiUrl) return null;
+  try {
+    const upstream = await fetch(joinModalUrl(modalApiUrl, "/moderate-text"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...modalAuthHeaders() },
+      body: JSON.stringify({
+        text: `${node.page_title}\n${node.query}\n${node.final_prompt ?? ""}`,
+      }),
+    });
+    const verdict = (await upstream.json()) as { allowed?: boolean; reason?: string };
+    if (verdict.allowed === false) {
+      return NextResponse.json(
+        { error: `blocked by moderation: ${verdict.reason ?? ""}` },
+        { status: 403 },
+      );
+    }
+  } catch {
+    // fail-open: moderation infra never blocks a self-hoster's publish
+  }
+  return null;
+}
+
 /** Publish a session to the public gallery, fronted by one of its pages.
  * Gated on the backend's moderation hook (instant allow when MODERATE_PROMPTS
  * is off; fail-open on moderation-infra hiccups — same posture as generate).
@@ -21,59 +67,26 @@ export async function POST(req: Request) {
       { status: 503 },
     );
   }
-  let body: { session_id?: string; node_id?: string };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "invalid JSON" }, { status: 400 });
-  }
-  if (!body.session_id || !body.node_id) {
-    return NextResponse.json(
-      { error: "missing session_id / node_id" },
-      { status: 400 },
-    );
-  }
+  const parsed = await parsePublishBody(req);
+  if (!parsed.ok) return parsed.res;
+
   // Only the session owner may publish it (blocks publishing on someone else's
   // behalf even with a leaked {session_id, node_id} pair).
-  const auth = await requireOwner(body.session_id);
+  const auth = await requireOwner(parsed.sessionId);
   if (!auth.ok) return auth.res;
-  const node = await getNode(body.node_id);
-  if (!node || node.session_id !== body.session_id) {
+  const node = await getNode(parsed.nodeId);
+  if (!node || node.session_id !== parsed.sessionId) {
     return NextResponse.json(
       { error: "node not found in this session" },
       { status: 404 },
     );
   }
 
-  if (env.MODAL_API_URL) {
-    try {
-      const upstream = await fetch(
-        joinModalUrl(env.MODAL_API_URL, "/moderate-text"),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...modalAuthHeaders() },
-          body: JSON.stringify({
-            text: `${node.page_title}\n${node.query}\n${node.final_prompt ?? ""}`,
-          }),
-        },
-      );
-      const verdict = (await upstream.json()) as {
-        allowed?: boolean;
-        reason?: string;
-      };
-      if (verdict.allowed === false) {
-        return NextResponse.json(
-          { error: `blocked by moderation: ${verdict.reason ?? ""}` },
-          { status: 403 },
-        );
-      }
-    } catch {
-      // fail-open: moderation infra never blocks a self-hoster's publish
-    }
-  }
+  const blocked = await checkModeration(env.MODAL_API_URL ?? undefined, node);
+  if (blocked) return blocked;
 
   await publishSession({
-    session_id: body.session_id,
+    session_id: parsed.sessionId,
     node_id: node.id,
     title: node.page_title || node.query,
     query: node.query,

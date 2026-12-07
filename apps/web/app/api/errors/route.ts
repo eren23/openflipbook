@@ -16,6 +16,26 @@ interface IncomingError {
   source?: "client" | "backend";
 }
 
+function normalizeErrorRecord(req: Request, body: IncomingError) {
+  // Coerce every field to string before .slice — the body is `as IncomingError`
+  // (a cast, not validation) so a buggy client could send numbers/booleans
+  // and we'd 500 on `.slice` if we trusted the type.
+  const traceId =
+    req.headers.get(TRACE_HEADER) ??
+    (typeof body.trace_id === "string" ? body.trace_id : null);
+  return {
+    trace_id: traceId,
+    kind: String(body.kind ?? "client").slice(0, 64),
+    message: String(body.message ?? "(no message)").slice(0, 2000),
+    stack: body.stack != null ? String(body.stack).slice(0, 4000) : null,
+    body_excerpt:
+      body.body_excerpt != null
+        ? String(body.body_excerpt).slice(0, 1000)
+        : null,
+    source: (body.source === "backend" ? "backend" : "client") as "client" | "backend",
+  };
+}
+
 export async function POST(req: Request) {
   const env = readServerEnv();
   if (!env.MONGODB_URI || !env.MONGODB_DB) {
@@ -31,29 +51,10 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "invalid json" }, { status: 400 });
   }
-  // Coerce every field to string before .slice — the body is `as IncomingError`
-  // (a cast, not validation) so a buggy client could send numbers/booleans
-  // and we'd 500 on `.slice` if we trusted the type.
-  const traceId =
-    req.headers.get(TRACE_HEADER) ??
-    (typeof body.trace_id === "string" ? body.trace_id : null);
-  const kind = String(body.kind ?? "client").slice(0, 64);
-  const message = String(body.message ?? "(no message)").slice(0, 2000);
-  const stack = body.stack != null ? String(body.stack).slice(0, 4000) : null;
-  const bodyExcerpt =
-    body.body_excerpt != null
-      ? String(body.body_excerpt).slice(0, 1000)
-      : null;
 
-  await recordError({
-    trace_id: traceId,
-    kind,
-    message,
-    stack,
-    body_excerpt: bodyExcerpt,
-    source: body.source === "backend" ? "backend" : "client",
-  });
-  return NextResponse.json({ ok: true, trace_id: traceId });
+  const record = normalizeErrorRecord(req, body);
+  await recordError(record);
+  return NextResponse.json({ ok: true, trace_id: record.trace_id });
 }
 
 export async function GET(req: Request) {
