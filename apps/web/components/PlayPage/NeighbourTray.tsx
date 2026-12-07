@@ -34,6 +34,101 @@ const SCALE_META: Record<ScaleKind, { label: string; chip: string; width: string
   container: { label: "around", chip: "bg-amber-500", width: "w-28" },
 };
 
+function formatTrayStatus({
+  empty,
+  done,
+  proposing,
+  ready,
+  total,
+  failedCount,
+}: {
+  empty: boolean;
+  done: boolean;
+  proposing: boolean;
+  ready: number;
+  total: number;
+  failedCount: number;
+}): string {
+  if (empty) {
+    return failedCount > 0
+      ? "Couldn't draw the neighbours — try again"
+      : "No neighbours found nearby";
+  }
+  if (done) {
+    const plural = ready === 1 ? "" : "s";
+    const failedNote = failedCount > 0 ? ` · ${failedCount} failed` : "";
+    return `Around this page · ${ready} neighbour${plural} — tap one${failedNote}`;
+  }
+  if (proposing) return "Looking around…";
+  return `Looking around · ${ready} of ${total}`;
+}
+
+function NeighbourCard({
+  item,
+  onPick,
+}: {
+  item: NeighbourItem;
+  onPick: (item: NeighbourItem) => void;
+}) {
+  const meta = SCALE_META[item.scale];
+  const loading = !item.imageDataUrl;
+  // Clickable only once persisted — onPick navigates to the node's permalink,
+  // so a not-yet-saved card would be a dead click.
+  return (
+    <button
+      type="button"
+      disabled={loading || !item.nodeId}
+      aria-label={`Explore ${item.subject}`}
+      title={`${item.subject} · ${item.scale}`}
+      onClick={() => onPick(item)}
+      className={
+        "relative h-16 shrink-0 overflow-hidden rounded-lg border transition disabled:cursor-default " +
+        meta.width +
+        " border-[var(--color-ink)]/20 enabled:hover:border-teal-500/70 enabled:hover:ring-2 enabled:hover:ring-teal-300/60"
+      }
+    >
+      {item.imageDataUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- data-URL/R2 frame; next/image adds a loader hop and cannot optimize data URIs
+        <img
+          src={item.imageDataUrl}
+          alt=""
+          className="block h-full w-full object-cover"
+          draggable={false}
+        />
+      ) : (
+        <span className="flex h-full w-full animate-pulse items-center justify-center bg-[var(--color-ink)]/10 text-[11px] opacity-50">
+          …
+        </span>
+      )}
+      <span
+        className={
+          "absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-medium uppercase tracking-wide text-white " +
+          meta.chip
+        }
+      >
+        {meta.label}
+      </span>
+      <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-[9px] text-white">
+        {item.subject}
+      </span>
+    </button>
+  );
+}
+
+function PlaceholderSlots({ prefix, count }: { prefix: string; count: number }) {
+  return (
+    <>
+      {Array.from({ length: count }).map((_, i) => (
+        <span
+          key={`${prefix}-${i}`}
+          aria-hidden
+          className="h-16 w-24 shrink-0 animate-pulse rounded-lg border border-[var(--color-ink)]/15 bg-[var(--color-ink)]/10"
+        />
+      ))}
+    </>
+  );
+}
+
 export default function NeighbourTray({
   items,
   total,
@@ -51,16 +146,14 @@ export default function NeighbourTray({
   // Bloom started but no neighbours known yet (the VLM is still surveying):
   // show activity rather than nothing while it thinks.
   const proposing = !done && total === 0 && items.length === 0;
-  const failedNote = done && (failed ?? 0) > 0 ? ` · ${failed} failed` : "";
-  const status = empty
-    ? (failed ?? 0) > 0
-      ? "Couldn't draw the neighbours — try again"
-      : "No neighbours found nearby"
-    : done
-      ? `Around this page · ${ready} neighbour${ready === 1 ? "" : "s"} — tap one${failedNote}`
-      : proposing
-        ? "Looking around…"
-        : `Looking around · ${ready} of ${total}`;
+  const status = formatTrayStatus({
+    empty,
+    done,
+    proposing,
+    ready,
+    total,
+    failedCount: failed ?? 0,
+  });
 
   return (
     <div
@@ -85,72 +178,15 @@ export default function NeighbourTray({
         </button>
       </div>
       <div className="flex max-w-full items-end gap-1.5 overflow-x-auto pb-1">
-        {items.map((it) => {
-          const meta = SCALE_META[it.scale];
-          const loading = !it.imageDataUrl;
-          // Clickable only once persisted — onPick navigates to the node's
-          // permalink, so a not-yet-saved card would be a dead click.
-          return (
-            <button
-              key={it.key}
-              type="button"
-              disabled={loading || !it.nodeId}
-              aria-label={`Explore ${it.subject}`}
-              title={`${it.subject} · ${it.scale}`}
-              onClick={() => onPick(it)}
-              className={
-                "relative h-16 shrink-0 overflow-hidden rounded-lg border transition disabled:cursor-default " +
-                meta.width +
-                " border-[var(--color-ink)]/20 enabled:hover:border-teal-500/70 enabled:hover:ring-2 enabled:hover:ring-teal-300/60"
-              }
-            >
-              {it.imageDataUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element -- data-URL/R2 frame; next/image adds a loader hop and cannot optimize data URIs
-                <img
-                  src={it.imageDataUrl}
-                  alt=""
-                  className="block h-full w-full object-cover"
-                  draggable={false}
-                />
-              ) : (
-                <span className="flex h-full w-full animate-pulse items-center justify-center bg-[var(--color-ink)]/10 text-[11px] opacity-50">
-                  …
-                </span>
-              )}
-              <span
-                className={
-                  "absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-medium uppercase tracking-wide text-white " +
-                  meta.chip
-                }
-              >
-                {meta.label}
-              </span>
-              <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-[9px] text-white">
-                {it.subject}
-              </span>
-            </button>
-          );
-        })}
+        {items.map((item) => (
+          <NeighbourCard key={item.key} item={item} onPick={onPick} />
+        ))}
         {/* Trailing "still proposing" slots — hidden once done, so a bloom
             with a failed neighbour doesn't leave a slot shimmering forever. */}
-        {!done &&
-          Array.from({ length: pendingCount }).map((_, i) => (
-            <span
-              key={`pending-${i}`}
-              aria-hidden
-              className="h-16 w-24 shrink-0 animate-pulse rounded-lg border border-[var(--color-ink)]/15 bg-[var(--color-ink)]/10"
-            />
-          ))}
+        {!done && <PlaceholderSlots prefix="pending" count={pendingCount} />}
         {/* No total yet (still proposing) — a few placeholders so the survey
             phase reads as "working", not a blank bar. */}
-        {proposing &&
-          Array.from({ length: 3 }).map((_, i) => (
-            <span
-              key={`proposing-${i}`}
-              aria-hidden
-              className="h-16 w-24 shrink-0 animate-pulse rounded-lg border border-[var(--color-ink)]/15 bg-[var(--color-ink)]/10"
-            />
-          ))}
+        {proposing && <PlaceholderSlots prefix="proposing" count={3} />}
       </div>
     </div>
   );

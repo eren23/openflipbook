@@ -16,6 +16,35 @@ interface ActiveClip {
   timedOut: boolean;
 }
 
+async function fetchAnimatedVideoUrl(
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch("/api/animate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = (await response.json()) as { video_url?: unknown; error?: string };
+  if (!response.ok || typeof data.video_url !== "string" || !data.video_url) {
+    throw new Error(data.error || `HTTP ${response.status}`);
+  }
+  return data.video_url;
+}
+
+function reportClipError(
+  clip: ActiveClip,
+  error: unknown,
+  onError: (message: string) => void,
+): void {
+  if (clip.timedOut) {
+    onError("Animate timed out after 3 minutes. Try again or stop.");
+  } else if (!clip.controller.signal.aborted) {
+    onError(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** One foreground animation, bound to the page whose pixels it animates.
  * A transport can resolve after abort; request identity still fences every
  * UI update. Cancellation also settles the caller when a transport hangs. */
@@ -51,22 +80,12 @@ export function useAnimationClip(binding: string, callbacks: AnimationCallbacks)
       controller.signal.addEventListener("abort", aborted, { once: true });
     });
     try {
-      const result = await Promise.race([cancelled, (async () => {
-        const response = await fetch("/api/animate", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body), signal: controller.signal });
-        const data = await response.json() as { video_url?: unknown; error?: string };
-        if (!response.ok || typeof data.video_url !== "string" || !data.video_url)
-          throw new Error(data.error || `HTTP ${response.status}`);
-        return data.video_url;
-      })()]);
+      const result = await Promise.race([cancelled, fetchAnimatedVideoUrl(body, controller.signal)]);
       if (!current() || controller.signal.aborted) return null;
       handlers.current.onReady(result);
       return result;
     } catch (error) {
-      if (current()) {
-        if (clip.timedOut) handlers.current.onError("Animate timed out after 3 minutes. Try again or stop.");
-        else if (!controller.signal.aborted) handlers.current.onError(error instanceof Error ? error.message : String(error));
-      }
+      if (current()) reportClipError(clip, error, handlers.current.onError);
       return null;
     } finally {
       clearTimeout(clip.timer);

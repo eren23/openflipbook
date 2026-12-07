@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: ESLint
-        run: pnpm lint --max-warnings=12
+        run: pnpm lint --max-warnings=1
       - name: No circular web dependencies
         run: pnpm --filter @openflipbook/web check:circular
       - name: Isolated selfhost configuration safety

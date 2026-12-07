@@ -59,6 +59,83 @@ export type PersistNeighbour = (
  * one — so a late `neighbor` event can never resurrect a closed tray or mix
  * two blooms into one (the abort + the in-loop `aborted` guard both gate it).
  */
+function handleNeighborBloomEvent(args: {
+  evt: Extract<GenerateEvent, { type: "neighbor" }>;
+  body: GenerateRequestBody;
+  traceId: string;
+  persist: PersistNeighbour;
+  setBloom: React.Dispatch<React.SetStateAction<BloomState | null>>;
+}): void {
+  const { evt, body, traceId, persist, setBloom } = args;
+  const item: NeighbourItem = {
+    key: `${body.current_node_id}-${evt.index}-${evt.subject}`,
+    subject: evt.subject,
+    scale: evt.scale,
+    imageDataUrl: evt.image_data_url,
+    nodeId: null,
+  };
+  setBloom((prev) => ({
+    items: [...(prev?.items ?? []), item],
+    total: evt.total,
+    done: prev?.done ?? false,
+  }));
+  void persist(
+    {
+      parent_id: body.current_node_id || null,
+      session_id: evt.session_id,
+      query: evt.subject,
+      page_title: evt.page_title,
+      image_data_url: evt.image_data_url,
+      image_model: evt.image_model,
+      prompt_author_model: evt.prompt_author_model,
+      aspect_ratio: body.aspect_ratio,
+      final_prompt: evt.final_prompt,
+      relation: "expand",
+      scale: evt.scale,
+      ...(body.around_tier ? { scale_tier: body.around_tier } : {}),
+      ...(evt.scene_view ? { scene_view: evt.scene_view } : {}),
+    },
+    traceId,
+    `${traceId}:neighbor:${evt.index}`,
+  ).then((saved) => {
+    if (!saved) return;
+    setBloom((prev) =>
+      prev
+        ? {
+            ...prev,
+            items: prev.items.map((i) =>
+              i.key === item.key ? { ...i, nodeId: saved.id } : i,
+            ),
+          }
+        : prev,
+    );
+  });
+}
+
+function dispatchBloomEvent(args: {
+  evt: GenerateEvent;
+  body: GenerateRequestBody;
+  traceId: string;
+  persist: PersistNeighbour;
+  setBloom: React.Dispatch<React.SetStateAction<BloomState | null>>;
+}): void {
+  const { evt, setBloom } = args;
+  if (evt.type === "neighbor") {
+    handleNeighborBloomEvent({ ...args, evt });
+    return;
+  }
+  if (evt.type === "expand_done") {
+    const failed = typeof evt.failed === "number" ? evt.failed : undefined;
+    setBloom((prev) =>
+      prev ? { ...prev, done: true, ...(failed !== undefined ? { failed } : {}) } : prev,
+    );
+    return;
+  }
+  if (evt.type === "error") {
+    throw new Error(evt.message);
+  }
+}
+
 export function useExpandBloom(persist: PersistNeighbour): {
   bloom: BloomState | null;
   start: (body: GenerateRequestBody) => void;
@@ -90,81 +167,15 @@ export function useExpandBloom(persist: PersistNeighbour): {
             throw new Error(`expand failed: HTTP ${response.status}`);
           }
           for await (const payload of sseData(response.body)) {
-            const evt = JSON.parse(payload) as GenerateEvent;
-            // Stop touching bloom state the moment this stream is superseded
-            // / closed, so a buffered late event can't revive a closed tray.
             if (ac.signal.aborted) return;
-            if (evt.type === "neighbor") {
-              const item: NeighbourItem = {
-                key: `${body.current_node_id}-${evt.index}-${evt.subject}`,
-                subject: evt.subject,
-                scale: evt.scale,
-                imageDataUrl: evt.image_data_url,
-                nodeId: null,
-              };
-              setBloom((prev) => ({
-                items: [...(prev?.items ?? []), item],
-                total: evt.total,
-                done: prev?.done ?? false,
-              }));
-              void persist(
-                {
-                  parent_id: body.current_node_id || null,
-                  session_id: evt.session_id,
-                  query: evt.subject,
-                  page_title: evt.page_title,
-                  image_data_url: evt.image_data_url,
-                  image_model: evt.image_model,
-                  prompt_author_model: evt.prompt_author_model,
-                  aspect_ratio: body.aspect_ratio,
-                  final_prompt: evt.final_prompt,
-                  relation: "expand",
-                  scale: evt.scale,
-                  ...(body.around_tier ? { scale_tier: body.around_tier } : {}),
-                  ...(evt.scene_view ? { scene_view: evt.scene_view } : {}),
-                },
-                traceId,
-                `${traceId}:neighbor:${evt.index}`,
-              ).then((saved) => {
-                if (!saved) return;
-                setBloom((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        items: prev.items.map((i) =>
-                          i.key === item.key ? { ...i, nodeId: saved.id } : i,
-                        ),
-                      }
-                    : prev,
-                );
-              });
-            } else if (evt.type === "expand_done") {
-              const failed =
-                typeof evt.failed === "number" ? evt.failed : undefined;
-              setBloom((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      done: true,
-                      ...(failed !== undefined ? { failed } : {}),
-                    }
-                  : prev,
-              );
-            } else if (evt.type === "error") {
-              throw new Error(evt.message);
-            }
+            const evt = JSON.parse(payload) as GenerateEvent;
+            dispatchBloomEvent({ evt, body, traceId, persist, setBloom });
           }
-          // Stream closed cleanly. Make sure the bloom resolves even if the
-          // backend never sent an explicit expand_done (e.g. an early bail) —
-          // otherwise `done` would stay false: Around stuck disabled, the tray
-          // stuck on its spinner. Idempotent when expand_done already landed.
           if (!ac.signal.aborted) {
             setBloom((prev) => (prev ? { ...prev, done: true } : prev));
           }
         } catch (err) {
           if ((err as Error).name === "AbortError") return;
-          // A failed bloom shouldn't disturb the focal page — just stop the
-          // tray's pending spinner and keep whatever neighbours arrived.
           setBloom((prev) => (prev ? { ...prev, done: true } : prev));
         }
       })();

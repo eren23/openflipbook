@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 
-import type { MapCrop } from "@openflipbook/config";
+import type { MapCrop, WorldEntityGeo } from "@openflipbook/config";
 
 import { downloadBlob, svgElementToPngBlob } from "@/lib/image-export";
 import { useWorldMap } from "@/hooks/useWorldMap";
@@ -36,6 +36,161 @@ const KIND_COLOR: Record<string, string> = {
   creature: "#a855f7",
 };
 
+const MAP_WIDTH = 208;
+const MAP_HEIGHT = 148;
+const MAP_VIEW: ViewBox = { w: MAP_WIDTH, h: MAP_HEIGHT, pad: 16 };
+const DEFAULT_ENTITY_COLOR = "#64748b";
+
+type MiniMapScope =
+  | { kind: "empty-interior" }
+  | { kind: "empty" }
+  | {
+      kind: "local" | "submap" | "world";
+      resolved: WorldEntityGeo[];
+      entities: WorldEntityGeo[];
+      bounds: MapCrop;
+    };
+
+function resolveFocusedScope(
+  worldEntities: WorldEntityGeo[],
+  focusId: string,
+): MiniMapScope | null {
+  const kids = childrenOf(worldEntities, focusId);
+  if (kids.length > 0) {
+    return { kind: "local", resolved: kids, entities: kids, bounds: localBounds(kids) };
+  }
+  return worldEntities.length > 0 ? { kind: "empty-interior" } : null;
+}
+
+function resolveMiniMapScope(
+  worldEntities: WorldEntityGeo[],
+  worldBounds: MapCrop,
+  focusId: string | null | undefined,
+  crop: MapCrop | null | undefined,
+): MiniMapScope {
+  if (focusId) {
+    const focused = resolveFocusedScope(worldEntities, focusId);
+    if (focused) return focused;
+  }
+  const resolved = toAbsoluteEntities(worldEntities, worldEntities);
+  const entities = crop ? cropEntities(resolved, crop) : resolved;
+  if (entities.length === 0) return { kind: "empty" };
+  return {
+    kind: crop ? "submap" : "world",
+    resolved,
+    entities,
+    bounds: crop ?? worldBounds,
+  };
+}
+
+function computeViewWindow(bounds: MapCrop): MapCrop {
+  // Frame the bounds (+10% margin) so dots aren't on the edge; always include 0,0.
+  const minX = Math.min(bounds.x, 0);
+  const minY = Math.min(bounds.y, 0);
+  const maxX = Math.max(bounds.x + bounds.w, 0);
+  const maxY = Math.max(bounds.y + bounds.h, 0);
+  const wSpan = Math.max(maxX - minX, 1);
+  const hSpan = Math.max(maxY - minY, 1);
+  return {
+    x: minX - wSpan * 0.1,
+    y: minY - hSpan * 0.1,
+    w: wSpan * 1.2,
+    h: hSpan * 1.2,
+  };
+}
+
+function topLabelIds(entities: WorldEntityGeo[]): Set<string> {
+  // Label budget: tiny SVG text collides fast, so only the biggest footprints
+  // get names — every entity keeps its dot. (A4 cheap fix.)
+  const largest = [...entities]
+    .sort((a, b) => b.footprint.w * b.footprint.d - a.footprint.w * a.footprint.d)
+    .slice(0, 6);
+  return new Set(largest.map((e) => e.id));
+}
+
+function formatMiniMapFooter(
+  scope: Extract<MiniMapScope, { kind: "local" | "submap" | "world" }>,
+  resolvedLabel: string,
+  crop: MapCrop | null | undefined,
+): string {
+  if (scope.kind === "local") {
+    return `inside ${resolvedLabel} · ${scope.entities.length} parts · local coords`;
+  }
+  if (scope.kind === "submap" && crop) {
+    return `submap · ${scope.entities.length} here · ${Math.round(crop.w)}×${Math.round(crop.h)}`;
+  }
+  return `world coords · ${scope.entities.length} entities · bounds ${Math.round(scope.bounds.w)}×${Math.round(scope.bounds.h)}`;
+}
+
+function truncateLabel(label: string): string {
+  return label.length > 14 ? label.slice(0, 13) + "…" : label;
+}
+
+function borderPolygonPoints(
+  border: WorldEntityGeo["border"],
+  viewWindow: MapCrop,
+): string | null {
+  if (!border || border.length < 3) return null;
+  return border
+    .map((pt) => {
+      const v = worldToView(pt, viewWindow, MAP_VIEW);
+      return `${v.x},${v.y}`;
+    })
+    .join(" ");
+}
+
+function MiniMapEntityNode({
+  entity,
+  isLocal,
+  byId,
+  labelIds,
+  viewWindow,
+}: {
+  entity: WorldEntityGeo;
+  isLocal: boolean;
+  byId: Map<string, WorldEntityGeo>;
+  labelIds: Set<string>;
+  viewWindow: MapCrop;
+}) {
+  const pos = worldToView(entity.pos, viewWindow, MAP_VIEW);
+  const parent = !isLocal && entity.parent_id ? byId.get(entity.parent_id) : undefined;
+  const parentPos = parent ? worldToView(parent.pos, viewWindow, MAP_VIEW) : null;
+  const color = KIND_COLOR[entity.kind] ?? DEFAULT_ENTITY_COLOR;
+  const polygonPoints = borderPolygonPoints(entity.border, viewWindow);
+  const showLabel = !parent && labelIds.has(entity.id);
+
+  return (
+    <g data-testid="minimap-dot">
+      {polygonPoints && (
+        <polygon
+          data-testid="minimap-outline"
+          points={polygonPoints}
+          fill={color}
+          fillOpacity={0.12}
+          stroke={color}
+          strokeWidth={0.7}
+        />
+      )}
+      {parentPos && (
+        <line
+          x1={parentPos.x}
+          y1={parentPos.y}
+          x2={pos.x}
+          y2={pos.y}
+          stroke="#cbd5e1"
+          strokeWidth={0.5}
+        />
+      )}
+      <circle cx={pos.x} cy={pos.y} r={parent ? 2 : 3} fill={color} />
+      {showLabel && (
+        <text x={pos.x + 4} y={pos.y + 3} fontSize={7} fill="#334155">
+          {truncateLabel(entity.label)}
+        </text>
+      )}
+    </g>
+  );
+}
+
 // The coordinate-frame inset (answers "where is the coordinate system / the
 // middle / how far does it reach"). A top-down view: origin (0,0), +x east /
 // +y south, each entity a dot at its (x,y), the bounds, the centre. Separate
@@ -57,11 +212,11 @@ export default function WorldMiniMap({
   // The place's name: caller override, else the focus entity's own label.
   const resolvedLabel =
     focusLabel ?? worldEntities.find((e) => e.id === focusId)?.label ?? "here";
-  const kids = focusId ? childrenOf(worldEntities, focusId) : null;
+  const scope = resolveMiniMapScope(worldEntities, worldBounds, focusId, crop);
 
   // Inside a place whose interior isn't mapped yet → say so, rather than
   // silently showing the whole city (the bug: the map's coords on a sub-part).
-  if (focusId && worldEntities.length > 0 && (!kids || kids.length === 0)) {
+  if (scope.kind === "empty-interior") {
     return (
       <div
         className="pointer-events-none absolute right-2 top-12 rounded-lg border border-black/20 bg-stone-50/95 px-2 py-1.5 text-[10px] text-stone-500 shadow-lg"
@@ -72,62 +227,25 @@ export default function WorldMiniMap({
       </div>
     );
   }
+  if (scope.kind === "empty") return null;
 
-  const local = !!(kids && kids.length > 0);
-  const submap = !local && !!crop;
-  // World views plot ABSOLUTE coords: resolve nested entities (post-ascend
-  // reparents, seeded interiors) once up front — pos + unit-scaled footprint
-  // — so the crop filter, the label budget, and the dots all agree. A local
-  // (inside-a-place) view IS the place's frame, so children plot raw.
-  const resolved = local
-    ? kids!
-    : toAbsoluteEntities(worldEntities, worldEntities);
-  const entities = local
-    ? kids!
-    : submap
-      ? cropEntities(resolved, crop!)
-      : resolved;
-  if (entities.length === 0) return null;
-  const bounds = local ? localBounds(kids!) : submap ? crop! : worldBounds;
   // Parent lookups (tether lines) read from the full resolved set so a
   // cropped-out parent still anchors its child's tether.
-  const byId = new Map(resolved.map((e) => [e.id, e]));
-  // Label budget: tiny SVG text collides fast, so only the biggest
-  // footprints get names — every entity keeps its dot. (A4 cheap fix.)
-  const labelIds = new Set(
-    [...entities]
-      .sort(
-        (a, b) => b.footprint.w * b.footprint.d - a.footprint.w * a.footprint.d,
-      )
-      .slice(0, 6)
-      .map((e) => e.id),
-  );
-
-  const W = 208;
-  const H = 148;
-  const view: ViewBox = { w: W, h: H, pad: 16 };
-  // Frame the bounds (+10% margin) so dots aren't on the edge; always include 0,0.
-  const minX = Math.min(bounds.x, 0);
-  const minY = Math.min(bounds.y, 0);
-  const maxX = Math.max(bounds.x + bounds.w, 0);
-  const maxY = Math.max(bounds.y + bounds.h, 0);
-  const wSpan = Math.max(maxX - minX, 1);
-  const hSpan = Math.max(maxY - minY, 1);
-  const viewWindow: MapCrop = {
-    x: minX - wSpan * 0.1,
-    y: minY - hSpan * 0.1,
-    w: wSpan * 1.2,
-    h: hSpan * 1.2,
-  };
-
-  const origin = worldToView({ x: 0, y: 0 }, viewWindow, view);
+  const byId = new Map(scope.resolved.map((e) => [e.id, e]));
+  const labelIds = topLabelIds(scope.entities);
+  const viewWindow = computeViewWindow(scope.bounds);
+  const origin = worldToView({ x: 0, y: 0 }, viewWindow, MAP_VIEW);
   const centre = worldToView(
-    { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 },
+    { x: scope.bounds.x + scope.bounds.w / 2, y: scope.bounds.y + scope.bounds.h / 2 },
     viewWindow,
-    view,
+    MAP_VIEW,
   );
-  const bTL = worldToView({ x: bounds.x, y: bounds.y }, viewWindow, view);
-  const bBR = worldToView({ x: bounds.x + bounds.w, y: bounds.y + bounds.h }, viewWindow, view);
+  const bTL = worldToView({ x: scope.bounds.x, y: scope.bounds.y }, viewWindow, MAP_VIEW);
+  const bBR = worldToView(
+    { x: scope.bounds.x + scope.bounds.w, y: scope.bounds.y + scope.bounds.h },
+    viewWindow,
+    MAP_VIEW,
+  );
 
   // Rasterize the coordinate-frame inset to a PNG. The SVG is pure vector (no
   // external <image>/font refs), so this can't taint the canvas. Best-effort:
@@ -148,7 +266,7 @@ export default function WorldMiniMap({
       className="pointer-events-none absolute right-2 top-12 rounded-lg border border-black/20 bg-stone-50/95 p-1 shadow-lg"
       data-testid="world-minimap"
     >
-      <svg ref={svgRef} width={W} height={H}>
+      <svg ref={svgRef} width={MAP_WIDTH} height={MAP_HEIGHT}>
         {/* bounds = the current extent */}
         <rect
           x={Math.min(bTL.x, bBR.x)}
@@ -172,48 +290,19 @@ export default function WorldMiniMap({
         {/* entities at their (x,y) — already resolved to the view's frame
             above (absolute for world views, local inside a place). Nested
             entities keep a tether line to their parent. */}
-        {entities.map((e) => {
-          const p = worldToView(e.pos, viewWindow, view);
-          const nested = !local && !!(e.parent_id && byId.has(e.parent_id));
-          const parentPos = nested
-            ? worldToView(byId.get(e.parent_id!)?.pos ?? e.pos, viewWindow, view)
-            : null;
-          return (
-            <g key={e.id} data-testid="minimap-dot">
-              {e.border && e.border.length >= 3 && <polygon data-testid="minimap-outline" points={e.border.map(p => { const v = worldToView(p, viewWindow, view); return `${v.x},${v.y}`; }).join(" ")} fill={KIND_COLOR[e.kind] ?? "#64748b"} fillOpacity={0.12} stroke={KIND_COLOR[e.kind] ?? "#64748b"} strokeWidth={0.7}/>}
-              {parentPos && (
-                <line
-                  x1={parentPos.x}
-                  y1={parentPos.y}
-                  x2={p.x}
-                  y2={p.y}
-                  stroke="#cbd5e1"
-                  strokeWidth={0.5}
-                />
-              )}
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={nested ? 2 : 3}
-                fill={KIND_COLOR[e.kind] ?? "#64748b"}
-              />
-              {!nested && labelIds.has(e.id) && (
-                <text x={p.x + 4} y={p.y + 3} fontSize={7} fill="#334155">
-                  {e.label.length > 14 ? e.label.slice(0, 13) + "…" : e.label}
-                </text>
-              )}
-            </g>
-          );
-        })}
+        {scope.entities.map((entity) => (
+          <MiniMapEntityNode
+            key={entity.id}
+            entity={entity}
+            isLocal={scope.kind === "local"}
+            byId={byId}
+            labelIds={labelIds}
+            viewWindow={viewWindow}
+          />
+        ))}
       </svg>
       <div className="flex items-center justify-between gap-1 px-1 text-[9px] text-stone-500">
-        <span>
-          {local
-            ? `inside ${resolvedLabel} · ${entities.length} parts · local coords`
-            : submap
-              ? `submap · ${entities.length} here · ${Math.round(crop!.w)}×${Math.round(crop!.h)}`
-              : `world coords · ${entities.length} entities · bounds ${Math.round(bounds.w)}×${Math.round(bounds.h)}`}
-        </span>
+        <span>{formatMiniMapFooter(scope, resolvedLabel, crop)}</span>
         <button
           type="button"
           onClick={exportPng}

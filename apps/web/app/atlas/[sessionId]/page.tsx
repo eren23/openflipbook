@@ -96,11 +96,95 @@ export async function generateMetadata({
   };
 }
 
+async function loadAtlasEntities(sessionId: string): Promise<AtlasEntity[]> {
+  try {
+    const snapshot = await getWorldState(sessionId);
+    return snapshot.entities.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      name: e.name,
+      appears_on_node_ids: e.appears_on_node_ids,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function loadAtlasGeoMap(
+  sessionId: string,
+): Promise<{ geoMap: { entities: WorldEntityGeo[] }; mapBounds: MapCrop | null }> {
+  try {
+    const map = await getWorldMap(sessionId);
+    return { geoMap: { entities: map.entities }, mapBounds: map.bounds };
+  } catch {
+    return { geoMap: { entities: [] }, mapBounds: null };
+  }
+}
+
+function toAtlasNodes(rows: NodeRow[], publicBase: string): AtlasNode[] {
+  return rows.map((row) => ({
+    id: row.id,
+    parentId: row.parent_id,
+    title: row.page_title || row.query,
+    query: row.query,
+    imageUrl: `${publicBase}/${row.image_key}`,
+    clickInParent: row.click_in_parent
+      ? { xPct: row.click_in_parent.x_pct, yPct: row.click_in_parent.y_pct }
+      : null,
+    createdAt: row.created_at,
+    imageModel: row.image_model,
+    promptAuthorModel: row.prompt_author_model,
+    relation: row.relation,
+    scale: row.scale,
+  }));
+}
+
+function AtlasTravelogueDrawer({
+  mapBounds,
+  entities,
+  travelogue,
+}: {
+  mapBounds: MapCrop | null;
+  entities: WorldEntityGeo[];
+  travelogue: ReturnType<typeof buildTravelogue>;
+}) {
+  return (
+    <details className="fixed bottom-4 left-4 z-40 w-80 max-w-[85vw] rounded-xl border border-black/20 bg-[var(--color-canvas,#faf7f1)] shadow-lg">
+      <summary className="cursor-pointer select-none px-4 py-2 text-sm font-medium">
+        📜 Travelogue
+      </summary>
+      <div className="max-h-[55vh] overflow-y-auto px-4 pb-4">
+        {mapBounds && entities.length > 0 && (
+          <FogMap
+            entities={entities}
+            bounds={mapBounds}
+            className="mb-3 h-auto w-full rounded-lg border border-black/10"
+          />
+        )}
+        <ol className="space-y-1.5 text-xs leading-snug">
+          {travelogue.map((entry) => (
+            <li key={entry.nodeId}>
+              <a href={`/n/${encodeURIComponent(entry.nodeId)}`} className="hover:underline">
+                <span className="opacity-45">{entry.ts.slice(0, 10)} </span>
+                {entry.line}
+              </a>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </details>
+  );
+}
+
+function hasAtlasEnv(env: ReturnType<typeof readServerEnv>): boolean {
+  return Boolean(env.MONGODB_URI && env.MONGODB_DB && env.R2_PUBLIC_BASE_URL);
+}
+
 export default async function AtlasPage({ params }: AtlasPageProps) {
   const { sessionId } = await params;
   const env = readServerEnv();
 
-  if (!env.MONGODB_URI || !env.MONGODB_DB || !env.R2_PUBLIC_BASE_URL) {
+  if (!hasAtlasEnv(env)) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-3xl flex-col items-center justify-center px-4 py-16 text-center">
         <h1 className="text-2xl font-bold">Atlas needs persistence</h1>
@@ -141,65 +225,17 @@ export default async function AtlasPage({ params }: AtlasPageProps) {
   }
 
   const publicBase = env.R2_PUBLIC_BASE_URL!.replace(/\/$/, "");
-  const nodes: AtlasNode[] = rows.map((row) => ({
-    id: row.id,
-    parentId: row.parent_id,
-    title: row.page_title || row.query,
-    query: row.query,
-    imageUrl: `${publicBase}/${row.image_key}`,
-    clickInParent: row.click_in_parent
-      ? {
-          xPct: row.click_in_parent.x_pct,
-          yPct: row.click_in_parent.y_pct,
-        }
-      : null,
-    createdAt: row.created_at,
-    imageModel: row.image_model,
-    promptAuthorModel: row.prompt_author_model,
-    relation: row.relation,
-    scale: row.scale,
-  }));
+  const nodes = toAtlasNodes(rows, publicBase);
+  const [atlasEntities, { geoMap, mapBounds }] = await Promise.all([
+    loadAtlasEntities(sessionId),
+    loadAtlasGeoMap(sessionId),
+  ]);
 
-  // Hydrate the world-memory registry for the entity-pin overlay. Best-
-  // effort: if Mongo is misconfigured or the session has no entities yet
-  // we fall through to an empty list and the atlas renders exactly like
-  // pre-Phase-4. Caught so a transient world-state error never breaks
-  // the (still fully useful) atlas view itself.
-  let atlasEntities: AtlasEntity[] = [];
-  try {
-    const snapshot = await getWorldState(sessionId);
-    atlasEntities = snapshot.entities.map((e) => ({
-      id: e.id,
-      kind: e.kind,
-      name: e.name,
-      appears_on_node_ids: e.appears_on_node_ids,
-    }));
-  } catch {
-    atlasEntities = [];
-  }
-
-  // Per-node saved view (the observer pose + focus) for the tile anchors.
   const sceneViews: Record<string, SceneView | null> = {};
   for (const row of rows) sceneViews[row.id] = row.scene_view;
 
-  // The world geo map → each tile's coords + gaze + neighbours. Best-effort:
-  // an unseeded session (or a Mongo hiccup) just renders the atlas without
-  // anchors, exactly as before.
-  let geoMap: { entities: WorldEntityGeo[] } = { entities: [] };
-  let mapBounds: MapCrop | null = null;
-  try {
-    const map = await getWorldMap(sessionId);
-    geoMap = { entities: map.entities };
-    mapBounds = map.bounds;
-  } catch {
-    geoMap = { entities: [] };
-  }
-
   const latest = nodes[nodes.length - 1];
   const root = nodes.find((n) => n.parentId == null) ?? nodes[0];
-
-  // The artifact half: the journey retold + the map you earned. Rendered as
-  // a native <details> overlay so the atlas canvas stays untouched.
   const travelogue = buildTravelogue(
     rows.map((row) => ({
       id: row.id,
@@ -207,7 +243,7 @@ export default async function AtlasPage({ params }: AtlasPageProps) {
       title: row.page_title || row.query,
       createdAt: row.created_at,
       relation: row.relation,
-    }))
+    })),
   );
 
   return (
@@ -221,35 +257,11 @@ export default async function AtlasPage({ params }: AtlasPageProps) {
         sceneViews={sceneViews}
         geoMap={geoMap}
       />
-      <details className="fixed bottom-4 left-4 z-40 w-80 max-w-[85vw] rounded-xl border border-black/20 bg-[var(--color-canvas,#faf7f1)] shadow-lg">
-        <summary className="cursor-pointer select-none px-4 py-2 text-sm font-medium">
-          📜 Travelogue
-        </summary>
-        <div className="max-h-[55vh] overflow-y-auto px-4 pb-4">
-          {mapBounds && geoMap.entities.length > 0 && (
-            <FogMap
-              entities={geoMap.entities}
-              bounds={mapBounds}
-              className="mb-3 h-auto w-full rounded-lg border border-black/10"
-            />
-          )}
-          <ol className="space-y-1.5 text-xs leading-snug">
-            {travelogue.map((entry) => (
-              <li key={entry.nodeId}>
-                <a
-                  href={`/n/${encodeURIComponent(entry.nodeId)}`}
-                  className="hover:underline"
-                >
-                  <span className="opacity-45">
-                    {entry.ts.slice(0, 10)}{" "}
-                  </span>
-                  {entry.line}
-                </a>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </details>
+      <AtlasTravelogueDrawer
+        mapBounds={mapBounds}
+        entities={geoMap.entities}
+        travelogue={travelogue}
+      />
     </>
   );
 }

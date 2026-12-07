@@ -336,6 +336,110 @@ interface ApplyResult {
   updated_ids: string[];
 }
 
+interface EntityNameIndex {
+  get(name: string): EntityDoc | undefined;
+  index(entity: EntityDoc): void;
+  refresh(entity: EntityDoc, prevName: string, prevAliases: string[]): void;
+}
+
+function createEntityNameIndex(entities: EntityDoc[]): EntityNameIndex {
+  const byNameLower = new Map<string, EntityDoc>();
+  const index = (e: EntityDoc) => {
+    byNameLower.set(e.name.toLowerCase(), e);
+    for (const a of e.aliases) byNameLower.set(a.toLowerCase(), e);
+  };
+  // Tombstoned entries DO go into the index so the extractor's re-add path can
+  // be silently suppressed (see `added` loop below). But they do NOT get
+  // presence pings or facts merges; the user explicitly deleted them.
+  for (const e of entities) index(e);
+  return {
+    get: (name: string) => byNameLower.get(name.toLowerCase()),
+    index,
+    // Drop stale keys pointing at `entity` that are not among its current
+    // name/aliases. Necessary after a mid-payload rename so a later entry
+    // mentioning the OLD name doesn't collapse into the renamed record.
+    refresh(entity: EntityDoc, prevName: string, prevAliases: string[]) {
+      if (entity.name !== prevName || entity.aliases !== prevAliases) {
+        for (const k of [prevName.toLowerCase(), ...prevAliases.map((a) => a.toLowerCase())]) {
+          if (byNameLower.get(k) === entity) byNameLower.delete(k);
+        }
+      }
+      index(entity);
+    },
+  };
+}
+
+function createExtractedEntityDoc(a: ExtractedEntity, nodeId: string, now: Date): EntityDoc {
+  // Even for brand-new entities, route state through the gate so a
+  // single hallucinated low-confidence state diff can't seed the
+  // registry with non-canonical keys. Pinned bypass doesn't apply
+  // (the entity didn't exist before this turn).
+  const gatedState = mergeEntityState({}, a.state ?? {}, a.confidence, false);
+  return {
+    id: crypto.randomUUID(),
+    kind: a.kind,
+    name: a.name,
+    aliases: a.aliases ?? [],
+    appearance: a.appearance,
+    reference_image_url: null,
+    facts: (a.facts ?? []).slice(0, MAX_FACTS_PER_ENTITY),
+    state: gatedState,
+    first_seen_node_id: nodeId,
+    last_seen_node_id: nodeId,
+    appears_on_node_ids: [nodeId],
+    appearance_bboxes: a.bbox ? { [nodeId]: a.bbox } : {},
+    appearance_borders: a.border ? { [nodeId]: a.border } : {},
+    pinned_by_user: false,
+    confidence: a.confidence,
+    updated_at: now,
+  };
+}
+
+function mergeExtractedUpdate(
+  u: EntityUpdate,
+  nameIndex: EntityNameIndex,
+  nodeId: string,
+  now: Date,
+  updatedIds: Set<string>,
+): void {
+  const target = nameIndex.get(u.match_name);
+  if (!target || target.deleted_at) return;
+  if (u.confidence < MIN_ADDED_CONFIDENCE && !target.pinned_by_user) return;
+  const prevName = target.name;
+  const prevAliases = target.aliases;
+  applyUpdate(target, u, nodeId, now);
+  nameIndex.refresh(target, prevName, prevAliases);
+  updatedIds.add(target.id);
+}
+
+function mergeExtractedAddition(
+  a: ExtractedEntity,
+  entities: EntityDoc[],
+  nameIndex: EntityNameIndex,
+  nodeId: string,
+  now: Date,
+  addedIds: string[],
+  updatedIds: Set<string>,
+): void {
+  if (a.confidence < MIN_ADDED_CONFIDENCE) return;
+  const existingMatch = nameIndex.get(a.name);
+  if (existingMatch) {
+    // Tombstone wins: re-add by the same name is suppressed (the
+    // whole point of soft-delete is to break the whack-a-mole loop).
+    if (existingMatch.deleted_at) return;
+    const prevName = existingMatch.name;
+    const prevAliases = existingMatch.aliases;
+    reconcileAddedIntoExisting(existingMatch, a, nodeId, now);
+    updatedIds.add(existingMatch.id);
+    nameIndex.refresh(existingMatch, prevName, prevAliases);
+    return;
+  }
+  const doc = createExtractedEntityDoc(a, nodeId, now);
+  entities.push(doc);
+  nameIndex.index(doc);
+  addedIds.push(doc.id);
+}
+
 // Pure merge: applies an extraction result to an in-memory entities array.
 // Exported for the optimistic retry loop AND the test surface. Mutates
 // `entities` in place. The lowercase-name index is rebuilt incrementally
@@ -347,117 +451,53 @@ function applyExtractionToEntities(
   result: EntityExtractionResult,
   now: Date
 ): ApplyResult {
-  const byNameLower = new Map<string, EntityDoc>();
-  const indexEntity = (e: EntityDoc) => {
-    byNameLower.set(e.name.toLowerCase(), e);
-    for (const a of e.aliases) byNameLower.set(a.toLowerCase(), e);
-  };
-  // Drop stale keys pointing at `entity` that are not among its current
-  // name/aliases. Necessary after a mid-payload rename so a later entry
-  // mentioning the OLD name doesn't collapse into the renamed record.
-  const reindexEntity = (entity: EntityDoc, oldKeys: string[]) => {
-    for (const k of oldKeys) {
-      if (byNameLower.get(k) === entity) byNameLower.delete(k);
-    }
-    indexEntity(entity);
-  };
-  // Tombstoned entries DO go into the index so the extractor's re-add path can
-  // be silently suppressed (see `added` loop below). But they do NOT get
-  // presence pings or facts merges; the user explicitly deleted them.
-  for (const e of entities) indexEntity(e);
-
+  const nameIndex = createEntityNameIndex(entities);
   const added_ids: string[] = [];
   const updated_ids = new Set<string>();
-
   for (const u of result.updated) {
-    const target = byNameLower.get(u.match_name.toLowerCase());
-    if (u.confidence < MIN_ADDED_CONFIDENCE && !target?.pinned_by_user) continue;
-    if (!target) continue;
-    // Tombstoned matches are silently suppressed: the user deleted them, and a
-    // presence ping would defeat the whole point of soft-delete.
-    if (target.deleted_at) continue;
-    const prevName = target.name;
-    const prevAliases = target.aliases;
-    applyUpdate(target, u, nodeId, now);
-    if (target.name !== prevName || target.aliases !== prevAliases) {
-      const oldKeys = [
-        prevName.toLowerCase(),
-        ...prevAliases.map((a) => a.toLowerCase()),
-      ];
-      reindexEntity(target, oldKeys);
-    }
-    updated_ids.add(target.id);
+    mergeExtractedUpdate(u, nameIndex, nodeId, now, updated_ids);
   }
-
   for (const a of result.added) {
-    if (a.confidence < MIN_ADDED_CONFIDENCE) continue;
-    const existingMatch = byNameLower.get(a.name.toLowerCase());
-    if (existingMatch) {
-      // Tombstone wins: re-add by the same name is suppressed (the
-      // whole point of soft-delete is to break the whack-a-mole loop).
-      if (existingMatch.deleted_at) continue;
-      const prevName = existingMatch.name;
-      const prevAliases = existingMatch.aliases;
-      reconcileAddedIntoExisting(existingMatch, a, nodeId, now);
-      updated_ids.add(existingMatch.id);
-      if (
-        existingMatch.name !== prevName ||
-        existingMatch.aliases !== prevAliases
-      ) {
-        const oldKeys = [
-          prevName.toLowerCase(),
-          ...prevAliases.map((al) => al.toLowerCase()),
-        ];
-        reindexEntity(existingMatch, oldKeys);
-      } else {
-        indexEntity(existingMatch);
-      }
-      continue;
-    }
-    const id = crypto.randomUUID();
-    // Even for brand-new entities, route state through the gate so a
-    // single hallucinated low-confidence state diff can't seed the
-    // registry with non-canonical keys. Pinned bypass doesn't apply
-    // (the entity didn't exist before this turn).
-    const gatedState = mergeEntityState({}, a.state ?? {}, a.confidence, false);
-    const doc: EntityDoc = {
-      id,
-      kind: a.kind,
-      name: a.name,
-      aliases: a.aliases ?? [],
-      appearance: a.appearance,
-      reference_image_url: null,
-      facts: (a.facts ?? []).slice(0, MAX_FACTS_PER_ENTITY),
-      state: gatedState,
-      first_seen_node_id: nodeId,
-      last_seen_node_id: nodeId,
-      appears_on_node_ids: [nodeId],
-      appearance_bboxes: a.bbox ? { [nodeId]: a.bbox } : {},
-      appearance_borders: a.border ? { [nodeId]: a.border } : {},
-      pinned_by_user: false,
-      confidence: a.confidence,
-      updated_at: now,
-    };
-    entities.push(doc);
-    indexEntity(doc);
-    added_ids.push(id);
+    mergeExtractedAddition(a, entities, nameIndex, nodeId, now, added_ids, updated_ids);
   }
-
   return { added_ids, updated_ids: Array.from(updated_ids) };
 }
 
-// Applies an extractor `updated` entry. Empty `changes` is a deliberate
-// presence-ping (see `_coerce_entity_update` in providers/llm.py): the
-// entity reappeared but nothing new was observed, so we still bump
-// last_seen + appears_on + confidence so the entity stays inside the
-// recency-based prior slice on the next page.
-function applyUpdate(
+function recordEntityPresence(
   target: EntityDoc,
-  update: EntityUpdate,
   nodeId: string,
-  now: Date
+  bbox: EntityUpdate["bbox"],
+  border: EntityUpdate["border"],
+  confidence: number,
+  now: Date,
 ): void {
-  const c = update.changes;
+  if (!target.appears_on_node_ids.includes(nodeId)) {
+    target.appears_on_node_ids.push(nodeId);
+  }
+  // Re-localized box for THIS node: a recurring entity is detected again on
+  // re-appearance, so it keeps a per-node bbox. Without this the entity drops
+  // out of the world map + overlay every time it's re-seen.
+  if (bbox) {
+    target.appearance_bboxes = {
+      ...target.appearance_bboxes,
+      [nodeId]: bbox,
+    };
+  }
+  if (border) {
+    target.appearance_borders = {
+      ...(target.appearance_borders ?? {}),
+      [nodeId]: border,
+    };
+  }
+  target.last_seen_node_id = nodeId;
+  target.updated_at = now;
+  // Confidence drifts upward as the entity is seen again — a strong signal
+  // of "yes this is a real recurring entity", which dampens user-delete
+  // sweeps that filter on low confidence.
+  target.confidence = Math.min(1, Math.max(target.confidence, confidence));
+}
+
+function applyTextualChanges(target: EntityDoc, c: EntityUpdate["changes"]): void {
   if (typeof c.name === "string" && c.name.trim() && !target.pinned_by_user) {
     // Don't auto-rename pinned entities; user curation wins.
     target.name = c.name.trim();
@@ -474,6 +514,21 @@ function applyUpdate(
       MAX_FACTS_PER_ENTITY
     );
   }
+}
+
+// Applies an extractor `updated` entry. Empty `changes` is a deliberate
+// presence-ping (see `_coerce_entity_update` in providers/llm.py): the
+// entity reappeared but nothing new was observed, so we still bump
+// last_seen + appears_on + confidence so the entity stays inside the
+// recency-based prior slice on the next page.
+function applyUpdate(
+  target: EntityDoc,
+  update: EntityUpdate,
+  nodeId: string,
+  now: Date
+): void {
+  const c = update.changes;
+  applyTextualChanges(target, c);
   if (c.state && typeof c.state === "object" && !Array.isArray(c.state)) {
     // Incoming-wins on extractor diffs; user-CRUD merges use target-wins.
     // Documented in mergeEntities so the two policies don't drift again.
@@ -485,33 +540,7 @@ function applyUpdate(
       target.pinned_by_user
     );
   }
-  if (!target.appears_on_node_ids.includes(nodeId)) {
-    target.appears_on_node_ids.push(nodeId);
-  }
-  // Re-localized box for THIS node: a recurring entity is detected again on
-  // re-appearance, so it keeps a per-node bbox. Without this the entity drops
-  // out of the world map + overlay every time it's re-seen.
-  if (update.bbox) {
-    target.appearance_bboxes = {
-      ...target.appearance_bboxes,
-      [nodeId]: update.bbox,
-    };
-  }
-  if (update.border) {
-    target.appearance_borders = {
-      ...(target.appearance_borders ?? {}),
-      [nodeId]: update.border,
-    };
-  }
-  target.last_seen_node_id = nodeId;
-  target.updated_at = now;
-  // Confidence drifts upward as the entity is seen again — a strong signal
-  // of "yes this is a real recurring entity", which dampens user-delete
-  // sweeps that filter on low confidence.
-  target.confidence = Math.min(
-    1,
-    Math.max(target.confidence, update.confidence)
-  );
+  recordEntityPresence(target, nodeId, update.bbox, update.border, update.confidence, now);
 }
 
 // Gated state merge. Any key/value the VLM emits would otherwise land in Mongo
@@ -548,6 +577,24 @@ export function mergeEntityState(
   return next;
 }
 
+const STRING_BOOL_STATES: Record<string, boolean> = {
+  true: true,
+  yes: true,
+  false: false,
+  no: false,
+};
+
+function normaliseStringStateValue(raw: string): string | boolean | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower in STRING_BOOL_STATES) return STRING_BOOL_STATES[lower];
+  // Snap to lowercase for short canonical values so the planner sees
+  // "open" not "OPEN" or "Open" — same instruction every time, cleaner
+  // prompt-cache behaviour.
+  return trimmed.length <= 24 ? lower : trimmed;
+}
+
 function normaliseStateValue(
   raw: string | number | boolean | undefined
 ): string | number | boolean | undefined {
@@ -558,17 +605,8 @@ function normaliseStateValue(
     if (raw === 0) return false;
     return raw;
   }
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const lower = trimmed.toLowerCase();
-  if (lower === "true" || lower === "yes") return true;
-  if (lower === "false" || lower === "no") return false;
-  // Snap to lowercase for short canonical values so the planner sees
-  // "open" not "OPEN" or "Open" — same instruction every time, cleaner
-  // prompt-cache behaviour.
-  if (trimmed.length <= 24) return lower;
-  return trimmed;
+  if (typeof raw === "string") return normaliseStringStateValue(raw);
+  return undefined;
 }
 
 function reconcileAddedIntoExisting(
@@ -598,24 +636,7 @@ function reconcileAddedIntoExisting(
       target.pinned_by_user
     );
   }
-  if (!target.appears_on_node_ids.includes(nodeId)) {
-    target.appears_on_node_ids.push(nodeId);
-  }
-  if (added.bbox) {
-    target.appearance_bboxes = {
-      ...target.appearance_bboxes,
-      [nodeId]: added.bbox,
-    };
-  }
-  if (added.border) {
-    target.appearance_borders = {
-      ...(target.appearance_borders ?? {}),
-      [nodeId]: added.border,
-    };
-  }
-  target.last_seen_node_id = nodeId;
-  target.updated_at = now;
-  target.confidence = Math.min(1, Math.max(target.confidence, added.confidence));
+  recordEntityPresence(target, nodeId, added.bbox, added.border, added.confidence, now);
 }
 
 function dedupeStrings(values: string[]): string[] {
@@ -902,6 +923,26 @@ export async function mergeEntities(
   });
 }
 
+function sceneBackedEntityChanged(old: EntityDoc, next: EntityDoc | undefined): boolean {
+  if (!next) return true;
+  return (
+    next.name !== old.name ||
+    next.appearance !== old.appearance ||
+    next.pinned_by_user !== old.pinned_by_user ||
+    String(next.deleted_at) !== String(old.deleted_at)
+  );
+}
+
+function assertSceneBackedEntitiesUnchanged(previous: EntityDoc[], nextEntities: EntityDoc[]): void {
+  for (const old of previous) {
+    if (!old.scene_id) continue;
+    const next = nextEntities.find(e => e.id === old.id);
+    if (sceneBackedEntityChanged(old, next)) {
+      throw new Error("Edit scene-backed objects or restore their revisions in World editor");
+    }
+  }
+}
+
 // Read-modify-write with optimistic concurrency. Same retry budget as
 // mergeExtraction so a rename racing an extraction call doesn't silently
 // lose either edit. Same first-write fix: insertOne with duplicate-key
@@ -917,11 +958,7 @@ async function mutate(
     (existing) => {
       const entities = existing ? existing.entities.map(cloneEntity) : [];
       fn(entities);
-      for (const old of existing?.entities ?? []) {
-        if (!old.scene_id) continue;
-        const next = entities.find(e => e.id === old.id);
-        if (!next || next.name !== old.name || next.appearance !== old.appearance || next.pinned_by_user !== old.pinned_by_user || String(next.deleted_at) !== String(old.deleted_at)) throw new Error("Edit scene-backed objects or restore their revisions in World editor");
-      }
+      assertSceneBackedEntitiesUnchanged(existing?.entities ?? [], entities);
       return {
         _id: sessionId,
         entities,
@@ -936,6 +973,32 @@ async function mutate(
     }
   );
   return snapshotFromDoc(next);
+}
+
+function defaultEntityIdentity(overrides: Partial<EntityDoc>) {
+  return {
+    id: overrides.id ?? "fixed-id",
+    kind: overrides.kind ?? "person",
+    name: overrides.name ?? "Mira",
+    aliases: overrides.aliases ?? [],
+    appearance: overrides.appearance ?? "tall keeper",
+    reference_image_url: overrides.reference_image_url ?? null,
+    facts: overrides.facts ?? [],
+    state: overrides.state ?? {},
+  };
+}
+
+function defaultEntityPresence(overrides: Partial<EntityDoc>, now: Date) {
+  return {
+    first_seen_node_id: overrides.first_seen_node_id ?? "node-1",
+    last_seen_node_id: overrides.last_seen_node_id ?? "node-1",
+    appears_on_node_ids: overrides.appears_on_node_ids ?? ["node-1"],
+    appearance_bboxes: overrides.appearance_bboxes ?? {},
+    pinned_by_user: overrides.pinned_by_user ?? false,
+    confidence: overrides.confidence ?? 0.7,
+    updated_at: overrides.updated_at ?? now,
+    deleted_at: overrides.deleted_at ?? null,
+  };
 }
 
 // Test surface — small wrappers used by unit tests so we don't have to spin
@@ -995,22 +1058,8 @@ export const __test = {
   makeEntity(overrides: Partial<EntityDoc>): EntityDoc {
     const now = new Date();
     return {
-      id: overrides.id ?? "fixed-id",
-      kind: overrides.kind ?? "person",
-      name: overrides.name ?? "Mira",
-      aliases: overrides.aliases ?? [],
-      appearance: overrides.appearance ?? "tall keeper",
-      reference_image_url: overrides.reference_image_url ?? null,
-      facts: overrides.facts ?? [],
-      state: overrides.state ?? {},
-      first_seen_node_id: overrides.first_seen_node_id ?? "node-1",
-      last_seen_node_id: overrides.last_seen_node_id ?? "node-1",
-      appears_on_node_ids: overrides.appears_on_node_ids ?? ["node-1"],
-      appearance_bboxes: overrides.appearance_bboxes ?? {},
-      pinned_by_user: overrides.pinned_by_user ?? false,
-      confidence: overrides.confidence ?? 0.7,
-      updated_at: overrides.updated_at ?? now,
-      deleted_at: overrides.deleted_at ?? null,
+      ...defaultEntityIdentity(overrides),
+      ...defaultEntityPresence(overrides, now),
     };
   },
 };

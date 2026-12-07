@@ -1,3 +1,4 @@
+import type { ClientSession, Db } from "mongodb";
 import { requireCreator, CreatorError } from "./creator";
 import { withDbTransaction } from "./db";
 import type { PlaceBuildJob } from "./place-build";
@@ -19,30 +20,86 @@ async function access(sid: string, pid: string) {
   if (!isSafeId(pid)) throw new CreatorError("Invalid place", 400);
   return requireCreator(sid);
 }
+
+async function clearUnsupportedCapabilityVersions(db: Db, capabilities: Awaited<ReturnType<typeof placeBuildBackend>>) {
+  let result = capabilities;
+  if (result.floor_target_version === 1 && !await placeBuildWorkerAvailable(db, false, true)) {
+    result = { ...result, floor_target_version: 0 };
+  }
+  if (result.image_context_version === 1 && !await placeBuildWorkerAvailable(db, false, false, true)) {
+    result = { ...result, image_context_version: 0 };
+  }
+  return result;
+}
+
+async function resolveBuildCapabilities(db: Db, hasConnections: boolean) {
+  let capabilities;
+  try {
+    capabilities = await placeBuildBackend("capabilities");
+    if (capabilities.enabled && !await placeBuildWorkerAvailable(db)) {
+      capabilities = { ...capabilities, enabled: false, reason: "Layout worker offline. Reserved jobs are retained." };
+    }
+    const needsConnected = capabilities.enabled && hasConnections;
+    if (needsConnected && (capabilities.connection_context_version !== 1 || !await placeBuildWorkerAvailable(db, true))) {
+      capabilities = { ...capabilities, enabled: false, reason: "Connected layouts require updated backend and layout workers. Saved jobs are retained." };
+    }
+  } catch {
+    capabilities = { enabled: false, reason: "Layout generation backend unavailable" };
+  }
+  return clearUnsupportedCapabilityVersions(db, capabilities);
+}
+
+async function wireBuildJobsWithStages(db: Db, jobs: BuildDoc[], connectionInput: Awaited<ReturnType<typeof readBuildConnections>>): Promise<PlaceBuildJob[]> {
+  const result: PlaceBuildJob[] = [];
+  for (const job of jobs) {
+    const material_stage = await readBuildMaterialStage(db, job);
+    const mesh_stage = await readBuildAssetStage(db, job, "mesh");
+    result.push({
+      ...wire(job),
+      stale_connections: !buildConnectionsMatch(job, connectionInput),
+      ...(material_stage ? { material_stage } : {}),
+      ...(mesh_stage ? { mesh_stage } : {}),
+    });
+  }
+  return result;
+}
+
+async function loadOptionalStageCapabilities(sid: string, jobs: BuildDoc[]) {
+  const material_capabilities = jobs.some(j => j.material_plan?.length) ? (await meshLibrary(sid, "material")).capabilities : undefined;
+  const mesh_capabilities = jobs.some(j => j.mesh_plan?.length) ? (await meshLibrary(sid, "mesh")).capabilities : undefined;
+  return {
+    ...(material_capabilities ? { material_capabilities } : {}),
+    ...(mesh_capabilities ? { mesh_capabilities } : {}),
+  };
+}
+
 export async function placeBuildLibrary(sid: string, pid: string) {
   const db = await access(sid, pid), col = db.collection<BuildDoc>("place_build_jobs");
   await expirePlaceBuilds(db, { session_id: sid, place_id: pid });
   const jobs = await col.find({ session_id: sid, place_id: pid }).sort({ created_at: -1 }).limit(30).toArray();
   const connectionInput = await readBuildConnections(db, sid, pid);
-  let capabilities;
-  try {
-    capabilities = await placeBuildBackend("capabilities");
-    if (capabilities.enabled && !await placeBuildWorkerAvailable(db)) capabilities = { ...capabilities, enabled: false, reason: "Layout worker offline. Reserved jobs are retained." };
-    if (capabilities.enabled && connectionInput.connections.length && (capabilities.connection_context_version !== 1 || !await placeBuildWorkerAvailable(db, true))) capabilities = { ...capabilities, enabled: false, reason: "Connected layouts require updated backend and layout workers. Saved jobs are retained." };
-  }
-  catch { capabilities = { enabled: false, reason: "Layout generation backend unavailable" }; }
-  if (capabilities.floor_target_version === 1 && !await placeBuildWorkerAvailable(db, false, true)) capabilities = { ...capabilities, floor_target_version: 0 };
-  if (capabilities.image_context_version === 1 && !await placeBuildWorkerAvailable(db, false, false, true)) capabilities = { ...capabilities, image_context_version: 0 };
-  const result: PlaceBuildJob[] = [];
-  for (const job of jobs) {
-    const material_stage = await readBuildMaterialStage(db, job);
-    const mesh_stage = await readBuildAssetStage(db, job, "mesh");
-    result.push({ ...wire(job), stale_connections: !buildConnectionsMatch(job, connectionInput), ...(material_stage ? { material_stage } : {}), ...(mesh_stage ? { mesh_stage } : {}) });
-  }
-  const material_capabilities = jobs.some(j => j.material_plan?.length) ? (await meshLibrary(sid, "material")).capabilities : undefined;
-  const mesh_capabilities = jobs.some(j => j.mesh_plan?.length) ? (await meshLibrary(sid, "mesh")).capabilities : undefined;
-  return { jobs: result, capabilities, ...(material_capabilities ? { material_capabilities } : {}), ...(mesh_capabilities ? { mesh_capabilities } : {}) };
+  const capabilities = await resolveBuildCapabilities(db, connectionInput.connections.length > 0);
+  const wiredJobs = await wireBuildJobsWithStages(db, jobs, connectionInput);
+  const stageCapabilities = await loadOptionalStageCapabilities(sid, jobs);
+  return { jobs: wiredJobs, capabilities, ...stageCapabilities };
 }
+
+async function assertBuildInputsCurrent(
+  db: Db,
+  sid: string,
+  pid: string,
+  job: BuildDoc,
+  session: ClientSession,
+  staleSceneMessage: string,
+) {
+  const scene = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) }, { session });
+  if (!scene || scene.revision !== job.base_revision || hash(scene.definition) !== job.input_sha256) {
+    throw new CreatorError(staleSceneMessage, 409);
+  }
+  await requireBuildConnections(db, job, session);
+  if (job.image_input) await requireBuildImageCurrent(db, sid, pid, job.image_input, session);
+}
+
 export async function queuePlaceBuild(sid: string, pid: string, input: Record<string, unknown>) {
   const db = await access(sid, pid);
   const request = parseBuildRequest(input);
@@ -50,7 +107,7 @@ export async function queuePlaceBuild(sid: string, pid: string, input: Record<st
   if (old) return { job: wire(matchBuildRequest(old, request)) };
   const config = await prepareBuildReservation(db, request);
   const imageInput = request.use_source_image ? await pinBuildImage(db, sid, pid, request.base_revision) : undefined;
-  return withDbTransaction(async (db, session) => ({ job: wire(await reservePlaceBuild(db, session, sid, pid, request, config, false, imageInput)) }));
+  return withDbTransaction(async (txDb, session) => ({ job: wire(await reservePlaceBuild(txDb, session, sid, pid, request, config, false, imageInput)) }));
 }
 export async function runPlaceBuild(sid: string, pid: string, id: unknown) {
   await access(sid, pid);
@@ -61,10 +118,7 @@ export async function runPlaceBuild(sid: string, pid: string, id: unknown) {
     const job = await jobs.findOne({ _id: key }, options);
     if (!job) throw new CreatorError("Generation job not found", 404);
     if (job.status !== "queued") return { job: wire(job) };
-    const scene = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) }, options);
-    if (!scene || scene.revision !== job.base_revision || hash(scene.definition) !== job.input_sha256) throw new CreatorError("Place changed before generation. Cancel this queued job.", 409);
-    await requireBuildConnections(db, job, session);
-    if (job.image_input) await requireBuildImageCurrent(db, sid, pid, job.image_input, session);
+    await assertBuildInputsCurrent(db, sid, pid, job, session, "Place changed before generation. Cancel this queued job.");
     await jobs.updateOne({ _id: key, status: "queued" }, { $set: { status: "scheduled" } }, options);
     return { job: wire({ ...job, status: "scheduled" }) };
   });
@@ -93,11 +147,7 @@ export async function revalidatePlaceBuild(sid: string, pid: string, id: unknown
     if (["validating", "ready"].includes(job.status)) return { job: wire(job) };
     if (job.status !== "invalid" || job.provider_response?.status !== "ready" || !job.provider_response.result)
       throw new CreatorError("No complete saved layout response is available to revalidate", 409);
-    const scene = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) }, options);
-    if (!scene || scene.revision !== job.base_revision || hash(scene.definition) !== job.input_sha256)
-      throw new CreatorError("Place changed; the saved response cannot be rebased", 409);
-    await requireBuildConnections(db, job, session);
-    if (job.image_input) await requireBuildImageCurrent(db, sid, pid, job.image_input, session);
+    await assertBuildInputsCurrent(db, sid, pid, job, session, "Place changed; the saved response cannot be rebased");
     const next = { ...job, status: "validating" as const, execution_token: randomUUID() };
     // Only deterministic validation is scheduled. Raw response, reservation and
     // original provider receipt remain intact; this never authorizes submission.

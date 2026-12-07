@@ -5,6 +5,21 @@ import { Lock, X } from "lucide-react";
 import type { AuthorNote } from "@/lib/creator-types";
 import PrivateNoteEditor from "./private-note-editor";
 
+function trapDialogTabKey(e: KeyboardEvent, dialog: Element | null): void {
+  const elements = [
+    ...(dialog?.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled), a[href]") ?? []),
+  ];
+  const first = elements[0];
+  const last = elements[elements.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last?.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first?.focus();
+  }
+}
+
 export default function CreatorNotebook({ sessionId, title, onClose }: { sessionId: string; title: string; onClose: () => void }) {
   const [notes, setNotes] = useState<AuthorNote[]>([]), [selected, setSelected] = useState<string | null>(null), [refresh, setRefresh] = useState(0);
   const dirty = useRef(false), closeButton = useRef<HTMLButtonElement>(null);
@@ -19,12 +34,7 @@ export default function CreatorNotebook({ sessionId, title, onClose }: { session
     const opener = document.activeElement as HTMLElement | null; closeButton.current?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!dirty.current || window.confirm("Discard unsaved note changes?")) onClose(); }
-      if (e.key === "Tab") {
-        const elements = [...(closeButton.current?.closest('[role="dialog"]')?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href]') ?? [])];
-        const first = elements[0], last = elements[elements.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-      }
+      else if (e.key === "Tab") trapDialogTabKey(e, closeButton.current?.closest('[role="dialog"]') ?? null);
     };
     document.addEventListener("keydown", key, true);
     return () => { document.removeEventListener("keydown", key, true); opener?.focus(); };

@@ -22,33 +22,31 @@ interface Params {
 const GIF_FRAME_CAP = 16;
 const CHAIN_CAP = 40;
 
-/** GET /api/export/[nodeId]?fmt=zip|pdf|gif — the root→node path as a
- * shareable artifact. ZIP = pages + graph.json; PDF = the flipbook; GIF =
- * an animated flip (evenly sampled to GIF_FRAME_CAP frames). */
-export async function GET(req: Request, { params }: Params) {
-  const { nodeId } = await params;
-  const env = readServerEnv();
-  if (!env.MONGODB_URI || !env.MONGODB_DB) {
-    return NextResponse.json(
-      { error: "persistence not configured" },
-      { status: 503 },
-    );
-  }
-  const fmt = new URL(req.url).searchParams.get("fmt") ?? "zip";
-  if (!["zip", "pdf", "gif"].includes(fmt)) {
-    return NextResponse.json({ error: "fmt must be zip|pdf|gif" }, { status: 400 });
-  }
+type ExportFormat = "zip" | "pdf" | "gif";
+type NodeChainRow = Awaited<ReturnType<typeof getNodeChain>>[number];
 
-  const chain = await getNodeChain(nodeId, CHAIN_CAP);
-  if (chain.length === 0) {
-    return NextResponse.json({ error: "node not found" }, { status: 404 });
-  }
+const EXPORT_CONTENT_TYPES: Record<ExportFormat, string> = {
+  zip: "application/zip",
+  pdf: "application/pdf",
+  gif: "image/gif",
+};
+
+function parseExportFormat(url: string): ExportFormat | null {
+  const fmt = new URL(url).searchParams.get("fmt") ?? "zip";
+  if (fmt === "zip" || fmt === "pdf" || fmt === "gif") return fmt;
+  return null;
+}
+
+async function checkChainReadAccess(chain: NodeChainRow[]): Promise<Response | null> {
   // Check every world before touching blobs, even for a malformed cross-world chain.
-  for (const sessionId of new Set(chain.map(row => row.session_id))) {
+  for (const sessionId of new Set(chain.map((row) => row.session_id))) {
     const denied = await worldReadResponse(sessionId);
     if (denied) return denied;
   }
+  return null;
+}
 
+async function loadExportPages(chain: NodeChainRow[], fmt: ExportFormat): Promise<ExportPage[]> {
   const wanted =
     fmt === "gif" ? new Set(sampleEvenly(chain.length, GIF_FRAME_CAP)) : null;
   const pages: ExportPage[] = [];
@@ -66,43 +64,57 @@ export async function GET(req: Request, { params }: Params) {
       bytes: stored.bytes,
     });
   }
-  if (pages.length === 0) {
-    return NextResponse.json({ error: "no stored pages" }, { status: 404 });
-  }
+  return pages;
+}
 
-  const stamp = nodeId.slice(0, 8);
-  if (fmt === "zip") {
-    const bytes = await buildZip(pages);
-    return new Response(Buffer.from(bytes), {
-      headers: {
-        ...worldReadHeaders,
-        "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="openflipbook-${stamp}.zip"`,
-      },
-    });
-  }
-  if (fmt === "pdf") {
-    const bytes = await buildFlipbookPdf(pages);
-    return new Response(Buffer.from(bytes), {
-      headers: {
-        ...worldReadHeaders,
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="openflipbook-${stamp}.pdf"`,
-      },
-    });
-  }
+async function buildExportBytes(fmt: ExportFormat, pages: ExportPage[]): Promise<Uint8Array> {
+  if (fmt === "zip") return buildZip(pages);
+  if (fmt === "pdf") return buildFlipbookPdf(pages);
   // gif: decode JPEGs to RGBA (pure-JS) then encode
   const { decode } = await import("jpeg-js");
   const frames = pages.map((p) => {
     const d = decode(Buffer.from(p.bytes), { useTArray: true, maxMemoryUsageInMB: 1024 });
     return { width: d.width, height: d.height, data: d.data };
   });
-  const bytes = await buildGif(frames);
+  return buildGif(frames);
+}
+
+/** GET /api/export/[nodeId]?fmt=zip|pdf|gif — the root→node path as a
+ * shareable artifact. ZIP = pages + graph.json; PDF = the flipbook; GIF =
+ * an animated flip (evenly sampled to GIF_FRAME_CAP frames). */
+export async function GET(req: Request, { params }: Params) {
+  const { nodeId } = await params;
+  const env = readServerEnv();
+  if (!env.MONGODB_URI || !env.MONGODB_DB) {
+    return NextResponse.json(
+      { error: "persistence not configured" },
+      { status: 503 },
+    );
+  }
+  const fmt = parseExportFormat(req.url);
+  if (!fmt) {
+    return NextResponse.json({ error: "fmt must be zip|pdf|gif" }, { status: 400 });
+  }
+
+  const chain = await getNodeChain(nodeId, CHAIN_CAP);
+  if (chain.length === 0) {
+    return NextResponse.json({ error: "node not found" }, { status: 404 });
+  }
+  const denied = await checkChainReadAccess(chain);
+  if (denied) return denied;
+
+  const pages = await loadExportPages(chain, fmt);
+  if (pages.length === 0) {
+    return NextResponse.json({ error: "no stored pages" }, { status: 404 });
+  }
+
+  const stamp = nodeId.slice(0, 8);
+  const bytes = await buildExportBytes(fmt, pages);
   return new Response(Buffer.from(bytes), {
     headers: {
       ...worldReadHeaders,
-      "Content-Type": "image/gif",
-      "Content-Disposition": `attachment; filename="openflipbook-${stamp}.gif"`,
+      "Content-Type": EXPORT_CONTENT_TYPES[fmt],
+      "Content-Disposition": `attachment; filename="openflipbook-${stamp}.${fmt}"`,
     },
   });
 }

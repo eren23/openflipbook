@@ -45,6 +45,53 @@ type WorldStateAction =
   | { type: "mark_recently_deleted"; id: string; name: string }
   | { type: "clear_recently_deleted"; id: string };
 
+function applyExtractionAdded(
+  existing: Map<string, Entity>,
+  added: Array<{ id: string; name: string; kind: Entity["kind"] }>,
+  recentlyDeleted: Map<string, string>,
+): boolean {
+  const deletedNames = new Set(Array.from(recentlyDeleted.values(), (n) => n.toLowerCase()));
+  let mutated = false;
+  for (const a of added) {
+    if (existing.has(a.id) || recentlyDeleted.has(a.id) || deletedNames.has(a.name.toLowerCase())) {
+      continue;
+    }
+    existing.set(a.id, makeStubEntity(a));
+    mutated = true;
+  }
+  return mutated;
+}
+
+function applyExtractionUpdated(
+  existing: Map<string, Entity>,
+  updated: Array<{ id: string; name: string; kind: Entity["kind"] }>,
+): boolean {
+  let mutated = false;
+  for (const u of updated) {
+    const target = existing.get(u.id);
+    if (!target || !target.appearance) continue;
+    existing.set(u.id, { ...target, appearance: "" });
+    mutated = true;
+  }
+  return mutated;
+}
+
+function applyExtractionEvent(
+  state: WorldStateView,
+  action: Extract<WorldStateAction, { type: "extraction_event" }>,
+): WorldStateView {
+  if (!action.added.length && !action.updated.length) return state;
+  const existing = new Map(state.entities.map((e) => [e.id, e]));
+  const addedAny = applyExtractionAdded(existing, action.added, state.recentlyDeleted);
+  const updatedAny = applyExtractionUpdated(existing, action.updated);
+  if (!addedAny && !updatedAny) return state;
+  return {
+    ...state,
+    entities: Array.from(existing.values()),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 function reducer(state: WorldStateView, action: WorldStateAction): WorldStateView {
   switch (action.type) {
     case "loading":
@@ -60,48 +107,8 @@ function reducer(state: WorldStateView, action: WorldStateAction): WorldStateVie
       };
     case "failed":
       return { ...state, loading: false, error: action.error };
-    case "extraction_event": {
-      // Coarse optimistic update from the digest the extract route emits.
-      // Names + ids are reliable; the full Entity (appearance, facts,
-      // state) lands on the next refetch. The HUD event is the
-      // notification — refetch is what produces canonical state.
-      if (!action.added.length && !action.updated.length) return state;
-      const existing = new Map(state.entities.map((e) => [e.id, e]));
-      let mutated = false;
-      const deletedNames = new Set<string>();
-      for (const name of state.recentlyDeleted.values()) {
-        deletedNames.add(name.toLowerCase());
-      }
-      for (const a of action.added) {
-        if (existing.has(a.id)) continue;
-        // Drop optimistic stubs for entities the user just tombstoned. Without
-        // this, a stale extraction event arriving 100ms after a delete would
-        // zombie the entity back into the codex until the canonical refetch
-        // lands. Match by id AND by name (the extractor allocates a new id on
-        // re-add, but the name is stable).
-        if (state.recentlyDeleted.has(a.id)) continue;
-        if (deletedNames.has(a.name.toLowerCase())) continue;
-        existing.set(a.id, makeStubEntity(a));
-        mutated = true;
-      }
-      // `updated` digests carry no field deltas, but they signal that the
-      // canonical record is about to change. Demote the stale entry back
-      // to "resolving" by blanking its appearance so the codex shows the
-      // loading state until the debounced refetch fills it back in.
-      for (const u of action.updated) {
-        const target = existing.get(u.id);
-        if (!target) continue;
-        if (!target.appearance) continue;
-        existing.set(u.id, { ...target, appearance: "" });
-        mutated = true;
-      }
-      if (!mutated) return state;
-      return {
-        ...state,
-        entities: Array.from(existing.values()),
-        updatedAt: new Date().toISOString(),
-      };
-    }
+    case "extraction_event":
+      return applyExtractionEvent(state, action);
     case "mark_recently_deleted": {
       const next = new Map(state.recentlyDeleted);
       next.set(action.id, action.name);
@@ -109,10 +116,6 @@ function reducer(state: WorldStateView, action: WorldStateAction): WorldStateVie
     }
     case "clear_recently_deleted": {
       if (!state.recentlyDeleted.has(action.id)) return state;
-      // Single-map eviction — clears both the id and its associated
-      // name in one step so a long session doesn't accumulate
-      // suppressions that silently drop later legitimate re-discoveries
-      // of unrelated entities that happen to share a name.
       const next = new Map(state.recentlyDeleted);
       next.delete(action.id);
       return { ...state, recentlyDeleted: next };
@@ -147,6 +150,30 @@ function makeStubEntity(digest: {
     confidence: 0,
     updated_at: new Date().toISOString(),
   };
+}
+
+function parseHttpErrorMessage(text: string, status: number): string {
+  try {
+    const body = JSON.parse(text) as { error?: string };
+    return body.error || `HTTP ${status}`;
+  } catch {
+    return `HTTP ${status}`;
+  }
+}
+
+function markDeleteSuppression(
+  mutation: WorldEntityMutation,
+  priorEntities: Map<string, Entity>,
+  dispatch: React.Dispatch<WorldStateAction>,
+): void {
+  if (mutation.op !== "delete") return;
+  const before = priorEntities.get(mutation.id);
+  if (!before) return;
+  dispatch({ type: "mark_recently_deleted", id: mutation.id, name: before.name });
+  const id = mutation.id;
+  setTimeout(() => {
+    dispatch({ type: "clear_recently_deleted", id });
+  }, 10_000);
 }
 
 const initialState: WorldStateView = {
@@ -245,39 +272,11 @@ export function useWorldState(sessionId: string | null) {
         );
         const text = await res.text();
         if (!res.ok) {
-          let msg = `HTTP ${res.status}`;
-          try {
-            const body = JSON.parse(text) as { error?: string };
-            if (body.error) msg = body.error;
-          } catch {
-            /* keep generic msg */
-          }
-          return { ok: false, error: msg };
+          return { ok: false, error: parseHttpErrorMessage(text, res.status) };
         }
         if (text) {
           const snapshot = JSON.parse(text) as WorldStateSnapshot;
-          // Capture the pre-mutation name BEFORE we overwrite state so a
-          // zombie extraction event keyed on the old name can be
-          // suppressed (the snapshot from the server already excludes
-          // the entity for delete + the name from rename).
-          if (mutation.op === "delete") {
-            const before = priorEntityRef.current.get(mutation.id);
-            if (before) {
-              dispatch({
-                type: "mark_recently_deleted",
-                id: mutation.id,
-                name: before.name,
-              });
-              // Clear the suppression after a window. The refetch flow
-              // will have settled by then; anything older has to come
-              // through as a fresh `added` post-tombstone-clear (which
-              // is the explicit user intent).
-              const id = mutation.id;
-              setTimeout(() => {
-                dispatch({ type: "clear_recently_deleted", id });
-              }, 10_000);
-            }
-          }
+          markDeleteSuppression(mutation, priorEntityRef.current, dispatch);
           dispatch({ type: "loaded", snapshot });
         }
         return { ok: true };

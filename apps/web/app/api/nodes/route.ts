@@ -33,105 +33,186 @@ interface CreateBody {
   grounding?: unknown;
 }
 
-export async function POST(req: Request) {
-  const env = readServerEnv();
-  if (!env.MONGODB_URI || !env.MONGODB_DB || !env.R2_BUCKET) {
-    return NextResponse.json(
-      {
-        error:
-          "MONGODB_URI/MONGODB_DB or R2_* not set. See docs/BYO-KEYS.md. Persistence is disabled; the generated image is still usable in-memory.",
-      },
-      { status: 503 }
-    );
-  }
+type ParentResult =
+  | { ok: true; parent: NodeRow | null }
+  | { ok: false; res: NextResponse };
 
-  const body = (await req.json().catch(() => null)) as CreateBody | null;
-  if (
-    !body ||
-    typeof body.image_data_url !== "string" || !body.image_data_url ||
-    !isSafeId(body.session_id) ||
-    typeof body.page_title !== "string" || !body.page_title.trim()
-  ) {
-    return NextResponse.json(
-      { error: "missing required fields: session_id, page_title, image_data_url" },
-      { status: 400 }
+type BoundTransitionResult =
+  | { ok: true; transitionContext: ReturnType<typeof bindTransitionContext> }
+  | { ok: false; res: NextResponse };
+
+function isValidCreateBody(body: CreateBody | null): body is CreateBody {
+  return Boolean(
+    body &&
+      typeof body.image_data_url === "string" &&
+      body.image_data_url &&
+      isSafeId(body.session_id) &&
+      typeof body.page_title === "string" &&
+      body.page_title.trim(),
+  );
+}
+
+async function resolveParentNode(
+  parentId: string | null | undefined,
+  sessionId: string,
+): Promise<ParentResult> {
+  if (parentId == null) return { ok: true, parent: null };
+  if (!isSafeId(parentId)) {
+    return { ok: false, res: NextResponse.json({ error: "invalid parent_id" }, { status: 400 }) };
+  }
+  const parent = await getNode(parentId);
+  if (!parent || parent.session_id !== sessionId) {
+    return {
+      ok: false,
+      res: NextResponse.json({ error: "parent_id not found in this session" }, { status: 404 }),
+    };
+  }
+  return { ok: true, parent };
+}
+
+function tryBindTransition(
+  body: CreateBody,
+  parent: NodeRow | null,
+  sceneView: SceneView | null,
+): BoundTransitionResult {
+  try {
+    const transitionContext = bindTransitionContext(
+      body.transition_context,
+      parent,
+      body.click_in_parent,
+      sceneView,
+      body.relation,
     );
+    return { ok: true, transitionContext };
+  } catch {
+    return {
+      ok: false,
+      res: NextResponse.json({ error: "invalid transition context" }, { status: 400 }),
+    };
+  }
+}
+
+async function uploadNodeImage(sessionId: string, imageDataUrl: string) {
+  const decoded = decodeDataUrl(imageDataUrl);
+  const extension = decoded.contentType === "image/png" ? "png" : "jpg";
+  const keyPrefix = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const objectKey = `${keyPrefix}/${crypto.randomUUID()}.${extension}`;
+  return uploadJpeg(objectKey, decoded.bytes, decoded.contentType);
+}
+
+function buildOptionalNodeFields(body: CreateBody) {
+  return {
+    parent_id: body.parent_id ?? null,
+    aspect_ratio: body.aspect_ratio ?? "16:9",
+    final_prompt: body.final_prompt ?? null,
+    click_in_parent: body.click_in_parent ?? null,
+    sources: Array.isArray(body.sources) ? body.sources.slice(0, 3) : null,
+  };
+}
+
+function buildSpatialNodeFields(body: CreateBody) {
+  return {
+    relation: body.relation ?? "descend",
+    scale: body.scale ?? "peer",
+    scale_tier: body.scale_tier ?? null,
+    view_verdict: body.view_verdict ?? null,
+    grounding: cleanGrounding(body.grounding),
+  };
+}
+
+async function lookupCachedIdempotent(idemKey: string | null) {
+  if (!idemKey) return null;
+  return getIdempotentResult<{
+    id: string;
+    image_url: string;
+    created_at: string;
+  }>(idemKey);
+}
+
+function persistenceConfigured(): boolean {
+  const env = readServerEnv();
+  return Boolean(env.MONGODB_URI && env.MONGODB_DB && env.R2_BUCKET);
+}
+
+async function validateCreateRequest(
+  req: Request,
+): Promise<{ ok: true; body: CreateBody } | { ok: false; res: NextResponse }> {
+  if (!persistenceConfigured()) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        {
+          error:
+            "MONGODB_URI/MONGODB_DB or R2_* not set. See docs/BYO-KEYS.md. Persistence is disabled; the generated image is still usable in-memory.",
+        },
+        { status: 503 },
+      ),
+    };
+  }
+  const body = (await req.json().catch(() => null)) as CreateBody | null;
+  if (!isValidCreateBody(body)) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        { error: "missing required fields: session_id, page_title, image_data_url" },
+        { status: 400 },
+      ),
+    };
   }
   // First writer claims the session; later writers must own it (blocks
   // cross-tenant node insertion / poisoning).
   const auth = await requireOwner(body.session_id);
-  if (!auth.ok) return auth.res;
+  if (!auth.ok) return { ok: false, res: auth.res };
   if (body.view_verdict?.arrival && !isVerifiedView(body.view_verdict, { exterior: true })) {
-    return NextResponse.json({ error: "Unverified exterior arrival cannot be saved" }, { status: 422 });
+    return {
+      ok: false,
+      res: NextResponse.json({ error: "Unverified exterior arrival cannot be saved" }, { status: 422 }),
+    };
   }
+  return { ok: true, body };
+}
 
-  let parent: NodeRow | null = null;
-  if (body.parent_id != null) {
-    if (!isSafeId(body.parent_id)) {
-      return NextResponse.json({ error: "invalid parent_id" }, { status: 400 });
-    }
-    parent = await getNode(body.parent_id);
-    if (!parent || parent.session_id !== body.session_id) {
-      return NextResponse.json({ error: "parent_id not found in this session" }, { status: 404 });
-    }
-  }
+export async function POST(req: Request) {
+  const validated = await validateCreateRequest(req);
+  if (!validated.ok) return validated.res;
+  const { body } = validated;
+
+  const parentRes = await resolveParentNode(body.parent_id, body.session_id);
+  if (!parentRes.ok) return parentRes.res;
 
   // Idempotent create: a retry with the same Idempotency-Key returns the
   // already-persisted node instead of inserting a duplicate (and skips the
   // re-upload).
   const requestKey = req.headers.get("idempotency-key");
   const idemKey = requestKey ? `node:${body.session_id}:${requestKey}` : null;
-  if (idemKey) {
-    const cached = await getIdempotentResult<{
-      id: string;
-      image_url: string;
-      created_at: string;
-    }>(idemKey);
-    if (cached) return NextResponse.json(cached);
-  }
+  const cached = await lookupCachedIdempotent(idemKey);
+  if (cached) return NextResponse.json(cached);
 
   const nodeId = crypto.randomUUID();
   const sceneView = body.scene_view ? { ...body.scene_view, node_id: nodeId } : null;
-  let transitionContext;
-  try {
-    transitionContext = bindTransitionContext(body.transition_context, parent, body.click_in_parent, sceneView, body.relation);
-  } catch {
-    return NextResponse.json({ error: "invalid transition context" }, { status: 400 });
-  }
-  const decoded = decodeDataUrl(body.image_data_url);
-  const extension = decoded.contentType === "image/png" ? "png" : "jpg";
-  const keyPrefix = body.session_id.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const objectKey = `${keyPrefix}/${crypto.randomUUID()}.${extension}`;
+  const bound = tryBindTransition(body, parentRes.parent, sceneView);
+  if (!bound.ok) return bound.res;
 
-  const uploaded = await uploadJpeg(objectKey, decoded.bytes, decoded.contentType);
-
+  const uploaded = await uploadNodeImage(body.session_id, body.image_data_url);
   const row = await insertNode({
     id: nodeId,
-    parent_id: body.parent_id ?? null,
     session_id: body.session_id,
     query: body.query,
     page_title: body.page_title,
     image_key: uploaded.key,
     image_model: body.image_model,
     prompt_author_model: body.prompt_author_model,
-    aspect_ratio: body.aspect_ratio ?? "16:9",
-    final_prompt: body.final_prompt ?? null,
-    click_in_parent: body.click_in_parent ?? null,
-    sources: Array.isArray(body.sources) ? body.sources.slice(0, 3) : null,
-    relation: body.relation ?? "descend",
-    scale: body.scale ?? "peer",
-    scale_tier: body.scale_tier ?? null,
     scene_view: sceneView,
-    transition_context: transitionContext,
-    view_verdict: body.view_verdict ?? null,
-    grounding: cleanGrounding(body.grounding),
+    transition_context: bound.transitionContext,
+    ...buildOptionalNodeFields(body),
+    ...buildSpatialNodeFields(body),
   });
 
   const result = {
     id: row.id,
     image_url: uploaded.url,
     image_key: uploaded.key,
-    transition_context: transitionContext,
+    transition_context: bound.transitionContext,
     created_at: row.created_at,
   };
   if (idemKey) await saveIdempotentResult(idemKey, result);

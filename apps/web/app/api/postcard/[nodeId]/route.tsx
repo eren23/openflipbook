@@ -15,6 +15,19 @@ interface Params {
   params: Promise<{ nodeId: string }>;
 }
 
+const ALLOWED_POSTCARD_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_POSTCARD_BYTES = 20 * 1024 * 1024;
+
+function isRenderablePostcardImage(
+  stored: Awaited<ReturnType<typeof getStoredBytes>>,
+): stored is NonNullable<Awaited<ReturnType<typeof getStoredBytes>>> {
+  return Boolean(
+    stored &&
+      ALLOWED_POSTCARD_TYPES.has(stored.contentType) &&
+      stored.bytes.length <= MAX_POSTCARD_BYTES,
+  );
+}
+
 export async function GET(req: Request, { params }: Params) {
   const { nodeId } = await params;
   const env = readServerEnv();
@@ -30,7 +43,9 @@ export async function GET(req: Request, { params }: Params) {
   // Embed bytes after authorization. A renderer fetching the protected URL
   // would have no browser ownership cookie and could not read private art.
   const stored = await getStoredBytes(row.image_key);
-  if (!stored || !["image/jpeg", "image/png", "image/webp"].includes(stored.contentType) || stored.bytes.length > 20 * 1024 * 1024) return new Response(null, { status: 503, headers: worldReadHeaders });
+  if (!isRenderablePostcardImage(stored)) {
+    return new Response(null, { status: 503, headers: worldReadHeaders });
+  }
   const reqUrl = new URL(req.url);
   const baseUrl = `${reqUrl.protocol}//${reqUrl.host}`;
   const permalink = `${baseUrl}/n/${row.id}`;
@@ -54,6 +69,9 @@ export async function GET(req: Request, { params }: Params) {
   return new ImageResponse(postcardLayout(node, baseUrl, qrDataUrl), {
     width: 1080,
     height: 1350,
-    headers: { ...worldReadHeaders, ...(download ? { "Content-Disposition": `attachment; filename="${filename}"` } : {}) },
+    headers: {
+      ...worldReadHeaders,
+      ...(download ? { "Content-Disposition": `attachment; filename="${filename}"` } : {}),
+    },
   });
 }

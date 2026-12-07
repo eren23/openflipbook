@@ -109,6 +109,443 @@ function atlasPinTint(kind: AtlasEntity["kind"]): string {
   }
 }
 
+function groupEntitiesByNode(entities?: AtlasEntity[]): Map<string, AtlasEntity[]> {
+  const m = new Map<string, AtlasEntity[]>();
+  if (!entities?.length) return m;
+  for (const e of entities) {
+    for (const nid of e.appears_on_node_ids) {
+      const list = m.get(nid) ?? [];
+      if (list.length < 5) list.push(e);
+      m.set(nid, list);
+    }
+  }
+  return m;
+}
+
+function assignOrphanDepths(
+  nodes: AtlasNode[],
+  depth: Map<string, number>,
+  level: Map<string, number>,
+): void {
+  let maxD = 0;
+  for (const v of depth.values()) if (v > maxD) maxD = v;
+  let orphanD = maxD + 1;
+  for (const n of nodes) {
+    if (!depth.has(n.id)) {
+      depth.set(n.id, orphanD++);
+      level.set(n.id, 0);
+    }
+  }
+}
+
+function buildAtlasChildMap(nodes: AtlasNode[]): Map<string, string[]> {
+  const childrenOf = new Map<string, string[]>();
+  for (const n of nodes) {
+    if (!n.parentId) continue;
+    const arr = childrenOf.get(n.parentId) ?? [];
+    arr.push(n.id);
+    childrenOf.set(n.parentId, arr);
+  }
+  return childrenOf;
+}
+
+function computeAtlasLayout(layoutInputs: LayoutInput[], nodes: AtlasNode[]) {
+  const result = layoutPages(layoutInputs);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const depth = new Map<string, number>();
+  const level = new Map<string, number>();
+  const queue = nodes
+    .filter((n) => n.parentId == null)
+    .map((n) => ({ id: n.id, d: 0, lvl: 0 }));
+  const childrenOf = buildAtlasChildMap(nodes);
+  while (queue.length) {
+    const { id, d, lvl } = queue.shift()!;
+    if (depth.has(id)) continue;
+    depth.set(id, d);
+    level.set(id, lvl);
+    for (const child of childrenOf.get(id) ?? []) {
+      queue.push({ id: child, d: d + 1, lvl: lvl + scaleStep(byId.get(child)?.scale) });
+    }
+  }
+  assignOrphanDepths(nodes, depth, level);
+  return {
+    laid: result.pages,
+    connectors: result.connectors,
+    depthById: depth,
+    scaleLevelById: level,
+    lodActive: new Set(level.values()).size > 1,
+    byId,
+  };
+}
+
+const EDGE_STYLE: Record<string, { stroke: string; dash: string; marker: string }> = {
+  edit: { stroke: "rgba(124,58,237,0.65)", dash: "2 10", marker: "url(#ofb-atlas-arrow)" },
+  expand: { stroke: "rgba(13,148,136,0.65)", dash: "3 16", marker: "url(#ofb-atlas-arrow-expand)" },
+  descend: { stroke: "rgba(15,15,15,0.7)", dash: "16 9", marker: "url(#ofb-atlas-arrow)" },
+};
+
+function AtlasConnectorEdge({
+  c,
+  rel,
+  depth,
+  reduced,
+  lod,
+}: {
+  c: Connector;
+  rel: string;
+  depth: number;
+  reduced: boolean;
+  lod: number;
+}) {
+  const delay = reduced ? 0 : depth * STAGGER_MS;
+  const style = EDGE_STYLE[rel] ?? EDGE_STYLE.descend!;
+  const isExpand = rel === "expand";
+  const isEdit = rel === "edit";
+  return (
+    <g data-relation={rel} opacity={lod}>
+      <path
+        d={arcPath(c.from, c.to)}
+        fill="none"
+        stroke={style.stroke}
+        strokeWidth={8}
+        strokeLinecap="round"
+        strokeDasharray={style.dash}
+        markerEnd={style.marker}
+        className={reduced ? undefined : "ofb-edge-draw ofb-edge-flow"}
+        style={reduced ? undefined : { animationDelay: `${delay}ms, ${delay}ms` }}
+      />
+      {!isEdit && (
+        <circle
+          cx={c.from.x}
+          cy={c.from.y}
+          r={14}
+          fill={isExpand ? "none" : "rgba(239,68,68,0.85)"}
+          stroke={isExpand ? "rgba(13,148,136,0.85)" : "white"}
+          strokeWidth={4}
+          className={reduced ? undefined : "ofb-edge-draw"}
+          style={reduced ? undefined : { animationDelay: `${delay}ms` }}
+        />
+      )}
+    </g>
+  );
+}
+
+function relationLabel(relation: string | undefined): string {
+  if (relation === "edit") return "edited from";
+  if (relation === "expand") return "expanded from";
+  return "child of";
+}
+
+function AtlasTileAnchorBadge({
+  anchor,
+  geoById,
+}: {
+  anchor: NonNullable<ReturnType<typeof anchorForTile>>;
+  geoById: Map<string, string>;
+}) {
+  const title = anchor.neighbors.length
+    ? `near: ${anchor.neighbors.map((n) => geoById.get(n.id) ?? n.id).join(", ")}`
+    : undefined;
+  return (
+    <div
+      className="pointer-events-none absolute left-1 top-1 z-10 flex items-center gap-1 rounded bg-black/55 px-1 py-0.5 text-[9px] font-medium text-white"
+      title={title}
+    >
+      {anchor.gazeAngle !== null && (
+        <svg width={10} height={10} viewBox="-5 -5 10 10" aria-hidden="true">
+          <line
+            x1={0}
+            y1={0}
+            x2={Math.cos(anchor.gazeAngle) * 4}
+            y2={Math.sin(anchor.gazeAngle) * 4}
+            stroke="#7dd3fc"
+            strokeWidth={1.5}
+          />
+          <circle cx={0} cy={0} r={1} fill="#fff" />
+        </svg>
+      )}
+      {Math.round(anchor.focusWorldPos.x)},{Math.round(anchor.focusWorldPos.y)}
+    </div>
+  );
+}
+
+function AtlasTileHoverCard({
+  p,
+  node,
+  depth,
+  parentTitle,
+  zoom,
+}: {
+  p: LaidOutPage;
+  node: AtlasNode;
+  depth: number;
+  parentTitle: string;
+  zoom: number;
+}) {
+  const parentLine = p.parentId ? ` · ${relationLabel(p.relation)} ${truncate(parentTitle, 40)}` : " · root";
+  const scaleLine = p.scale && p.scale !== "peer" ? ` · ${p.scale}` : "";
+  return (
+    <div
+      className="pointer-events-none absolute -top-4 left-0 z-20 w-[640px] -translate-y-full rounded-xl border border-black/30 bg-white p-3 text-black shadow-2xl"
+      style={{ transform: `scale(${counterScale(zoom)})`, transformOrigin: "0 100%" }}
+    >
+      <div className="text-xs uppercase tracking-wide opacity-50">
+        depth {depth}
+        {parentLine}
+        {scaleLine}
+      </div>
+      <div className="mt-1 font-display text-base font-bold leading-tight">{node.title}</div>
+      <div className="mt-1 text-xs opacity-70">query: {truncate(node.query, 80)}</div>
+      <div className="mt-1 text-[10px] opacity-50">
+        {fmt(node.createdAt)} · {node.imageModel}
+      </div>
+    </div>
+  );
+}
+
+function AtlasTileBadges({
+  tileEntities,
+  anchor,
+  geoById,
+  kind,
+  depth,
+  cScale,
+}: {
+  tileEntities: AtlasEntity[];
+  anchor: ReturnType<typeof anchorForTile>;
+  geoById: Map<string, string>;
+  kind: ReturnType<typeof nodeKind>;
+  depth: number;
+  cScale: number;
+}) {
+  const depthSuffix = depth > 0 ? ` · depth ${depth}` : "";
+  return (
+    <>
+      {tileEntities.length > 0 && (
+        <div
+          className="pointer-events-none absolute bottom-1 left-1 z-10 flex flex-wrap gap-0.5"
+          aria-label={`${tileEntities.length} entities on this page`}
+        >
+          {tileEntities.map((e) => (
+            <span
+              key={e.id}
+              title={`${e.name} (${e.kind})`}
+              className={`block h-2 w-2 rounded-full ring-1 ring-white/80 ${atlasPinTint(e.kind)}`}
+            />
+          ))}
+        </div>
+      )}
+      {anchor && <AtlasTileAnchorBadge anchor={anchor} geoById={geoById} />}
+      <div
+        className="pointer-events-none absolute right-1 top-1 z-10 flex items-center gap-1 rounded bg-black/55 px-1 py-0.5 text-[9px] font-medium text-white"
+        data-testid="tile-kind"
+        title={`${kind.levelLabel} · ${kind.relLabel}${depthSuffix}`}
+        style={{ transform: `scale(${cScale})`, transformOrigin: "top right" }}
+      >
+        <span>{kind.levelGlyph}</span>
+        <span className="opacity-80">
+          {kind.relGlyph} {kind.relLabel}
+        </span>
+        {depth > 0 && <span className="opacity-60">d{depth}</span>}
+      </div>
+    </>
+  );
+}
+
+function AtlasTileThumb({
+  p,
+  isFocused,
+  reduced,
+  kindColor,
+  tint,
+  lodFactor,
+  onClick,
+}: {
+  p: LaidOutPage;
+  isFocused: boolean;
+  reduced: boolean;
+  kindColor: string;
+  tint: ReturnType<typeof depthTint>;
+  lodFactor: number;
+  onClick: (shiftKey: boolean) => void;
+}) {
+  const glowClass = isFocused && !reduced ? " ofb-tile-glow" : "";
+  return (
+    <button
+      type="button"
+      onClick={(e) => onClick(e.shiftKey)}
+      className={`block h-full w-full cursor-pointer overflow-hidden rounded-md border bg-white shadow-sm transition-shadow hover:shadow-2xl${glowClass}`}
+      style={{
+        borderColor: isFocused ? "rgba(239, 68, 68, 0.95)" : kindColor,
+        borderWidth: isFocused ? 6 : 3,
+        filter: `saturate(${tint.saturation})`,
+        opacity: isFocused ? 1 : tint.opacity * lodFactor,
+      }}
+      title={`${p.title} — click to open · shift-click to focus`}
+    >
+      {p.imageDataUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={p.imageDataUrl}
+          alt={p.title}
+          draggable={false}
+          className="block h-full w-full select-none object-cover"
+          loading="lazy"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-xs opacity-50">
+          (loading)
+        </div>
+      )}
+    </button>
+  );
+}
+
+function AtlasTileCard({
+  p,
+  node,
+  parentTitle,
+  isFocused,
+  isHovered,
+  showHeatmap,
+  depth,
+  scaleLevel,
+  lodFactor,
+  reduced,
+  zoom,
+  tileEntities,
+  anchor,
+  geoById,
+  sceneLevel,
+  onHover,
+  onClick,
+  onToggleHeatmap,
+}: {
+  p: LaidOutPage;
+  node: AtlasNode | undefined;
+  parentTitle: string;
+  isFocused: boolean;
+  isHovered: boolean;
+  showHeatmap: boolean;
+  depth: number;
+  scaleLevel: number;
+  lodFactor: number;
+  reduced: boolean;
+  zoom: number;
+  tileEntities: AtlasEntity[];
+  anchor: ReturnType<typeof anchorForTile>;
+  geoById: Map<string, string>;
+  sceneLevel: SceneView["level"] | null;
+  onHover: (hovered: boolean) => void;
+  onClick: (shiftKey: boolean) => void;
+  onToggleHeatmap: () => void;
+}) {
+  const delay = reduced ? 0 : depth * STAGGER_MS;
+  const tint = depthTint(depth);
+  const kind = nodeKind({ level: sceneLevel, relation: p.relation ?? null, isRoot: !p.parentId });
+  const cScale = counterScale(zoom);
+  const animStyle = reduced ? {} : { animationDelay: `${delay}ms` };
+  return (
+    <div
+      data-tile="1"
+      data-node-id={p.nodeId}
+      data-relation={p.relation ?? "descend"}
+      data-scale-level={scaleLevel}
+      className={`absolute overflow-visible ${reduced ? "" : "ofb-tile-in"}`}
+      style={{ left: p.rect.x, top: p.rect.y, width: p.rect.w, height: p.rect.h, ...animStyle }}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
+    >
+      <AtlasTileThumb
+        p={p}
+        isFocused={isFocused}
+        reduced={reduced}
+        kindColor={kind.levelColor}
+        tint={tint}
+        lodFactor={lodFactor}
+        onClick={onClick}
+      />
+      <AtlasTileBadges
+        tileEntities={tileEntities}
+        anchor={anchor}
+        geoById={geoById}
+        kind={kind}
+        depth={depth}
+        cScale={cScale}
+      />
+      {showHeatmap && <HeatmapOverlay parentId={p.nodeId} />}
+      {isHovered && node && (
+        <AtlasTileHoverCard
+          p={p}
+          node={node}
+          depth={depth}
+          parentTitle={parentTitle}
+          zoom={zoom}
+        />
+      )}
+
+      <div
+        className="pointer-events-auto absolute -bottom-1 right-1 flex translate-y-full gap-1 pt-2 text-[10px]"
+        style={{ transform: `translateY(100%) scale(${cScale})`, transformOrigin: "100% 0" }}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleHeatmap();
+          }}
+          className="rounded-full border border-black/30 bg-white px-2 py-0.5 text-black shadow hover:bg-black hover:text-white"
+          title="Show where children were tapped"
+        >
+          {showHeatmap ? "hide taps" : "show taps"}
+        </button>
+        <Link
+          href={`/n/${encodeURIComponent(p.nodeId)}`}
+          onClick={(e) => e.stopPropagation()}
+          className="rounded-full border border-black/30 bg-white px-2 py-0.5 text-black shadow hover:bg-black hover:text-white"
+        >
+          open
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function resolveTileParentTitle(
+  parentId: string | null,
+  byId: Map<string, AtlasNode>,
+): string {
+  if (!parentId) return "";
+  return byId.get(parentId)?.title ?? "?";
+}
+
+function resolveAtlasTileMeta(args: {
+  p: LaidOutPage;
+  byId: Map<string, AtlasNode>;
+  depthById: Map<string, number>;
+  scaleLevelById: Map<string, number>;
+  entitiesByNode: Map<string, AtlasEntity[]>;
+  sceneViews?: Record<string, SceneView | null>;
+  geoMap?: { entities: WorldEntityGeo[] };
+  lodOn: boolean;
+  zoom: number;
+  fitZoom: number;
+}) {
+  const { p } = args;
+  const scaleLevel = args.scaleLevelById.get(p.nodeId) ?? 0;
+  const view = args.sceneViews?.[p.nodeId];
+  return {
+    node: args.byId.get(p.nodeId),
+    parentTitle: resolveTileParentTitle(p.parentId, args.byId),
+    depth: args.depthById.get(p.nodeId) ?? 0,
+    scaleLevel,
+    lodFactor: args.lodOn ? lodOpacity(scaleLevel, args.zoom, args.fitZoom) : 1,
+    tileEntities: args.entitiesByNode.get(p.nodeId) ?? [],
+    anchor: args.geoMap ? anchorForTile(view, args.geoMap) : null,
+    sceneLevel: view?.level ?? null,
+  };
+}
+
 export default function AtlasView({
   sessionId,
   nodes,
@@ -166,88 +603,11 @@ export default function AtlasView({
     [nodes]
   );
 
-  // node_id → entities appearing on that node. Memoized; recomputed only
-  // when the entities array reference changes. Cap entries per node so a
-  // crowded tile doesn't render a tower of dots that obscures the image.
-  const entitiesByNode = useMemo<Map<string, AtlasEntity[]>>(() => {
-    const m = new Map<string, AtlasEntity[]>();
-    if (!entities || entities.length === 0) return m;
-    for (const e of entities) {
-      for (const nid of e.appears_on_node_ids) {
-        const list = m.get(nid);
-        if (list) {
-          if (list.length < 5) list.push(e);
-        } else {
-          m.set(nid, [e]);
-        }
-      }
-    }
-    return m;
-  }, [entities]);
-
-  const { laid, connectors, depthById, scaleLevelById, lodActive, byId } =
-    useMemo<{
-      laid: LaidOutPage[];
-      connectors: Connector[];
-      depthById: Map<string, number>;
-      scaleLevelById: Map<string, number>;
-      lodActive: boolean;
-      byId: Map<string, AtlasNode>;
-    }>(() => {
-      const result = layoutPages(layoutInputs);
-      const m = new Map<string, AtlasNode>();
-      for (const n of nodes) m.set(n.id, n);
-      // One BFS computes both depth (stagger order) and absolute scale-level
-      // (parent's level + this node's scale step) — the level the LOD band
-      // maps onto.
-      const depth = new Map<string, number>();
-      const level = new Map<string, number>();
-      const queue: { id: string; d: number; lvl: number }[] = [];
-      for (const n of nodes)
-        if (n.parentId == null) queue.push({ id: n.id, d: 0, lvl: 0 });
-      const childrenOf = new Map<string, string[]>();
-      for (const n of nodes) {
-        if (!n.parentId) continue;
-        const arr = childrenOf.get(n.parentId) ?? [];
-        arr.push(n.id);
-        childrenOf.set(n.parentId, arr);
-      }
-      while (queue.length) {
-        const { id, d, lvl } = queue.shift()!;
-        if (depth.has(id)) continue;
-        depth.set(id, d);
-        level.set(id, lvl);
-        for (const child of childrenOf.get(id) ?? []) {
-          queue.push({
-            id: child,
-            d: d + 1,
-            lvl: lvl + scaleStep(m.get(child)?.scale),
-          });
-        }
-      }
-      // Orphans (parent_id pointed outside this session) — give them their own
-      // depth bucket starting after the deepest known one, scale-level 0.
-      let maxD = 0;
-      for (const v of depth.values()) if (v > maxD) maxD = v;
-      let orphanD = maxD + 1;
-      for (const n of nodes) {
-        if (!depth.has(n.id)) {
-          depth.set(n.id, orphanD++);
-          level.set(n.id, 0);
-        }
-      }
-      // LOD only kicks in when the session actually spans multiple scale
-      // levels; an all-peer (pre-M3) session stays uniformly visible.
-      const active = new Set(level.values()).size > 1;
-      return {
-        laid: result.pages,
-        connectors: result.connectors,
-        depthById: depth,
-        scaleLevelById: level,
-        lodActive: active,
-        byId: m,
-      };
-    }, [layoutInputs, nodes]);
+  const entitiesByNode = useMemo(() => groupEntitiesByNode(entities), [entities]);
+  const { laid, connectors, depthById, scaleLevelById, lodActive, byId } = useMemo(
+    () => computeAtlasLayout(layoutInputs, nodes),
+    [layoutInputs, nodes],
+  );
 
   // Fit-all zoom is the reference the LOD bands are centred on (peers peak
   // here). Recomputed when the map or viewport changes.
@@ -517,305 +877,74 @@ export default function AtlasView({
                   <path d="M0,0 L10,5 L0,10 z" fill="rgba(13,148,136,0.7)" />
                 </marker>
               </defs>
-              {connectors.map((c) => {
-                const childDepth = depthById.get(c.toNodeId) ?? 0;
-                const delay = reduced ? 0 : childDepth * STAGGER_MS;
-                // Breadth (expand) edges read in teal with a hollow anchor —
-                // no tap happened, the world bloomed outward. Depth (descend)
-                // edges keep the ink line + red tap dot. Revision (edit)
-                // edges read in violet tight dots — the same page, changed.
-                const relC = byId.get(c.toNodeId)?.relation ?? "descend";
-                const isExpand = relC === "expand";
-                const isEdit = relC === "edit";
-                // Fade an edge with the node it points at, so it reveals/hides
-                // in lockstep with the LOD band.
-                const lod = lodOn
-                  ? lodOpacity(
-                      scaleLevelById.get(c.toNodeId) ?? 0,
-                      camera.zoom,
-                      fitZoom
-                    )
-                  : 1;
-                return (
-                  <g
-                    key={c.fromNodeId + "->" + c.toNodeId}
-                    data-relation={relC}
-                    opacity={lod}
-                  >
-                    <path
-                      d={arcPath(c.from, c.to)}
-                      fill="none"
-                      stroke={
-                        isEdit
-                          ? "rgba(124,58,237,0.65)"
-                          : isExpand
-                            ? "rgba(13,148,136,0.65)"
-                            : "rgba(15,15,15,0.7)"
-                      }
-                      strokeWidth={8}
-                      strokeLinecap="round"
-                      // A "descend" edge is the zoom path you want to FOLLOW
-                      // (City -> place -> sub-part) — draw it as a clear dashed
-                      // line, not the near-invisible 2/24 dotting that made the
-                      // nested maps read as detached. "expand" stays subtle;
-                      // "edit" (a revision) reads as violet tight dots.
-                      strokeDasharray={isEdit ? "2 10" : isExpand ? "3 16" : "16 9"}
-                      markerEnd={
-                        isExpand
-                          ? "url(#ofb-atlas-arrow-expand)"
-                          : "url(#ofb-atlas-arrow)"
-                      }
-                      className={reduced ? undefined : "ofb-edge-draw ofb-edge-flow"}
-                      style={
-                        reduced
-                          ? undefined
-                          : { animationDelay: `${delay}ms, ${delay}ms` }
-                      }
-                    />
-                    {!isEdit && (
-                      <circle
-                        cx={c.from.x}
-                        cy={c.from.y}
-                        r={14}
-                        fill={isExpand ? "none" : "rgba(239,68,68,0.85)"}
-                        stroke={isExpand ? "rgba(13,148,136,0.85)" : "white"}
-                        strokeWidth={4}
-                        className={reduced ? undefined : "ofb-edge-draw"}
-                        style={
-                          reduced
-                            ? undefined
-                            : { animationDelay: `${delay}ms` }
-                        }
-                      />
-                    )}
-                  </g>
-                );
-              })}
+              {connectors.map((c) => (
+                <AtlasConnectorEdge
+                  key={`${c.fromNodeId}->${c.toNodeId}`}
+                  c={c}
+                  rel={byId.get(c.toNodeId)?.relation ?? "descend"}
+                  depth={depthById.get(c.toNodeId) ?? 0}
+                  reduced={reduced}
+                  lod={
+                    lodOn
+                      ? lodOpacity(scaleLevelById.get(c.toNodeId) ?? 0, camera.zoom, fitZoom)
+                      : 1
+                  }
+                />
+              ))}
             </svg>
           )}
 
           {laid.map((p) => {
-            const node = byId.get(p.nodeId);
-            const isFocused = p.nodeId === focusedId;
-            const showHeatmap = p.nodeId === heatmapId;
-            const depth = depthById.get(p.nodeId) ?? 0;
-            const delay = reduced ? 0 : depth * STAGGER_MS;
-            const tint = depthTint(depth);
-            const isExpand = (p.relation ?? "descend") === "expand";
-            const scaleLevel = scaleLevelById.get(p.nodeId) ?? 0;
-            const lodFactor = lodOn
-              ? lodOpacity(scaleLevel, camera.zoom, fitZoom)
-              : 1;
-            const anchor = geoMap
-              ? anchorForTile(sceneViews?.[p.nodeId], geoMap)
-              : null;
-            const kind = nodeKind({
-              level: sceneViews?.[p.nodeId]?.level ?? null,
-              relation: p.relation ?? null,
-              isRoot: !p.parentId,
+            const meta = resolveAtlasTileMeta({
+              p,
+              byId,
+              depthById,
+              scaleLevelById,
+              entitiesByNode,
+              ...(sceneViews ? { sceneViews } : {}),
+              ...(geoMap ? { geoMap } : {}),
+              lodOn,
+              zoom: camera.zoom,
+              fitZoom,
             });
             return (
-              <div
+              <AtlasTileCard
                 key={p.nodeId}
-                data-tile="1"
-                data-node-id={p.nodeId}
-                data-relation={p.relation ?? "descend"}
-                data-scale-level={scaleLevel}
-                className={
-                  "absolute overflow-visible " +
-                  (reduced ? "" : "ofb-tile-in")
+                p={p}
+                node={meta.node}
+                parentTitle={meta.parentTitle}
+                isFocused={p.nodeId === focusedId}
+                isHovered={hoveredId === p.nodeId}
+                showHeatmap={p.nodeId === heatmapId}
+                depth={meta.depth}
+                scaleLevel={meta.scaleLevel}
+                lodFactor={meta.lodFactor}
+                reduced={reduced}
+                zoom={camera.zoom}
+                tileEntities={meta.tileEntities}
+                anchor={meta.anchor}
+                geoById={geoById}
+                sceneLevel={meta.sceneLevel}
+                onHover={(hovered) =>
+                  setHoveredId(hovered ? p.nodeId : (cur) => (cur === p.nodeId ? null : cur))
                 }
-                style={{
-                  left: p.rect.x,
-                  top: p.rect.y,
-                  width: p.rect.w,
-                  height: p.rect.h,
-                  ...(reduced
-                    ? {}
-                    : {
-                        animationDelay: `${delay}ms`,
-                      }),
-                }}
-                onMouseEnter={() => setHoveredId(p.nodeId)}
-                onMouseLeave={() =>
-                  setHoveredId((cur) => (cur === p.nodeId ? null : cur))
-                }
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    if (recentDragMovedRef.current) {
-                      recentDragMovedRef.current = false;
-                      return;
-                    }
-                    if (e.shiftKey) {
-                      focusOn(p.nodeId, true);
-                      setFocusedId(p.nodeId);
-                      return;
-                    }
-                    setFocusedId(p.nodeId);
-                    window.location.href = `/n/${encodeURIComponent(p.nodeId)}`;
-                  }}
-                  className={
-                    "block h-full w-full cursor-pointer overflow-hidden rounded-md border bg-white shadow-sm transition-shadow hover:shadow-2xl" +
-                    (isFocused && !reduced ? " ofb-tile-glow" : "")
+                onClick={(shiftKey) => {
+                  if (recentDragMovedRef.current) {
+                    recentDragMovedRef.current = false;
+                    return;
                   }
-                  style={{
-                    // Frame colour = the view LEVEL (map/building/scene) so type
-                    // is readable at any zoom; red overrides for the focused tile.
-                    borderColor: isFocused
-                      ? "rgba(239, 68, 68, 0.95)"
-                      : kind.levelColor,
-                    borderWidth: isFocused ? 6 : 3,
-                    filter: `saturate(${tint.saturation})`,
-                    opacity: isFocused ? 1 : tint.opacity * lodFactor,
-                  }}
-                  title={`${p.title} — click to open · shift-click to focus`}
-                >
-                  {p.imageDataUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={p.imageDataUrl}
-                      alt={p.title}
-                      draggable={false}
-                      className="block h-full w-full select-none object-cover"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-xs opacity-50">
-                      (loading)
-                    </div>
-                  )}
-                </button>
-
-                {entitiesByNode.get(p.nodeId)?.length ? (
-                  <div
-                    className="pointer-events-none absolute bottom-1 left-1 z-10 flex flex-wrap gap-0.5"
-                    aria-label={`${entitiesByNode.get(p.nodeId)?.length ?? 0} entities on this page`}
-                  >
-                    {entitiesByNode.get(p.nodeId)!.map((e) => (
-                      <span
-                        key={e.id}
-                        title={`${e.name} (${e.kind})`}
-                        className={
-                          "block h-2 w-2 rounded-full ring-1 ring-white/80 " +
-                          atlasPinTint(e.kind)
-                        }
-                      />
-                    ))}
-                  </div>
-                ) : null}
-
-                {anchor && (
-                  <div
-                    className="pointer-events-none absolute left-1 top-1 z-10 flex items-center gap-1 rounded bg-black/55 px-1 py-0.5 text-[9px] font-medium text-white"
-                    title={
-                      anchor.neighbors.length
-                        ? `near: ${anchor.neighbors
-                            .map((n) => geoById.get(n.id) ?? n.id)
-                            .join(", ")}`
-                        : undefined
-                    }
-                  >
-                    {anchor.gazeAngle !== null && (
-                      <svg width={10} height={10} viewBox="-5 -5 10 10" aria-hidden="true">
-                        <line
-                          x1={0}
-                          y1={0}
-                          x2={Math.cos(anchor.gazeAngle) * 4}
-                          y2={Math.sin(anchor.gazeAngle) * 4}
-                          stroke="#7dd3fc"
-                          strokeWidth={1.5}
-                        />
-                        <circle cx={0} cy={0} r={1} fill="#fff" />
-                      </svg>
-                    )}
-                    {Math.round(anchor.focusWorldPos.x)},
-                    {Math.round(anchor.focusWorldPos.y)}
-                  </div>
-                )}
-
-                <div
-                  className="pointer-events-none absolute right-1 top-1 z-10 flex items-center gap-1 rounded bg-black/55 px-1 py-0.5 text-[9px] font-medium text-white"
-                  data-testid="tile-kind"
-                  title={`${kind.levelLabel} · ${kind.relLabel}${depth > 0 ? ` · depth ${depth}` : ""}`}
-                  style={{
-                    // Counter the camera zoom so the badge stays legible at the
-                    // fit-all overview (otherwise it's a sub-pixel smudge there).
-                    transform: `scale(${counterScale(camera.zoom)})`,
-                    transformOrigin: "top right",
-                  }}
-                >
-                  <span>{kind.levelGlyph}</span>
-                  <span className="opacity-80">
-                    {kind.relGlyph} {kind.relLabel}
-                  </span>
-                  {depth > 0 && <span className="opacity-60">d{depth}</span>}
-                </div>
-
-                {showHeatmap && <HeatmapOverlay parentId={p.nodeId} />}
-
-                {hoveredId === p.nodeId && node && (
-                  <div
-                    className="pointer-events-none absolute -top-4 left-0 z-20 w-[640px] -translate-y-full rounded-xl border border-black/30 bg-white p-3 text-black shadow-2xl"
-                    style={{
-                      // Counter-scale so the popup stays readable regardless of zoom.
-                      transform: `scale(${counterScale(camera.zoom)})`,
-                      transformOrigin: "0 100%",
-                    }}
-                  >
-                    <div className="text-xs uppercase tracking-wide opacity-50">
-                      depth {depth}
-                      {p.parentId
-                        ? ` · ${
-                            (p.relation ?? "descend") === "edit"
-                              ? "edited from"
-                              : isExpand
-                                ? "expanded from"
-                                : "child of"
-                          } ${truncate(byId.get(p.parentId)?.title ?? "?", 40)}`
-                        : " · root"}
-                      {p.scale && p.scale !== "peer" ? ` · ${p.scale}` : ""}
-                    </div>
-                    <div className="mt-1 font-display text-base font-bold leading-tight">
-                      {node.title}
-                    </div>
-                    <div className="mt-1 text-xs opacity-70">
-                      query: {truncate(node.query, 80)}
-                    </div>
-                    <div className="mt-1 text-[10px] opacity-50">
-                      {fmt(node.createdAt)} · {node.imageModel}
-                    </div>
-                  </div>
-                )}
-
-                <div
-                  className="pointer-events-auto absolute -bottom-1 right-1 flex translate-y-full gap-1 pt-2 text-[10px]"
-                  style={{
-                    transform: `translateY(100%) scale(${counterScale(camera.zoom)})`,
-                    transformOrigin: "100% 0",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setHeatmapId((cur) => (cur === p.nodeId ? null : p.nodeId));
-                    }}
-                    className="rounded-full border border-black/30 bg-white px-2 py-0.5 text-black shadow hover:bg-black hover:text-white"
-                    title="Show where children were tapped"
-                  >
-                    {showHeatmap ? "hide taps" : "show taps"}
-                  </button>
-                  <Link
-                    href={`/n/${encodeURIComponent(p.nodeId)}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="rounded-full border border-black/30 bg-white px-2 py-0.5 text-black shadow hover:bg-black hover:text-white"
-                  >
-                    open
-                  </Link>
-                </div>
-              </div>
+                  if (shiftKey) {
+                    focusOn(p.nodeId, true);
+                    setFocusedId(p.nodeId);
+                    return;
+                  }
+                  setFocusedId(p.nodeId);
+                  window.location.href = `/n/${encodeURIComponent(p.nodeId)}`;
+                }}
+                onToggleHeatmap={() =>
+                  setHeatmapId((cur) => (cur === p.nodeId ? null : p.nodeId))
+                }
+              />
             );
           })}
         </div>

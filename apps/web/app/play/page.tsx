@@ -1,34 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, CSSProperties, DragEvent, FormEvent } from "react";
+import type { CSSProperties } from "react";
 import type {
-  Citation,
   ClipPlaybackState,
-  EnterAs,
-  EntityEditPlan,
-  GenerateRequestBody,
-  GenerateEvent,
   MapCrop,
   ObserverPose,
-  ScaleTier,
-  SceneView,
-  GroundingSummary,
-  ViewVerdict,
   ViewLevel,
   WorldEntityGeo,
 } from "@openflipbook/config";
 import {
-  annotateClickPoint,
-  annotateStroke,
   normalizeClickOnImage,
   objectContainRect,
-  summarizeStroke,
   type NormalizedClick,
 } from "@/lib/image-click";
-import { entityAtPoint, padBox, type EntityHit } from "@/lib/entity-hit";
-import { renderLayoutControl, type LayoutControl } from "@/lib/layout-control";
-import { applyPlanInstruction } from "@/lib/geo-to-edit";
+import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
 import { playNodeUrl } from "@/lib/play-url";
 import { coachPreDefault } from "@/lib/coach";
 import WorldMap from "@/components/world-map";
@@ -38,31 +24,12 @@ import WaterfallHUD from "@/components/waterfall-hud";
 import NeighbourTray from "@/components/PlayPage/NeighbourTray";
 import CitationsChip from "@/components/citations-chip";
 import TimeScrubber from "@/components/time-scrubber";
-import {
-  TRACE_HEADER,
-  emit as hudEmit,
-  newTraceId,
-  nowMs,
-} from "@/lib/trace";
+import { emit as hudEmit, nowMs } from "@/lib/trace";
 import { getStrings, resolveOutputLocale } from "@/lib/i18n";
 import { useImageTier, useVideoTier } from "@/hooks/usePersistedTier";
-import { useAnimationClip } from "@/hooks/useAnimationClip";
 import { useLoopKnobs, wireFields } from "@/hooks/useSpeedPreset";
 import { useSharedSession } from "@/hooks/useSharedSession";
-import { useExpandBloom, type PersistNeighbour } from "@/hooks/useExpandBloom";
-import { type Ascended, useAscend } from "@/hooks/useAscend";
-import {
-  buildConditionRefs,
-  cropBox,
-  diveOriginPx,
-  orderedRefs,
-  REGION_FRAC,
-} from "@/lib/image-condition";
-import {
-  enterAsToRenderMode,
-  findRevisitTarget,
-  zoomModeForLevel,
-} from "@/lib/world-mode";
+import { useExpandBloom } from "@/hooks/useExpandBloom";
 import { usePersistedLocale } from "@/hooks/usePersistedLocale";
 import { usePersistedTheme } from "@/hooks/usePersistedTheme";
 import { useStyleAnchor } from "@/hooks/useStyleAnchor";
@@ -107,298 +74,44 @@ import { HoverCrosshair } from "@/components/PlayPage/HoverCrosshair";
 import { HintPrompt } from "@/components/PlayPage/HintPrompt";
 import { EditForm } from "@/components/PlayPage/EditForm";
 import { RegionSelectOverlay } from "@/components/PlayPage/RegionSelectOverlay";
-import {
-  buildMaskPng,
-  dragToRegion,
-  regionToDisplayRect,
-  type EditRegionBox,
-} from "@/lib/edit-mask";
+import { regionToDisplayRect, type EditRegionBox } from "@/lib/edit-mask";
 import { useContainRect } from "@/hooks/useContainRect";
-import { formatEditVerdict } from "@/lib/edit-verdict";
 import { ImageFailedOverlay } from "@/components/PlayPage/ImageFailedOverlay";
 import { DragDropOverlay } from "@/components/PlayPage/DragDropOverlay";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useWorldState } from "@/hooks/useWorldState";
 import { useWorldMap } from "@/hooks/useWorldMap";
-import {
-  degradedSubmapTap,
-  geoTapForEntity,
-  geoTapRequest,
-  MAP_IMAGE_FRAME,
-  regionBoxFor,
-  wideRegionCut,
-  type GeoTap,
-  type GeoTapOverride,
-} from "@/lib/geo-tap";
-import { matchEntityLabel } from "@/lib/entity-label-match";
-import { focusOnMap } from "@/lib/click-route";
-import { sseData } from "@/lib/sse";
-import { selectNeighbors } from "@/lib/scale-neighbors";
-import { buildOutwardContext } from "@/lib/outward-context";
-import { isDescentClipUrl, saveDescentClip, shouldAutoDescend } from "@/lib/descent-clip";
-import { parseAzgaarExport } from "@/lib/azgaar-import";
-import { sceneCloseupSpec } from "@/lib/scene-closeup";
-import { childrenOf, frameForView, projectTopDown, toAbsoluteEntities } from "@/lib/world-geometry";
-import { viewNeutralAppearance } from "@/lib/appearance";
+import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
+import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
-import {
-  foldSceneViewStamp,
-  type Page,
-} from "@/lib/session-pages";
+import type { Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
-import type { TransitionContextV1, TransitionSeed } from "@openflipbook/config";
-import { captureTransition } from "@/lib/transition-context";
 import { ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { SpatialTransitionLayer } from "@/components/SpatialTransitionLayer";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
-import { isVerifiedView } from "@/lib/place-identity";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import CreatorNotebook from "@/components/creator-notebook";
 import { loadCreatorSession } from "@/lib/creator-resume";
-import { placeCandidates } from "@/lib/place-selection";
+import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+
 import {
-  isHoverResolved,
-  PRECOMPUTE_PER_PAGE,
-  PREFETCH_LRU_MAX,
-  PREFETCH_PER_PAGE,
-  usePrefetchCache,
-} from "@/hooks/usePrefetchCache";
-
-type Phase = "idle" | "generating" | "ready" | "error";
-type ClientGenerateBody = GenerateRequestBody & { transitionSeed?: TransitionSeed | undefined };
-const STRICT_WORLD_ENABLED = ["1", "true", "yes"].includes((process.env.NEXT_PUBLIC_WORLD_IDENTITY_STRICT ?? "").toLowerCase());
-// Enters from the map send a camera-view block render of the world map as the
-// "layout" reference, with exact per-place boxes (default off).
-const WORLD_LAYOUT_CONTROL_ENABLED = ["1", "true", "yes"].includes((process.env.NEXT_PUBLIC_WORLD_LAYOUT_CONTROL ?? "").toLowerCase());
-// Draw a camera route on the map. Free: the preview is the same block render
-// the map already knows how to draw; nothing is generated until asked.
-const WORLD_ROUTE_DRAW_ENABLED = ["1", "true", "yes"].includes((process.env.NEXT_PUBLIC_WORLD_ROUTE_DRAW ?? "").toLowerCase());
-
-function layoutControlDataUrl(control: LayoutControl): string | null {
-  const canvas = document.createElement("canvas");
-  canvas.width = control.width;
-  canvas.height = control.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(control.rgba), control.width, control.height), 0, 0);
-  return canvas.toDataURL("image/png");
-}
-
-// Select-area mask edits (E1). Build-time gate so the UI never offers a drag
-// whose mask a flag-off backend would silently ignore (a whole-image edit
-// after the user drew a box is the worst surprise). Backend twin: EDIT_REGION.
-const EDIT_REGION_ENABLED = ["1", "true", "yes"].includes(
-  (process.env.NEXT_PUBLIC_EDIT_REGION ?? "").toLowerCase()
-);
-
-// W1 kill-switch (default ON): a world-mode tap that the geometric router
-// can't anchor (lettering / unmapped parchment) degrades to a faithful
-// place_submap zoom-cut instead of falling to the fresh path, which ignores
-// image refs and invents an unrelated scene. =false restores the old fall-
-// through exactly (same semantics as ENTER_EDIT_REF's kill-switch).
-const WORLD_TAP_DEGRADE_ENABLED = !["0", "false", "no"].includes(
-  (process.env.NEXT_PUBLIC_WORLD_TAP_DEGRADE ?? "").toLowerCase()
-);
-// Tap = ENTER, everywhere (default ON): geo-mapped places skip the descent
-// ladder's closeup rung and enter on the FIRST tap — the same one-hop promise
-// as unmapped spots ("that too must enter by default"). The optical zoom
-// stays reachable via right-click → "🔍 Zoom in here". =false restores the
-// closeup-then-enter ladder exactly.
-const TAP_ENTER_DIRECT_ENABLED = !["0", "false", "no"].includes(
-  (process.env.NEXT_PUBLIC_TAP_ENTER_DIRECT ?? "").toLowerCase()
-);
-// On-ramp coach: pre-first-page hint + existing post-first-page chip (default OFF).
-const ON_RAMP_COACH_ENABLED = ["1", "true", "yes"].includes(
-  (process.env.NEXT_PUBLIC_ON_RAMP_COACH ?? "").toLowerCase(),
-);
-// Enter-coach (default OFF): phrase the world hint as an action ("tap a glowing
-// place to enter") rather than the passive "rings = enterable places" — the UX
-// bench showed first-timers saw the noun and still didn't enter. Off = today.
-const ENTER_COACH_ENABLED = ["1", "true", "yes"].includes(
-  (process.env.NEXT_PUBLIC_ENTER_COACH ?? "").toLowerCase(),
-);
-
-function newSessionId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `session_${crypto.randomUUID()}`;
-  }
-  return `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-}
-
-function initialSessionId(): string {
-  if (typeof window === "undefined") return newSessionId();
-  const cont = new URLSearchParams(window.location.search).get("continue");
-  return cont && cont.trim() ? cont.trim() : newSessionId();
-}
-
-interface PersistBody {
-  transition_context?: TransitionSeed | undefined;
-  parent_id: string | null;
-  session_id: string;
-  query: string;
-  page_title: string;
-  image_data_url: string;
-  image_model: string;
-  prompt_author_model: string;
-  aspect_ratio: string;
-  final_prompt: string;
-  click_in_parent?: { x_pct: number; y_pct: number } | null;
-  sources?: { url: string; title: string | null }[] | null;
-  relation?: "descend" | "expand" | "edit";
-  scale?: "component" | "peer" | "container";
-  scale_tier?: ScaleTier;
-  scene_view?: SceneView | null;
-  view_verdict?: ViewVerdict | null;
-  grounding?: GroundingSummary | null;
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error("file read failed"));
-    reader.onload = () => {
-      const result = reader.result;
-      if (typeof result !== "string") {
-        reject(new Error("unexpected file read result"));
-        return;
-      }
-      resolve(result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-async function persistNode(
-  body: PersistBody,
-  traceId: string | null,
-  signal?: AbortSignal,
-  idempotencyKey?: string,
-): Promise<{ id: string; image_url: string; image_key?: string; transition_context?: TransitionContextV1 | null } | null> {
-  try {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (traceId) {
-      headers[TRACE_HEADER] = traceId;
-      // Idempotent create: a retry with the same trace returns the existing node
-      // instead of inserting a duplicate.
-      headers["Idempotency-Key"] = idempotencyKey ?? traceId;
-    }
-    const res = await fetch("/api/nodes", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      ...(signal ? { signal } : {}),
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
-const persistNeighbour: PersistNeighbour = (body, traceId, key) => persistNode(body, traceId, undefined, key);
-
-// Fire-and-forget extraction trigger. The world-memory pass runs on the
-// modal backend (one VLM call) and the diff is merged into Mongo by
-// /api/world/[sessionId]/extract. Off the critical path: failure here
-// is silent — the codex just stays thinner this turn. The HUD emits a
-// span so latency + cache hits land on the perf timeline.
-//
-// `caption` is the page title (≤8 words). `sceneDescription` is the
-// planner's `final_prompt` — the rich paragraph the image model rendered
-// from. The VLM needs both to reliably name entities; a title alone is
-// usually too thin ("Lantern Room" without the keeper's name in scope).
-async function triggerExtraction(args: {
-  sessionId: string;
-  nodeId: string;
-  imageDataUrl: string;
-  caption: string;
-  sceneDescription?: string | null;
-  // The view this node renders (geo-tap intent). When it carries a focus_id, the
-  // extract route seeds this scene's sub-entities into that place's child frame.
-  sceneView?: SceneView | null;
-  traceId: string | null;
-}): Promise<{ added: number; updated: number } | null> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (args.traceId) headers[TRACE_HEADER] = args.traceId;
-  const attempt = async (): Promise<{ added: number; updated: number } | null> => {
-    const t0 = nowMs();
-    try {
-      const res = await fetch(
-        `/api/world/${encodeURIComponent(args.sessionId)}/extract`,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            node_id: args.nodeId,
-            image_data_url: args.imageDataUrl,
-            caption: args.caption,
-            scene_description: args.sceneDescription ?? null,
-            scene_view: args.sceneView ?? null,
-          }),
-        }
-      );
-      if (!res.ok) {
-        hudEmit("world:extract_error", {
-          status: res.status,
-          trace_id: args.traceId,
-          t: nowMs(),
-        });
-        return null;
-      }
-      const payload = (await res.json()) as {
-        added_ids?: string[];
-        updated_ids?: string[];
-        added_entities?: { id: string; name: string; kind: string }[];
-        updated_entities?: { id: string; name: string; kind: string }[];
-      };
-      hudEmit("world:extracted", {
-        session_id: args.sessionId,
-        node_id: args.nodeId,
-        added: payload.added_ids?.length ?? 0,
-        updated: payload.updated_ids?.length ?? 0,
-        added_entities: payload.added_entities ?? [],
-        updated_entities: payload.updated_entities ?? [],
-        dur_ms: Math.round(nowMs() - t0),
-        trace_id: args.traceId,
-        t: nowMs(),
-      });
-      return {
-        added: payload.added_ids?.length ?? 0,
-        updated: payload.updated_ids?.length ?? 0,
-      };
-    } catch {
-      // Best-effort. The codex view will refetch on its own if a user
-      // opens it; nothing to roll back here.
-      return null;
-    }
-  };
-  const first = await attempt();
-  // The first extraction after a generation occasionally stores NOTHING
-  // (the ladder-proof harness hit it on 3 of 12 runs) and a map with zero
-  // entities dead-ends every tap until the user finds "localize now". A
-  // 0/0 merge on a freshly rendered page is near-certain flake — re-fire
-  // once; the route's diff-merge makes the second pass idempotent.
-  if (first && first.added === 0 && first.updated === 0) {
-    await new Promise((r) => setTimeout(r, 4000));
-    return attempt();
-  }
-  // HARD failure (HTTP error / network throw) gets one delayed retry too —
-  // live-caught 2026-07-20: an OpenRouter timeout chain 502'd the extract
-  // and the page silently had NO labels, NO codex, NO geo, with a console
-  // error as the only trace. Extraction transients are exactly as
-  // stochastic as the 0/0 flake above; the second pass usually lands.
-  if (first === null) {
-    await new Promise((r) => setTimeout(r, 8000));
-    return attempt();
-  }
-  return first;
-}
+  ENTER_COACH_ENABLED,
+  initialSessionId,
+  ON_RAMP_COACH_ENABLED,
+  persistNeighbour,
+  WORLD_ROUTE_DRAW_ENABLED,
+  type ClientGenerateBody,
+  type Phase,
+} from "@/app/play/_lib/play-helpers";
+import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
+import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
+import { usePlayGenerate } from "@/app/play/_hooks/usePlayGenerate";
+import { usePlayImageInteractions } from "@/app/play/_hooks/usePlayImageInteractions";
+import { usePlayPrecompute } from "@/app/play/_hooks/usePlayPrecompute";
+import { usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUploadsAndEdits";
+import { usePlayWorldActions } from "@/app/play/_hooks/usePlayWorldActions";
 
 export default function PlayPage() {
   const [input, setInput] = useState(() => {
@@ -702,7 +415,7 @@ export default function PlayPage() {
     nodeId: string;
     status: "running" | "failed";
   } | null>(null);
-  const localizeAttemptedRef = useRef<Set<string>>(new Set());
+  const resumedNodes = useRef(new Set<string>());
   const { bindTrace } = useTraceEmitter();
   const { state: worldState, mutate: mutateWorldEntity, refresh: refreshWorldState } =
     useWorldState(sessionId);
@@ -717,62 +430,6 @@ export default function PlayPage() {
   useEffect(() => {
     void geoRefetch();
   }, [codexCount, geoRefetch]);
-  // Re-run extraction for the CURRENT node (one VLM call, ~$0.01).
-  // Extraction normally fires once, right after a node generates — if that
-  // pass stores nothing (transient VLM emptiness), the page would stay
-  // box-less forever. world:extracted then refreshes codex + geo map.
-  const localizeCurrentNode = useCallback(async () => {
-    const nodeId = page?.nodeId;
-    const imageDataUrl = page?.imageDataUrl;
-    if (!nodeId || !imageDataUrl) return;
-    localizeAttemptedRef.current.add(nodeId);
-    setLocalizeStatus({ nodeId, status: "running" });
-    const result = await triggerExtraction({
-      sessionId,
-      nodeId,
-      imageDataUrl,
-      caption: page?.title || page?.query || "",
-      sceneDescription: page?.query ?? null,
-      sceneView: page?.sceneView ?? null,
-      traceId: null,
-    });
-    if (result && result.added + result.updated > 0) {
-      setLocalizeStatus(null);
-    } else {
-      setLocalizeStatus({ nodeId, status: "failed" });
-    }
-  }, [page, sessionId]);
-  // Auto-localize ONCE per node: the overlay is on, the page settled, and
-  // nothing is localized here — exactly the state that used to dead-end at
-  // a static "no localized geometry" message.
-  useEffect(() => {
-    const nodeId = page?.nodeId;
-    if (!geoOverlayOn || !nodeId || phase !== "ready") return;
-    // Extraction already ran for this node (persisted in Mongo, read back on
-    // load). Never auto-re-run the non-deterministic VLM on a revisit/reload —
-    // that's what made geo results drift between visits. Manual localize still
-    // forces a re-run.
-    if (page?.geoExtracted || resumedNodes.current.has(nodeId)) return;
-    // Wait for the world snapshot to hydrate before deciding the node is
-    // box-less — `entities` is empty during the initial fetch, so acting on
-    // `phase` alone would re-extract a node whose geometry is already in Mongo.
-    if (worldState.loading || !worldState.updatedAt) return;
-    if (localizeAttemptedRef.current.has(nodeId)) return;
-    const hasBoxes = worldState.entities.some(
-      (e) => e.appearance_bboxes?.[nodeId],
-    );
-    if (hasBoxes) return;
-    void localizeCurrentNode();
-  }, [
-    geoOverlayOn,
-    page?.nodeId,
-    page?.geoExtracted,
-    phase,
-    worldState.loading,
-    worldState.updatedAt,
-    worldState.entities,
-    localizeCurrentNode,
-  ]);
   // Guard against re-entry between the click handler's synchronous
   // setMorphFx() call and React's next render that propagates
   // phase==="generating" into the click effect closure. Without this, a
@@ -977,888 +634,74 @@ export default function PlayPage() {
     bucketKey,
   } = usePrefetchCache();
 
-  const generate = useCallback(
-    async (body: ClientGenerateBody) => {
-      // Every generation kind (query/tap/edit/expand/ascend) funnels through
-      // here — keep the last body so the error banner's "Try again" can
-      // replay it verbatim (minus trace_id: the API route claims the
-      // Idempotency-Key per trace, so a same-trace replay would 409).
-      lastGenerateRef.current = body;
-      const strict = body.strict_world === true;
-      const spatialSource = spatialPage(pageRef.current);
-      spatialCancel();
-      if (SPATIAL_TRANSITIONS_ENABLED) setMorphFx(null);
-      let completed = false;
-      let errorReported = false;
-      abortRef.current?.abort();
-      const ac = new AbortController();
-      abortRef.current = ac;
-      setPhase("generating");
-      setError(null);
-      setFailedCandidate(null);
-      setEditVerdictChip(null);
-      setStatusMsg(
-        body.mode === "tap" ? "Resolving what you tapped…" : "Planning page…"
-      );
-      const traceId = body.trace_id ?? newTraceId();
-      bindTrace(traceId, { announce: true });
+  const { generate, retryLast } = usePlayGenerate({
+    abortRef,
+    lastGenerateRef,
+    erroredWhileHiddenRef,
+    pageRef,
+    bindTrace,
+    spatialNavigate,
+    spatialCancel,
+    setPhase,
+    setError,
+    setFailedCandidate,
+    setEditVerdictChip,
+    setStatusMsg,
+    setProgressiveDraft,
+    setSessionSpend,
+    setPage,
+    setHistory,
+    setMorphFx,
+    setLocalizeStatus,
+  });
 
-      try {
-        const { transitionSeed, ...requestBody } = body;
-        const response = await fetch("/api/generate-page", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            [TRACE_HEADER]: traceId,
-            // Dedup a re-sent generation server-side (same trace = same logical
-            // request) so a retry can't re-run the paid model stack.
-            "Idempotency-Key": traceId,
-          },
-          body: JSON.stringify({ ...requestBody, trace_id: traceId }),
-          signal: ac.signal,
-        });
-        if (!response.ok || !response.body) {
-          const failure = await response.json().catch(() => null) as { error?: unknown } | null;
-          throw new Error(typeof failure?.error === "string" ? failure.error : `generation failed: HTTP ${response.status}`);
-        }
-        let lastTitle = body.query;
-        let lastImage: string | null = null;
-        for await (const payload of sseData(response.body)) {
-          if (ac.signal.aborted || abortRef.current !== ac) return;
-          const evt = JSON.parse(payload) as GenerateEvent;
-          if (evt.type === "status") {
-            hudEmit("sse:status", {
-              stage: evt.stage,
-              page_title: evt.page_title,
-              subject: evt.subject,
-              trace_id: traceId,
-              t: nowMs(),
-            });
-            if (evt.stage === "click_resolved" && evt.subject) {
-              setStatusMsg(`Exploring "${evt.subject}"…`);
-            } else if (evt.stage === "planning") {
-              setStatusMsg("Planning page…");
-            } else if (evt.stage === "generating_image") {
-              // The pro model has no fast draft to show (OpenRouter path)
-              // and routinely takes minutes — say so instead of leaving a
-              // silent spinner (the 3-minute-riverflow mystery). Read the
-              // tier off the REQUEST body: this callback is deliberately
-              // dependency-free, so component state here would be stale.
-              const proNote =
-                body.image_tier === "pro"
-                  ? " (pro model — usually 2–3 min)"
-                  : "";
-              setStatusMsg(
-                evt.page_title
-                  ? `Drawing "${evt.page_title}"…${proNote}`
-                  : `Drawing image…${proNote}`
-              );
-            } else if (evt.stage === "draft") {
-              // Strict and spatial-transition pages drop the draft frames
-              // (the progress branch below), so there is no preview to name.
-              setStatusMsg(
-                strict || SPATIAL_TRANSITIONS_ENABLED
-                  ? "Finishing the full render…"
-                  : "Draft preview — the full render is refining…"
-              );
-            }
-          } else if (evt.type === "progress") {
-            if (strict || SPATIAL_TRANSITIONS_ENABLED) continue;
-            lastImage = `data:image/jpeg;base64,${evt.jpeg_b64}`;
-            setProgressiveDraft(true);
-            hudEmit("sse:progress", {
-              trace_id: traceId,
-              t: nowMs(),
-            });
-            setPage((prev) => ({
-              nodeId: prev?.nodeId ?? null,
-              sessionId: body.session_id,
-              query: body.query,
-              title: lastTitle,
-              imageDataUrl: lastImage,
-            }));
-          } else if (evt.type === "final") {
-            if (strict && (!isVerifiedView(evt.view_verdict, { exterior: body.arrival_intent === "exterior", interior: body.arrival_intent !== "exterior" && (evt.scene_view?.place_form === "interior" || body.scene_view?.place_form === "interior") }) || evt.render_unjudged || evt.layout_suppressed)) {
-              setFailedCandidate(evt.image_data_url);
-              throw new Error("This view could not be verified. Your world is unchanged.");
-            }
-            completed = true;
-            lastImage = evt.image_data_url;
-            lastTitle = evt.page_title;
-            const evtSources: Citation[] = Array.isArray(evt.sources)
-              ? evt.sources
-              : [];
-            hudEmit("sse:final", {
-              page_title: evt.page_title,
-              image_model: evt.image_model,
-              trace_id: traceId,
-              t: nowMs(),
-            });
-            if (typeof evt.session_spend_estimate === "number") {
-              setSessionSpend(evt.session_spend_estimate);
-            }
-            setProgressiveDraft(false);
-            if (!strict && !SPATIAL_TRANSITIONS_ENABLED) setPage({
-              nodeId: null,
-              sessionId: evt.session_id,
-              query: body.query,
-              title: evt.page_title,
-              imageDataUrl: evt.image_data_url,
-              // The LIVE page must carry its parent like the history copy
-              // does — the zoom heuristic, the OUTWARD root gate, and the
-              // descent clip all read page.parentId (it was silently absent
-              // here, so entered pages looked like roots until a reload).
-              parentId: body.current_node_id || null,
-              sources: evtSources,
-              // Mirror the persist body: an edit is a REVISION. Tap/fresh
-              // stay absent = descend.
-              ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
-            });
-            // Flip the morph gate so the decode-then-reveal effect runs
-            // ONLY on the final image, not on streamed progress partials.
-            if (!strict && !SPATIAL_TRANSITIONS_ENABLED) setMorphFx((prev) => (prev ? { ...prev, isFinal: true } : prev));
-            // Judged edit: surface what the critics saw, with a one-click
-            // path back to the pre-edit node (undo, made felt).
-            if (evt.edit_verdict) {
-              setEditVerdictChip({
-                text: formatEditVerdict(evt.edit_verdict),
-                revertTo:
-                  body.mode === "edit" ? body.current_node_id || null : null,
-              });
-            } else if (evt.render_unjudged) {
-              // A judged path shipped without a critic verdict (upstream
-              // flap killed the judges) — say so instead of letting style
-              // drift pass as verified. Same chip surface as edit verdicts.
-              setEditVerdictChip({
-                text: "⚠ unverified render — critics were unavailable",
-                revertTo: null,
-              });
-            }
-            if (evt.layout_suppressed) {
-              // Camera-register mismatch dropped layout steering — the
-              // debug HUD counts how often (UI_AUDIT #11's live half).
-              hudEmit("layout:suppressed", {});
-            }
-            if (evt.view_verdict) {
-              // The receipt rides to the HUD in-session; its real surfaces
-              // are the /n/ share page and the embed (persisted below).
-              hudEmit("view:verdict", {
-                accepted: evt.view_verdict.accepted,
-                attempts: evt.view_verdict.attempts,
-              });
-            }
-            // INTERIOR_ENTERS arrivals stamp the final with a scene_view
-            // Partial (scale_tier "room" + place_form "interior") — fold it
-            // over the request's scene_view so page state AND the persisted
-            // node carry the interior marker (the minimap chip + permalink
-            // reloads read it). Stamp absent → body.scene_view unchanged.
-            const foldedSceneView = foldSceneViewStamp(
-              body.scene_view,
-              evt.scene_view
-            );
-            const persistence = persistNode(
-              {
-                parent_id: body.current_node_id || null,
-                session_id: evt.session_id,
-                query: body.query,
-                page_title: evt.page_title,
-                image_data_url: evt.image_data_url,
-                image_model: evt.image_model,
-                prompt_author_model: evt.prompt_author_model,
-                aspect_ratio: body.aspect_ratio,
-                final_prompt: evt.final_prompt,
-                // An edit is a REVISION of the current page, not a place
-                // inside it — the graph chrome renders it as "✎ edited".
-                ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
-                click_in_parent:
-                  body.mode === "tap" && body.click
-                    ? {
-                        x_pct: body.click.x_pct,
-                        y_pct: body.click.y_pct,
-                      }
-                    : null,
-                sources: evtSources.map((s) => ({
-                  url: s.url,
-                  title: s.title ?? null,
-                })),
-                scene_view: foldedSceneView,
-                transition_context: transitionSeed,
-                view_verdict: evt.view_verdict ?? null,
-                grounding: evt.grounding ?? null,
-              },
-              traceId,
-              ac.signal,
-            ).then(async (saved) => {
-              // A newer generation or a navigation aborted this one while the
-              // node was persisting. This .then is detached from the fetch
-              // reader, so without this guard it would clobber the current
-              // page/history/URL with THIS (stale) node. (#3)
-              if (ac.signal.aborted) return;
-              if (!saved && (strict || SPATIAL_TRANSITIONS_ENABLED)) {
-                setFailedCandidate(evt.image_data_url);
-                throw new Error("The view could not be saved. Your current view is unchanged.");
-              }
-              if (saved) {
-                const persisted: Page = {
-                  nodeId: saved.id,
-                  sessionId: evt.session_id,
-                  query: body.query,
-                  title: evt.page_title,
-                  imageDataUrl: evt.image_data_url,
-                  ...(saved.image_key ? { imageKey: saved.image_key } : {}),
-                  transitionContext: saved.transition_context ?? null,
-                  parentId: body.current_node_id || null,
-                  sources: evtSources,
-                  // Same relation the persist body sent — so the in-session
-                  // map reads this page like the atlas will after a reload.
-                  ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
-                  sceneView: foldedSceneView
-                    ? { ...foldedSceneView, node_id: saved.id }
-                    : null,
-                  ...(body.mode === "tap" && body.click
-                    ? {
-                        clickInParent: {
-                          xPct: body.click.x_pct,
-                          yPct: body.click.y_pct,
-                        },
-                      }
-                    : {}),
-                };
-                const commitArrival = () => {
-                  if (ac.signal.aborted) return;
-                  if (SPATIAL_TRANSITIONS_ENABLED) setPage(persisted);
-                  else if (strict) {
-                    setPage(persisted);
-                    setMorphFx((prev) => (prev ? { ...prev, isFinal: true } : prev));
-                  } else setPage((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          ...persisted,
-                          sceneView: foldedSceneView
-                            ? { ...foldedSceneView, node_id: saved.id }
-                            : null,
-                        }
-                      : prev
-                  );
-                  const newId = saved.id;
-                  setHistory((prev) => {
-                    const existingIdx = prev.items.findIndex((p) => p.nodeId === newId);
-                    const items = existingIdx >= 0
-                      ? prev.items.map((p, i) => i === existingIdx ? persisted : p)
-                      : [...prev.items, persisted];
-                    const trail = [...prev.trail.slice(0, prev.trailIdx + 1), newId];
-                    return { items, trail, trailIdx: trail.length - 1 };
-                  });
-                  window.history.replaceState({}, "", playNodeUrl(evt.session_id, saved.id));
-                  void triggerExtraction({
-                    sessionId: evt.session_id,
-                    nodeId: saved.id,
-                    imageDataUrl: evt.image_data_url,
-                    caption: evt.page_title,
-                    sceneDescription: evt.final_prompt ?? null,
-                    sceneView: foldedSceneView
-                      ? { ...foldedSceneView, node_id: saved.id }
-                      : null,
-                    traceId,
-                  }).then((res) => {
-                    // Surface an extraction miss without silently changing the view.
-                    if (ac.signal.aborted) return;
-                    if (!res || (res.added === 0 && res.updated === 0)) {
-                      setLocalizeStatus({ nodeId: saved.id, status: "failed" });
-                    }
-                  });
-                };
-                if (SPATIAL_TRANSITIONS_ENABLED) await spatialNavigate(spatialSource, spatialPage(persisted), commitArrival);
-                else commitArrival();
-              }
-            });
-            if (strict || SPATIAL_TRANSITIONS_ENABLED) await persistence;
-          } else if (evt.type === "error") {
-            if (strict && evt.candidate_image_data_url) setFailedCandidate(evt.candidate_image_data_url);
-            if (typeof evt.session_spend_estimate === "number") setSessionSpend(evt.session_spend_estimate);
-            hudEmit("sse:error", {
-              message: evt.message,
-              // Capped diagnostic tail (FRIENDLY_ERRORS) — HUD/logs only,
-              // never the banner.
-              detail: evt.detail,
-              trace_id: traceId,
-              t: nowMs(),
-            });
-            errorReported = true;
-            throw new Error(evt.message);
-          }
-        }
-        if (ac.signal.aborted || abortRef.current !== ac) return;
-        if ((strict || SPATIAL_TRANSITIONS_ENABLED) && !completed) throw new Error("Generation ended before verification. Your world is unchanged.");
-        setPhase("ready");
-        setStatusMsg(null);
-      } catch (err) {
-        if (ac.signal.aborted || abortRef.current !== ac) return;
-        if ((err as Error).name === "AbortError") {
-          setMorphFx(null);
-          setProgressiveDraft(false);
-          return;
-        }
-        setError((err as Error).message);
-        setPhase("error");
-        if (!errorReported) hudEmit("sse:error", { message: (err as Error).message, trace_id: traceId, t: nowMs() });
-        // Freeze-death marker (live-caught 2026-07-20): Chromium suspends a
-        // background tab's fetches (ERR_NETWORK_IO_SUSPENDED), so a 60-120s
-        // generation dies the moment the user tab-switches — and the backend
-        // cancels the work on disconnect. A failure that lands while HIDDEN
-        // is near-certainly the suspension, not the request: remember it and
-        // auto-retry once on return instead of greeting the user with an
-        // error banner for something they never watched fail.
-        erroredWhileHiddenRef.current =
-          !strict &&
-          typeof document !== "undefined" &&
-          document.visibilityState === "hidden";
-        setMorphFx(null);
-        setProgressiveDraft(false);
-        // Best-effort error sink so /status's "recent errors" panel can
-        // surface client-side failures alongside backend ones.
-        void fetch("/api/errors", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            [TRACE_HEADER]: traceId,
-          },
-          body: JSON.stringify({
-            kind: "client.generate",
-            message: (err as Error).message,
-            stack: (err as Error).stack,
-            trace_id: traceId,
-            source: "client",
-          }),
-        }).catch(() => {});
-      }
-    },
-    [spatialNavigate, spatialCancel]
-  );
-
-  // The error banner's "Try again": replay the exact failed request with the
-  // trace_id stripped — the API route claims the Idempotency-Key per trace,
-  // so a fresh trace is what makes the retry actually run.
-  const retryLast = useCallback(() => {
-    const last = lastGenerateRef.current;
-    if (!last) return;
-    const { trace_id: _dropped, ...rest } = last;
-    void generate(rest);
-  }, [generate]);
-
-  // Resume-retry: when the tab comes back to the foreground and the current
-  // error was recorded while HIDDEN (the freeze-suspension class), fire the
-  // banner's own retry automatically — once. A real failure re-errors and
-  // the banner takes over as usual.
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      if (!erroredWhileHiddenRef.current) return;
-      erroredWhileHiddenRef.current = false;
-      if (lastGenerateRef.current) retryLast();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [retryLast]);
-
-  // Build the expand body from the current page + session state and hand it to
-  // the bloom hook (which owns the SSE loop, tray state, persistence + abort).
-  const triggerExpand = useCallback(() => {
-    if (!page || !page.imageDataUrl || phase === "generating") return;
-    if (bloom && !bloom.done) return;
-    // Image conditioning: every neighbour shares the parent's world + the
-    // session anchor so the bloom reads as one place. No region crop — expand
-    // is whole-page outward (directional edge-crops are a later phase).
-    // Persistent style exemplar: the pinned style page's image if one is
-    // pinned, else the root render. Rides as the "style" role (strong medium
-    // lock in the backend preamble) so the bloom can't drift the art medium.
-    const styleRefUrl =
-      (styleAnchor
-        ? history.items.find((p) => p.nodeId === styleAnchor.nodeId)
-            ?.imageDataUrl
-        : null) ??
-      history.items.find((p) => p.parentId == null)?.imageDataUrl ??
-      null;
-    const condition = orderedRefs({
-      parent: page.imageDataUrl,
-      style: styleRefUrl !== page.imageDataUrl ? styleRefUrl : null,
-    });
-    // Logical AROUND (SCALE_AROUND_LOGICAL, server-gated): when you're INSIDE a
-    // place, ground the bloom in the same-scale neighbours the geometry already
-    // knows — pass them as exclusions + the focus's rung so the bloom proposes NEW
-    // peers at that scale. No focus (top-level map) → today's unconstrained bloom.
-    const focusId = page.sceneView?.focus_id ?? null;
-    const around =
-      worldEnabled && focusId
-        ? selectNeighbors(focusId, geoMap.entities, page.sceneView?.scale_tier ?? null)
-        : null;
-    startBloom({
-      query: page.query,
-      aspect_ratio: "16:9",
-      web_search: false,
-      session_id: page.sessionId,
-      current_node_id: page.nodeId ?? "",
-      mode: "expand",
-      ...(page.sceneView ? { scene_view: page.sceneView } : {}),
-      image: page.imageDataUrl,
-      parent_query: page.query,
-      parent_title: page.title,
-      image_tier: imageTier,
-      ...loopWire,
-      ...(devModel ? { image_model: devModel } : {}),
-      output_locale: resolveOutputLocale(outputLocale),
-      ...(condition.urls.length
-        ? {
-            condition_image_urls: condition.urls,
-            condition_roles: condition.roles,
-          }
-        : {}),
-      ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-      ...(around?.tier
-        ? { known_neighbors: around.known, around_tier: around.tier }
-        : {}),
-    });
-  }, [
-    page,
-    phase,
-    bloom,
-    startBloom,
-    imageTier,
-    loopWire,
-    devModel,
-    outputLocale,
-    styleAnchor,
-    history,
-    // Read by the logical-AROUND branch above — omitting these captured a stale
-    // map/flag, so the E-key / Around button grounded blooms in old or empty
-    // neighbours after the geo map seeded or World Mode toggled. (#9)
-    worldEnabled,
-    geoMap.entities,
-  ]);
-
-  const acceptUploadedImage = useCallback(
-    async (file: File) => {
-      if (resuming || resumeError) return;
-      if (!file.type.startsWith("image/")) {
-        setError("Only image files can be used as a seed page.");
-        return;
-      }
-      spatialCancel();
-      abortRef.current?.abort();
-      const ac = new AbortController();
-      abortRef.current = ac;
-      try {
-        const dataUrl = await readFileAsDataUrl(file);
-        // Join the abort scheme so a generation/navigation that supersedes this
-        // upload flips ac.signal and the detached persist .then below bails (#3).
-        if (SPATIAL_TRANSITIONS_ENABLED) await decodeSpatialImage(dataUrl);
-        if (ac.signal.aborted) return;
-        const seedTitle = "Uploaded image";
-        const seedQuery = "Uploaded image";
-        if (!SPATIAL_TRANSITIONS_ENABLED) setPage({
-          nodeId: null,
-          sessionId,
-          query: seedQuery,
-          title: seedTitle,
-          imageDataUrl: dataUrl,
-        });
-        setPhase("ready");
-        setError(null);
-        setStatusMsg(null);
-        const uploadTrace = newTraceId();
-        bindTrace(uploadTrace);
-        const persistence = persistNode(
-          {
-            parent_id: null,
-            session_id: sessionId,
-            query: seedQuery,
-            page_title: seedTitle,
-            image_data_url: dataUrl,
-            image_model: "user-upload",
-            prompt_author_model: "user-upload",
-            aspect_ratio: "16:9",
-            final_prompt: "",
-          },
-          uploadTrace
-        ).then((saved) => {
-          if (ac.signal.aborted) return;
-          if (saved) {
-            const persisted: Page = {
-              nodeId: saved.id,
-              sessionId,
-              query: seedQuery,
-              title: seedTitle,
-              imageDataUrl: dataUrl,
-              ...(saved.image_key ? { imageKey: saved.image_key } : {}),
-              parentId: null,
-            };
-            setPage(persisted);
-            const newId = saved.id;
-            setHistory((prev) => {
-              const existingIdx = prev.items.findIndex(
-                (p) => p.nodeId === newId
-              );
-              const items =
-                existingIdx >= 0
-                  ? prev.items.map((p, i) =>
-                      i === existingIdx ? persisted : p
-                    )
-                  : [...prev.items, persisted];
-              const trail = [
-                ...prev.trail.slice(0, prev.trailIdx + 1),
-                newId,
-              ];
-              return { items, trail, trailIdx: trail.length - 1 };
-            });
-            window.history.replaceState({}, "", playNodeUrl(sessionId, saved.id));
-            void triggerExtraction({
-              sessionId,
-              nodeId: saved.id,
-              imageDataUrl: dataUrl,
-              caption: seedTitle,
-              traceId: uploadTrace,
-            });
-          }
-          else if (SPATIAL_TRANSITIONS_ENABLED) throw new Error("Image could not be saved. Your current view is unchanged.");
-        });
-        if (SPATIAL_TRANSITIONS_ENABLED) await persistence;
-      } catch (err) {
-        // An upload failure isn't a generation — "Try again" must not replay
-        // an unrelated earlier generate body.
-        if (ac.signal.aborted) return;
-        lastGenerateRef.current = null;
-        setError((err as Error).message);
-        setPhase("error");
-      }
-    },
-    [sessionId, bindTrace, spatialCancel, resuming, resumeError]
-  );
-
-  const onFileInputChange = useCallback(
-    (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) void acceptUploadedImage(file);
-      e.target.value = "";
-    },
-    [acceptUploadedImage]
-  );
-
-  const onDragOver = useCallback((e: DragEvent<HTMLElement>) => {
-    if (Array.from(e.dataTransfer.items).some((it) => it.kind === "file")) {
-      e.preventDefault();
-      setIsDraggingFile(true);
-    }
-  }, []);
-
-  const onDragLeave = useCallback(() => setIsDraggingFile(false), []);
-
-  // Map-generator import: dropping an Azgaar "export JSON (full)" file onto
-  // the canvas seeds the world map with the generator's OWN named places at
-  // their exact positions — pair it with the exported PNG uploaded as the
-  // page. Parsing happens client-side; only the capped list crosses the wire.
-  const acceptImportJson = useCallback(
-    async (file: File) => {
-      if (resuming || resumeError) return;
-      try {
-        const parsed = parseAzgaarExport(JSON.parse(await file.text()));
-        if (!parsed) {
-          setError(
-            "That JSON isn't an Azgaar full export. In the generator: Export → to JSON → full.",
-          );
-          return;
-        }
-        const res = await fetch(
-          `/api/world/${encodeURIComponent(sessionId)}/import-map`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              map_name: parsed.mapName,
-              entities: parsed.entities,
-            }),
-          },
-        );
-        const data = (await res.json()) as { imported?: number; error?: string };
-        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-        setStatusMsg(
-          `Imported ${data.imported} places from “${parsed.mapName}” — names and positions are live.`,
-        );
-        void geoRefetch();
-      } catch (err) {
-        setError(`Map import failed: ${(err as Error).message}`);
-      }
-    },
-    [sessionId, geoRefetch, resuming, resumeError]
-  );
-
-  const onDrop = useCallback(
-    (e: DragEvent<HTMLElement>) => {
-      e.preventDefault();
-      setIsDraggingFile(false);
-      const file = e.dataTransfer.files?.[0];
-      if (!file) return;
-      if (file.name.endsWith(".json") || file.type === "application/json") {
-        void acceptImportJson(file);
-        return;
-      }
-      void acceptUploadedImage(file);
-    },
-    [acceptUploadedImage, acceptImportJson]
-  );
-
-  const submitQuery = useCallback(
-    (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      const q = input.trim();
-      if (!q) return;
-      void generate({
-        query: q,
-        aspect_ratio: "16:9",
-        web_search: true,
-        session_id: sessionId,
-        current_node_id: page?.nodeId ?? "",
-        mode: "query",
-        image_tier: imageTier,
-        ...loopWire,
-        ...(devModel ? { image_model: devModel } : {}),
-        output_locale: resolveOutputLocale(outputLocale),
-        ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-        // DOM-labels mode: the root map renders text-free; names overlay.
-        ...(worldEnabled && worldDomLabels ? { suppress_map_labels: true } : {}),
-      });
-    },
-    [input, sessionId, page, generate, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled, worldDomLabels]
-  );
-
-  // B1 — "Describe a place": turn the input description into a logical object
-  // world. POST /plan-world (parse -> deterministic solver, server-side); if it's
-  // BLOCKED (contradiction / over-pack / reserved-region collision) loop the
-  // clarifiers through the SAME hint bubble taps use, re-POST with the answers;
-  // on a non-null `solved`, seed the geos (the logical plane the map taps route
-  // through) and render a top-down plan from the description + planned visuals.
-  // Gated behind World Mode; the backend gates WORLD_FROM_DESCRIPTION (403 off).
-  const planWorld = useCallback(async () => {
-    const description = input.trim();
-    if (!description || phase === "generating") return;
-    type PW = {
-      graph?: {
-        place_label?: string;
-        entities?: { visual?: string }[];
-        empty_regions?: { note?: string }[];
-        clarifiers?: string[];
-        contradictions?: string[];
-      };
-      solved?: WorldEntityGeo[] | null;
-      error?: string;
-    };
-    const cx = typeof window !== "undefined" ? window.innerWidth / 2 : 400;
-    const cy = typeof window !== "undefined" ? window.innerHeight / 2 : 280;
-    let answers: string[] = [];
-    let graph: PW["graph"] = undefined;
-    let solved: WorldEntityGeo[] | null = null;
-    try {
-      for (let round = 0; round < 4; round += 1) {
-        const res = await fetch(
-          `/api/world/${encodeURIComponent(sessionId)}/plan-world`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ session_id: sessionId, description, answers }),
-          },
-        );
-        const data = (await res.json().catch(() => ({}))) as PW;
-        if (!res.ok) {
-          setError(data.error ?? "describe-a-place is off (set WORLD_FROM_DESCRIPTION)");
-          return;
-        }
-        graph = data.graph;
-        solved = data.solved ?? null;
-        if (solved) break;
-        const questions = graph?.clarifiers ?? [];
-        if (questions.length === 0) {
-          setError(
-            `That place doesn't quite work: ${(graph?.contradictions ?? []).join("; ") || "unresolved"}`,
-          );
-          return;
-        }
-        const answer = await promptForHint(cx, cy, questions.join("  ·  "));
-        if (answer == null) return; // cancelled
-        answers = [...answers, answer];
-      }
-      if (!solved || !graph) {
-        setError("Couldn't resolve the place after a few rounds — try rephrasing.");
-        return;
-      }
-      // Seed the logical plane (best-effort; needs GEOMETRIC_WORLD on the server).
-      await fetch(`/api/world/${encodeURIComponent(sessionId)}/map`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ geos: solved }),
-      }).catch(() => {});
-      // Render a top-down plan from the description + the planned visuals. The
-      // empty-region notes ride in the query text (the doc-sanctioned render-layer
-      // enforcement of "empty stays empty", alongside the grounding extras penalty).
-      const visuals = (graph.entities ?? [])
-        .map((e) => e.visual)
-        .filter((v): v is string => !!v && v.trim().length > 0)
-        .slice(0, 12)
-        .join("; ");
-      const empties = (graph.empty_regions ?? [])
-        .map((r) => r.note)
-        .filter((n): n is string => !!n && n.trim().length > 0);
-      const emptyClause = empties.length
-        ? ` Leave these areas clear and empty: ${empties.join(", ")}.`
-        : "";
-      const query =
-        `A top-down illustrated map of ${graph.place_label ?? "the place"}. ${description}.` +
-        (visuals ? ` Showing: ${visuals}.` : "") +
-        emptyClause;
-      void generate({
-        query,
-        aspect_ratio: "16:9",
-        web_search: false,
-        session_id: sessionId,
-        current_node_id: page?.nodeId ?? "",
-        mode: "query",
-        image_tier: imageTier,
-        ...loopWire,
-        ...(devModel ? { image_model: devModel } : {}),
-        output_locale: resolveOutputLocale(outputLocale),
-        world_mode: true,
-        render_mode: "place_submap",
-        // Steer the render with the solved layout (top-down). Inert unless the
-        // backend WORLD_GEOMETRY_GEN flag is on; +0.33 layout fidelity in the A/B.
-        expected_layout: projectTopDown(solved, MAP_IMAGE_FRAME),
-        scene_view: {
-          node_id: page?.nodeId ?? "",
-          level: "map",
-          observer: null,
-          map_crop: MAP_IMAGE_FRAME,
-          // The root map's camera is DELIBERATE: flat 2D top-down, stated in
-          // the prompt every render (the view grammar's locked default) —
-          // never the accidental half-2.5D drift again.
-          view: {
-            projection: "top_down",
-            pitch_deg: -90,
-            camera_height: "aerial",
-            azimuth_deg: 0,
-            source: "policy",
-          },
-        },
-        ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-      });
-    } catch (err) {
-      setError(`describe-a-place failed: ${(err as Error).message}`);
-    }
-  }, [
+  const {
+    onFileInputChange,
+    onDragOver,
+    onDragLeave,
+    onDrop,
+    submitQuery,
+    planWorld,
+    runEdit,
+    submitEdit,
+    geoApplyToImage,
+  } = usePlayUploadsAndEdits({
+    sessionId,
     input,
     phase,
-    sessionId,
     page,
-    generate,
+    history,
+    resuming,
+    resumeError,
     imageTier,
     loopWire,
     devModel,
     outputLocale,
     styleAnchor,
+    worldEnabled,
+    worldDomLabels,
+    editInstruction,
+    editRegion,
+    geoBounds: geoMap.bounds,
+    imgRef,
+    abortRef,
+    lastGenerateRef,
+    bindTrace,
+    spatialCancel,
+    generate,
+    geoRefetch,
     promptForHint,
-  ]);
-
-  // The edit primitive: the EditForm submits through it, and the context
-  // menu's one-click actions (fix/redraw, remove) call it directly with a
-  // canned instruction + the target's padded bbox.
-  const runEdit = useCallback(
-    async (instruction: string, region: EditRegionBox | null) => {
-      if (!instruction || !page?.imageDataUrl) return;
-      // Select-area edit: a committed selection rides along as a white=edit
-      // mask PNG at natural dims + the region box (judge crop scope). Mask
-      // build failure falls back to today's whole-image edit.
-      let maskFields: Partial<GenerateRequestBody> = {};
-      const imgEl = imgRef.current;
-      if (EDIT_REGION_ENABLED && region && imgEl?.naturalWidth) {
-        try {
-          maskFields = {
-            edit_mask: await buildMaskPng(
-              imgEl.naturalWidth,
-              imgEl.naturalHeight,
-              region
-            ),
-            edit_region: region,
-          };
-        } catch {
-          /* whole-image fallback */
-        }
-      }
-      // Carry the style exemplar (pinned page, else root) so an edit can't drift
-      // the art medium. The backend edit path now threads both this "style" ref
-      // and the session text lock.
-      const styleRefUrl =
-        (styleAnchor
-          ? history.items.find((p) => p.nodeId === styleAnchor.nodeId)
-              ?.imageDataUrl
-          : null) ??
-        history.items.find((p) => p.parentId == null)?.imageDataUrl ??
-        null;
-      const editCondition = orderedRefs({
-        style: styleRefUrl !== page.imageDataUrl ? styleRefUrl : null,
-      });
-      void generate({
-        query: instruction,
-        aspect_ratio: "16:9",
-        web_search: false,
-        session_id: page.sessionId,
-        current_node_id: page.nodeId ?? "",
-        mode: "edit",
-        image: page.imageDataUrl,
-        edit_instruction: instruction,
-        parent_query: page.query,
-        parent_title: page.title,
-        image_tier: imageTier,
-        ...loopWire,
-        ...(devModel ? { image_model: devModel } : {}),
-        output_locale: resolveOutputLocale(outputLocale),
-        ...(editCondition.urls.length
-          ? {
-              condition_image_urls: editCondition.urls,
-              condition_roles: editCondition.roles,
-            }
-          : {}),
-        ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-        ...maskFields,
-      });
-      setEditInstruction("");
-      setEditMode(false);
-      setEditRegion(null);
-    },
-    [page, generate, imageTier, loopWire, devModel, outputLocale, styleAnchor, history]
-  );
-
-  const submitEdit = useCallback(
-    async (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      await runEdit(editInstruction.trim(), editRegion);
-    },
-    [runEdit, editInstruction, editRegion]
-  );
-
-  // E4 apply-to-image: a just-landed geo plan becomes ONE page edit in the
-  // repair register ("keep everything else exactly as it is — only adjust:
-  // move the lighthouse north"). Coordinates moved; the pixels follow —
-  // judged by the edit loop when its flags are on.
-  const geoApplyToImage = useCallback(
-    (plan: EntityEditPlan, entitiesAtApply: WorldEntityGeo[]) => {
-      const frame =
-        geoMap.bounds.w > 0 && geoMap.bounds.h > 0
-          ? { w: geoMap.bounds.w, h: geoMap.bounds.h }
-          : { w: 100, h: 60 };
-      const instruction = applyPlanInstruction(plan.edits, entitiesAtApply, frame);
-      if (!instruction) return;
-      setCodexOpen(false);
-      void runEdit(instruction, null);
-    },
-    [geoMap.bounds, runEdit]
-  );
+    setPage,
+    setHistory,
+    setPhase,
+    setError,
+    setStatusMsg,
+    setIsDraggingFile,
+    setEditInstruction,
+    setEditMode,
+    setEditRegion,
+    setCodexOpen,
+  });
 
   // The context menu's "Enter {entity}": a synthetic click on the image at
   // the entity's bbox centre, so the EXISTING tap flow runs verbatim —
@@ -1885,27 +728,51 @@ export default function PlayPage() {
     );
   }, []);
 
-  const enterInspectedPlace = useCallback(async (place: WorldEntityGeo, newView: boolean) => {
-    if (!page?.nodeId || phase === "generating") return;
-    if (!closeInspector()) return;
-    let override: GeoTapOverride | undefined;
-    let note = "";
-    if (newView) {
-      const tap = geoTapForEntity({ entities: geoMap.entities, bounds: geoMap.bounds }, page.nodeId, place, 16 / 9, page.sceneView);
-      const result = await promptForClickDetail({ xPx: 160, yPx: 100, entities: tap.layout_entities, crop: geoMap.bounds,
-        initial: { observer: tap.scene_view.observer!, level: tap.scene_view.level, focusLabel: place.label, canSubmap: false, mode: "scene" } });
-      if (!result) return;
-      note = result.note;
-      override = { observer: result.observer, level: result.level, ...(result.view ? { view: result.view } : {}) };
-    }
-    if (currentNodeRef.current !== page.nodeId) return;
-    const bbox = worldState.entities.find(e => e.id === place.entity_id)?.appearance_bboxes[page.nodeId];
-    const frame = page.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
-    // The map frame is absolute; a place inside another frame stores local numbers.
-    const pos = toAbsoluteEntities([place], geoMap.entities)[0]?.pos ?? place.pos;
-    placeIntentRef.current = { id: place.id, newView, note, ...(override ? { override } : {}) };
-    dispatchTapAt(bbox ? bbox.x_pct + bbox.w_pct / 2 : Math.max(0, Math.min(1, (pos.x-frame.x)/frame.w)), bbox ? bbox.y_pct + bbox.h_pct / 2 : Math.max(0, Math.min(1, (pos.y-frame.y)/frame.h)));
-  }, [page, phase, geoMap.entities, geoMap.bounds, worldState.entities, promptForClickDetail, dispatchTapAt, closeInspector]);
+  const {
+    localizeCurrentNode,
+    triggerExpand,
+    enterInspectedPlace,
+    ascendPending,
+    ascendError,
+    ascendCandidate,
+    dismissAscend,
+    canAscend,
+    handleAscend,
+  } = usePlayWorldActions({
+    sessionId,
+    page,
+    phase,
+    history,
+    bloom,
+    startBloom,
+    imageTier,
+    loopWire,
+    devModel,
+    outputLocale,
+    styleAnchor,
+    worldEnabled,
+    worldDomLabels,
+    geoOverlayOn,
+    geoEntities: geoMap.entities,
+    geoBounds: geoMap.bounds,
+    geoRefetch,
+    worldStateLoading: worldState.loading,
+    worldStateUpdatedAt: worldState.updatedAt,
+    worldEntities: worldState.entities,
+    resumedNodesRef: resumedNodes,
+    currentNodeRef,
+    placeIntentRef,
+    spatialCancel,
+    closeInspector,
+    promptForClickDetail,
+    dispatchTapAt,
+    setLocalizeStatus,
+    setHistory,
+    setPage,
+    setPhase,
+    setViewMode,
+    setEditVerdictChip,
+  });
 
   // Wander (auto-explore): reuse the ranked precompute candidates + the tap flow
   // to let the world explore itself, hands-free. Toggled by the ▶ button.
@@ -1939,173 +806,36 @@ export default function PlayPage() {
     }
   }, [wandering, phase]);
 
-  // The geo-aware section of the right-click menu (E2): target-aware actions
-  // routed to the primitives that already exist — runEdit (E1 mask path),
-  // the tap flow, the codex's NL geometry editor. Pure derivation from the
-  // resolved target; the ContextMenu component stays dumb.
-  const contextExtraItems = useMemo<ContextMenuItem[]>(() => {
-    if (!contextMenu || phase === "generating") return [];
-    const items: ContextMenuItem[] = [];
-    const close = () => setContextMenu(null);
-    if (contextMenu.hit) {
-      const { entity, bbox } = contextMenu.hit;
-      items.push({
-        label: `Enter ${entity.name}`,
-        onClick: () => {
-          close();
-          dispatchTapAt(bbox.x_pct + bbox.w_pct / 2, bbox.y_pct + bbox.h_pct / 2);
-        },
-      });
-      if (EDIT_REGION_ENABLED) {
-        items.push({
-          label: `Fix / redraw ${entity.name}`,
-          onClick: () => {
-            close();
-            void runEdit(
-              `redraw the ${entity.name} cleanly, repairing any glitches or artifacts`,
-              padBox(bbox)
-            );
-          },
-        });
-        items.push({
-          label: `Remove ${entity.name}`,
-          danger: true,
-          onClick: () => {
-            close();
-            void runEdit(`remove the ${entity.name}`, padBox(bbox));
-            // E4: the pixels go AND the world model follows — soft delete
-            // with the codex's existing 10s undo; the edited page's
-            // re-extraction won't re-add what's no longer drawn.
-            void mutateWorldEntity({ op: "delete", id: entity.id });
-          },
-        });
-      }
-      if (geoMap.entities.length > 0 && worldState.overrideEnabled) {
-        items.push({
-          label: `Move / resize ${entity.name}…`,
-          onClick: () => {
-            close();
-            setGeoEditPrefill({ text: `move the ${entity.name} `, nonce: Date.now() });
-            setCodexOpen(true);
-          },
-        });
-      }
-    } else if (contextMenu.clickPct && EDIT_REGION_ENABLED) {
-      // Fill paints the whole mask, so the default region IS the default
-      // object size — keep it modest (the palace-sized ferry lesson).
-      const region = cropBox(
-        contextMenu.clickPct.x_pct,
-        contextMenu.clickPct.y_pct,
-        0.18
-      );
-      items.push({
-        label: "Add something here…",
-        onClick: () => {
-          close();
-          setEditMode(true);
-          setEditRegion(region);
-          setEditInstruction("add ");
-        },
-      });
-      items.push({
-        label: "Edit this area",
-        onClick: () => {
-          close();
-          setEditMode(true);
-          setEditRegion(region);
-          setEditInstruction("");
-        },
-      });
-    }
-    // Explicit optical zoom (same image, closer — the Kontext zoom path).
-    // Taps ENTER places in world mode, so "closer, not inside" needs its own
-    // affordance. Not entity-gated: any point on the image content zooms
-    // (clickPct is null only on the letterbox, where "here" means nothing).
-    if (contextMenu.clickPct) {
-      const { x_pct, y_pct } = contextMenu.clickPct;
-      items.push({
-        label: "🔍 Zoom in here",
-        onClick: () => {
-          close();
-          // Map-ness heuristic: explicit map level, or a frameless ROOT page
-          // (classic/session-start map) ⇒ aligned submap cut; everything else
-          // — including frameless ENTERED pages (a place you're AT, not a map
-          // you're over) ⇒ closeup. Consumed one-shot by the tap handler the
-          // synthetic click below runs through.
-          pinnedRenderModeRef.current = zoomModeForLevel(
-            page?.sceneView?.level,
-            !page?.parentId
-          );
-          dispatchTapAt(x_pct, y_pct);
-        },
-      });
-    }
-    // Export the root→here path as a shareable artifact (Wave 6). Server
-    // route walks the chain; these just open the download.
-    if (page?.nodeId) {
-      const exportId = page.nodeId;
-      for (const fmt of ["pdf", "zip", "gif"] as const) {
-        items.push({
-          label: `Export path (${fmt.toUpperCase()})`,
-          onClick: () => {
-            close();
-            window.open(`/api/export/${exportId}?fmt=${fmt}`, "_blank");
-          },
-        });
-      }
-      // The whole world (not just the root→here path): every branch's image +
-      // graph/geometry/entities JSON. Session-scoped route.
-      items.push({
-        label: "Export world (ZIP)",
-        onClick: () => {
-          close();
-          window.open(`/api/export/session/${page.sessionId}`, "_blank");
-        },
-      });
-      // Opt-in gallery (Wave 7): this page fronts the published session.
-      const publishSessionId = page.sessionId;
-      items.push({
-        label: "Publish session to gallery",
-        onClick: () => {
-          close();
-          void fetch("/api/gallery/publish", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              session_id: publishSessionId,
-              node_id: exportId,
-            }),
-          }).then(async (r) => {
-            if (r.ok) {
-              window.open("/gallery", "_blank");
-            } else {
-              const j = (await r.json().catch(() => null)) as {
-                error?: string;
-              } | null;
-              window.alert(j?.error ?? "publish failed");
-            }
-          }).catch(() => window.alert("publish failed — check your connection"));
-        },
-      });
-      items.push({
-        label: "Unpublish session",
-        onClick: () => {
-          close();
-          // Said nothing either way, so a failed unpublish left the session
-          // public while the owner believed it was gone.
-          void fetch(
-            `/api/gallery/publish?session_id=${encodeURIComponent(publishSessionId)}`,
-            { method: "DELETE" },
-          ).then(async (r) => {
-            if (r.ok) return;
-            const j = (await r.json().catch(() => null)) as { error?: string } | null;
-            window.alert(j?.error ?? "unpublish failed — the session is still public");
-          }).catch(() => window.alert("unpublish failed — the session is still public"));
-        },
-      });
-    }
-    return items;
-  }, [contextMenu, phase, page, dispatchTapAt, runEdit, geoMap.entities.length, mutateWorldEntity, worldState.overrideEnabled]);
+  const contextExtraItems = useMemo<ContextMenuItem[]>(
+    () =>
+      buildPlayContextMenuItems({
+        contextMenu,
+        phase,
+        page,
+        hasGeoEntities: geoMap.entities.length > 0,
+        overrideEnabled: worldState.overrideEnabled,
+        pinnedRenderModeRef,
+        close: () => setContextMenu(null),
+        dispatchTapAt,
+        runEdit,
+        mutateWorldEntity,
+        setGeoEditPrefill,
+        setCodexOpen,
+        setEditMode,
+        setEditRegion,
+        setEditInstruction,
+      }),
+    [
+      contextMenu,
+      phase,
+      page,
+      dispatchTapAt,
+      runEdit,
+      geoMap.entities.length,
+      mutateWorldEntity,
+      worldState.overrideEnabled,
+    ],
+  );
 
   const canGoBack = history.trailIdx > 0;
   const canGoForward = history.trailIdx < history.trail.length - 1;
@@ -2173,90 +903,6 @@ export default function PlayPage() {
     setViewMode("page");
   }, [history.items, showHistoryPage]);
 
-  // OUTWARD / zoom-out landed: mirror the persisted reparent into the live
-  // session — insert the container P, re-point the old root C under it (so the
-  // breadcrumb shows P above C), navigate to P, and refetch the geo store.
-  // Consecutive OUTWARD (ascend) hops in the current chain. Passed to the
-  // backend so a long zoom-out chain re-anchors past SCALE_OUTWARD_MAX_HOPS
-  // (multi-hop drift, chain_runner.py). Resets on any non-ascend navigation.
-  const outwardDepthRef = useRef(0);
-  useEffect(() => {
-    if (page?.relation !== "ascend") outwardDepthRef.current = 0;
-  }, [page?.nodeId, page?.relation]);
-  const onAscended = useCallback(
-    (a: Ascended) => {
-      spatialCancel();
-      const parentPage: Page = {
-        nodeId: a.parentNodeId,
-        sessionId,
-        query: a.pageTitle,
-        title: a.pageTitle,
-        imageDataUrl: a.imageDataUrl,
-        parentId: null,
-        sceneView: a.sceneView,
-        // The ascend route inserts the container node as relation:"ascend" —
-        // carry the same on the live Page so map chrome reads it correctly.
-        relation: "ascend",
-      };
-      setHistory((prev) => {
-        const items = prev.items.map((p) =>
-          p.nodeId === a.childNodeId ? { ...p, parentId: a.parentNodeId } : p,
-        );
-        const trail = [...prev.trail.slice(0, prev.trailIdx + 1), a.parentNodeId];
-        return { items: [...items, parentPage], trail, trailIdx: trail.length - 1 };
-      });
-      setPage(parentPage);
-      outwardDepthRef.current += 1; // one more consecutive OUTWARD hop
-      setPhase("ready");
-      setViewMode("page");
-      if (a.renderUnjudged) {
-        setEditVerdictChip({
-          text: "⚠ unverified render — critics were unavailable",
-          revertTo: null,
-        });
-      }
-      window.history.replaceState({}, "", playNodeUrl(sessionId, a.parentNodeId));
-      void geoRefetch();
-    },
-    [sessionId, geoRefetch, spatialCancel],
-  );
-  const { start: startAscend, pending: ascendPending, error: ascendError, candidate: ascendCandidate, dismiss: dismissAscend } =
-    useAscend(onAscended, page?.nodeId);
-  // OUTWARD is offered only from a ROOT page (a top-level map): it synthesizes the
-  // container ABOVE it. Gated by worldEnabled (client) + SCALE_OUTWARD (server).
-  const canAscend = Boolean(
-    worldEnabled && page?.nodeId && page.imageDataUrl && !page.parentId && !ascendPending,
-  );
-  const handleAscend = useCallback(() => {
-    if (!page?.nodeId || !page.imageDataUrl) return;
-    startAscend(sessionId, {
-      nodeId: page.nodeId,
-      query: page.query,
-      imageDataUrl: page.imageDataUrl,
-      aspectRatio: "16:9",
-      sceneView: page.sceneView ?? null,
-      styleAnchor: styleAnchor?.style ?? null,
-      suppressMapLabels: worldEnabled && worldDomLabels,
-      outwardDepth: outwardDepthRef.current,
-      outwardContext: buildOutwardContext({
-        nodeId: page.nodeId,
-        title: page.title,
-        query: page.query,
-        entities: worldState.entities,
-        geos: geoMap.entities,
-      }),
-    });
-  }, [
-    page,
-    sessionId,
-    startAscend,
-    styleAnchor,
-    worldEnabled,
-    worldDomLabels,
-    worldState.entities,
-    geoMap.entities,
-  ]);
-
   useKeyboardShortcuts({
     onBack: goBack,
     onForward: goForward,
@@ -2283,7 +929,6 @@ export default function PlayPage() {
 
   // Hydrate the session graph from the server when landing with ?continue=.
   // Pages are sorted by created_at on the server (see listNodesBySession).
-  const resumedNodes = useRef(new Set<string>());
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -2332,1177 +977,69 @@ export default function PlayPage() {
     }
   }, [phase]);
 
-  // Pre-resolve the 3-4 most click-worthy regions on the freshly rendered
-  // page. Pumps each candidate into prefetchCacheRef so clicks landing near
-  // them skip the VLM call. Runs once per nodeId. Disabled if the page lacks
-  // a stable nodeId (in-progress generation) — without a nodeId the bucket
-  // key is "noid" and would collide across pages. Disabled in World Mode:
-  // world taps route through geometry / cold resolver context, and candidate-
-  // only warm entries can carry stale enter_as/place_form classifications.
-  const precomputedRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (phase !== "ready") return;
-    if (worldEnabled) return;
-    if (!page?.imageDataUrl || !page.nodeId) return;
-    if (page.imageDataUrl.startsWith("http") && !page.imageDataUrl.startsWith("data:")) {
-      // Persisted images served from R2 are also fine — backend accepts URLs
-      // via the image-data-url field, but the precompute endpoint needs a
-      // data URL. Skip until we add http handling there.
-      // (Continuing past this in case of data: URL.)
-    }
-    const nodeId = page.nodeId;
-    if (precomputedRef.current.has(nodeId)) return;
-    precomputedRef.current.add(nodeId);
-    const ac = new AbortController();
-    const controller = ac;
-    void (async () => {
-      try {
-        // Backend expects a data URL; if the page was hydrated from R2 we
-        // skip — those pages already have whatever VLM context the user's
-        // prior session built up, and re-fetching them would be wasteful.
-        if (!page.imageDataUrl?.startsWith("data:")) return;
-        const trace = newTraceId();
-        const res = await fetch("/api/precompute-candidates", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            [TRACE_HEADER]: trace,
-          },
-          body: JSON.stringify({
-            image_data_url: page.imageDataUrl,
-            parent_title: page.title,
-            parent_query: page.query,
-            output_locale: resolveOutputLocale(outputLocale),
-            // 8 candidates × tighter bucket grid = most taps land in the cache.
-            max_candidates: 8,
-          }),
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          candidates?: {
-            x_pct: number;
-            y_pct: number;
-            subject: string;
-            style: string;
-            salience: number;
-            enter_as?: string;
-            place_form?: string;
-          }[];
-        };
-        if (!Array.isArray(data.candidates)) return;
-        const cache = prefetchCacheRef.current;
-        // Candidates count against their OWN allowance — one cheap batched
-        // call must not exhaust the hover budget and starve every other
-        // bucket of a full resolve (nudge/dive verdicts).
-        const counts = prefetchCandidateCountRef.current;
-        const scope = nodeId;
-        for (const c of data.candidates) {
-          if ((counts.get(scope) ?? 0) >= PRECOMPUTE_PER_PAGE) break;
-          const key = bucketKey(nodeId, c.x_pct, c.y_pct);
-          if (cache.has(key)) continue;
-          cache.set(key, {
-            subject: c.subject,
-            style: c.style,
-            ...(typeof c.enter_as === "string" ? { enter_as: c.enter_as } : {}),
-            ...(typeof c.place_form === "string" && c.place_form
-              ? { place_form: c.place_form }
-              : {}),
-          });
-          counts.set(scope, (counts.get(scope) ?? 0) + 1);
-          // LRU evict oldest entries when we exceed the global cap.
-          if (cache.size > PREFETCH_LRU_MAX) {
-            const oldestKey = cache.keys().next().value;
-            if (typeof oldestKey === "string") cache.delete(oldestKey);
-          }
-        }
-        hudEmit("precompute:candidates", {
-          node_id: nodeId,
-          count: data.candidates.length,
-          trace_id: trace,
-          t: nowMs(),
-        });
-      } catch {
-        // Best-effort — clicks fall back to on-demand resolution.
-      }
-    })();
-    return () => {
-      ac.abort();
-    };
-  }, [
+  usePlayPrecompute({
     phase,
-    page?.imageDataUrl,
-    page?.nodeId,
-    page?.title,
-    page?.query,
+    worldEnabled,
+    page,
     outputLocale,
     bucketKey,
+    prefetchCacheRef,
+    prefetchCandidateCountRef,
+  });
+
+  usePlayImageInteractions({
+    imgRef,
+    page,
+    phase,
+    sessionId,
+    imageTier,
+    loopWire,
+    devModel,
+    editMode,
+    outputLocale,
+    clipStatus,
+    styleAnchor,
     worldEnabled,
-  ]);
-
-  useEffect(() => {
-    const img = imgRef.current;
-    if (!img || !page?.imageDataUrl) return;
-    const currentImage = page.imageDataUrl;
-    const currentNodeId = page.nodeId;
-    const cache = prefetchCacheRef.current;
-    const inflight = prefetchInflightRef.current;
-
-    const pageBucketCounts = prefetchPerPageCountRef.current;
-    const pageScope = currentNodeId ?? "noid";
-
-    const firePrefetch = (xPct: number, yPct: number) => {
-      const key = bucketKey(currentNodeId, xPct, yPct);
-      if (prefetchCurrentKeyRef.current === key) return;
-      prefetchCurrentKeyRef.current = key;
-      // Skip only FULLY resolved buckets. A candidate-only entry (precompute:
-      // subject/style/enter_as, no groundable verdict) is upgrade-eligible —
-      // hovering the hottest spots earns them blank-tap + confidence data.
-      if (isHoverResolved(cache.get(key))) return;
-      if ((pageBucketCounts.get(pageScope) ?? 0) >= PREFETCH_PER_PAGE) return;
-      // Serial: cancel any prior in-flight prefetch — only the latest hover
-      // is interesting, and parallel multi-MB POSTs are the cost we're
-      // worried about most.
-      inflight.forEach((ac) => ac.abort());
-      inflight.clear();
-      const ac = new AbortController();
-      inflight.set(key, ac);
-      hudEmit("prefetch:inflight", { n: inflight.size });
-      // The per-page budget is consumed only on a SUCCESSFUL cache write below
-      // (mirroring the precompute path). Counting it up-front would let a few
-      // empty/failed resolves exhaust the budget and kill prefetch for the page.
-      void (async () => {
-        try {
-          const res = await fetch("/api/resolve-click", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              image_data_url: currentImage,
-              x_pct: xPct,
-              y_pct: yPct,
-              parent_title: page.title,
-              parent_query: page.query,
-              output_locale: resolveOutputLocale(outputLocale),
-            }),
-            signal: ac.signal,
-          });
-          if (!res.ok) return;
-          const data = (await res.json()) as {
-            subject?: string;
-            style?: string;
-            subject_context?: string;
-            groundable?: boolean;
-            confidence?: number;
-            point?: { x: number; y: number } | null;
-            bbox?: { x: number; y: number; w: number; h: number } | null;
-            enter_as?: string;
-            place_form?: string;
-          };
-          if (data.subject) {
-            // Merge over any candidate-only entry so its fields (e.g. a
-            // precompute enter_as) survive when the resolve omits them; the
-            // fresh hover resolve wins on every field it carries.
-            const prior = cache.get(key);
-            cache.set(key, {
-              ...(prior ?? {}),
-              subject: data.subject,
-              style: data.style ?? "",
-              subject_context: data.subject_context ?? "",
-              ...(typeof data.groundable === "boolean"
-                ? { groundable: data.groundable }
-                : {}),
-              ...(typeof data.confidence === "number"
-                ? { confidence: data.confidence }
-                : {}),
-              ...(data.point ? { point: data.point } : {}),
-              ...(data.bbox ? { bbox: data.bbox } : {}),
-              ...(typeof data.enter_as === "string"
-                ? { enter_as: data.enter_as }
-                : {}),
-              ...(typeof data.place_form === "string" && data.place_form
-                ? { place_form: data.place_form }
-                : {}),
-            });
-            pageBucketCounts.set(
-              pageScope,
-              (pageBucketCounts.get(pageScope) ?? 0) + 1
-            );
-            // Bound the cache so a long session doesn't grow Map<> forever.
-            // FIFO eviction is fine — cache entries are independent.
-            while (cache.size > PREFETCH_LRU_MAX) {
-              const oldest = cache.keys().next().value;
-              if (oldest === undefined) break;
-              cache.delete(oldest);
-            }
-          }
-        } catch {
-          // Best-effort. Click handler will fall back to the in-band VLM.
-        } finally {
-          inflight.delete(key);
-          hudEmit("prefetch:inflight", { n: inflight.size });
-        }
-      })();
-    };
-
-    // World Mode "semi": a blocking click resolve so we can ask the model's
-    // clarifying questions before entering. Returns the parsed payload or null.
-    const resolveClickRemote = async (
-      xPct: number,
-      yPct: number
-    ): Promise<{
-      subject?: string;
-      style?: string;
-      subject_context?: string;
-      enter_as?: string;
-      place_form?: string;
-      clarifiers?: string[];
-      surroundings?: string;
-    } | null> => {
-      try {
-        const res = await fetch("/api/resolve-click", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            image_data_url: currentImage,
-            x_pct: xPct,
-            y_pct: yPct,
-            parent_title: page.title,
-            parent_query: page.query,
-            output_locale: resolveOutputLocale(outputLocale),
-            world_mode: true,
-            autonomy: "semi",
-          }),
-        });
-        if (!res.ok) return null;
-        return await res.json();
-      } catch {
-        return null;
-      }
-    };
-
-    const handler = async (evt: MouseEvent) => {
-      // "🔍 Zoom in here" pin: read + clear FIRST, whatever happens next — a
-      // guard return, a cancelled hint, or a failed generate must never leak
-      // the pinned mode into the NEXT tap. dispatchEvent runs this handler
-      // synchronously inside dispatchTapAt, so set-then-dispatch can't race.
-      const pinnedRenderMode = pinnedRenderModeRef.current;
-      pinnedRenderModeRef.current = null;
-      const placeIntent = placeIntentRef.current;
-      placeIntentRef.current = null;
-      if (phase === "generating" || spatialPendingRef.current) return;
-      if (editMode) return;
-      if (clickInFlightRef.current) return;
-      // Stroke release also fires `click` — suppress so we don't generate
-      // twice. The stroke handler already kicked off a generate.
-      if (strokeActiveRef.current) {
-        strokeActiveRef.current = false;
-        return;
-      }
-      const click = normalizeClickOnImage(evt, img);
-      if (!click) return;
-      if (lifeModeRef.current) {
-        setLife(false);
-        const rect = img.getBoundingClientRect();
-        const action = await promptForHint(evt.clientX - rect.left, evt.clientY - rect.top, "What should it do? Enter lets it choose.");
-        if (action === null) return;
-        const subject = entityAtPoint(worldState.entities, currentNodeId ?? null, click.x_pct, click.y_pct)?.entity.name
-          ?? (await resolveClickRemote(click.x_pct, click.y_pct))?.subject ?? "";
-        startObjectClipRef.current?.({ x_pct: click.x_pct, y_pct: click.y_pct, subject, action: action.trim() }, currentImage, page.title);
-        return;
-      }
-      const hits = worldEnabled ? placeCandidates(geoMap.entities, worldState.entities, currentNodeId ?? "", page.sceneView, click) : [];
-      if (worldEnabled && inspectMode && !placeIntent) {
-        if (noteDirty.current && !window.confirm("Discard unsaved note changes?")) return;
-        setSelectedPlaceId(hits[0]?.id ?? null); setInspectorOpen(true);
-        return;
-      }
-      if (hits.length > 1 && !placeIntent && !pinnedRenderMode) {
-        setPlaceChoice({ places: hits, click });
-        return;
-      }
-      const selectedPlace = placeIntent ? geoMap.entities.find(e => e.id === placeIntent.id) : hits[0];
-      // Claim the slot synchronously before any await — protects the window
-      // between setMorphFx and React installing a new effect with
-      // phase==="generating".
-      clickInFlightRef.current = true;
-      // World Mode: a plain re-tap near an already-entered spot REOPENS that
-      // saved place instead of generating a new one — the persistence that
-      // makes the atlas read as one continuous world.
-      if (worldEnabled && !evt.metaKey && !evt.ctrlKey) {
-        // An explicit "Zoom in here" outranks the revisit shortcut — the
-        // user said closer, not back.
-        const revisitId = pinnedRenderMode || placeIntent?.newView
-          ? null
-          : findRevisitTarget(history.items, currentNodeId, click, undefined, selectedPlace ? { geoId: selectedPlace.id, kind: TAP_ENTER_DIRECT_ENABLED || placeIntent || page.sceneView?.closeup ? "scene" : "closeup" } : undefined);
-        if (revisitId) {
-          clickInFlightRef.current = false;
-          selectFromMap(revisitId);
-          return;
-        }
-      }
-      // ⌘/Ctrl + click → float an inline hint input at the click point
-      // and await the user's note (or null on cancel). Captured before any
-      // ripple/morph state so the bubble is the first thing they see; on
-      // cancel we release the in-flight slot so the next click is honored.
-      let hint = placeIntent?.note ?? "";
-      // The user's set-your-view override from the click-detail popover (if any).
-      let geoOverride: GeoTapOverride | undefined = placeIntent?.override;
-      // World Mode "semi": resolve the tap up front and, when the model has
-      // clarifying questions, ask them in the hint bubble before entering.
-      let worldResolved:
-        | {
-            subject?: string;
-            style?: string;
-            subject_context?: string;
-            enter_as?: string;
-            place_form?: string;
-            clarifiers?: string[];
-            surroundings?: string;
-          }
-        | null = null;
-      if (
-        worldEnabled &&
-        worldAutonomy === "semi" &&
-        !selectedPlace &&
-        !evt.metaKey &&
-        !evt.ctrlKey
-      ) {
-        worldResolved = await resolveClickRemote(click.x_pct, click.y_pct);
-        const questions = (worldResolved?.clarifiers ?? []).join("  ·  ");
-        if (questions) {
-          const rect = img.getBoundingClientRect();
-          const raw = await promptForHint(
-            evt.clientX - rect.left,
-            evt.clientY - rect.top,
-            questions
-          );
-          if (raw === null) {
-            clickInFlightRef.current = false;
-            return;
-          }
-          hint = raw;
-        }
-      } else if (evt.metaKey || evt.ctrlKey) {
-        const rect = img.getBoundingClientRect();
-        const px2 = evt.clientX - rect.left;
-        const py2 = evt.clientY - rect.top;
-        // On a geo-enterable place, open the structured "set your view" popover
-        // (mounts the observer/gaze editor); otherwise keep the plain hint bubble.
-        // The world_map seeds a beat after a generation and this handler's geoMap
-        // closure can lag it — so the FIRST ⌘-tap after a gen would see no
-        // entities and silently fall to the hint. Fetch fresh when it's empty.
-        let geoEntities = geoMap.entities;
-        let geoBounds = geoMap.bounds;
-        if (worldEnabled && geoEntities.length === 0) {
-          const fresh = (await fetch(
-            `/api/world/${encodeURIComponent(sessionId)}/map`,
-          )
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)) as
-            | { entities: WorldEntityGeo[]; bounds: MapCrop }
-            | null;
-          if (fresh?.entities?.length) {
-            geoEntities = fresh.entities;
-            geoBounds = fresh.bounds;
-          }
-        }
-        const previewTap =
-          worldEnabled && geoEntities.length > 0
-            ? geoTapRequest(
-                { entities: geoEntities, bounds: geoBounds },
-                page.nodeId ?? "",
-                click,
-                16 / 9,
-                undefined,
-                // Preview in the CURRENT frame too (children of the place you're
-                // inside), so the ⌘-popover nests deeper rather than re-routing
-                // to a city landmark.
-                page.sceneView,
-              )
-            : null;
-        const previewObserver = previewTap?.scene_view.observer ?? null;
-        if (previewTap && previewObserver) {
-          // Frame the editor on the camera↔place axis (not the whole city).
-          const focusEnt = geoEntities.find((e) => e.id === previewTap.focus_id);
-          const fx = focusEnt?.pos.x ?? previewObserver.pos.x;
-          const fy = focusEnt?.pos.y ?? previewObserver.pos.y;
-          const cx = (previewObserver.pos.x + fx) / 2;
-          const cy = (previewObserver.pos.y + fy) / 2;
-          const span = Math.max(
-            Math.abs(previewObserver.pos.x - fx),
-            Math.abs(previewObserver.pos.y - fy),
-            focusEnt?.footprint.w ?? 10,
-          ) * 2.5;
-          const editorCrop: MapCrop = {
-            x: cx - span / 2,
-            y: cy - span / 2,
-            w: span,
-            h: span,
-          };
-          const detail = await promptForClickDetail({
-            xPx: px2,
-            yPx: py2,
-            entities: previewTap.layout_entities,
-            crop: editorCrop,
-            initial: {
-              observer: previewObserver,
-              level: previewTap.scene_view.level,
-              focusLabel: previewTap.focus_label ?? "here",
-              canSubmap: false,
-              mode: "scene",
-            },
-          });
-          if (detail === null) {
-            clickInFlightRef.current = false;
-            return;
-          }
-          hint = detail.note;
-          geoOverride = {
-            observer: detail.observer,
-            level: detail.level,
-            // The projection pill (absent = auto: the backend policy decides).
-            ...(detail.view ? { view: detail.view } : {}),
-          };
-        } else {
-          const raw = await promptForHint(px2, py2);
-          if (raw === null) {
-            clickInFlightRef.current = false;
-            return;
-          }
-          hint = raw;
-        }
-      }
-      const rect = img.getBoundingClientRect();
-      const px = evt.clientX - rect.left;
-      const py = evt.clientY - rect.top;
-      setClickRipple({ xPx: px, yPx: py, key: Date.now() });
-      const reduceMotion =
-        typeof window !== "undefined" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      // The prefetch verdict is needed BEFORE the morph starts: it decides both
-      // the blank-tap rejection below and whether the wait-phase may DIVE (only
-      // a tap that is KNOWN to zoom-continue earns the push-in — anything else
-      // gets the honest shimmer). Skip when a hint is present (the prefetch was
-      // resolved without the user's note) or in World Mode (backend classifies).
-      const cached =
-        hint || worldEnabled
-          ? undefined
-          : cache.get(bucketKey(currentNodeId, click.x_pct, click.y_pct));
-      const willZoom =
-        !hint &&
-        !worldEnabled &&
-        !wanderingRef.current &&
-        cached?.groundable !== false &&
-        (cached?.enter_as === "scene" || cached?.enter_as === "submap");
-      // Dive converges on the CLAMPED region-crop centre (an edge tap clamps
-      // the crop inward, and the arrival renders that crop) — in element px
-      // over the object-fit:contain content rect.
-      let diveOx = px;
-      let diveOy = py;
-      if (willZoom) {
-        const content = objectContainRect(
-          rect.width,
-          rect.height,
-          img.naturalWidth,
-          img.naturalHeight
-        );
-        if (content) {
-          const o = diveOriginPx(click.x_pct, click.y_pct, REGION_FRAC, content);
-          diveOx = o.x;
-          diveOy = o.y;
-        }
-      }
-      if (!SPATIAL_TRANSITIONS_ENABLED) setMorphFx({
-        ox: diveOx,
-        oy: diveOy,
-        prevImg: currentImage,
-        nextImg: null,
-        phase: "wait",
-        isFinal: false,
-        startedAt: nowMs(),
-        reduceMotion,
-        dive: willZoom,
-      });
-      hudEmit("morph:start", { ox: diveOx, oy: diveOy, t: nowMs() });
-      let annotated = currentImage;
-      try {
-        annotated = await annotateClickPoint(
-          currentImage,
-          click.x_pct,
-          click.y_pct,
-          page.nodeId,
-        );
-      } catch {
-        // Fall back to the raw image + numeric coords if canvas taint or
-        // decode failed. VLM still gets the text coords as a hint.
-      }
-      // HUD visibility for the silent hover warming (UI_AUDIT #10): count
-      // only clicks where the shortcut was eligible — a deliberate skip
-      // (hint / world mode) is neither a hit nor a miss.
-      if (!hint && !worldEnabled) {
-        hudEmit(cached ? "prefetch:hit" : "prefetch:miss", {});
-      }
-      // Smarter taps: the resolver confidently flagged this spot as empty
-      // (open sky / water / blank margin). Don't burn a generation on a
-      // confabulated page — undo the bloom and give a gentle "nothing here".
-      // Only when we have a prewarmed verdict (a deliberate tap is usually
-      // hover-warmed); cold taps fall through to the normal path unchanged.
-      if (!hint && !worldEnabled && cached?.groundable === false) {
-        setMorphFx(null);
-        setClickRipple(null);
-        setBlankTap({ xPx: px, yPx: py, key: Date.now() });
-        hudEmit("morph:end", { duration_ms: 0, t: nowMs() });
-        clickInFlightRef.current = false;
-        return;
-      }
-      // Image conditioning: build the weighted reference stack from the CLEAN
-      // parent (not the marker-annotated one) — region crop at the tap → whole
-      // parent → session root as the anti-drift anchor (skipped when this page
-      // *is* the root). Best-effort; on failure we send nothing → text-only.
-      // The persistent style exemplar (pinned style page, else the root render)
-      // rides as the strong "style" role so an enter can't drift the art medium.
-      const styleRefUrl =
-        (styleAnchor
-          ? history.items.find((p) => p.nodeId === styleAnchor.nodeId)
-              ?.imageDataUrl
-          : null) ??
-        history.items.find((p) => p.parentId == null)?.imageDataUrl ??
-        null;
-      // Close the geometric loop: a tap on the seeded world map → an observer
-      // pose + the projected layout, so the entered scene is steered and
-      // grounded by where the entities actually are. Only when World Mode is on
-      // AND the geo world is seeded; null falls back to the existing World Mode
-      // path. generate.py acts on these only under WORLD_GEOMETRY_GEN /
-      // VLM_GROUNDING, so sending them is otherwise inert.
-      // The world_map seeds a beat after a generation and this handler's geoMap
-      // closure can lag it — so a tap right after a gen would see no entities,
-      // produce a null geoTap, and persist the entered node with scene_view:null
-      // (which breaks all downstream nesting). Fetch fresh when empty.
-      let geoEntities = geoMap.entities;
-      let geoBounds = geoMap.bounds;
-      // World OFF also needs the geos now: wideRegionCut hit-tests them to
-      // route river-style taps to the zoom-cut. Cheap, and only when empty.
-      if (geoEntities.length === 0) {
-        const fresh = (await fetch(
-          `/api/world/${encodeURIComponent(sessionId)}/map`,
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)) as
-          | { entities: WorldEntityGeo[]; bounds: MapCrop }
-          | null;
-        if (fresh?.entities?.length) {
-          geoEntities = fresh.entities;
-          geoBounds = fresh.bounds;
-        }
-      }
-      const geoTap = selectedPlace && (placeIntent || TAP_ENTER_DIRECT_ENABLED)
-        ? geoTapForEntity({ entities: geoEntities, bounds: geoBounds }, page.nodeId ?? "", selectedPlace, 16 / 9, page.sceneView, geoOverride)
-        : worldEnabled && geoEntities.length > 0
-          ? geoTapRequest(
-              { entities: geoEntities, bounds: geoBounds },
-              page.nodeId ?? "",
-              { x_pct: click.x_pct, y_pct: click.y_pct },
-              16 / 9,
-              geoOverride,
-              // Route in the CURRENT frame: on the city map this is the whole
-              // map; INSIDE a place it's that place's children, so the tap nests
-              // one level deeper instead of resolving to a city landmark.
-              page.sceneView,
-              { enterDirect: TAP_ENTER_DIRECT_ENABLED },
-            )
-          : null;
-      // W1/W2 fallback chain: the geometric route fell through on a map frame
-      // (the tap landed on baked-in lettering or unmapped parchment). Without
-      // this, the request rides the classic FRESH path — which ignores image
-      // refs — and that is the "brand-new unrelated city near the river" bug.
-      //   ① label match: the VLM's subject names a mapped place (the tap hit
-      //     the map's LETTERING) → enter that entity, footprint-hit semantics.
-      //   ② degrade (kill-switch): zoom-continue the clicked region — a
-      //     faithful Kontext cut of the map, never a reinvention.
-      let fallbackTap: GeoTap | null = null;
-      if (
-        worldEnabled &&
-        !geoTap &&
-        geoEntities.length > 0 &&
-        (!page.sceneView || page.sceneView.level === "map")
-      ) {
-        const matched = worldResolved?.subject
-          ? matchEntityLabel(worldResolved.subject, geoEntities)
-          : null;
-        if (matched) {
-          fallbackTap = geoTapForEntity(
-            { entities: geoEntities, bounds: geoBounds },
-            page.nodeId ?? "",
-            matched,
-            16 / 9,
-            page.sceneView,
-          );
-        } else if (WORLD_TAP_DEGRADE_ENABLED) {
-          fallbackTap = degradedSubmapTap(
-            { entities: geoEntities, bounds: geoBounds },
-            page.nodeId ?? "",
-            { x_pct: click.x_pct, y_pct: click.y_pct },
-            16 / 9,
-            page.sceneView,
-          );
-        }
-      }
-      const worldTap = geoTap ?? fallbackTap;
-      // Scene-level closeup (the ladder inside entered scenes): a tap on a
-      // codex-localized entity zooms it before entering. The image-registered
-      // bbox beats the bearing-recovered geometry, so this WINS over geoTap
-      // when both resolve (spread last below).
-      const sceneCloseup =
-        worldEnabled && !selectedPlace && page.sceneView && page.sceneView.level !== "map"
-          ? sceneCloseupSpec(
-              worldState.entities,
-              page.nodeId,
-              { x_pct: click.x_pct, y_pct: click.y_pct },
-              page.sceneView,
-              TAP_ENTER_DIRECT_ENABLED,
-            )
-          : null;
-      // Conditioning refs are built AFTER routing so the region crop can BE
-      // the routing window (closeup/submap: the reference IS the promise; a
-      // transition tap from a closeup uses the whole frame-filling image as
-      // the region — the enter starts tight and the step-in judge measures
-      // tight). Classic taps keep the click-centered crop, byte-identical.
-      let condition = { urls: [] as string[], roles: [] as string[] };
-      try {
-        const regionSpec = sceneCloseup
-          ? sceneCloseup.kind === "closeup"
-            ? { box: sceneCloseup.regionBox }
-            : ({ whole: true } as const)
-          : worldTap
-            ? regionBoxFor(worldTap, page.sceneView ?? null)
-            : null;
-        condition = await buildConditionRefs({
-          parentDataUrl: currentImage,
-          parentNodeId: page.nodeId,
-          styleDataUrl: styleRefUrl !== currentImage ? styleRefUrl : null,
-          click: { xPct: click.x_pct, yPct: click.y_pct },
-          ...(regionSpec && "box" in regionSpec
-            ? { regionBox: regionSpec.box }
-            : {}),
-          ...(regionSpec && "whole" in regionSpec ? { regionWhole: true } : {}),
-        });
-      } catch {
-        // leave condition empty → text-only generation
-      }
-      // The world map's geometry as pixels: the entered place's siblings, in
-      // the absolute frame the enter camera stands in (zoom-out safe).
-      let layoutControl: LayoutControl | null = null;
-      if (WORLD_LAYOUT_CONTROL_ENABLED && condition.urls.length && worldTap?.kind === "scene" && worldTap.scene_view.observer) {
-        const frameParentId = geoEntities.find((e) => e.id === worldTap.focus_id)?.parent_id ?? null;
-        const rendered = renderLayoutControl(
-          toAbsoluteEntities(geoEntities, geoEntities),
-          worldTap.scene_view.observer,
-          480,
-          270,
-          frameParentId,
-          0,
-          // Pitched roofs, as the walk sends: flat lids read as shoeboxes.
-          true,
-        );
-        const url = rendered.visible.length ? layoutControlDataUrl(rendered) : null;
-        if (url) {
-          layoutControl = rendered;
-          condition = { urls: [...condition.urls, url], roles: [...condition.roles, "layout"] };
-        }
-      }
-      // World OFF + a wide mapped region (the river): a fresh re-composition
-      // relocates landmarks, so zoom-cut the map instead (see wideRegionCut).
-      const wideCut =
-        !worldEnabled && geoEntities.length > 0
-          ? wideRegionCut(
-              { entities: geoEntities, bounds: geoBounds },
-              page.nodeId ?? "",
-              { x_pct: click.x_pct, y_pct: click.y_pct },
-              16 / 9,
-              page.sceneView,
-            )
-          : null;
-      void generate({
-        query: page.query,
-        aspect_ratio: "16:9",
-        web_search: true,
-        session_id: page.sessionId,
-        current_node_id: page.nodeId ?? "",
-        mode: "tap",
-        transitionSeed: captureTransition(page, click, worldTap?.focus_id ?? null, worldState.entities, geoEntities),
-        ...(worldEnabled && STRICT_WORLD_ENABLED ? { strict_world: true } : {}),
-        ...(worldEnabled && STRICT_WORLD_ENABLED && worldTap?.kind === "scene" && (!page.sceneView || page.sceneView.level === "map") ? { arrival_intent: "exterior" as const } : {}),
-        ...(worldTap?.focus_id ? { target_geo_id: worldTap.focus_id } : {}),
-        image: annotated,
-        parent_query: page.query,
-        parent_title: page.title,
-        click,
-        image_tier: imageTier,
-        ...loopWire,
-        ...(devModel ? { image_model: devModel } : {}),
-        output_locale: resolveOutputLocale(outputLocale),
-        ...(condition.urls.length
-          ? {
-              condition_image_urls: condition.urls,
-              condition_roles: condition.roles,
-            }
-          : {}),
-        ...(hint ? { click_hint: hint } : {}),
-        ...(cached
-          ? {
-              prefetched_subject: cached.subject,
-              prefetched_style: cached.style,
-              ...(cached.subject_context
-                ? { prefetched_subject_context: cached.subject_context }
-                : {}),
-              // Zoomable classification → the backend routes this tap to the
-              // faithful Kontext zoom (TAP_ZOOM_CONTINUE). Withheld while
-              // Wandering: auto-taps stay topical, or compounding region
-              // crops would degrade the descent after a few hops.
-              ...(cached.enter_as &&
-              (cached.enter_as === "scene" || cached.enter_as === "submap") &&
-              !wanderingRef.current
-                ? { prefetched_enter_as: cached.enter_as as EnterAs }
-                : {}),
-              // place_form rides under the SAME wander rule as enter_as: a
-              // wander auto-tap withholds every prefetched classification so
-              // the in-band resolve decides everything for that hop.
-              ...(cached.place_form && !wanderingRef.current
-                ? { prefetched_place_form: cached.place_form }
-                : {}),
-            }
-          : {}),
-        // World Mode "semi" already resolved the tap → reuse it (skips the
-        // backend's own VLM round-trip) and carry the place framing.
-        ...(worldResolved?.subject
-          ? {
-              prefetched_subject: worldResolved.subject,
-              prefetched_style: worldResolved.style ?? "",
-              ...(worldResolved.subject_context
-                ? { prefetched_subject_context: worldResolved.subject_context }
-                : {}),
-            }
-          : {}),
-        ...(worldResolved?.surroundings
-          ? { prefetched_surroundings: worldResolved.surroundings }
-          : {}),
-        // World "semi" is the OTHER warm path (the blocking client resolve
-        // makes the backend skip its own VLM) — hand its place_form back or
-        // interiors would depend on autonomy mode the same way they depended
-        // on cache temperature.
-        ...(worldResolved?.place_form
-          ? { prefetched_place_form: worldResolved.place_form }
-          : {}),
-        ...(worldEnabled
-          ? {
-              world_mode: true,
-              autonomy: worldAutonomy,
-              ...(worldDomLabels ? { suppress_map_labels: true } : {}),
-              // The ladder's descent signal: entering from a closeup frame
-              // goes to ground level (the closeup WAS the establishing shot).
-              ...(page.sceneView?.closeup === true
-                ? { from_closeup: true }
-                : {}),
-              ...(enterAsToRenderMode(worldResolved?.enter_as) !== "explainer"
-                ? { render_mode: enterAsToRenderMode(worldResolved?.enter_as) }
-                : {}),
-            }
-          : {}),
-        ...(worldTap
-          ? {
-              scene_view: worldTap.scene_view,
-              // The block render's occlusion-correct boxes, so the layout words,
-              // the layout image and the grounding check describe one scene.
-              expected_layout: layoutControl
-                ? layoutControl.visible.map(({ color: _color, pixels: _pixels, ...box }) => box)
-                : worldTap.expected_layout,
-              ...(layoutControl
-                ? { layout_legend: layoutControl.visible.flatMap((v) => (v.color ? [{ color: v.color, label: v.label }] : [])) }
-                : {}),
-              // Enter the aligned-zoom path: a submap stays in map mode and
-              // zoom-continues (Kontext) rather than a loose fresh gen, so the
-              // sub-map is a true zoom of the tapped region. A scene first-enter
-              // keeps the (reprojecting) fresh path until B2 wires the guarded
-              // scene→scene continuation. Spread last so it wins.
-              // closeup + submap both ride the Kontext zoom-continue (the
-              // high-consistency op); only a true transition tap enters.
-              render_mode:
-                worldTap.kind === "scene" ? "place_scene" : "place_submap",
-              // Magnified baked lettering always garbles ("The Great kee") —
-              // closeups render text-free regardless of the labels pill; the
-              // name lives in the page title / DOM labels.
-              ...(worldTap.kind === "closeup"
-                ? { suppress_map_labels: true }
-                : {}),
-              // The geometric tap KNOWS which entity you hit (by coordinates) —
-              // make it the subject so tapping the Tower of Art enters the Tower,
-              // overriding the looser VLM read that picked its container. Spread
-              // last so it wins over the cached / world-resolved subjects above.
-              ...(worldTap.focus_label
-                ? { prefetched_subject: worldTap.focus_label }
-                : {}),
-              // Anchor the entity's IDENTITY across zoom levels: feed its
-              // appearance as the authoritative subject context, view-neutral so
-              // it carries the materials/architecture (ancient stone, concentric
-              // rings) without forcing the angle it was captured at.
-              ...(viewNeutralAppearance(worldTap.focus_visual)
-                ? {
-                    prefetched_subject_context: viewNeutralAppearance(
-                      worldTap.focus_visual,
-                    ),
-                  }
-                : {}),
-              // FAITHFUL backdrop: the focus's frame-mates straight from the geo
-              // (real bearings + appearances), so a stepped-into scene draws the
-              // SAME landmarks the map shows in the right directions — overriding
-              // the VLM-invented surroundings above (worldTap is spread last → wins).
-              ...(worldTap.surroundings
-                ? { prefetched_surroundings: worldTap.surroundings }
-                : {}),
-              // Sightline-culled (scene taps): the surroundings are VIEW-relative
-              // and the out-of-frustum landmarks ride as an explicit do-not-draw
-              // list — what the camera can't see never bleeds into the backdrop.
-              ...(worldTap.surroundings_pov
-                ? {
-                    surroundings_pov: true,
-                    ...(worldTap.surroundings_behind
-                      ? { surroundings_behind: worldTap.surroundings_behind }
-                      : {}),
-                  }
-                : {}),
-            }
-          : {}),
-        // Scene-level ladder (spread after worldTap so the image-registered
-        // bbox closeup wins over the bearing-recovered geometry route).
-        ...(sceneCloseup
-          ? sceneCloseup.kind === "closeup"
-            ? {
-                render_mode: "place_closeup" as const,
-                scene_view: {
-                  ...sceneCloseup.sceneView,
-                  node_id: page.nodeId ?? "",
-                },
-                expected_layout: [],
-                prefetched_subject: sceneCloseup.name,
-              }
-            : {
-                render_mode: "place_scene" as const,
-                prefetched_subject: sceneCloseup.name,
-              }
-          : {}),
-        // The world-off zoom-cut: same submap continuation a world-mode submap
-        // tap rides (Kontext on the region crop), so the river page is a CUT of
-        // the map, not a re-imagined city. Spread last so the subject wins.
-        ...(wideCut
-          ? {
-              render_mode: "place_submap",
-              prefetched_subject: wideCut.focus_label,
-              ...(viewNeutralAppearance(wideCut.focus_visual)
-                ? {
-                    prefetched_subject_context: viewNeutralAppearance(
-                      wideCut.focus_visual,
-                    ),
-                  }
-                : {}),
-              ...(wideCut.surroundings
-                ? { prefetched_surroundings: wideCut.surroundings }
-                : {}),
-            }
-          : {}),
-        // The context menu's explicit optical zoom: the user SAID "closer,
-        // not inside", so this one-shot pin outranks every heuristic
-        // render_mode above (worldTap / sceneCloseup / wideCut) — spread last.
-        ...(pinnedRenderMode ? { render_mode: pinnedRenderMode } : {}),
-        ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-      });
-    };
-    const move = (evt: PointerEvent) => {
-      if (evt.pointerType === "touch") return;
-      const rect = img.getBoundingClientRect();
-      // Enter affordance (W3): the crosshair grows an "enter" ring over an
-      // enterable place — world mode, map frames only. Pure footprint
-      // hit-test against the in-closure geo map; a lagging closure just
-      // delays the ring one render, same trade the tap handler accepts.
-      let hoverEnterable = false;
-      if (
-        worldEnabled &&
-        geoMap.entities.length > 0 &&
-        (!page?.sceneView || page.sceneView.level === "map")
-      ) {
-        const pointer = normalizeClickOnImage(evt, img);
-        if (pointer) {
-          const frame = page?.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
-          // Nested places resolve to their absolute map pos/footprint —
-          // post-ascend the whole map is nested, so the old top-level-only
-          // filter killed the enter ring everywhere.
-          hoverEnterable =
-            focusOnMap(
-              toAbsoluteEntities(
-                geoMap.entities.filter((e) => e.kind === "place"),
-                geoMap.entities,
-              ),
-              frame,
-              pointer,
-            ) != null;
-        }
-      }
-      setHoverPos({
-        xPx: evt.clientX - rect.left,
-        yPx: evt.clientY - rect.top,
-        enterable: hoverEnterable,
-      });
-      if (editDragStartRef.current) {
-        const s = editDragStartRef.current;
-        const cur = { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
-        setEditDragRect({
-          left: Math.min(s.x, cur.x),
-          top: Math.min(s.y, cur.y),
-          width: Math.abs(cur.x - s.x),
-          height: Math.abs(cur.y - s.y),
-        });
-        return;
-      }
-      if (phase === "generating" || editMode) return;
-      if (clipStatus !== "off") return;
-      // While a stroke is active, accumulate points instead of prefetching.
-      if (strokeActiveRef.current) {
-        const click = normalizeClickOnImage(evt, img);
-        if (!click) return;
-        const last =
-          strokePointsRef.current[strokePointsRef.current.length - 1];
-        if (
-          last &&
-          Math.abs(last.x_pct - click.x_pct) < 0.005 &&
-          Math.abs(last.y_pct - click.y_pct) < 0.005
-        ) {
-          return;
-        }
-        strokePointsRef.current = [...strokePointsRef.current, click];
-        const px = evt.clientX - rect.left;
-        const py = evt.clientY - rect.top;
-        setStrokeState((prev) =>
-          prev
-            ? {
-                points: [...prev.points, click],
-                pxPoints: [...prev.pxPoints, { x: px, y: py }],
-              }
-            : prev
-        );
-        return;
-      }
-      const click = normalizeClickOnImage(evt, img);
-      if (!click) return;
-      if (worldEnabled) return;
-      if (prefetchTimerRef.current !== null) {
-        window.clearTimeout(prefetchTimerRef.current);
-      }
-      prefetchTimerRef.current = window.setTimeout(() => {
-        firePrefetch(click.x_pct, click.y_pct);
-      }, 450);
-    };
-    const down = (evt: PointerEvent) => {
-      // Select-area edit: plain drag while editMode is on (every other image
-      // gesture early-returns on editMode, so this is additive by construction).
-      if (
-        EDIT_REGION_ENABLED &&
-        editMode &&
-        evt.pointerType !== "touch" &&
-        phase !== "generating"
-      ) {
-        const rect = img.getBoundingClientRect();
-        editDragStartRef.current = {
-          x: evt.clientX - rect.left,
-          y: evt.clientY - rect.top,
-        };
-        evt.preventDefault();
-        try {
-          img.setPointerCapture(evt.pointerId);
-        } catch {
-          /* no-op */
-        }
-        return;
-      }
-      if (!evt.shiftKey) return;
-      if (evt.pointerType === "touch") return;
-      if (phase === "generating" || editMode) return;
-      if (clipStatus !== "off") return;
-      const click = normalizeClickOnImage(evt, img);
-      if (!click) return;
-      evt.preventDefault();
-      try {
-        img.setPointerCapture(evt.pointerId);
-      } catch {
-        /* no-op */
-      }
-      strokeActiveRef.current = true;
-      strokePointsRef.current = [click];
-      const rect = img.getBoundingClientRect();
-      const px = evt.clientX - rect.left;
-      const py = evt.clientY - rect.top;
-      setStrokeState({
-        points: [click],
-        pxPoints: [{ x: px, y: py }],
-      });
-    };
-    const up = async (evt: PointerEvent) => {
-      if (editDragStartRef.current) {
-        const s = editDragStartRef.current;
-        editDragStartRef.current = null;
-        setEditDragRect(null);
-        try {
-          img.releasePointerCapture(evt.pointerId);
-        } catch {
-          /* no-op */
-        }
-        const rect = img.getBoundingClientRect();
-        // A drag commits a selection; a plain click clears it.
-        setEditRegion(
-          dragToRegion(
-            s,
-            { x: evt.clientX - rect.left, y: evt.clientY - rect.top },
-            rect.width,
-            rect.height,
-            img.naturalWidth,
-            img.naturalHeight
-          )
-        );
-        return;
-      }
-      if (!strokeActiveRef.current) return;
-      try {
-        img.releasePointerCapture(evt.pointerId);
-      } catch {
-        /* no-op */
-      }
-      // Snapshot the stroke before clearing UI state. Read from the ref
-      // because state may not have flushed since the last pointermove.
-      const snapPoints = strokePointsRef.current;
-      const release = () => {
-        strokePointsRef.current = [];
-        setStrokeState(null);
-      };
-      // Need at least a few points to count as a stroke; otherwise treat as
-      // a Shift-click and just fall through to the regular click handler.
-      if (!snapPoints || snapPoints.length < 4) {
-        strokeActiveRef.current = false;
-        release();
-        return;
-      }
-      const summary = summarizeStroke(snapPoints);
-      if (!summary) {
-        strokeActiveRef.current = false;
-        release();
-        return;
-      }
-      // Centroid is the click anchor; suppression flag is reset inside the
-      // click handler when it sees strokeActiveRef.current === true.
-      const click = summary.centroid;
-      if (clickInFlightRef.current || spatialPendingRef.current) {
-        strokeActiveRef.current = false;
-        release();
-        return;
-      }
-      clickInFlightRef.current = true;
-      const rect2 = img.getBoundingClientRect();
-      const px = click.x_pct * rect2.width;
-      const py = click.y_pct * rect2.height;
-      setClickRipple({ xPx: px, yPx: py, key: Date.now() });
-      const reduceMotion =
-        typeof window !== "undefined" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!SPATIAL_TRANSITIONS_ENABLED) setMorphFx({
-        ox: px,
-        oy: py,
-        prevImg: currentImage,
-        nextImg: null,
-        phase: "wait",
-        isFinal: false,
-        startedAt: nowMs(),
-        reduceMotion,
-      });
-      hudEmit("morph:start", { ox: px, oy: py, t: nowMs() });
-      let annotated = currentImage;
-      try {
-        annotated = await annotateStroke(currentImage, summary, page.nodeId);
-      } catch {
-        // Fall back to the raw image; VLM still gets numeric coords.
-      }
-      release();
-      // Stroke implies "user circled this region" — set click_hint so the
-      // planner emphasises the stroked area in the next page.
-      const strokeHint =
-        "User circled / annotated this region with a freehand stroke. Treat the stroked area as the focus.";
-      // Same style lock as a click-tap: carry the medium exemplar so a freehand
-      // "go inside" can't drift the art medium either (the parent grounds the
-      // world; the style ref pins the medium).
-      const strokeStyleRef =
-        (styleAnchor
-          ? history.items.find((p) => p.nodeId === styleAnchor.nodeId)
-              ?.imageDataUrl
-          : null) ??
-        history.items.find((p) => p.parentId == null)?.imageDataUrl ??
-        null;
-      const strokeCondition = orderedRefs({
-        parent: currentImage,
-        style: strokeStyleRef !== currentImage ? strokeStyleRef : null,
-      });
-      void generate({
-        query: page.query,
-        aspect_ratio: "16:9",
-        web_search: true,
-        session_id: page.sessionId,
-        current_node_id: page.nodeId ?? "",
-        mode: "tap",
-        image: annotated,
-        parent_query: page.query,
-        parent_title: page.title,
-        click,
-        click_hint: strokeHint,
-        image_tier: imageTier,
-        ...loopWire,
-        ...(devModel ? { image_model: devModel } : {}),
-        output_locale: resolveOutputLocale(outputLocale),
-        ...(strokeCondition.urls.length
-          ? {
-              condition_image_urls: strokeCondition.urls,
-              condition_roles: strokeCondition.roles,
-            }
-          : {}),
-        ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-      });
-    };
-    const leave = () => {
-      setHoverPos(null);
-      if (prefetchTimerRef.current !== null) {
-        window.clearTimeout(prefetchTimerRef.current);
-        prefetchTimerRef.current = null;
-      }
-      prefetchCurrentKeyRef.current = null;
-    };
-    img.addEventListener("click", handler);
-    img.addEventListener("pointerdown", down);
-    img.addEventListener("pointermove", move);
-    img.addEventListener("pointerup", up);
-    img.addEventListener("pointercancel", up);
-    img.addEventListener("pointerleave", leave);
-    return () => {
-      img.removeEventListener("click", handler);
-      img.removeEventListener("pointerdown", down);
-      img.removeEventListener("pointermove", move);
-      img.removeEventListener("pointerup", up);
-      img.removeEventListener("pointercancel", up);
-      img.removeEventListener("pointerleave", leave);
-      if (prefetchTimerRef.current !== null) {
-        window.clearTimeout(prefetchTimerRef.current);
-        prefetchTimerRef.current = null;
-      }
-      // Abort any in-flight prefetches scoped to the previous page; cached
-      // entries can stay since they're keyed by nodeId.
-      inflight.forEach((ac) => ac.abort());
-      inflight.clear();
-      prefetchCurrentKeyRef.current = null;
-    };
-  }, [page, phase, generate, imageTier, loopWire, devModel, editMode, outputLocale, bucketKey, clipStatus, styleAnchor, promptForHint, worldEnabled, worldAutonomy, history, selectFromMap, inspectMode, geoMap.entities, geoMap.bounds, worldState.entities, setLife]);
+    worldAutonomy,
+    worldDomLabels,
+    inspectMode,
+    history,
+    geoEntities: geoMap.entities,
+    geoBounds: geoMap.bounds,
+    worldEntities: worldState.entities,
+    bucketKey,
+    generate,
+    selectFromMap,
+    setLife,
+    promptForHint,
+    promptForClickDetail,
+    pinnedRenderModeRef,
+    placeIntentRef,
+    spatialPendingRef,
+    clickInFlightRef,
+    strokeActiveRef,
+    strokePointsRef,
+    lifeModeRef,
+    noteDirtyRef: noteDirty,
+    wanderingRef,
+    startObjectClipRef,
+    editDragStartRef,
+    prefetchCacheRef,
+    prefetchCurrentKeyRef,
+    prefetchInflightRef,
+    prefetchPerPageCountRef,
+    prefetchTimerRef,
+    setSelectedPlaceId,
+    setInspectorOpen,
+    setPlaceChoice,
+    setClickRipple,
+    setBlankTap,
+    setMorphFx,
+    setHoverPos,
+    setEditDragRect,
+    setEditRegion,
+    setStrokeState,
+  });
 
   // Auto-submit if landed here with ?q=... in the URL (deeplinks from the landing page).
   const autoSubmittedRef = useRef(false);
@@ -3527,158 +1064,25 @@ export default function PlayPage() {
     });
   }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor]);
 
-  const { request: requestClip, cancel: cancelClip } = useAnimationClip(
-    `${sessionId}:${page?.nodeId ?? ""}:${page?.imageDataUrl ?? ""}`,
-    {
-      onStart: () =>
-        setClipState((prev) => ({
-          status: "loading",
-          cachedUrl: prev.status === "playing" ? prev.url : prev.cachedUrl,
-        })),
-      onReady: (url) => setClipState({ status: "playing", url }),
-      onError: (message) => {
-        setClipState((prev) => ({
-          status: "error",
-          cachedUrl: prev.status === "playing" ? prev.url : prev.cachedUrl,
-          message,
-        }));
-        setError(message);
-      },
-    },
-  );
-  const disconnectStream = useCallback(() => {
-    cancelClip();
-    setClipState((prev) => ({
-      status: "off",
-      cachedUrl: prev.status === "playing" ? prev.url : prev.cachedUrl,
-    }));
-  }, [cancelClip]);
-
-  const replayVideo = useCallback(() => {
-    setClipState((prev) =>
-      prev.status !== "playing" && prev.cachedUrl
-        ? { status: "playing", url: prev.cachedUrl }
-        : prev,
-    );
-  }, []);
-
-  useEffect(() => {
-    startObjectClipRef.current = (focus, image, title) => {
-      void requestClip({ image_data_url: image, prompt: title, video_tier: videoTier, focus });
-    };
-  }, [requestClip, videoTier]);
-
-  // Descent clip: first frame = the parent map, last frame = this page — the
-  // tap hard-cut replayed as a real camera move (fal H3 first+last mode).
-  // A node with a STORED clip (DESCENT_AUTO or an earlier generate) replays
-  // instantly instead of re-billing fal.
-  const descentParentImage = page?.parentId
-    ? history.items.find((p) => p.nodeId === page.parentId)?.imageDataUrl
-    : undefined;
-  const persistDescentClip = useCallback((nodeId: string, sourceUrl: string) => {
-    void saveDescentClip(nodeId, sourceUrl, fetch, (kept) => {
-      setPage((prev) => prev?.nodeId === nodeId && prev.descentVideoUrl === sourceUrl ? { ...prev, descentVideoUrl: kept } : prev);
-      setHistory((prev) => ({ ...prev, items: prev.items.map((p) => p.nodeId === nodeId && p.descentVideoUrl === sourceUrl ? { ...p, descentVideoUrl: kept } : p) }));
-      // A late acknowledgement may update its history entry, but must not
-      // replace playback after the user has navigated to another node/clip.
-      if (pageRef.current?.nodeId === nodeId) {
-        setClipState((prev) =>
-          prev.status === "playing" && prev.url === sourceUrl
-            ? { status: "playing", url: kept }
-            : prev.status !== "playing" && prev.cachedUrl === sourceUrl
-              ? { ...prev, cachedUrl: kept }
-              : prev,
-        );
-      }
-    });
-  }, []);
-  const rememberDescentClip = useCallback((nodeId: string, url: string) => {
-    setPage((prev) =>
-      prev && prev.nodeId === nodeId ? { ...prev, descentVideoUrl: url } : prev,
-    );
-    setHistory((prev) => ({
-      ...prev,
-      items: prev.items.map((p) =>
-        p.nodeId === nodeId ? { ...p, descentVideoUrl: url } : p,
-      ),
-    }));
-    persistDescentClip(nodeId, url);
-  }, [persistDescentClip]);
-  const descendClip = useCallback(() => {
-    if (page?.descentVideoUrl) {
-      // Free migration of historical provider clips; never schedules a model.
-      if (page.nodeId && isDescentClipUrl(page.descentVideoUrl)) persistDescentClip(page.nodeId, page.descentVideoUrl);
-      setClipState({ status: "playing", url: page.descentVideoUrl });
-      return;
-    }
-    if (!page?.imageDataUrl || !descentParentImage) return;
-    const forNode = page.nodeId;
-    void requestClip({
-      image_data_url: descentParentImage,
-      end_image_data_url: page.imageDataUrl,
-      prompt: page.title,
-      video_tier: videoTier,
-      session_id: sessionId,
-    }).then((url) => {
-      if (url && forNode) rememberDescentClip(forNode, url);
-    });
-  }, [page, descentParentImage, requestClip, videoTier, rememberDescentClip, persistDescentClip, sessionId]);
-
-  // DESCENT_AUTO (default off): generate the arrival clip in the BACKGROUND
-  // as soon as an entered page settles, so the replay is instant and the
-  // clip persists on the node (once per edge). Additive: nothing plays by
-  // itself — the Descend button just lights up pre-armed.
-  const descentAutoFiredRef = useRef<Set<string>>(new Set());
-  const descentAutoEnabled = !SPATIAL_TRANSITIONS_ENABLED && process.env.NEXT_PUBLIC_DESCENT_AUTO === "1";
-  useEffect(() => {
-    if (
-      !shouldAutoDescend({
-        enabled: descentAutoEnabled,
-        nodeId: page?.nodeId ?? null,
-        parentImage: descentParentImage,
-        currentImage: page?.imageDataUrl,
-        storedUrl: page?.descentVideoUrl,
-        alreadyFired: descentAutoFiredRef.current.has(page?.nodeId ?? ""),
-      })
-    ) {
-      return;
-    }
-    const nodeId = page!.nodeId!;
-    descentAutoFiredRef.current.add(nodeId);
-    void fetch("/api/animate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        image_data_url: descentParentImage,
-        end_image_data_url: page!.imageDataUrl,
-        prompt: page!.title,
-        video_tier: videoTier,
-        session_id: sessionId,
-      }),
-    })
-      .then(async (res) => {
-        const data = (await res.json()) as { video_url?: string };
-        if (res.ok && data.video_url) rememberDescentClip(nodeId, data.video_url);
-      })
-      .catch(() => {});
-  }, [
-    descentAutoEnabled,
-    page,
+  const {
     descentParentImage,
-    videoTier,
-    rememberDescentClip,
+    disconnectStream,
+    replayVideo,
+    descendClip,
+    connectStream,
+  } = usePlayClipAndDescent({
     sessionId,
-  ]);
-
-  const connectStream = useCallback(async () => {
-    if (!page?.imageDataUrl) return;
-    await requestClip({
-      image_data_url: page.imageDataUrl,
-      prompt: clipPrompt.trim() || page.title,
-      video_tier: videoTier,
-      session_id: sessionId,
-    });
-  }, [page, videoTier, requestClip, sessionId, clipPrompt]);
+    page,
+    pageRef,
+    historyItems: history.items,
+    videoTier,
+    clipPrompt,
+    setClipState,
+    setError,
+    setPage,
+    setHistory,
+    startObjectClipRef,
+  });
 
   return (
     <main

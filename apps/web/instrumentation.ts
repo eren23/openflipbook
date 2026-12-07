@@ -5,34 +5,36 @@
  */
 import * as Sentry from "@sentry/nextjs";
 
+function redactSensitiveHeaders(headers: Record<string, string> | undefined): void {
+  if (!headers) return;
+  for (const k of Object.keys(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === "authorization" || lower.includes("api-key")) {
+      headers[k] = "[redacted]";
+    }
+  }
+}
+
 export async function register(): Promise<void> {
   const dsn = process.env.SENTRY_DSN;
   if (!dsn) return;
 
   const runtime = process.env.NEXT_RUNTIME;
-  if (runtime === "nodejs" || runtime === "edge") {
-    Sentry.init({
-      dsn,
-      environment: process.env.SENTRY_ENVIRONMENT ?? process.env.NODE_ENV,
-      tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? "0.1"),
-      sendDefaultPii: false,
-      beforeSend(event) {
-        // Drop request bodies / headers that may carry user-typed queries.
-        if (event.request) {
-          delete event.request.data;
-          delete event.request.cookies;
-          if (event.request.headers) {
-            for (const k of Object.keys(event.request.headers)) {
-              if (k.toLowerCase() === "authorization" || k.toLowerCase().includes("api-key")) {
-                event.request.headers[k] = "[redacted]";
-              }
-            }
-          }
-        }
-        return event;
-      },
-    });
-  }
+  if (runtime !== "nodejs" && runtime !== "edge") return;
+  Sentry.init({
+    dsn,
+    environment: process.env.SENTRY_ENVIRONMENT ?? process.env.NODE_ENV,
+    tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? "0.1"),
+    sendDefaultPii: false,
+    beforeSend(event) {
+      if (event.request) {
+        delete event.request.data;
+        delete event.request.cookies;
+        redactSensitiveHeaders(event.request.headers);
+      }
+      return event;
+    },
+  });
 }
 
 export const onRequestError = Sentry.captureRequestError;

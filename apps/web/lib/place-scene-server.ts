@@ -57,39 +57,103 @@ export async function savedPlaceContext(sid: string, pid: string) {
   return { ...result, session_id: sid, place_id: pid, source_node_id: null, source_url: null,
     versions: [], map_artworks: [], parent_source_url: null, initial: result.scene.definition, drawing: null };
 }
-export async function sceneContext(sourceId: string, placeId?: string, draftId?: string) {
+async function findSceneEditChain(db: Db, source: NodeDoc, placeId?: string) {
+  // Image edits retain place identity, but a descent/peer is a different place.
+  // Session scoping, a visited set and a hop cap bound malformed legacy chains.
+  let existing: SceneDoc | null = null;
+  let ancestor: NodeDoc | null = source;
+  const visited = new Set<string>();
+  for (let hop = 0; ancestor && hop < 64; hop++) {
+    if (visited.has(ancestor._id)) break;
+    visited.add(ancestor._id);
+    if (!placeId) {
+      existing = await db.collection<SceneDoc>("place_scenes").findOne({ session_id: source.session_id, source_node_id: ancestor._id });
+    }
+    if (existing || ancestor.relation !== "edit" || !ancestor.parent_id) break;
+    ancestor = await db.collection<NodeDoc>("nodes").findOne({ _id: ancestor.parent_id, session_id: source.session_id });
+  }
+  return { existing, visited };
+}
+
+async function loadParentMapArtworks(db: Db, sid: string, reference: NodeDoc | null) {
+  const parent = reference?.parent_id ? await db.collection<NodeDoc>("nodes").findOne({ _id: reference.parent_id, session_id: sid }) : null;
+  if (!parent) return { mapArtworks: [], parentSourceUrl: null };
+  const mapHead = await db.collection<MapArtworkHead>("map_artwork_heads").findOne({ _id: artworkHeadKey(sid, parent._id) });
+  const mapVersions = await db.collection<MapArtworkVersion>("map_artwork_versions").find({ session_id: sid, map_root_node_id: parent._id }).sort({ created_at: -1 }).limit(30).toArray();
+  const mapArtworks = [
+    { id: parent._id, title: "Original map", url: `/api/image/${encodeURIComponent(parent._id)}` },
+    ...mapVersions.map(v => ({ id: v.node_id, title: `Map artwork / geometry r${v.scene_revision}`, url: `/api/image/${encodeURIComponent(v.node_id)}` })),
+  ];
+  const parentSourceUrl = `/api/image/${encodeURIComponent(mapHead?.node_id ?? parent._id)}`;
+  return { mapArtworks, parentSourceUrl };
+}
+
+async function loadSceneImageVersions(db: Db, sid: string, reference: NodeDoc | null, source: NodeDoc, sourceId: string) {
+  const edits = await db.collection<NodeDoc>("nodes").find({ session_id: sid, parent_id: reference?._id ?? sourceId, relation: "edit" }).sort({ created_at: -1 }).limit(30).toArray();
+  const nodes = [reference, ...edits, source].filter((node): node is NodeDoc => !!node);
+  return [...new Map(nodes.map(node => [node._id, { id: node._id, title: node.page_title, url: `/api/image/${encodeURIComponent(node._id)}` }])).values()];
+}
+
+type SketchDraftDoc = { _id: string; state: { scene: { elements: Record<string, unknown>[] }; frame: { width: number; height: number } } };
+
+function buildSceneContextResponse(
+  result: Awaited<ReturnType<typeof readPlaceScene>>,
+  source: NodeDoc,
+  sourceId: string,
+  pid: string,
+  mapArtworks: { id: string; title: string; url: string }[],
+  parentSourceUrl: string | null,
+  versions: { id: string; title: string; url: string }[],
+  draft: SketchDraftDoc | null,
+) {
+  // A source image establishes context, not invented garden geometry or scale.
+  // Authored dimensions still require confirmation before the first save.
+  const initial = result.scene?.definition ?? { ...emptyPlaceScene(), label: source.page_title?.trim().slice(0, 160) || "New place" };
+  const sourceUrl = result.scene
+    ? `/api/world/${encodeURIComponent(source.session_id)}/places/${encodeURIComponent(pid)}/scene?source=1`
+    : `/api/image/${encodeURIComponent(sourceId)}`;
+  return {
+    ...result,
+    versions,
+    map_artworks: mapArtworks,
+    parent_source_url: parentSourceUrl,
+    session_id: source.session_id,
+    place_id: pid,
+    requested_source_node_id: sourceId,
+    requested_source_url: `/api/image/${encodeURIComponent(sourceId)}`,
+    source_node_id: result.scene?.source_node_id ?? sourceId,
+    source_url: sourceUrl,
+    initial,
+    drawing: draft?.state ?? null,
+  };
+}
+
+async function loadSceneSourceNode(sourceId: string, placeId?: string): Promise<{ db: Db; source: NodeDoc }> {
   if (!placeScenesEnabled()) throw new CreatorError("World scenes are not enabled", 404);
   if (!isSafeId(sourceId) || (placeId && !isSafeId(placeId))) throw new CreatorError("Invalid source", 400);
   const db = await getDb();
   const source = await db.collection<NodeDoc>("nodes").findOne({ _id: sourceId });
   if (!source) throw new CreatorError("Saved source image not found", 404);
   await requireCreator(source.session_id);
-  // Image edits retain place identity, but a descent/peer is a different place.
-  // Session scoping, a visited set and a hop cap bound malformed legacy chains.
-  let existing: SceneDoc | null = null, ancestor: NodeDoc | null = source;
-  const visited = new Set<string>();
-  for (let hop = 0; ancestor && hop < 64; hop++) {
-    if (visited.has(ancestor._id)) break;
-    visited.add(ancestor._id);
-    existing = !placeId ? await db.collection<SceneDoc>("place_scenes").findOne({ session_id: source.session_id, source_node_id: ancestor._id }) : null;
-    if (existing || ancestor.relation !== "edit" || !ancestor.parent_id) break;
-    ancestor = await db.collection<NodeDoc>("nodes").findOne({ _id: ancestor.parent_id, session_id: source.session_id });
-  }
+  return { db, source };
+}
+
+export async function sceneContext(sourceId: string, placeId?: string, draftId?: string) {
+  const { db, source } = await loadSceneSourceNode(sourceId, placeId);
+  const { existing, visited } = await findSceneEditChain(db, source, placeId);
   const pid = placeId || existing?.place_id || `place_${sourceId}`;
   const result = await readPlaceScene(source.session_id, pid);
-  if (result.scene && (!result.scene.source_node_id || !visited.has(result.scene.source_node_id))) throw new CreatorError("This image does not belong to the requested place", 409);
-  const reference = result.scene?.source_node_id ? await db.collection<NodeDoc>("nodes").findOne({ _id: result.scene.source_node_id, session_id: source.session_id }) : source;
-  const parent = reference?.parent_id ? await db.collection<NodeDoc>("nodes").findOne({ _id: reference.parent_id, session_id: source.session_id }) : null;
-  const mapHead = parent ? await db.collection<MapArtworkHead>("map_artwork_heads").findOne({ _id: artworkHeadKey(source.session_id, parent._id) }) : null;
-  const mapVersions = parent ? await db.collection<MapArtworkVersion>("map_artwork_versions").find({ session_id: source.session_id, map_root_node_id: parent._id }).sort({ created_at: -1 }).limit(30).toArray() : [];
-  const mapArtworks = parent ? [{ id: parent._id, title: "Original map", url: `/api/image/${encodeURIComponent(parent._id)}` }, ...mapVersions.map(v => ({ id: v.node_id, title: `Map artwork / geometry r${v.scene_revision}`, url: `/api/image/${encodeURIComponent(v.node_id)}` }))] : [];
-  const edits = await db.collection<NodeDoc>("nodes").find({ session_id: source.session_id, parent_id: reference?._id ?? sourceId, relation: "edit" }).sort({ created_at: -1 }).limit(30).toArray();
-  const versions = [...new Map([reference, ...edits, source].filter((node): node is NodeDoc => !!node).map(node => [node._id, { id: node._id, title: node.page_title, url: `/api/image/${encodeURIComponent(node._id)}` }])).values()];
-  const draft = await db.collection<{ _id: string; state: { scene: { elements: Record<string, unknown>[] }; frame: { width: number; height: number } } }>("sketches").findOne({ session_id: source.session_id, ...(draftId ? { _id: draftId } : { source_node_id: sourceId }) });
-  // A source image establishes context, not invented garden geometry or scale.
-  // Authored dimensions still require confirmation before the first save.
-  const initial = result.scene?.definition ?? { ...emptyPlaceScene(), label: source.page_title?.trim().slice(0, 160) || "New place" };
-  return { ...result, versions, map_artworks: mapArtworks, parent_source_url: parent ? `/api/image/${encodeURIComponent(mapHead?.node_id ?? parent._id)}` : null, session_id: source.session_id, place_id: pid, requested_source_node_id: sourceId, requested_source_url: `/api/image/${encodeURIComponent(sourceId)}`, source_node_id: result.scene?.source_node_id ?? sourceId, source_url: result.scene ? `/api/world/${encodeURIComponent(source.session_id)}/places/${encodeURIComponent(pid)}/scene?source=1` : `/api/image/${encodeURIComponent(sourceId)}`, initial, drawing: draft?.state ?? null };
+  if (result.scene && (!result.scene.source_node_id || !visited.has(result.scene.source_node_id))) {
+    throw new CreatorError("This image does not belong to the requested place", 409);
+  }
+  const reference = result.scene?.source_node_id
+    ? await db.collection<NodeDoc>("nodes").findOne({ _id: result.scene.source_node_id, session_id: source.session_id })
+    : source;
+  const { mapArtworks, parentSourceUrl } = await loadParentMapArtworks(db, source.session_id, reference);
+  const versions = await loadSceneImageVersions(db, source.session_id, reference, source, sourceId);
+  const draftFilter = draftId ? { _id: draftId } : { source_node_id: sourceId };
+  const draft = await db.collection<SketchDraftDoc>("sketches").findOne({ session_id: source.session_id, ...draftFilter });
+  return buildSceneContextResponse(result, source, sourceId, pid, mapArtworks, parentSourceUrl, versions, draft);
 }
 // Legacy NL edits use the same revisioned transaction, not a second geometry writer.
 export async function applyLegacySceneEdits(sid: string, sceneId: string, edits: EntityGeoEdit[]) {
@@ -115,58 +179,157 @@ export async function applyLegacySceneEdits(sid: string, sceneId: string, edits:
   const { proposal } = await previewPlaceScene(sid, current.place_id, { base_revision: current.revision, definition });
   return applyPlaceScene(sid, current.place_id, proposal.id);
 }
-export async function previewPlaceScene(sid: string, pid: string, input: Record<string, unknown>, adjacent?: { source_place_id: string; side: BuildingSide; width: number; source_revision: number }, generation?: SceneGenerationReceipt, textEdit?: { id: string; receipt: SceneTextEditReceipt }) {
-  validIds(sid, pid);
-  const db = await requireCreator(sid);
-  if (textEdit) {
-    if (!isSafeId(textEdit.id) || textEdit.receipt.base_revision !== input.base_revision || createHash("sha256").update(JSON.stringify(input.definition)).digest("hex") !== textEdit.receipt.output_sha256) throw new CreatorError("Text edit proposal differs from its saved result", 409);
-    const previous = await db.collection<ProposalDoc>("world_edit_proposals").findOne({ _id: textEdit.id, session_id: sid, place_id: pid });
-    if (previous) {
-      if (!isDeepStrictEqual(previous.edit_source, textEdit.receipt) || !isDeepStrictEqual(previous.definition, input.definition)) throw new CreatorError("Text edit proposal identity already used", 409);
-      return { proposal: wireProposal(previous) };
-    }
+
+type AdjacentExpandInput = { source_place_id: string; side: BuildingSide; width: number; source_revision: number };
+type TextEditProposalInput = { id: string; receipt: SceneTextEditReceipt };
+
+async function matchExistingTextEditProposal(
+  db: Db,
+  sid: string,
+  pid: string,
+  input: Record<string, unknown>,
+  textEdit: TextEditProposalInput | undefined,
+): Promise<{ proposal: WorldEditProposal } | null> {
+  if (!textEdit) return null;
+  const outputHash = createHash("sha256").update(JSON.stringify(input.definition)).digest("hex");
+  if (!isSafeId(textEdit.id) || textEdit.receipt.base_revision !== input.base_revision || outputHash !== textEdit.receipt.output_sha256) {
+    throw new CreatorError("Text edit proposal differs from its saved result", 409);
   }
-  const current = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) });
-  if (!Number.isSafeInteger(input.base_revision) || input.base_revision !== (current?.revision ?? 0)) throw new CreatorError("This place changed. Reload before previewing.", 409);
-  let definition: PlaceSceneDefinition;
-  const alignment = input.map_alignment !== undefined ? await prepareMapAlignmentCorrection(sid, pid, input.map_alignment) : null;
-  if (alignment && (adjacent || generation || input.generation_job_id !== undefined)) throw new CreatorError("Alignment corrections cannot generate or expand a place", 400);
-  if (alignment && alignment.source.draft.scene_revision !== input.base_revision) throw new CreatorError("Geometry changed during alignment preview", 409);
-  try { definition = parsePlaceScene(alignment?.definition ?? input.definition); } catch (e) { throw new CreatorError((e as Error).message, 400); }
-  if (input.generation_job_id !== undefined) {
-    if (!isSafeId(input.generation_job_id)) throw new CreatorError("Invalid generation origin", 400);
-    const job = await db.collection<BuildDoc>("place_build_jobs").findOne({ _id: `${sid}:${pid}:${input.generation_job_id}` });
-    if (!job || job.status !== "ready" || !job.receipt || job.base_revision !== input.base_revision) throw new CreatorError("Generation origin does not match this place revision", 409);
-    await requireBuildConnections(db, job);
-    const retained = job.receipt.object_ids.filter(id => definition.objects.some(o => o.id === id));
-    if (retained.length) generation = { ...job.receipt, object_ids: retained };
+  const previous = await db.collection<ProposalDoc>("world_edit_proposals").findOne({ _id: textEdit.id, session_id: sid, place_id: pid });
+  if (!previous) return null;
+  if (!isDeepStrictEqual(previous.edit_source, textEdit.receipt) || !isDeepStrictEqual(previous.definition, input.definition)) {
+    throw new CreatorError("Text edit proposal identity already used", 409);
   }
-  for (const o of definition.objects) if (o.asset_id && !await db.collection<{_id: string; session_id: string}>("mesh_assets").findOne({ _id: `${sid}:${o.asset_id}`, session_id: sid })) throw new CreatorError("Mesh asset does not belong to this world", 403);
+  return { proposal: wireProposal(previous) };
+}
+
+async function loadPreviewAlignment(
+  sid: string,
+  pid: string,
+  input: Record<string, unknown>,
+  adjacent: AdjacentExpandInput | undefined,
+  generation: SceneGenerationReceipt | undefined,
+) {
+  if (input.map_alignment === undefined) return null;
+  const alignment = await prepareMapAlignmentCorrection(sid, pid, input.map_alignment);
+  if (adjacent || generation || input.generation_job_id !== undefined) {
+    throw new CreatorError("Alignment corrections cannot generate or expand a place", 400);
+  }
+  if (alignment.source.draft.scene_revision !== input.base_revision) {
+    throw new CreatorError("Geometry changed during alignment preview", 409);
+  }
+  return alignment;
+}
+
+async function resolvePreviewDefinition(
+  sid: string,
+  pid: string,
+  input: Record<string, unknown>,
+  adjacent: AdjacentExpandInput | undefined,
+  generation: SceneGenerationReceipt | undefined,
+) {
+  const alignment = await loadPreviewAlignment(sid, pid, input, adjacent, generation);
+  try {
+    return { alignment, definition: parsePlaceScene(alignment?.definition ?? input.definition) };
+  } catch (e) {
+    throw new CreatorError((e as Error).message, 400);
+  }
+}
+
+async function resolvePreviewGenerationReceipt(
+  db: Db,
+  sid: string,
+  pid: string,
+  input: Record<string, unknown>,
+  definition: PlaceSceneDefinition,
+  generation: SceneGenerationReceipt | undefined,
+): Promise<SceneGenerationReceipt | undefined> {
+  if (input.generation_job_id === undefined) return generation;
+  if (!isSafeId(input.generation_job_id)) throw new CreatorError("Invalid generation origin", 400);
+  const job = await db.collection<BuildDoc>("place_build_jobs").findOne({ _id: `${sid}:${pid}:${input.generation_job_id}` });
+  if (!job || job.status !== "ready" || !job.receipt || job.base_revision !== input.base_revision) {
+    throw new CreatorError("Generation origin does not match this place revision", 409);
+  }
+  await requireBuildConnections(db, job);
+  const retained = job.receipt.object_ids.filter(id => definition.objects.some(o => o.id === id));
+  return retained.length ? { ...job.receipt, object_ids: retained } : generation;
+}
+
+async function validateUniformMeshProportions(db: Db, sid: string, definition: PlaceSceneDefinition) {
   const meshSizes = new Map<string, MeshDimensions>();
-  for (const id of materialAssetIds(definition)) if (!await db.collection<{ _id: string; session_id: string }>("material_assets").findOne({ _id: `${sid}:${id}`, session_id: sid })) throw new CreatorError("Material asset does not belong to this world", 403);
-  for (const object of definition.objects) if (object.asset_id && object.mesh_scale === "uniform") {
+  for (const object of definition.objects) {
+    if (!object.asset_id || object.mesh_scale !== "uniform") continue;
     let size = meshSizes.get(object.asset_id);
     if (!size) { size = await savedMeshDimensions(db, sid, object.asset_id); meshSizes.set(object.asset_id, size); }
     try { assertMeshProportions(orientedMeshDimensions(size, object.mesh_orientation), object); } catch (e) { throw new CreatorError((e as Error).message, 400); }
   }
+}
+
+async function validatePreviewAssets(db: Db, sid: string, definition: PlaceSceneDefinition) {
+  const meshCol = db.collection<{ _id: string; session_id: string }>("mesh_assets");
+  const materialCol = db.collection<{ _id: string; session_id: string }>("material_assets");
+  for (const o of definition.objects) {
+    if (o.asset_id && !await meshCol.findOne({ _id: `${sid}:${o.asset_id}`, session_id: sid })) {
+      throw new CreatorError("Mesh asset does not belong to this world", 403);
+    }
+  }
+  for (const id of materialAssetIds(definition)) {
+    if (!await materialCol.findOne({ _id: `${sid}:${id}`, session_id: sid })) {
+      throw new CreatorError("Material asset does not belong to this world", 403);
+    }
+  }
+  await validateUniformMeshProportions(db, sid, definition);
+}
+
+async function resolvePreviewSource(db: Db, sid: string, current: SceneDoc | null, input: Record<string, unknown>) {
   const sourceId = current ? current.source_node_id : input.source_node_id;
-  if (sourceId !== null && !isSafeId(sourceId)) throw new CreatorError("A saved source or explicit source-free place is required", 400);
+  if (sourceId !== null && !isSafeId(sourceId)) {
+    throw new CreatorError("A saved source or explicit source-free place is required", 400);
+  }
   const source = sourceId ? await db.collection<NodeDoc>("nodes").findOne({ _id: sourceId, session_id: sid }) : null;
   if (sourceId && !source) throw new CreatorError("Source not found in this world", 404);
-  const map = await db.collection<MapDoc>("world_map").findOne({ _id: sid });
-  const world = await db.collection<WorldDoc>("world_state").findOne({ _id: sid });
+  return { sourceId: sourceId as string | null, source };
+}
+
+function assertObjectBindingMatchesScene(
+  map: MapDoc | null,
+  world: WorldDoc | null,
+  sceneId: string,
+  object: PlaceSceneDefinition["objects"][number],
+) {
+  const geo = map?.entities.find(g => g.id === object.id);
+  const entity = world?.entities.find(e => e.id === object.entity_id);
+  const invalidGeo = !!geo && (geo.scene_id !== sceneId || geo.entity_id !== object.entity_id);
+  if (invalidGeo || (!!entity && entity.scene_id !== sceneId)) {
+    throw new CreatorError("Object binding belongs to another place", 409);
+  }
+}
+
+function assertPreviewWorldBindings(
+  map: MapDoc | null,
+  world: WorldDoc | null,
+  pid: string,
+  current: SceneDoc | null,
+  sceneId: string,
+  definition: PlaceSceneDefinition,
+) {
   const parent = map?.entities.find(e => e.id === pid);
   if (parent && parent.kind !== "place") throw new CreatorError("Target is not a place", 400);
-  if (!current && map?.entities.some(e => e.parent_id === pid)) throw new CreatorError("This place already has mapped children. Start from a separate saved place image.", 409);
-  const sceneId = current?.id ?? randomUUID();
-  for (const o of definition.objects) {
-    const geo = map?.entities.find(g => g.id === o.id);
-    const entity = world?.entities.find(e => e.id === o.entity_id);
-    if ((geo && geo.scene_id !== sceneId) || (entity && entity.scene_id !== sceneId) || (geo && geo.entity_id !== o.entity_id)) throw new CreatorError("Object binding belongs to another place", 409);
+  if (!current && map?.entities.some(e => e.parent_id === pid)) {
+    throw new CreatorError("This place already has mapped children. Start from a separate saved place image.", 409);
   }
-  const changes = sceneChanges(current?.definition ?? null, definition);
-  if (!changes.length) throw new CreatorError("No world changes to apply", 400);
-  changes.push(...await validateMeshShells(db, sid, definition));
+  for (const o of definition.objects) assertObjectBindingMatchesScene(map, world, sceneId, o);
+}
+
+function addEntityAppearanceNodes(affected: Set<string>, current: SceneDoc | null, world: WorldDoc | null) {
+  const currentEntityIds = new Set(current?.definition.objects.map(o => o.entity_id) ?? []);
+  for (const entity of world?.entities ?? []) {
+    if (!currentEntityIds.has(entity.id)) continue;
+    for (const node of entity.appears_on_node_ids) affected.add(node);
+  }
+}
+
+async function collectAffectedNodes(db: Db, sid: string, sourceId: string | null, current: SceneDoc | null, world: WorldDoc | null): Promise<string[]> {
   const affected = new Set<string>(sourceId ? [sourceId] : []);
   let frontier = [...affected];
   while (frontier.length) {
@@ -175,43 +338,137 @@ export async function previewPlaceScene(sid: string, pid: string, input: Record<
     for (const id of frontier) affected.add(id);
     if (affected.size > 2000) throw new CreatorError("Too many image revisions to preview this place", 409);
   }
-  for (const entity of world?.entities ?? []) if (current?.definition.objects.some(o => o.entity_id === entity.id)) for (const node of entity.appears_on_node_ids) affected.add(node);
-  const id = textEdit?.id ?? randomUUID();
-  const proposal: ProposalDoc = { _id: id, id, scene_id: sceneId, session_id: sid, place_id: pid, source_node_id: sourceId as string | null, source_image_key: current ? current.source_image_key : source?.image_key ?? null, base_revision: current?.revision ?? 0, base_hash: sceneHash(map, world), definition, changes, affected_node_ids: [...affected], created_at: new Date() };
-  if (generation) proposal.generation_source = generation;
-  if (textEdit) proposal.edit_source = textEdit.receipt;
-  if (alignment) {
-    proposal.alignment_source = alignment.source;
-    proposal.changes.unshift("Manual landmark correction / approximate ground-plane projection");
-    for (const id of alignment.source.object_ids) {
-      const before = current!.definition.objects.find(o => o.id === id)!, after = definition.objects.find(o => o.id === id)!;
-      proposal.changes.push(`${after.label}: (${before.x.toFixed(2)}, ${before.z.toFixed(2)}) -> (${after.x.toFixed(2)}, ${after.z.toFixed(2)}) m; dimensions unchanged`);
-    }
+  addEntityAppearanceNodes(affected, current, world);
+  return [...affected];
+}
+
+function attachAlignmentMetadata(
+  proposal: ProposalDoc,
+  current: SceneDoc,
+  definition: PlaceSceneDefinition,
+  alignment: Awaited<ReturnType<typeof prepareMapAlignmentCorrection>>,
+) {
+  proposal.alignment_source = alignment.source;
+  proposal.changes.unshift("Manual landmark correction / approximate ground-plane projection");
+  for (const objectId of alignment.source.object_ids) {
+    const before = current.definition.objects.find(o => o.id === objectId)!;
+    const after = definition.objects.find(o => o.id === objectId)!;
+    proposal.changes.push(`${after.label}: (${before.x.toFixed(2)}, ${before.z.toFixed(2)}) -> (${after.x.toFixed(2)}, ${after.z.toFixed(2)}) m; dimensions unchanged`);
   }
-  const proposed: PlaceSceneSnapshot = {id:sceneId,session_id:sid,place_id:pid,revision:(current?.revision??0)+1,source_node_id:proposal.source_node_id,source_image_key:proposal.source_image_key,definition,updated_at:proposal.created_at.toISOString()};
-  if(adjacent){
-    if(current)throw new CreatorError("Adjoining place already exists",409);
-    const sourceScene=await db.collection<SceneDoc>("place_scenes").findOne({_id:sceneKey(sid,adjacent.source_place_id)});
-    if(!sourceScene||sourceScene.revision!==adjacent.source_revision)throw new CreatorError("Source place changed. Reload before expanding.",409);
-    try {proposal.placement=adjacentPlacement(sourceScene,proposed,adjacent.side,map?.entities??[]);}
-    catch(e){throw new CreatorError((e as Error).message,409);}
-    proposal.connection={id:randomUUID(),version:1,kind:"boundary",created_at:proposed.updated_at,width:adjacent.width,
-      a:{place_id:sourceScene.place_id,side:adjacent.side,offset:edgeLength(sourceScene.definition,adjacent.side)/2},
-      b:{place_id:pid,side:OPPOSITE_SIDE[adjacent.side],offset:edgeLength(definition,OPPOSITE_SIDE[adjacent.side])/2}};
-    proposal.changes.push(`Connect ${sourceScene.definition.label} ${adjacent.side} boundary (${adjacent.width} m opening)`);
+}
+
+async function attachAdjacentExpansion(
+  db: Db,
+  sid: string,
+  pid: string,
+  current: SceneDoc | null,
+  map: MapDoc | null,
+  proposed: PlaceSceneSnapshot,
+  definition: PlaceSceneDefinition,
+  proposal: ProposalDoc,
+  adjacent: AdjacentExpandInput,
+) {
+  if (current) throw new CreatorError("Adjoining place already exists", 409);
+  const sourceScene = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, adjacent.source_place_id) });
+  if (!sourceScene || sourceScene.revision !== adjacent.source_revision) {
+    throw new CreatorError("Source place changed. Reload before expanding.", 409);
   }
-  const incoming=sceneGeos(proposed,[...(map?.entities??[]),...(proposal.placement?[proposal.placement]:[])]);
-  const replaced=new Set(incoming.map(g=>g.id));
-  const nextGeos=[...(map?.entities??[]).filter(g=>g.scene_id!==sceneId&&!replaced.has(g.id)),...incoming];
-  await checkConnectedSceneEdit(db,sid,proposed,nextGeos,undefined,proposal.connection);
-  try { await db.collection<ProposalDoc>("world_edit_proposals").insertOne(proposal); }
-  catch (error) {
+  try {
+    proposal.placement = adjacentPlacement(sourceScene, proposed, adjacent.side, map?.entities ?? []);
+  } catch (e) {
+    throw new CreatorError((e as Error).message, 409);
+  }
+  proposal.connection = {
+    id: randomUUID(), version: 1, kind: "boundary", created_at: proposed.updated_at, width: adjacent.width,
+    a: { place_id: sourceScene.place_id, side: adjacent.side, offset: edgeLength(sourceScene.definition, adjacent.side) / 2 },
+    b: { place_id: pid, side: OPPOSITE_SIDE[adjacent.side], offset: edgeLength(definition, OPPOSITE_SIDE[adjacent.side]) / 2 },
+  };
+  proposal.changes.push(`Connect ${sourceScene.definition.label} ${adjacent.side} boundary (${adjacent.width} m opening)`);
+}
+
+async function insertProposalIdempotently(db: Db, sid: string, pid: string, proposal: ProposalDoc, textEdit?: TextEditProposalInput) {
+  try {
+    await db.collection<ProposalDoc>("world_edit_proposals").insertOne(proposal);
+    return { proposal: wireProposal(proposal) };
+  } catch (error) {
     if (!textEdit || (error as { code?: number }).code !== 11000) throw error;
-    const previous = await db.collection<ProposalDoc>("world_edit_proposals").findOne({ _id: id, session_id: sid, place_id: pid });
+    const previous = await db.collection<ProposalDoc>("world_edit_proposals").findOne({ _id: proposal._id, session_id: sid, place_id: pid });
     if (!previous || !isDeepStrictEqual(previous.edit_source, proposal.edit_source) || !isDeepStrictEqual(previous.definition, proposal.definition)) throw error;
     return { proposal: wireProposal(previous) };
   }
-  return { proposal: wireProposal(proposal) };
+}
+
+function buildPreviewProposalDoc(params: {
+  sid: string;
+  pid: string;
+  sceneId: string;
+  sourceId: string | null;
+  current: SceneDoc | null;
+  source: NodeDoc | null;
+  map: MapDoc | null;
+  world: WorldDoc | null;
+  definition: PlaceSceneDefinition;
+  changes: string[];
+  affectedNodeIds: string[];
+  generation: SceneGenerationReceipt | undefined;
+  textEdit: TextEditProposalInput | undefined;
+}): ProposalDoc {
+  const { sid, pid, sceneId, sourceId, current, source, map, world, definition, changes, affectedNodeIds, generation, textEdit } = params;
+  const id = textEdit?.id ?? randomUUID();
+  return {
+    _id: id, id, scene_id: sceneId, session_id: sid, place_id: pid, source_node_id: sourceId,
+    source_image_key: current ? current.source_image_key : source?.image_key ?? null,
+    base_revision: current?.revision ?? 0, base_hash: sceneHash(map, world), definition, changes,
+    affected_node_ids: affectedNodeIds, created_at: new Date(),
+    ...(generation ? { generation_source: generation } : {}),
+    ...(textEdit ? { edit_source: textEdit.receipt } : {}),
+  };
+}
+
+function mergeSceneGeos(existingGeos: WorldEntityGeo[], proposed: PlaceSceneSnapshot, sceneId: string, placement?: WorldEntityGeo) {
+  const incoming = sceneGeos(proposed, [...existingGeos, ...(placement ? [placement] : [])]);
+  const replaced = new Set(incoming.map(g => g.id));
+  return { incoming, nextGeos: [...existingGeos.filter(g => g.scene_id !== sceneId && !replaced.has(g.id)), ...incoming] };
+}
+
+async function loadCurrentSceneForPreview(db: Db, sid: string, pid: string, baseRevision: unknown): Promise<SceneDoc | null> {
+  const current = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) });
+  if (!Number.isSafeInteger(baseRevision) || baseRevision !== (current?.revision ?? 0)) {
+    throw new CreatorError("This place changed. Reload before previewing.", 409);
+  }
+  return current;
+}
+
+async function computePreviewChanges(db: Db, sid: string, current: SceneDoc | null, definition: PlaceSceneDefinition): Promise<string[]> {
+  const changes = sceneChanges(current?.definition ?? null, definition);
+  if (!changes.length) throw new CreatorError("No world changes to apply", 400);
+  changes.push(...await validateMeshShells(db, sid, definition));
+  return changes;
+}
+
+export async function previewPlaceScene(sid: string, pid: string, input: Record<string, unknown>, adjacent?: AdjacentExpandInput, generation?: SceneGenerationReceipt, textEdit?: TextEditProposalInput) {
+  validIds(sid, pid);
+  const db = await requireCreator(sid);
+  const existingTextEdit = await matchExistingTextEditProposal(db, sid, pid, input, textEdit);
+  if (existingTextEdit) return existingTextEdit;
+  const current = await loadCurrentSceneForPreview(db, sid, pid, input.base_revision);
+  const { alignment, definition } = await resolvePreviewDefinition(sid, pid, input, adjacent, generation);
+  const resolvedGeneration = await resolvePreviewGenerationReceipt(db, sid, pid, input, definition, generation);
+  await validatePreviewAssets(db, sid, definition);
+  const { sourceId, source } = await resolvePreviewSource(db, sid, current, input);
+  const map = await db.collection<MapDoc>("world_map").findOne({ _id: sid });
+  const world = await db.collection<WorldDoc>("world_state").findOne({ _id: sid });
+  const sceneId = current?.id ?? randomUUID();
+  assertPreviewWorldBindings(map, world, pid, current, sceneId, definition);
+  const changes = await computePreviewChanges(db, sid, current, definition);
+  const affectedNodeIds = await collectAffectedNodes(db, sid, sourceId, current, world);
+  const proposal = buildPreviewProposalDoc({ sid, pid, sceneId, sourceId, current, source, map, world, definition, changes, affectedNodeIds, generation: resolvedGeneration, textEdit });
+  if (alignment) attachAlignmentMetadata(proposal, current!, definition, alignment);
+  const proposed: PlaceSceneSnapshot = { id: sceneId, session_id: sid, place_id: pid, revision: proposal.base_revision + 1, source_node_id: proposal.source_node_id, source_image_key: proposal.source_image_key, definition, updated_at: proposal.created_at.toISOString() };
+  if (adjacent) await attachAdjacentExpansion(db, sid, pid, current, map, proposed, definition, proposal, adjacent);
+  const { nextGeos } = mergeSceneGeos(map?.entities ?? [], proposed, sceneId, proposal.placement);
+  await checkConnectedSceneEdit(db, sid, proposed, nextGeos, undefined, proposal.connection);
+  return insertProposalIdempotently(db, sid, pid, proposal, textEdit);
 }
 export async function previewAdjacentPlace(sid: string, sourcePid: string, input: Record<string, unknown>) {
   validIds(sid,sourcePid);
@@ -228,56 +485,104 @@ export async function applyPlaceScene(sid: string, pid: string, proposalId: unkn
   return withDbTransaction((db, session) => commitPlaceScene(db, session, sid, pid, proposalId));
 }
 
+async function assertProposalSourcesValid(db: Db, session: ClientSession, sid: string, pid: string, p: ProposalDoc) {
+  if (p.alignment_source) await assertMapAlignmentCorrectionCurrent(db, session, sid, pid, p.alignment_source);
+  if (p.generation_source) await requireBuildConnections(db, { ...p.generation_source, session_id: sid, place_id: pid }, session);
+  if (!p.edit_source) return;
+  const currentHash = createHash("sha256").update(JSON.stringify(p.definition)).digest("hex");
+  if (currentHash !== p.edit_source.output_sha256) throw new CreatorError("Saved text edit result changed", 409);
+  await requireBuildConnections(db, { ...p.edit_source, session_id: sid, place_id: pid }, session);
+}
+
+function buildCommittedSceneDoc(sid: string, pid: string, current: SceneDoc | null, p: ProposalDoc, now: Date) {
+  const sources = [...(current?.generation_sources ?? []), ...(p.generation_source ? [p.generation_source] : [])];
+  const edits = [...(current?.edit_sources ?? []), ...(p.edit_source ? [p.edit_source] : [])];
+  if (edits.length > 100) throw new CreatorError("This place has reached its text edit history capacity", 409);
+  const scene: SceneDoc = {
+    _id: sceneKey(sid, pid), id: p.scene_id, session_id: sid, place_id: pid, revision: p.base_revision + 1,
+    source_node_id: p.source_node_id, source_image_key: p.source_image_key, definition: p.definition, updated_at: now.toISOString(),
+    ...(sources.length ? { generation_sources: sources } : {}),
+    ...(edits.length ? { edit_sources: edits } : {}),
+  };
+  return { scene, aiObjectIds: new Set([...sources, ...edits].flatMap(s => s.object_ids)) };
+}
+
+function buildCommittedEntityDoc(
+  geo: WorldEntityGeo,
+  previous: SceneEntityDoc | undefined,
+  scene: SceneDoc,
+  p: ProposalDoc,
+  aiObjectIds: Set<string>,
+  now: Date,
+): SceneEntityDoc {
+  if (previous) {
+    return { ...previous, scene_id: scene.id, name: geo.label, appearance: geo.visual, pinned_by_user: true, deleted_at: null, updated_at: now };
+  }
+  const fact = aiObjectIds.has(geo.id) ? "AI-proposed architecture, explicitly accepted by owner" : "User-authored local scene";
+  return {
+    id: geo.entity_id!, scene_id: scene.id, kind: geo.kind, name: geo.label, appearance: geo.visual, aliases: [],
+    facts: [fact], state: {}, reference_image_url: null, first_seen_node_id: p.source_node_id, last_seen_node_id: p.source_node_id,
+    appears_on_node_ids: p.source_node_id ? [p.source_node_id] : [], appearance_bboxes: {}, pinned_by_user: true, confidence: 1, updated_at: now,
+  };
+}
+
+function buildCommittedWorldEntities(
+  world: WorldDoc | null,
+  current: SceneDoc | null,
+  p: ProposalDoc,
+  scene: SceneDoc,
+  incoming: WorldEntityGeo[],
+  aiObjectIds: Set<string>,
+  now: Date,
+): SceneEntityDoc[] {
+  const nextIds = new Set(p.definition.objects.map(n => n.id));
+  const removed = new Set(current?.definition.objects.filter(o => !nextIds.has(o.id)).map(o => o.entity_id) ?? []);
+  const entities = (world?.entities ?? []).map(e => removed.has(e.id) ? { ...e, deleted_at: now, updated_at: now } : e);
+  for (const geo of incoming) {
+    if (!geo.entity_id) continue;
+    const at = entities.findIndex(e => e.id === geo.entity_id);
+    const entity = buildCommittedEntityDoc(geo, entities[at], scene, p, aiObjectIds, now);
+    if (at >= 0) entities[at] = entity; else entities.push(entity);
+  }
+  return entities;
+}
+
+async function loadAlreadyAppliedProposal(db: Db, sid: string, pid: string, p: ProposalDoc, options: { session: ClientSession }) {
+  const old = await db.collection<SceneDoc>("place_scene_versions").findOne({ _id: `${sceneKey(sid, pid)}:${p.applied_revision}` }, options);
+  if (!old) throw new CreatorError("Applied revision unavailable", 409);
+  return { scene: wireScene(old), proposal: wireProposal(p) };
+}
+
+function nextMonotonicTimestamp(map: MapDoc | null, world: WorldDoc | null): Date {
+  return new Date(Math.max(Date.now(), (map?.updated_at?.getTime() ?? 0) + 1, (world?.updated_at?.getTime() ?? 0) + 1));
+}
+
 // Creation and later edits share exactly the same canonical geometry writer.
 export async function commitPlaceScene(db: Db, session: ClientSession, sid: string, pid: string, proposalId: string) {
-    const options = { session };
-    const proposals = db.collection<ProposalDoc>("world_edit_proposals");
-    const p = await proposals.findOne({ _id: proposalId, session_id: sid, place_id: pid }, options);
-    if (!p) throw new CreatorError("Proposal not found", 404);
-    if (p.applied_revision) {
-      const old = await db.collection<SceneDoc>("place_scene_versions").findOne({ _id: `${sceneKey(sid, pid)}:${p.applied_revision}` }, options);
-      if (!old) throw new CreatorError("Applied revision unavailable", 409);
-      return { scene: wireScene(old), proposal: wireProposal(p) };
-    }
-    const current = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) }, options);
-    const maps = db.collection<MapDoc>("world_map"), worlds = db.collection<WorldDoc>("world_state");
-    const map = await maps.findOne({ _id: sid }, options), world = await worlds.findOne({ _id: sid }, options);
-    if ((current?.revision ?? 0) !== p.base_revision || sceneHash(map, world) !== p.base_hash) throw new CreatorError("The world changed after preview. Review a fresh proposal.", 409);
-    if (p.alignment_source) await assertMapAlignmentCorrectionCurrent(db, session, sid, pid, p.alignment_source);
-    if (p.generation_source) await requireBuildConnections(db, { ...p.generation_source, session_id: sid, place_id: pid }, session);
-    if (p.edit_source) {
-      if (createHash("sha256").update(JSON.stringify(p.definition)).digest("hex") !== p.edit_source.output_sha256) throw new CreatorError("Saved text edit result changed", 409);
-      await requireBuildConnections(db, { ...p.edit_source, session_id: sid, place_id: pid }, session);
-    }
-    const now = new Date(Math.max(Date.now(), (map?.updated_at?.getTime() ?? 0) + 1, (world?.updated_at?.getTime() ?? 0) + 1));
-    const scene: SceneDoc = { _id: sceneKey(sid, pid), id: p.scene_id, session_id: sid, place_id: pid, revision: p.base_revision + 1, source_node_id: p.source_node_id, source_image_key: p.source_image_key, definition: p.definition, updated_at: now.toISOString() };
-    const sources = [...(current?.generation_sources ?? []), ...(p.generation_source ? [p.generation_source] : [])];
-    if (sources.length) scene.generation_sources = sources;
-    const edits = [...(current?.edit_sources ?? []), ...(p.edit_source ? [p.edit_source] : [])];
-    if (edits.length > 100) throw new CreatorError("This place has reached its text edit history capacity", 409);
-    if (edits.length) scene.edit_sources = edits;
-    const incoming = sceneGeos(scene, [...(map?.entities ?? []),...(p.placement?[p.placement]:[])]);
-    const replaced = new Set(incoming.map(g => g.id));
-    const removed = new Set(current?.definition.objects.filter(o => !p.definition.objects.some(n => n.id === o.id)).map(o => o.entity_id) ?? []);
-    const geos = [...(map?.entities ?? []).filter(g => g.scene_id !== scene.id && !replaced.has(g.id)), ...incoming];
-    await checkConnectedSceneEdit(db,sid,scene,geos,session,p.connection);
-    const entities = (world?.entities ?? []).map(e => removed.has(e.id) ? { ...e, deleted_at: now, updated_at: now } : e);
-    for (const geo of incoming) {
-      if (!geo.entity_id) continue;
-      const at = entities.findIndex(e => e.id === geo.entity_id), previous = entities[at];
-      const entity: SceneEntityDoc = previous ? { ...previous, scene_id: scene.id, name: geo.label, appearance: geo.visual, pinned_by_user: true, deleted_at: null, updated_at: now } : {
-        id: geo.entity_id, scene_id: scene.id, kind: geo.kind, name: geo.label, appearance: geo.visual, aliases: [], facts: [[...sources, ...edits].some(s => s.object_ids.includes(geo.id)) ? "AI-proposed architecture, explicitly accepted by owner" : "User-authored local scene"], state: {}, reference_image_url: null,
-        first_seen_node_id: p.source_node_id, last_seen_node_id: p.source_node_id, appears_on_node_ids: p.source_node_id ? [p.source_node_id] : [], appearance_bboxes: {}, pinned_by_user: true, confidence: 1, updated_at: now,
-      };
-      if (at >= 0) entities[at] = entity; else entities.push(entity);
-    }
-    await maps.replaceOne({ _id: sid }, { ...map, _id: sid, entities: geos, bounds: localBounds(toAbsoluteEntities(geos, geos)), schema_version: 1, updated_at: now }, { ...options, upsert: true });
-    await worlds.replaceOne({ _id: sid }, { ...world, _id: sid, entities, schema_version: 1, updated_at: now }, { ...options, upsert: true });
-    await writeSceneVersion(db, session, scene);
-    if(p.connection)await db.collection<ConnectionDoc>("place_connections").insertOne({...p.connection,_id:`${sid}:${p.connection.id}`,session_id:sid},options);
-    await db.collection<NodeDoc>("nodes").updateMany({ session_id: sid, _id: { $in: p.affected_node_ids } }, { $set: { scene_outdated: true } }, options);
-    await proposals.updateOne({ _id: p._id }, { $set: { applied_revision: scene.revision } }, options);
-    return { scene: wireScene(scene), proposal: wireProposal({ ...p, applied_revision: scene.revision }) };
+  const options = { session };
+  const proposals = db.collection<ProposalDoc>("world_edit_proposals");
+  const p = await proposals.findOne({ _id: proposalId, session_id: sid, place_id: pid }, options);
+  if (!p) throw new CreatorError("Proposal not found", 404);
+  if (p.applied_revision) return loadAlreadyAppliedProposal(db, sid, pid, p, options);
+  const current = await db.collection<SceneDoc>("place_scenes").findOne({ _id: sceneKey(sid, pid) }, options);
+  const maps = db.collection<MapDoc>("world_map"), worlds = db.collection<WorldDoc>("world_state");
+  const map = await maps.findOne({ _id: sid }, options), world = await worlds.findOne({ _id: sid }, options);
+  if ((current?.revision ?? 0) !== p.base_revision || sceneHash(map, world) !== p.base_hash) {
+    throw new CreatorError("The world changed after preview. Review a fresh proposal.", 409);
+  }
+  await assertProposalSourcesValid(db, session, sid, pid, p);
+  const now = nextMonotonicTimestamp(map, world);
+  const { scene, aiObjectIds } = buildCommittedSceneDoc(sid, pid, current, p, now);
+  const { incoming, nextGeos: geos } = mergeSceneGeos(map?.entities ?? [], scene, scene.id, p.placement);
+  await checkConnectedSceneEdit(db, sid, scene, geos, session, p.connection);
+  const entities = buildCommittedWorldEntities(world, current, p, scene, incoming, aiObjectIds, now);
+  await maps.replaceOne({ _id: sid }, { ...map, _id: sid, entities: geos, bounds: localBounds(toAbsoluteEntities(geos, geos)), schema_version: 1, updated_at: now }, { ...options, upsert: true });
+  await worlds.replaceOne({ _id: sid }, { ...world, _id: sid, entities, schema_version: 1, updated_at: now }, { ...options, upsert: true });
+  await writeSceneVersion(db, session, scene);
+  if (p.connection) await db.collection<ConnectionDoc>("place_connections").insertOne({ ...p.connection, _id: `${sid}:${p.connection.id}`, session_id: sid }, options);
+  await db.collection<NodeDoc>("nodes").updateMany({ session_id: sid, _id: { $in: p.affected_node_ids } }, { $set: { scene_outdated: true } }, options);
+  await proposals.updateOne({ _id: p._id }, { $set: { applied_revision: scene.revision } }, options);
+  return { scene: wireScene(scene), proposal: wireProposal({ ...p, applied_revision: scene.revision }) };
 }
 
 /** A client-minted UUID survives a lost response; retries cannot create another world. */
