@@ -14,6 +14,7 @@ Both use the same prompt, duration, resolution and endpoints.
 Each continuation must identify the preceding review in `route.continuation.ledger`.
 Use the previous painting as the first entry in `conditioning`.
 For a repair, supply the repair target first and the previous painting second.
+Link `route.continuation.repair` to the review that rejected that target at the same route position.
 The request record lists each PNG reference without its extension.
 The planner checks this order against the files and hashes in the review.
 

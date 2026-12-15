@@ -20,6 +20,14 @@ async function checkLandmark(root, manifest, target) {
   }
 }
 
+async function verifyRegistration(root, manifest, path, digest, journalHash) {
+  const journal = await checkedBytes(root, { path: REVIEW_INDEX, sha256: journalHash });
+  const event = journal.toString("utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
+    .find((e) => e.manifest.path === path && e.manifest.sha256 === digest);
+  assert(event, "Register this review before export.");
+  assert.deepEqual(event.reports, manifest.reports);
+}
+
 async function cleared(root, path, target, expected) {
   const bytes = await readFile(await secureFile(root, path));
   if (expected) assert.equal(sha256(bytes), expected.sha256, "The previous review changed.");
@@ -30,18 +38,31 @@ async function cleared(root, path, target, expected) {
   assert(manifest.references.some((r) => r.id === target), "Select a landmark from the original review.");
   await checkLandmark(root, manifest, target);
   const { binding_sha256, review_index_sha256, manifest_sha256 } = result;
-  const journal = await readFile(await secureFile(root, REVIEW_INDEX), "utf8");
-  assert.equal(sha256(journal), review_index_sha256, "The review journal changed. Repeat the export.");
-  const digest = sha256(bytes);
-  const event = journal.split("\n").filter(Boolean).map((line) => JSON.parse(line))
-    .find((e) => e.manifest.path === path && e.manifest.sha256 === digest);
-  assert(event, "Register this review before export.");
-  assert.deepEqual(event.reports, manifest.reports);
+  await verifyRegistration(root, manifest, path, sha256(bytes), review_index_sha256);
   const ordered_sha256 = manifest.candidates.map((c) => c.sha256);
   return { manifest, evidence: { binding_sha256, review_index_sha256, manifest_sha256, ordered_sha256 } };
 }
 
-async function verifyChainLink(root, current, previous) {
+async function verifyRepair(root, pin, image, previous, journalHash) {
+  const old = JSON.parse(await checkedBytes(root, pin));
+  const last = old.candidates.at(-1);
+  assert.equal(last.path, image.path, "Check the repair target.");
+  assert.equal(last.sha256, image.sha256, "Check the repair target hash.");
+  assert.deepEqual(old.candidates.slice(0, -1), previous.candidates);
+  assert.deepEqual(old.source, previous.source);
+  assert.deepEqual(old.references, previous.references);
+  assert.deepEqual(old.route.points, previous.route.points);
+  assert.deepEqual(old.route.start, previous.route.start);
+  assert.deepEqual(old.route.route_drawing, previous.route.route_drawing);
+  await verifyRegistration(root, old, pin.path, pin.sha256, journalHash);
+  for (const report of old.reports) {
+    const { positions } = JSON.parse(await checkedBytes(root, report));
+    if (positions.at(-1).verdict !== "PASS") return;
+  }
+  assert.fail("Check the rejection of the repair target.");
+}
+
+async function verifyChainLink(root, current, previous, journalHash) {
   const { candidates, route } = current;
   const { request, conditioning, native, repair } = route.continuation;
   const inputs = JSON.parse(await checkedBytes(root, request));
@@ -51,7 +72,8 @@ async function verifyChainLink(root, current, previous) {
   );
   assert.equal(inputs.predecessor, previous.candidates.at(-1).path);
   assert.equal(inputs.source, current.source.path);
-  assert.equal(repair ? inputs.repair_of : null, repair ? conditioning[0].path : null);
+  assert.equal(inputs.repair_of ?? null, repair ? conditioning[0].path : null);
+  if (repair) await verifyRepair(root, repair, conditioning[0], previous, journalHash);
   const predecessor = conditioning[repair ? 1 : 0];
   assert.equal(predecessor.path, inputs.predecessor);
   assert.equal(predecessor.sha256, candidates.at(-2).sha256);
@@ -64,7 +86,7 @@ async function verifyChainLink(root, current, previous) {
 }
 
 // Every extension must use the previous cleared pixels from this exact path.
-async function checkChain(root, latest, target) {
+async function checkChain(root, latest, target, journalHash) {
   let current = latest;
   while (current.candidates.length > 1) {
     const { candidates, route } = current;
@@ -75,7 +97,7 @@ async function checkChain(root, latest, target) {
     assert.deepEqual(previous.route.points, route.points);
     assert.deepEqual(previous.references, current.references);
     assert.deepEqual(previous.source, current.source);
-    await verifyChainLink(root, current, previous);
+    await verifyChainLink(root, current, previous, journalHash);
     const chain = previous.candidates.map(({ position, ...image }) => ({ position: position + 1, image }));
     assert.deepEqual(route.prior, chain);
     current = previous;
@@ -89,7 +111,7 @@ async function checkChain(root, latest, target) {
 export async function readReviewedSequence(root, manifestName, target) {
   const { manifest, evidence } = await cleared(root, manifestName, target);
   const reference = manifest.references.find((r) => r.id === target);
-  await checkChain(root, manifest, target);
+  await checkChain(root, manifest, target, evidence.review_index_sha256);
   const frames = [];
   for (const candidate of manifest.candidates) {
     const bytes = await checkedBytes(root, candidate);
