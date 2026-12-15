@@ -35,6 +35,7 @@ jobs:
       - name: Image-led v2 sheet and preview gate guards
         run: |
           node --import tsx --test apps/web/scripts/image-led-v2-sheets.test.mjs
+          node --import tsx --test apps/web/scripts/atlas-motion.test.mjs apps/web/scripts/plan-atlas-motion.test.mjs
           if [ -f apps/web/scripts/image-led-preview-gate.test.mjs ] && [ -f apps/web/scripts/image-led-video-preview-gate.test.mjs ]; then
             node --import tsx --test apps/web/scripts/image-led-preview-gate.test.mjs apps/web/scripts/image-led-video-preview-gate.test.mjs
           fi
