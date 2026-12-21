@@ -4,6 +4,8 @@ Use the offline planner to compare two inputs before you order a video.
 One input uses the first and last paintings. The other includes each intermediate painting in route order.
 Both use the same prompt, duration, resolution and endpoints.
 
+To place viewpoints on the source map first, open the [offline camera planner](OFFLINE_MAP_WALK.md).
+
 ## Prepare the route
 
 1. Choose a route with three to ten PNG paintings. Use the same map, path and landmark references throughout.
