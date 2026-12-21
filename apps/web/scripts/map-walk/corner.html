@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:">
+<title>OpenFlipbook · The right turn</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--dim:#b3c9ce;--line:#36484e;--gold:#ffcf80;--mint:#94e7c7}
+body{background:#101b21;color:#f9f4e8;font:16px/1.5 system-ui,sans-serif;margin:0 auto;width:min(94%,1360px);padding:24px 0}
+header,nav,.bar,.sub{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:normal clamp(30px,3.8vw,52px)/1.1 Georgia,serif;margin:5px 0;letter-spacing:-.03em}
+.city,figcaption{font-size:12px;letter-spacing:.13em;text-transform:uppercase;font-weight:650;color:var(--gold)}
+nav{background:#192930;padding:4px;border-radius:12px;gap:2px}
+button,select{font:600 14px system-ui;color:inherit;cursor:pointer;background:transparent;border:0;padding:12px 18px;border-radius:9px}
+button:hover{background:#30434a}
+select{border:1px solid var(--line);background:#192930}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid white;outline-offset:3px}
+button[aria-pressed=true],#play{background:var(--gold);color:#152129}
+[hidden]{display:none!important}
+main{margin:18px 0 0}
+figure{margin:0;min-width:0}
+img,video,svg{display:block;width:100%;border-radius:11px;background:#17262e}
+img{object-fit:contain;max-height:calc(100svh - 226px);min-height:180px}
+figcaption{margin-bottom:8px;color:var(--dim);font-size:11px}
+.pair,#movement{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.pair img{max-height:none;min-height:0}
+video,svg{aspect-ratio:4/3;max-height:55svh;object-fit:contain}
+.bar,.sub{margin-top:16px}
+.bar{grid-column:1/-1;margin:0}
+input{flex:1;min-width:70px;accent-color:var(--gold);height:34px}
+output{font-variant-numeric:tabular-nums;font-size:14px;color:var(--gold)}
+p{margin:12px 0;color:var(--dim);max-width:85ch}
+footer{font-size:13px;border-top:1px solid var(--line);margin-top:22px;padding-top:12px;color:var(--dim)}
+a{color:var(--mint);text-underline-offset:3px}
+#save{color:var(--mint);font-size:14px}
+#timing{grid-column:1/-1;background:#192a32;padding:16px 20px;border-radius:11px}
+#timing p{margin:8px 0 0;max-width:100%;font-size:14px}
+.row{display:grid;align-items:center;grid-template-columns:100px auto 60px;gap:12px;color:var(--mint);font-size:14px}
+.row+.row{margin-top:7px;color:var(--gold)}
+.row i{position:relative;height:2px;background:#486069;margin-inline:8px}
+.row i:after{content:"";position:absolute;top:-5px;left:var(--x);height:12px;width:12px;background:currentColor;border-radius:50%;transform:translateX(-50%)}
+.row b{font-variant-numeric:tabular-nums;text-align:right}
+@media(max-width:800px){
+  body{padding-top:14px}
+  nav{width:100%;justify-content:space-evenly}
+  nav button{flex:1;padding:12px 4px;font-size:13px}
+  .pair,#movement{grid-template-columns:1fr;gap:12px}
+  video,svg{max-height:30svh}
+  .bar{gap:7px}
+  .bar button,.bar select{padding:10px 9px;font-size:13px}
+  .sub{gap:0}
+  p{font-size:15px}
+  main{margin-top:12px}
+}
+</style>
+</head>
+<body>
+<header>
+ <div><div class="city">OpenFlipbook · Ankh-Morpork</div><h1>Turn right at Sator Square</h1></div>
+ <nav aria-label="View">
+  <button id="start" aria-pressed="false">Square</button>
+  <button id="end" aria-pressed="true">Lane</button>
+  <button id="both" aria-pressed="false">Compare</button>
+  <button id="guide" aria-pressed="false">Motion</button>
+ </nav>
+</header>
+<main>
+ <section id="views">
+  <figure id="a" hidden><figcaption>01 · Sator Square</figcaption><img src="__BEFORE__" alt="The statue stands to the left of the Post Office. A lane curves away on the right."></figure>
+  <figure id="b"><figcaption>02 · Post Office lane</figcaption><img src="__AFTER__" alt="The Post Office stands on the left across the lane from the shops."></figure>
+ </section>
+ <section id="movement" hidden>
+  <figure><figcaption>Phone recording · Different location</figcaption>
+   <video id="real" muted playsinline preload="auto" aria-label="A pedestrian turns in a courtyard" src="data:video/mp4;base64,__CLIP__"></video>
+  </figure>
+  <figure><figcaption>Estimated projection · Sator Square</figcaption>
+   <svg viewBox="0 0 1672 1254" role="img" aria-label="Estimated positions of the Post Office, statue and street as the camera turns">
+    <defs><clipPath id="frame"><rect width="1672" height="941"/></clipPath></defs>
+    <g transform="translate(0 100)" clip-path="url(#frame)">
+     <rect width="1672" height="941" fill="#132329"/>
+     <path d="M0 560H1672" stroke="#688087" stroke-width="4" stroke-dasharray="14 14"/>
+     <polygon id="wall" fill="#ffcf801f" stroke="#ffcf80" stroke-width="7"/>
+     <g id="dots"></g>
+    </g>
+    <g font-family="system-ui" font-size="46" text-anchor="middle" fill="#ffcf80">
+     <text x="836" y="1150" id="slope"></text>
+    </g>
+   </svg>
+  </figure>
+  <div class="bar">
+   <button id="play">Play</button>
+   <input type="range" min="0" max="72" value="0" step="1" id="seek" aria-label="Phone frame">
+   <output id="time" for="seek">0.00 s</output>
+   <select id="lens" aria-label="Projection lens"><option value="1">Phone lens</option><option value="0">Wider lens</option></select>
+  </div>
+  <div id="timing" hidden>
+   <div class="row">Camera guide <i id="predicted"></i><b id="predictedValue"></b></div>
+   <div class="row">Kling take <i id="observed"></i><b id="observedValue"></b></div>
+   <p>Both dots track the right tip of the Post Office roof. Each percentage gives its distance from the left edge. The guide uses the phone movement. The second dot follows a small patch in the film.</p>
+   <p>The camera turns late. The roof loses a support and the paving flickers. This page shows the measurements from the rejected film.</p>
+   <button id="atOne">Check the first second</button>
+  </div>
+ </section>
+ <div class="sub">
+  <p id="hint" aria-live="polite"></p>
+  <a id="save" download="sator-camera-guide.json">Save camera guide</a>
+ </div>
+</main>
+<footer>Use the left and right arrows to switch paintings. The phone recording supplies the movement for the diagram.
+The map gives no ground distances. Both lens settings assume a level view and a flat street.
+<p>Phone excerpt and tracking data from Mahmoud et al., ITMO BE2R (2026).
+<a href="https://huggingface.co/datasets/BE2R/accord-phone-rig">Accord · vio03</a> ·
+<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. We sampled the track and encoded the recording at 24 frames per second.</p>
+</footer>
+<script>
+const data=__GUIDE__;
+const el=id=>document.getElementById(id);
+const real=el("real"),seek=el("seek");
+el("save").href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+const hints={
+  start:"Find the two rows of windows to the right of the Post Office doors. Follow them into the next view.",
+  end:"Look along the roofline toward the corner. Select Compare to see how the buildings change as you turn.",
+  both:"Check the windows, fruit stall and barrels across the two paintings. Select Motion to see the camera guide.",
+  guide:"Play the phone recording. Watch the statue move out of sight as the yellow wall turns in perspective. The diagram estimates the positions of landmarks."
+};
+function choose(mode){
+  real.pause();
+  for(const key of Object.keys(hints))el(key).setAttribute("aria-pressed",String(key===mode));
+  el("views").classList.toggle("pair",mode==="both");
+  el("views").hidden=mode==="guide";
+  el("a").hidden=mode==="end";
+  el("b").hidden=mode==="start";
+  el("movement").hidden=mode!=="guide";
+  el("hint").textContent=hints[mode];
+}
+for(const key of Object.keys(hints))el(key).onclick=()=>choose(key);
+document.addEventListener("keydown",event=>{
+  if(event.target.matches("input,select")||event.altKey||event.metaKey||event.ctrlKey)return;
+  if(event.key==="ArrowLeft")choose("start");
+  if(event.key==="ArrowRight")choose("end");
+});
+const marks=[
+  ["firstWindow","",0],["secondWindow","",0],["statue","Statue",80],
+  ["corner","Office",85],["distantArch","Arch",-70],["stall","Stall",-200],
+];
+const ns="http://www.w3.org/2000/svg";
+el("timing").hidden=!data.eaveX;
+function position(id,fraction){
+  const label=(100*fraction).toFixed(1)+"%";
+  el(id).style.setProperty("--x",label);
+  el(id+"Value").textContent=label;
+}
+for(const [id,title,dy] of marks){
+  const group=document.createElementNS(ns,"g");
+  group.id=id;
+  group.setAttribute("fill",id==="statue"?"#99eacb":id==="stall"||id==="distantArch"?"#b1daff":"#ffcf80");
+  const dot=document.createElementNS(ns,"circle");
+  dot.setAttribute("r",16);
+  const label=document.createElementNS(ns,"text");
+  label.setAttribute("text-anchor","middle");
+  label.setAttribute("font-size",46);
+  label.setAttribute("y",dy);
+  label.textContent=title;
+  group.append(dot,label);
+  el("dots").append(group);
+}
+function render(i){
+  seek.value=i;
+  const {anchors,seconds,eaveDrop}=data.views[el("lens").value].frames[i];
+  if(data.eaveX){
+    position("predicted",anchors.roofTip.x/1672);
+    position("observed",data.eaveX[i]/642);
+  }
+  const corners=[anchors.portalEave,anchors.cornerEave,anchors.corner,anchors.portal];
+  el("wall").setAttribute("points",corners.map(p=>[p.x,p.y].join(",")).join(" "));
+  for(const [id] of marks){
+    const p=anchors[id];
+    el(id).setAttribute("transform",p?"translate("+p.x+" "+p.y+")":"translate(-500 0)");
+  }
+  el("slope").textContent="Eave height difference  ·  "+Math.round(eaveDrop)+" px";
+  el("time").textContent=seconds.toFixed(2)+" s";
+}
+function tick(){
+  render(Math.min(72,Math.round(real.currentTime*24)));
+  if(!real.paused)requestAnimationFrame(tick);
+}
+el("play").onclick=()=>real.paused?real.play():real.pause();
+real.onplay=()=>{el("play").textContent="Pause";tick()};
+real.onpause=()=>{el("play").textContent=real.ended?"Replay":"Play"};
+real.onended=()=>{render(72);el("play").textContent="Replay"};
+seek.oninput=()=>{real.pause();real.currentTime=seek.valueAsNumber/24;render(seek.valueAsNumber)};
+el("atOne").onclick=()=>{seek.value=24;seek.oninput()};
+el("lens").onchange=()=>render(seek.valueAsNumber);
+function openView(){
+  if(location.hash==="#pace"&&data.eaveX){
+    choose("guide");
+    el("atOne").click();
+    return;
+  }
+  if(location.hash==="#compare")return choose("both");
+  choose("end");
+}
+render(0);
+openView();
+window.addEventListener("hashchange",openView);
+</script>
+</body>
+</html>
