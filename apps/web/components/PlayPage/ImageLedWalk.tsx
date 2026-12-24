@@ -19,6 +19,7 @@ import type {
 import { createPortal } from "react-dom";
 import SavedWalkPlayer from "@/components/sketch/saved-walk-player";
 import styles from "./ImageLedWalk.module.css";
+import CameraPlanInput, { cameraSetup, type CameraDraft } from "./CameraPlanInput";
 import {
   areAllStillsReviewed,
   buildCreateWalkBody,
@@ -76,7 +77,7 @@ export function ImageLedWalk({
   sessionId,
   nodeId,
   mapFrame: _mapFrame,
-  points,
+  points: drawnPoints,
   sourceImageUrl,
   open,
   onClose,
@@ -84,6 +85,7 @@ export function ImageLedWalk({
   const base = `/api/world/${encodeURIComponent(sessionId)}/image-led-walks`;
   const key = storageKey(sessionId, nodeId);
   const [source, setSource] = useState<SourceContext | null>(null);
+  const [imported, setImported] = useState<CameraDraft | null>(null);
   const [walks, setWalks] = useState<ImageLedWalkWire[]>([]);
   const [walk, setWalk] = useState<ImageLedWalkWire | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -103,7 +105,10 @@ export function ImageLedWalk({
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [notes, setNotes] = useState("");
   const [prompt, setPrompt] = useState("");
+  const { draft, points, instructions } = cameraSetup(source, imported, drawnPoints, prompt);
   const [seedId, setSeedId] = useState("");
+  // A path that the person draws later replaces the imported plan.
+  useEffect(() => setImported(null), [drawnPoints]);
 
   const pendingRef = useRef<Pending | null>(null);
   const alive = useRef(true);
@@ -324,13 +329,15 @@ export function ImageLedWalk({
   const create = async () => {
     if (writing.current || pendingRef.current || !source) return;
     if (points.length < 2 || !selection.length) return;
+    if (instructions.length > 1024)
+      return setError("Shorten the description. The camera notes and the description share 1,024 characters.");
     const built = buildCreateWalkBody({
       nodeId,
       source,
       points,
       selection,
       seedId,
-      prompt,
+      prompt: instructions,
       crops,
     });
     if (built.error || !built.body) {
@@ -556,27 +563,40 @@ export function ImageLedWalk({
         />
         <div>
           {!walk ? (
-            <RouteSetupPanel
-              source={source}
-              points={points}
-              selection={selection}
-              crops={crops}
-              seedId={seedId}
-              prompt={prompt}
-              disabled={ui.disabled}
-              onToggleLandmark={(id, checked) =>
-                setSelection((prev) =>
-                  checked ? [...prev, id] : prev.filter((item) => item !== id)
-                )
-              }
-              onStartCrop={(id) => {
-                setCropFor(id);
-                setCropDraft(null);
-              }}
-              onSeedChange={setSeedId}
-              onPromptChange={setPrompt}
-              onCreate={() => void create()}
-            />
+            <>
+              <CameraPlanInput
+                source={source}
+                disabled={ui.disabled}
+                current={draft}
+                select={(value) => {
+                  setImported(value);
+                  setSeedId("");
+                  setIndex(0);
+                  setError(null);
+                }}
+              />
+              <RouteSetupPanel
+                source={source}
+                points={points}
+                selection={selection}
+                crops={crops}
+                seedId={seedId}
+                prompt={prompt}
+                disabled={ui.disabled}
+                onToggleLandmark={(id, checked) =>
+                  setSelection((prev) =>
+                    checked ? [...prev, id] : prev.filter((item) => item !== id)
+                  )
+                }
+                onStartCrop={(id) => {
+                  setCropFor(id);
+                  setCropDraft(null);
+                }}
+                onSeedChange={setSeedId}
+                onPromptChange={setPrompt}
+                onCreate={() => void create()}
+              />
+            </>
           ) : (
             <WalkReviewPanel
               walk={walk}
