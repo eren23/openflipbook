@@ -23,6 +23,19 @@ async function verified(root, pin) {
 }
 const picture = (data) => "data:image/png;base64," + data.toString("base64");
 
+// Each version of the encoder can write other PNG bytes for the same pixels.
+export async function checkCrop(map, rectangle, crop) {
+  const [part, saved] = await Promise.all(
+    [sharp(map).extract(rectangle), sharp(crop)].map((image) =>
+      image.ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    ),
+  );
+  assert(
+    saved.info.width === part.info.width && saved.data.equals(part.data),
+    "Check the crop against the map.",
+  );
+}
+
 export async function mapOnly(root) {
   const plan = JSON.parse(await bytes(root, "plan.json"));
   const data = await verified(root, { path: "map.png", sha256: plan.source_sha256 });
@@ -198,7 +211,7 @@ export async function assembleFrames(root, { latest, journal }) {
   for (const [i, ref] of latest.references.entries()) {
     const { id, label, source_rectangle } = ref;
     assert.deepEqual({ id, label, source_rectangle }, book.landmarks[i]);
-    assert.equal(sha256(await sharp(map).extract(source_rectangle).png().toBuffer()), ref.sha256);
+    await checkCrop(map, source_rectangle, await verified(root, ref));
   }
   assert.equal(latest.references.length, book.landmarks.length);
   const notes = await observations(root, latest);

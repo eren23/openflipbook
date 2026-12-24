@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { deriveBinding, secureFile, sha256 } from "../image-led-preview-gate.mjs";
 import { plan, restore } from "../../components/fieldbook/map-walk/route.ts";
+import { checkCrop } from "./evidence.mjs";
 
 function drawing(source, shots) {
   const px = ({ point: p }) => [p.x * source.width, p.y * source.height];
@@ -152,9 +153,9 @@ export async function firstView(root, id) {
   assert.equal(summary.source_sha256, source.sha256);
   const references = [];
   for (const [i, ref] of landmarks(summary.references).entries()) {
-    const crop = await pin("reference-" + (i + 1) + ".png");
-    assert.equal(crop.sha256, sha256(await sharp(map).extract(ref.source_rectangle).png().toBuffer()));
-    references.push({ ...ref, ...crop });
+    const name = "reference-" + (i + 1) + ".png";
+    await checkCrop(map, ref.source_rectangle, await bytes(name));
+    references.push({ ...ref, ...(await pin(name)) });
   }
   const points = summary.pixels.map(([x, y]) => ({ x: x / width, y: y / height }));
   const { imageLedRouteIntent } = await import("../../lib/image-led-route-intent.ts");

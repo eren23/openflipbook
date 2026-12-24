@@ -30,7 +30,8 @@ async function fixture(t) {
   const rect = { left: 20, top: 15, width: 32, height: 20 };
   const landmark = { id: "box", label: "Box", source_rectangle: rect };
   const references = [
-    { ...landmark, ...(await save("box.png", await sharp(image).extract(rect).png().toBuffer())) },
+    // An earlier encoder writes other bytes for the same pixels.
+    { ...landmark, ...(await save("box.png", await sharp(image).extract(rect).png({ compressionLevel: 0 }).toBuffer())) },
   ];
   const plan = await save("plan.json", {
     city: "Test",

@@ -40,6 +40,8 @@ test("prepare a private first view with clean map crops and no approval", async 
   assert.equal(request.approved, undefined);
   await assert.rejects(firstView(output, "s1"));
   await writeFile(join(output, "s1.png"), await sample("#345"));
+  const crop = join(output, "reference-1.png");
+  await writeFile(crop, await sharp(await readFile(crop)).png({ compressionLevel: 0 }).toBuffer());
   const first = await firstView(output, "s1");
   assert.deepEqual(first.reports, []);
   assert.equal(first.route.start.seed, null);
