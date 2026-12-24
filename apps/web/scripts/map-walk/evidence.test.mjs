@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { sha256 } from "../image-led-preview-gate.mjs";
-import { inspectLink, inspectRepair, mapOnly } from "./evidence.mjs";
+import { checkCrop, inspectLink, inspectRepair, mapOnly } from "./evidence.mjs";
 
 function pair() {
   const frames = ["a", "b", "c"].map((name) => ({ path: name + ".png", sha256: sha256(name) }));
@@ -117,4 +117,18 @@ test("the camera draft has only the original pixels and rejects a different map"
   assert(!JSON.stringify(book).includes("hidden"));
   await writeFile(file, "different");
   await assert.rejects(mapOnly(dir), /original review/);
+});
+test("a crop is correct when its pixels are the pixels of the map", async () => {
+  const picture = (svg) => sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48">' + svg + "</svg>"));
+  const map = await picture('<rect width="64" height="48" fill="#cba"/><rect x="20" width="9" height="30" fill="#345"/>')
+    .png()
+    .toBuffer();
+  const place = { left: 16, top: 8, width: 24, height: 20 };
+  const crop = await sharp(map).extract(place).png({ compressionLevel: 0 }).toBuffer();
+  assert.notEqual(sha256(crop), sha256(await sharp(map).extract(place).png().toBuffer()));
+  await checkCrop(map, place, crop);
+  await assert.rejects(checkCrop(map, { ...place, left: 17 }, crop), /crop/);
+  const blank = { left: 0, top: 31, width: 20, height: 12 };
+  const turned = await sharp(map).extract({ ...blank, width: 12, height: 17 }).resize(12, 20).png().toBuffer();
+  await assert.rejects(checkCrop(map, blank, turned), /crop/);
 });
