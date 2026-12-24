@@ -15,7 +15,8 @@ import {
   type NormalizedClick,
 } from "@/lib/image-click";
 import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
-import { playNodeUrl } from "@/lib/play-url";
+import { exploreUrl, playNodeUrl } from "@/lib/play-url";
+import { cityExplorerEnabled } from "@/lib/starters";
 import { coachPreDefault } from "@/lib/coach";
 import WorldMap from "@/components/world-map";
 import DebugHud from "@/components/debug-hud";
@@ -1253,6 +1254,15 @@ export default function PlayPage() {
             >
               ↗ atlas
             </a>
+            {cityExplorerEnabled() && creatorOwned && page?.nodeId && (
+              <a
+                href={exploreUrl(sessionId, page.nodeId)}
+                className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5"
+                title="Open this world in the city explorer"
+              >
+                Explore
+              </a>
+            )}
           </div>
           <span className="whitespace-nowrap opacity-60">
             step {history.trailIdx + 1} of {history.trail.length}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Archive, ArchiveRestore, ArrowRight, BookOpen, Box, Check, Compass, ImageOff, Map, Pencil, Pin, Plus, Search, Upload, X } from "lucide-react";
 import { creatorArtworkUrl, creatorWorldUrl, type WorldSummary } from "@/lib/creator-types";
 import { placeScenesEnabled } from "@/lib/place-scene-enabled";
+import CityStarters from "./CityStarters";
 import CreatorNotebook from "./creator-notebook";
 import WorldImporter from "./world-importer";
 import WorldRecovery from "./world-recovery";
@@ -107,6 +108,7 @@ export default function CreatorWorkspace() {
     <section className={s.content} aria-labelledby="worlds-title">
       <div className={s.title}><h1 id="worlds-title">My Worlds</h1><WorkspaceActionButtons onImported={triggerRefresh} /></div>
       <div className={s.filters}><div className={s.tabs} role="tablist" aria-label="World collection">{[false, true].map(value => <button key={String(value)} role="tab" aria-selected={archived === value} onClick={() => setArchived(value)}>{value ? "Archived" : "Active"}</button>)}</div><label className={s.search}><Search size={17} /><input aria-label="Search worlds" placeholder="Search worlds" value={query} onChange={e => setQuery(e.target.value)} maxLength={160} /></label></div>
+      <CityStarters worlds={worlds} archived={archived} query={query} />
       <WorkspaceErrorBanner error={error} unconfigured={unconfigured} onRetry={triggerRefresh} />
       {loading && !worlds.length && <p role="status" className={s.empty}>Loading worlds...</p>}
       {showEmpty && <EmptyWorldsState query={query} archived={archived} />}

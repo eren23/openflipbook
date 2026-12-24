@@ -51,3 +51,9 @@
 .importFooter p { display: inline-flex; gap: 8px; align-items: center; }
 @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .workspace { padding: 0 16px 32px; } .header { min-height: 66px; } .brand { font-size: 18px; } .header .button { padding: 8px; } .content { margin-top: 26px; } .title { align-items: flex-start; flex-direction: column; } .title h1 { font-size: 26px; } .grid { grid-template-columns: minmax(0, 1fr); } .search { width: 100%; } }
+.starter { background: linear-gradient(90deg, #102d26 0%, #142f28ed 28%, #152e2452 65%, transparent), var(--city-art) 62% 48% / cover; color: #fff9eb; margin-bottom: 26px; padding: clamp(22px, 3.2vw, 42px); border-radius: 12px; }
+.starter h2 { font: 500 clamp(31px, 4vw, 48px)/1.1 Georgia, serif; }
+.starter p { max-width: 325px; margin: 10px 0 18px; font-size: 15px; line-height: 1.55; }
+.starter .button { background: #ffedc5; border-color: #ffedc5; color: #142f28; padding-inline: 16px; }
+.starter .button:hover { background: white; }
+@media (max-width: 680px) { .starter { background-image: linear-gradient(90deg, #142f28fa, #142f2890), var(--city-art); } }

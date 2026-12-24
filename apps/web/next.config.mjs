@@ -4,7 +4,10 @@ const nextConfig = {
   ...(process.env.NEXT_TSCONFIG_PATH ? { typescript: { tsconfigPath: process.env.NEXT_TSCONFIG_PATH } } : {}),
   output: "standalone",
   outputFileTracingRoot: new URL("../..", import.meta.url).pathname,
-  outputFileTracingIncludes: { "/api/export/session/*": ["./public/demos/ankh-morpork/material-atlas.png"] },
+  outputFileTracingIncludes: {
+    "/api/export/session/*": ["./public/demos/ankh-morpork/material-atlas.png"],
+    "/api/creator/starters/*": ["./starters/*.ofb"],
+  },
   reactStrictMode: true,
   // Nothing renders next/image, but /_next/image still answered and ran
   // sharp (libvips CVEs; the unauthenticated RCE fixed in #277 lived here).

@@ -1,6 +1,10 @@
+import { exploreUrl } from "./play-url";
+import type { Starter } from "./starters";
+
 export interface WorldSummary {
   id: string;
   title: string;
+  starter?: Starter;
   image_url: string | null;
   node_count: number;
   pinned: boolean;
@@ -44,7 +48,8 @@ export function parseWorldPatch(value: unknown): { title?: string; pinned?: bool
   return Object.keys(out).length && !(out.resume_node_id && out.resume_place_id) ? out : null;
 }
 
-export function creatorWorldUrl(world: Pick<WorldSummary, "id" | "resume_node_id" | "resume_place_id" | "resume_view">): string {
+export function creatorWorldUrl(world: Pick<WorldSummary, "id" | "resume_node_id" | "resume_place_id" | "resume_view" | "starter">): string {
+  if (world.starter && !world.resume_place_id) return exploreUrl(world.id, world.resume_node_id);
   return world.resume_place_id
     ? `/sketch/world?${new URLSearchParams({ world: world.id, place: world.resume_place_id,...(world.resume_view==="walk"?{view:"walk"}:{}) })}`
     : `/play?${new URLSearchParams({ continue: world.id, ...(world.resume_node_id ? { node: world.resume_node_id } : {}) })}`;

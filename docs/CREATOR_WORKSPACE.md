@@ -11,6 +11,8 @@ milestone; it does not change model routing, generation defaults, or geometry.
   node and its ancestry, and decodes its saved image before displaying it.
   Missing data or images produce a retryable error, not a fresh generation.
 - Visiting a saved view records the resume node after its image loads.
+- With the [city explorer](CITY_EXPLORER.md) on, My Worlds also shows starter cities.
+  Continue opens a starter city in the explorer.
 - The world notebook is available from the library and the play toolbar.
   Place notes are available in the Place Inspector's Notes tab. Existing
   place-note entries also appear in the notebook.
