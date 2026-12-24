@@ -1,4 +1,4 @@
-import { ANKH_MAP, DRUM_MAP_ANCHOR } from "./ankh-scene";
+import { ANKH_MAP, DRUM_CLICK } from "./ankh-scene";
 import { DRUM_ENVIRONMENT, DRUM_EDIT } from "./drum-assets";
 
 async function dataUrl(path: string) {
@@ -23,7 +23,7 @@ export async function importDrumWorld() {
     const scene_view = { node_id: "", level: name === "map" ? "map" : "street", observer: null, map_crop: null };
     const response = await fetch("/api/nodes", {
       method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": `drum-v1-${name}` },
-      body: JSON.stringify({ session_id: session, scene_view, parent_id: parent, page_title: name === "map" ? "Ankh-Morpork" : name === "teal" ? "The Mended Drum / Teal roof" : "The Mended Drum", query: "Imported Mended Drum demo asset", image_data_url: await dataUrl(path), image_model: "imported-demo-asset", prompt_author_model: "imported-demo-asset", aspect_ratio: "16:9", relation: edit ? "edit" : "descend", scale: parent && !edit ? "component" : "peer", ...(parent && !edit ? { click_in_parent: { x_pct: DRUM_MAP_ANCHOR.x, y_pct: DRUM_MAP_ANCHOR.y } } : {}) }),
+      body: JSON.stringify({ session_id: session, scene_view, parent_id: parent, page_title: name === "map" ? "Ankh-Morpork" : name === "teal" ? "The Mended Drum / Teal roof" : "The Mended Drum", query: "Imported Mended Drum demo asset", image_data_url: await dataUrl(path), image_model: "imported-demo-asset", prompt_author_model: "imported-demo-asset", aspect_ratio: "16:9", relation: edit ? "edit" : "descend", scale: parent && !edit ? "component" : "peer", ...(parent && !edit ? { click_in_parent: DRUM_CLICK } : {}) }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? "Could not save the demo world");

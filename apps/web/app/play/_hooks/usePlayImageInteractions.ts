@@ -638,8 +638,9 @@ function tryRevisitTarget(args: {
   if (!canRevisitClick({ evt, placeIntent, pinnedRenderMode, worldEnabled: opts.worldEnabled })) {
     return null;
   }
+  const zoomKind = page.sceneView?.level === "map" ? "map" : "closeup";
   const kind =
-    TAP_ENTER_DIRECT_ENABLED || placeIntent || page.sceneView?.closeup ? "scene" : "closeup";
+    TAP_ENTER_DIRECT_ENABLED || placeIntent || page.sceneView?.closeup ? "scene" : zoomKind;
   return findRevisitTarget(
     opts.history.items,
     page.nodeId,

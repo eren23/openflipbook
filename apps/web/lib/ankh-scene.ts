@@ -6,6 +6,7 @@ export const ANKH_MAP = "/demos/ankh-morpork/map.png";
 // Visually located on the generated chart, not the original prompt coordinates.
 // The illustration is not surveyed geometry; the street scene is independently authored.
 export const DRUM_MAP_ANCHOR = { x: 43.4, y: 61.4 };
+export const DRUM_CLICK = { x_pct: DRUM_MAP_ANCHOR.x / 100, y_pct: DRUM_MAP_ANCHOR.y / 100 };
 export const DRUM_APPROACH: readonly WalkWaypoint[] = [
   { x: 34.2, z: 10.4, yaw: Math.PI, hold: 0.4 },
   { x: 34.2, z: 10.4, yaw: Math.PI / 2, hold: 0.4 },

@@ -67,6 +67,14 @@ describe("server-resolved identity context", () => {
     expect(next.scene_view?.place_form).toBe("generic");
     expect(next.scene_view?.view?.projection).toBe("eye_level");
   });
+  it("stamps a strict interior and blocks an outdated source before reading paid inputs", async () => {
+    const next = await resolvePlaceGeneration({ ...body(), arrival_intent: "interior" });
+    expect(next.scene_view).toMatchObject({ focus_id: "tower", level: "eye", place_form: "interior", scale_tier: "room" });
+    mocks.bytes.mockClear();
+    mocks.node.mockResolvedValue({ _id: "root", scene_outdated: true });
+    await expect(resolvePlaceGeneration(body())).rejects.toMatchObject({ status: 409 });
+    expect(mocks.bytes).not.toHaveBeenCalled();
+  });
   it("known map scene arrivals default outside and preserve map projection provenance", async () => {
     mocks.node.mockResolvedValue({ _id: "root", scene_view: { level: "map" }, image_key: "owned.png" });
     const next = await resolvePlaceGeneration(body());

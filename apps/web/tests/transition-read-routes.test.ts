@@ -42,4 +42,12 @@ describe('transition read contract', () => {
     const session = await (await getSession(new Request('http://localhost/api'), { params: Promise.resolve({ id: 'world' }) })).json();
     expect(nodeToPage(session.nodes[0]).walk).toEqual(walk);
   });
+
+  it('keeps the outdated mark of a saved view when the session is reopened', async () => {
+    // Without the mark, Play shows no warning and a tap reopens the old view.
+    const reopen = async () => nodeToPage((await (await getSession(new Request('http://localhost/api'), { params: Promise.resolve({ id: 'world' }) })).json()).nodes[0]);
+    expect(await reopen()).not.toHaveProperty('sceneOutdated');
+    Object.assign(state.row, { scene_outdated: true });
+    expect(await reopen()).toMatchObject({ sceneOutdated: true });
+  });
 });
