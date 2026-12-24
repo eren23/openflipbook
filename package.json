@@ -24,7 +24,7 @@
   ],
   "packageManager": "pnpm@9.12.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19.0"
   },
   "scripts": {
     "dev": "pnpm --filter @openflipbook/web dev",
@@ -66,12 +66,17 @@
       "brace-expansion@^2": "^2.1.4",
       "brace-expansion@^5": "^5.0.9",
       "browserslist@^4": "^4.28.7",
-      "fast-uri@^3": "^3.1.6",
+      "cross-spawn@^7": "^7.1.1",
+      "dompurify@^3": "^3.5.0",
+      "fast-uri@^3": "^3.1.9",
       "fast-xml-builder@^1": "^1.1.7",
       "fast-xml-parser@^5": "^5.7.0",
+      "lodash-es@^4": "^4.18.0",
       "nanoid@^3": "^3.3.18",
+      "nanoid@^4": "^5.1.16",
       "postcss@^8": "^8.5.23",
       "rollup@^3": "^3.30.0",
+      "source-map-js@^1": "^1.2.2",
       "tinypool@^1": "2.2.0"
     }
   }

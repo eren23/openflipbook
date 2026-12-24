@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { getStoredBytes } from "./r2";
 import type { ClientSession, Db } from "mongodb";
 import { CreatorError, requireCreator } from "./creator";
@@ -240,7 +240,7 @@ export function parseImageLedRepair(value: unknown, walk: ImageLedWalkDoc, index
   return { checkpoint_index: index, source_sha256: walk.source.image.sha256, target_sha256: image.sha256, image, ...(mask ? { mask } : {}) };
 }
 
-function isUprightMaskPng(info: sharp.Metadata, mask: ImageLedImage): boolean {
+function isUprightMaskPng(info: Metadata, mask: ImageLedImage): boolean {
   return info.format === "png" && info.width === mask.width && info.height === mask.height && (info.pages ?? 1) === 1 && (info.orientation ?? 1) === 1;
 }
 

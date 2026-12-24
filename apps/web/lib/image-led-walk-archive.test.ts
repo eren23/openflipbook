@@ -30,7 +30,7 @@ async function fixture(clip?: { original: Buffer; silent: Buffer; media: Awaited
       { index: 1, status: "submission_unknown", job_id: "ambiguous-provider-job", review: { identity: "pending", route: "pending", spatial: "unmeasured" } }],
     legs: [{ index: 0, from: 0, to: 1, status: "empty", review: { temporal: "pending" } }],
   };
-  const mediaBytes = new Map([[image.key, bytes]]);
+  const mediaBytes = new Map<string, Buffer>([[image.key, bytes]]);
   if (canvas) {
     const playback = await prepareImageLedPlayback(bytes, canvas), sha256 = archiveHash(playback);
     walk.frames[0]!.image = { key: "source/playback.jpg", bytes: playback.length, sha256, content_type: "image/jpeg", width: canvas.width, height: canvas.height };

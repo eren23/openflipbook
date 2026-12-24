@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ClientSession, Db } from "mongodb";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { CreatorError, requireCreator } from "./creator";
 import { withDbTransaction } from "./db";
 import { isSafeId } from "./ids";
@@ -64,7 +64,7 @@ export async function importLocalIllustration(sid: string, viewId: string, input
   const prepared = await prepareKeyframeViewInput(db, sid, dependency, request);
   const preparation = prepared.reference_preparation;
   if (!preparation || preparation.version !== "source-art-map-landmarks-v1" || preparation.source_sha256 !== reference.sha256 || preparation.landmarks?.length !== 4 || preparation.structural_guidance?.version !== "saved-camera-controlnet-v1") throw new CreatorError("Four current source landmarks and camera guides are required", 409);
-  let metadata: sharp.Metadata;
+  let metadata: Metadata;
   try { metadata = await sharp(raw, { limitInputPixels: 688 * 384, failOn: "error" }).metadata(); }
   catch { throw new CreatorError("Local draft image is unreadable", 400); }
   if (metadata.width !== 688 || metadata.height !== 384 || (metadata.pages ?? 1) !== 1 || metadata.orientation && metadata.orientation !== 1
