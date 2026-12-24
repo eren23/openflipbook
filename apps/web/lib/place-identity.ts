@@ -41,8 +41,8 @@ export function parsePlaceUpdate(value: unknown): PlaceUpdate | null {
 export function placeViewKind(view: SceneView | null | undefined): string | null {
   if (!view?.focus_id) return null;
   if (view.place_form === "interior") return "interior";
-  if (view.closeup) return "closeup";
-  return view.level === "map" ? "map" : "scene";
+  if (view.level === "map") return "map";
+  return view.closeup ? "closeup" : "scene";
 }
 
 export function preservePlaceIdentity(previous: WorldEntityGeo, incoming: WorldEntityGeo): WorldEntityGeo {

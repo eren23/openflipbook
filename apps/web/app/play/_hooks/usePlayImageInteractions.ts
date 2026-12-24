@@ -625,6 +625,12 @@ function canRevisitClick(args: {
   );
 }
 
+/** The places that a tap at this point of the open picture can select. */
+function placesAt(opts: UsePlayImageInteractionsOptions, page: Page, point: NormalizedClick): WorldEntityGeo[] {
+  if (!opts.worldEnabled) return [];
+  return placeCandidates(opts.geoEntities, opts.worldEntities, page.nodeId ?? "", page.sceneView, point);
+}
+
 function tryRevisitTarget(args: {
   evt: MouseEvent;
   click: NormalizedClick;
@@ -638,15 +644,17 @@ function tryRevisitTarget(args: {
   if (!canRevisitClick({ evt, placeIntent, pinnedRenderMode, worldEnabled: opts.worldEnabled })) {
     return null;
   }
-  const kind =
-    TAP_ENTER_DIRECT_ENABLED || placeIntent || page.sceneView?.closeup ? "scene" : "closeup";
-  return findRevisitTarget(
-    opts.history.items,
-    page.nodeId,
-    click,
-    undefined,
-    selectedPlace ? { geoId: selectedPlace.id, kind } : undefined,
-  );
+  // A tap that zooms first always saves a map view, also from inside a street view.
+  const kind = TAP_ENTER_DIRECT_ENABLED || placeIntent || page.sceneView?.closeup ? "scene" : "map";
+  const target = selectedPlace && {
+    geoId: selectedPlace.id,
+    kind,
+    covers: (point: NormalizedClick) => {
+      const hits = placesAt(opts, page, point);
+      return hits.length === 1 && hits[0]?.id === selectedPlace.id;
+    },
+  };
+  return findRevisitTarget(opts.history.items, page.nodeId, click, undefined, target);
 }
 
 function isClickBlocked(opts: UsePlayImageInteractionsOptions): boolean {
@@ -681,9 +689,7 @@ function selectHitOrOpenOverlay(args: {
   opts: UsePlayImageInteractionsOptions;
 }): { handled: true } | { handled: false; selectedPlace: WorldEntityGeo | undefined } {
   const { click, page, placeIntent, pinnedRenderMode, opts } = args;
-  const hits = opts.worldEnabled
-    ? placeCandidates(opts.geoEntities, opts.worldEntities, page.nodeId ?? "", page.sceneView, click)
-    : [];
+  const hits = placesAt(opts, page, click);
   if (tryInspectHit(opts, hits, placeIntent)) return { handled: true };
   if (hits.length > 1 && !placeIntent && !pinnedRenderMode) {
     opts.setPlaceChoice({ places: hits, click });

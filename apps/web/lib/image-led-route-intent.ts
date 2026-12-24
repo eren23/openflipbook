@@ -15,7 +15,8 @@ export interface ImageLedRouteIntent {
   }[];
 }
 const sectors: SourceSector[] = ["ahead", "ahead_right", "right", "behind_right", "behind", "behind_left", "left", "ahead_left"];
-const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
+// Adding 0 turns a negative zero into 0. A saved file cannot keep a negative zero.
+const rounded = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
 const wrapped = (n: number) => ((n + 180) % 360 + 360) % 360 - 180;
 const delta = (n: number) => { const v = rounded(wrapped(n)); return v === 180 ? -180 : v; };
 const unit = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1;

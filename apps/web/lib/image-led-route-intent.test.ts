@@ -47,3 +47,9 @@ it.each(["duplicate", "outside", "wrongIndex", "outsideCrop"])("rejects %s sourc
   if (kind === "outsideCrop") input.landmarks = [landmark("outside", 2048, 750)];
   expect(() => imageLedRouteIntent(input)).toThrow(RangeError);
 });
+
+it("gives a plain zero for a straight leg, because a saved file cannot keep a negative zero", () => {
+  const points = [[788, 408], [790.9, 398.3], [794.2, 394.6], [797.5, 390.9]].map(([x, y]) => ({ x: x! / 1672, y: y! / 941 }));
+  const { checkpoints } = imageLedRouteIntent({ source: { ...source, width: 1672, height: 941 }, points, landmarks: [], checkpointIndex: 0 });
+  expect(JSON.parse(JSON.stringify(checkpoints))).toStrictEqual(checkpoints);
+});

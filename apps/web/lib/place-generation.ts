@@ -25,6 +25,7 @@ export async function resolvePlaceGeneration(body: GenerateRequestBody): Promise
   if (!isSafeId(body.session_id) || !isSafeId(body.current_node_id)) throw new PlaceError("A saved source is required");
   const node = await (await getDb()).collection<NodeDoc>("nodes").findOne({ _id: body.current_node_id, session_id: body.session_id });
   if (!node) throw new PlaceError("Source is not in this world", 404);
+  if (strict && node.scene_outdated) throw new PlaceError("Open a current view before generating.", 409);
   if (strict) {
     const source = await getStoredBytes(node.image_key);
     if (!source || !source.contentType.startsWith("image/") || source.bytes.length > 20 * 1024 * 1024) throw new PlaceError("Source image is unavailable", 422);
@@ -69,6 +70,9 @@ export async function resolvePlaceGeneration(body: GenerateRequestBody): Promise
     ...(body.render_mode === "place_submap" ? { view: { projection: "top_down", source: "policy" } } : node.scene_view?.view ? { view: node.scene_view.view } : {}),
   } : tap.scene_view;
   if (exterior) next.scene_view = { ...next.scene_view, place_form: "generic" };
+  if (next.arrival_intent === "interior") {
+    next.scene_view = { ...next.scene_view, focus_id: place.id, level: "eye", place_form: "interior", scale_tier: "room" };
+  }
   next.expected_layout = isZoom ? [] : tap.expected_layout;
   next.prefetched_surroundings = tap.surroundings;
   next.surroundings_pov = tap.surroundings_pov ?? false;

@@ -6,8 +6,9 @@ import { placeViewKind } from "./place-identity";
  *
  * `enterAsToRenderMode` maps the resolver's read of what was tapped onto the
  * planner's render mode. `findRevisitTarget` is the "reopen the same district"
- * check: a re-tap that lands near an existing child's origin reopens that saved
- * node instead of generating a fresh place — the persistence the world needs.
+ * check. Match a known landmark by identity and revision. Use the nearest
+ * anonymous child when the tap has no landmark, or when the child was made
+ * before its landmark had a name.
  */
 
 export function enterAsToRenderMode(
@@ -40,6 +41,8 @@ export function zoomModeForLevel(
 
 export interface RevisitCandidate {
   sceneView?: SceneView | null;
+  sceneOutdated?: boolean;
+  relation?: string;
   nodeId: string | null;
   parentId?: string | null;
   clickInParent?: { xPct: number; yPct: number };
@@ -49,26 +52,55 @@ export interface RevisitCandidate {
 // existing child's origin to REOPEN it rather than generate a new place.
 export const REVISIT_RADIUS = 0.07;
 
+function revisionOf(byId: Map<string | null, RevisitCandidate>, id: string | null) {
+  const seen = new Set<string>();
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const current = byId.get(id);
+    if (!current) return null;
+    if (current.relation === "edit" || current.parentId === null) return id;
+    id = current.parentId ?? null;
+  }
+  return null;
+}
+
+interface RevisitTarget {
+  geoId: string;
+  kind: string;
+  /** Whether a tap at this point of the open picture selects this landmark and no other. */
+  covers?: (point: { x_pct: number; y_pct: number }) => boolean;
+}
+
+function savedPlace(items: readonly RevisitCandidate[], source: string, target: RevisitTarget) {
+  const byId = new Map(items.map(item => [item.nodeId, item]));
+  const shows = (it: RevisitCandidate) => !it.sceneOutdated &&
+    it.sceneView?.focus_id === target.geoId && placeViewKind(it.sceneView) === target.kind;
+  const open = byId.get(source);
+  if (open && shows(open)) return source;
+  const revision = revisionOf(byId, source);
+  const matches = items.filter(it => it.nodeId && it.relation !== "edit" && shows(it));
+  return (matches.find(it => it.parentId === source) ??
+    matches.find(it => revisionOf(byId, it.nodeId) === revision))?.nodeId ?? null;
+}
+
 export function findRevisitTarget(
   items: readonly RevisitCandidate[],
   parentNodeId: string | null,
   click: { x_pct: number; y_pct: number },
   radius: number = REVISIT_RADIUS,
-  target?: { geoId: string; kind: string },
+  target?: RevisitTarget,
 ): string | null {
   if (!parentNodeId) return null;
-  if (target) {
-    const saved = items.find(it => it.nodeId && it.sceneView?.focus_id === target.geoId && placeViewKind(it.sceneView) === target.kind);
-    if (saved) return saved.nodeId;
-  }
+  const saved = target ? savedPlace(items, parentNodeId, target) : null;
+  if (saved) return saved;
   let best: { id: string; d: number } | null = null;
   for (const it of items) {
     if (!it.nodeId || it.parentId !== parentNodeId || !it.clickInParent) continue;
     // Nearby clicks cannot substitute a different known landmark or view.
-    if (it.sceneView?.focus_id) continue;
-    const dx = it.clickInParent.xPct - click.x_pct;
-    const dy = it.clickInParent.yPct - click.y_pct;
-    const d = Math.hypot(dx, dy);
+    if (it.sceneView?.focus_id || it.sceneOutdated || it.relation === "edit") continue;
+    const origin = { x_pct: it.clickInParent.xPct, y_pct: it.clickInParent.yPct };
+    if (target && !target.covers?.(origin)) continue;
+    const d = Math.hypot(origin.x_pct - click.x_pct, origin.y_pct - click.y_pct);
     if (d <= radius && (best === null || d < best.d)) best = { id: it.nodeId, d };
   }
   return best ? best.id : null;

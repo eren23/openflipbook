@@ -8,6 +8,16 @@ and cropped as a canonical reference. Enter reuses a matching saved view;
 New view opens the camera picker and deliberately bypasses that reuse.
 Overlapping places get a chooser instead of an arbitrary winner.
 
+Enter reuses a saved view only when it belongs to the open picture or to the
+same picture revision. After an edit, Enter draws a new view, because the saved
+view shows the old picture. Enter does not reuse an edited copy of a view, or a
+view with the note "world geometry has changed".
+
+A tap can come before the landmarks have names. Its view then has no landmark. A
+later tap reuses this view when both taps are close together and the first tap
+selects the same landmark. Enter keeps the open page when this page already
+shows the landmark. To draw another picture, select New view.
+
 Reference metadata stores an immutable image key, node ID, and normalized crop.
 Recropping does not silently swap in a later node revision. Owner-checked PATCH
 writes update linked Codex and geometry metadata in one Mongo transaction.
@@ -30,6 +40,8 @@ flag false to roll back; disabling only the server intentionally fails closed.
 
 The server resolves the target, source bytes, canonical reference and spatial
 context from that session. Client-supplied reference bytes are discarded.
+The server refuses a source page with the note "world geometry has changed"
+before it reads the image or reserves money. Open a current view first.
 Every applicable judge must return a finite passing score on the final bytes:
 identity (or interior identity), medium, camera, detail, zoom direction, and
 spatial grounding when layout is known. OUTWARD adds source-containment judging.

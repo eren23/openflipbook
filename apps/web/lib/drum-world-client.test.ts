@@ -17,7 +17,7 @@ it("imports the existing map and both image versions into one retry-stable world
   expect(retry).toEqual(first);
   expect(writes.slice(3)).toEqual(writes.slice(0, 3));
   expect(new Set(writes.map(w => w.body.session_id)).size).toBe(1);
-  expect(writes[1]!.body).toMatchObject({ parent_id: first.map, relation: "descend", click_in_parent: { x_pct: 43.4, y_pct: 61.4 } });
+  expect(writes[1]!.body).toMatchObject({ parent_id: first.map, relation: "descend", click_in_parent: { x_pct: 0.434, y_pct: 0.614 } });
   expect(writes[2]!.body).toMatchObject({ parent_id: first.source, relation: "edit", image_model: "imported-demo-asset" });
   expect(writes[0]!.body.image_data_url).toMatch(/^data:image\/png;base64,/);
   expect(writes[0]!.body.scene_view).toMatchObject({ level: "map", observer: null });
