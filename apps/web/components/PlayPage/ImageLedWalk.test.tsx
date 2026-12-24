@@ -36,6 +36,50 @@ async function restore(walk:ImageLedWalkWire,extra?:(url:string,init?:RequestIni
   await screen.findByRole("button",{name:/View 1/});return fetch;
 }
 describe("ImageLedWalk",()=>{
+  it("uses only positions and recalculated camera notes from the matching map",async()=>{
+    const writes:Record<string,unknown>[]=[];
+    vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{
+      if(!init)return response({walks:[],source});
+      const body=JSON.parse(String(init.body));
+      writes.push(body);
+      return response({walk:{...makeWalk(),id:body.id}});
+    }));
+    render(<ImageLedWalk {...props}/>);
+    const input=await screen.findByLabelText("Use a saved camera plan");
+    const shots=[{x:.3,y:.1},{x:.7,y:.1}].map(point=>({point,aim:null,angle:55,height:"Low",look_degrees:11}));
+    async function upload(sha256:string){
+      const file={size:512,text:async()=>JSON.stringify({kind:"map-camera-plan-v1",source:{...image,sha256},shots,confirmed:true,landmarks:[{id:"town"}]})};
+      await act(async()=>{fireEvent.change(input,{target:{files:[file]}});});
+    }
+    await upload(binding);
+    await screen.findByText("Open the matching map first.");
+    await upload(sha);
+    await screen.findByText(/Camera 1 \(index 0\): Low, face 90°/);
+    const description=screen.getByLabelText("What should this walk preserve?");
+    fireEvent.change(description,{target:{value:"x".repeat(1000)}});
+    await act(async()=>fireEvent.click(screen.getByText("Save image-led route — free")));
+    await screen.findByText("Shorten the description. The camera notes and the description share 1,024 characters.");
+    fireEvent.change(description,{target:{value:"Keep the bay windows."}});
+    expect(writes).toHaveLength(0);
+    await act(async()=>fireEvent.click(screen.getByText("Save image-led route — free")));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({points:shots.map(c=>c.point),landmark_ids:["book","glass"],prompt:expect.stringContaining("Camera 2 (index 1): Low, face 90°")});
+    expect(writes[0]).not.toHaveProperty("confirmed");
+  });
+  it("uses the new path when the person draws again after an import",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>response({walks:[],source})));
+    const view=render(<ImageLedWalk {...props}/>);
+    const shots=[{x:.3,y:.1},{x:.7,y:.1}].map(point=>({point,aim:null,angle:55,height:"Low",look_degrees:11}));
+    const file={size:512,text:async()=>JSON.stringify({kind:"map-camera-plan-v1",source:image,shots})};
+    const input=await screen.findByLabelText("Use a saved camera plan");
+    await act(async()=>{fireEvent.change(input,{target:{files:[file]}});});
+    await screen.findByText(/Camera 1/);
+    view.rerender(<ImageLedWalk {...props} open={false}/>);
+    view.rerender(<ImageLedWalk {...props}/>);
+    expect(screen.queryByText(/Camera 1/)).not.toBeNull();
+    view.rerender(<ImageLedWalk {...props} points={[{x:.2,y:.8},{x:.5,y:.4}]}/>);
+    expect(screen.queryByText(/Camera 1/)).toBeNull();
+  });
   it("opens above the map's stacking layer so fixed navigation cannot obscure review controls",async()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>response({walks:[],source})));
     render(<div data-testid="map-layer" style={{position:"relative",zIndex:20}}><ImageLedWalk {...props}/></div>);

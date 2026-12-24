@@ -314,7 +314,8 @@ function Editor({ source, book, drafts }: PlannerProps & { source: Source }) {
           />
         </label>
         <p>
-          Keep the original map with the plan. Open both files here to resume. Planning uses no credits.
+          Keep the original map with the plan. Open both files here to resume. You can also use the plan for
+          an illustrated walk in Play, on the same map. Planning uses no credits.
         </p>
       </aside>
     </section>

@@ -33,6 +33,24 @@ To resume, open the original map and select **Open camera plan**.
 The editor checks the map dimensions and file hash. It calculates the headings again.
 The plan contains no picture bytes or review decisions.
 
+## Use the plan in Play
+
+Play accepts a plan only for the exact same picture. Get the picture from Play before you plan.
+Turn on `NEXT_PUBLIC_WORLD_ROUTE_DRAW` to see **Route**. Making pictures also needs the settings in
+[Image-led walking](IMAGE_LED_WALKING.md#backend-configuration).
+
+1. In Play, open the context menu on the map. Select **Download image**.
+2. Open this file in the planner. Place the cameras and select **Save camera plan**.
+3. In Play, open the same map. Select **Route**, then **Open saved illustrated walks**.
+4. If a saved walk opens, select **Prepare another route**.
+5. Select **Use a saved camera plan**. Then select the JSON file.
+6. Check the places and the source crops. Then select **Save image-led route — free**.
+
+Play uses the camera positions, heights and view angles. It calculates the directions again.
+It ignores landmarks, approvals and headings in the file.
+The camera notes and your description share 1,024 characters.
+To go back to your drawn path, select **Use the drawn path**. A new path on the map also replaces the plan.
+
 ## Prepare a private review
 
 Use two to twelve cameras and one to eight landmarks. Choose a new private folder for each study.
