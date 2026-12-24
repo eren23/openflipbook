@@ -9,6 +9,11 @@ describe("creator validation", () => {
     expect(creatorArtworkUrl({ ...hybrid, node_count: 0 })).toBeNull();
     expect(creatorArtworkUrl({ ...hybrid, resume_node_id: null })).toBe("/play?continue=town");
   });
+  it("continues a starter city in the explorer until its last activity was in the 3D editor", () => {
+    const city = { id: "port", starter: "meridian" as const, resume_node_id: "street", resume_place_id: null };
+    expect(creatorWorldUrl(city)).toBe("/explore/port?node=street");
+    expect(creatorWorldUrl({ ...city, resume_place_id: "inn" })).toBe("/sketch/world?world=port&place=inn");
+  });
   it("accepts plain notes and explicit empty-note saves", () => {
     expect(parseNote({ place_id: null, text: "<script>not executable</script>", revision: 0 })?.text).toContain("<script>");
     expect(parseNote({ place_id: "geo_1", text: "", revision: 1 })).toEqual({ place_id: "geo_1", text: "", revision: 1 });

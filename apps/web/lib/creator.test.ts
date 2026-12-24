@@ -18,6 +18,7 @@ import { checkCreatorWrite, creatorRoute, listCreatorWorlds, readCreatorNotes, r
 import { GET as listGET } from "@/app/api/creator/worlds/route";
 import { GET as ownerGET, PATCH } from "@/app/api/creator/worlds/[sessionId]/route";
 import { GET as notesGET, PUT } from "@/app/api/creator/worlds/[sessionId]/notes/route";
+import { STARTERS } from "./starters";
 const params = { params: Promise.resolve({ sessionId: "world" }) };
 beforeEach(() => {
   vi.stubEnv("MONGODB_URI", "mongodb://test"); vi.stubEnv("MONGODB_DB", "test"); vi.stubEnv("R2_PUBLIC_BASE_URL", "https://images.test/");
@@ -69,6 +70,16 @@ describe("library", () => {
     expect(state.updates[1][1].$set).toMatchObject({ resume_place_id: "p1", resume_node_id: null });
     await expect(updateCreatorWorld("world", { resume_place_id: "foreign" })).rejects.toMatchObject({ status: 404 });
     await expect(updateCreatorWorld("world", { resume_place_id: "p1", resume_node_id: "n1" })).rejects.toMatchObject({ status: 400 });
+  });
+  it("recognizes a starter city by the archive it came from, only with the explorer on", async () => {
+    const row = { _id: "copy", title: "Meridian", node_count: 1, place_count: 0, resume_node_id: "map", resume_place_id: null, last_opened_at: new Date(0), pinned: false, archived: false };
+    state.rows = [{ ...row, digest: STARTERS.meridian.digest }, { ...row, digest: "another archive" }, row];
+    const starters = async () => (await listCreatorWorlds(new URL("http://local"))).worlds.map(world => world.starter);
+    vi.stubEnv("NEXT_PUBLIC_CITY_EXPLORER", "");
+    expect(await starters()).toEqual([undefined, undefined, undefined]);
+    vi.stubEnv("NEXT_PUBLIC_CITY_EXPLORER", "1");
+    expect(await starters()).toEqual(["meridian", undefined, undefined]);
+    expect(state.pipeline.find(step => step.$project).$project.digest).toBe("$metadata.imported_from.archive_sha256");
   });
   it("returns an empty anonymous library without touching the DB", async () => {
     state.token = null; state.fail = true;

@@ -22,6 +22,7 @@ export default defineConfig({
       "hooks/**/*.test.{ts,tsx}",
       "components/**/*.test.{ts,tsx}",
       "tests/**/*.test.{ts,tsx}",
+      "app/**/*.test.{ts,tsx}",
     ],
     globals: false,
     // Each fork reuses one module graph and one happy-dom window for all its test files. This makes

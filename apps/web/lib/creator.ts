@@ -6,6 +6,7 @@ import { getWorldMap } from "./world-map";
 import { parseNote, parseWorldPatch, type AuthorNote, type WorldSummary } from "./creator-types";
 
 import { CreatorError } from "./creator-error";
+import { starterFields } from "./starters";
 export { CreatorError } from "./creator-error";
 
 export function creatorJson(value: unknown, status = 200) {
@@ -54,7 +55,7 @@ export async function listCreatorWorlds(url: URL) {
   const archive = url.searchParams.get("archived") === "true";
   const db = await getDb();
   const rows = await db.collection("session_owners").aggregate<{
-    _id: string; title: string; image_key: string; node_count: number; pinned: boolean;
+    _id: string; title: string; image_key: string; digest?: string; node_count: number; pinned: boolean;
     archived: boolean; last_opened_at: Date; resume_node_id: string | null; resume_place_id: string | null; resume_view?:"walk"; place_count: number;
   }>([
     { $match: { owner_token: token } },
@@ -75,6 +76,7 @@ export async function listCreatorWorlds(url: URL) {
     { $set: { metadata: { $arrayElemAt: ["$metadata", 0] } } },
     { $project: {
       title: { $ifNull: ["$metadata.title", { $ifNull: ["$content.title", { $ifNull: ["$content.query", "$places.title"] }] }] },
+      digest: "$metadata.imported_from.archive_sha256",
       image_key: "$content.image_key", node_count: { $ifNull: ["$content.node_count", 0] }, place_count: { $ifNull: ["$places.count", 0] },
       pinned: { $ifNull: ["$metadata.pinned", false] }, archived: { $ifNull: ["$metadata.archived", false] },
       last_opened_at: { $ifNull: ["$metadata.last_opened_at", { $ifNull: ["$content.created_at", { $toDate: "$places.updated_at" }] }] },
@@ -92,6 +94,7 @@ export async function listCreatorWorlds(url: URL) {
     last_opened_at: row.last_opened_at.toISOString(), resume_node_id: row.resume_node_id ?? null,
     resume_place_id: row.resume_place_id ?? null, place_count: row.place_count ?? 0,
     resume_view: row.resume_view==="walk"?"walk":null,
+    ...starterFields(row.digest),
   }));
   return { worlds, next_cursor: rows.length > 20 ? String(offset + 20) : null };
 }

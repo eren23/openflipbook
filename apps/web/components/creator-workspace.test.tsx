@@ -4,7 +4,7 @@ import CreatorWorkspace from "./creator-workspace";
 vi.mock("./creator-notebook", () => ({ default: ({ title, onClose }: { title: string; onClose: () => void }) => <div role="dialog" aria-label={title}><button onClick={onClose}>Close notebook</button></div> }));
 const world = { id: "s1", title: "Harbor", image_url: "/saved.jpg", node_count: 2, pinned: false, archived: false, last_opened_at: "2026-09-09T00:00:00Z", resume_node_id: "n1" };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 describe("creator workspace", () => {
   it("shows artwork beside 3D Continue without changing either saved position or starting generation", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ worlds: [{ ...world, resume_place_id: "inn", resume_view: "walk", place_count: 2 }], next_cursor: null })));
@@ -50,6 +50,46 @@ describe("creator workspace", () => {
     }); vi.stubGlobal("fetch", fetcher); render(<CreatorWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: "Load more" })); await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
     fireEvent.change(screen.getByRole("textbox", { name: "Search worlds" }), { target: { value: "unknown" } }); await screen.findByText("No matching worlds"); expect(screen.queryByRole("article")).toBeNull();
+  });
+  describe("starter cities", () => {
+    const button = () => screen.findByRole("button", { name: "Explore Meridian" });
+    const list = (...worlds: object[]) => json({ worlds, next_cursor: null });
+    it("stays hidden until the explorer is on", async () => {
+      vi.stubEnv("NEXT_PUBLIC_CITY_EXPLORER", "");
+      vi.stubGlobal("fetch", vi.fn(async () => list(world)));
+      render(<CreatorWorkspace />); await screen.findByRole("article");
+      expect(screen.queryByRole("region", { name: "Meridian" })).toBeNull();
+    });
+    it("copies the city once, opens it, and explains a failure", async () => {
+      vi.stubEnv("NEXT_PUBLIC_CITY_EXPLORER", "1");
+      const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+      const fetcher = vi.fn(async (url: string) => {
+        if (url.includes("/worlds")) return list(world);
+        return url.endsWith("/identity") ? json({ ready: true }) : json({ session_id: "copy", node: "street" });
+      });
+      vi.stubGlobal("fetch", fetcher); render(<CreatorWorkspace />);
+      fetcher.mockImplementationOnce(async () => json({ error: "Persistence is not configured" }, 503));
+      fireEvent.click(await button());
+      expect((await screen.findByRole("alert")).textContent).toBe("Persistence is not configured");
+      expect(assign).not.toHaveBeenCalled();
+      fireEvent.click(await button());
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("/explore/copy?node=street"));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(fetcher.mock.calls.slice(-2).map(([url]) => url)).toEqual(["/api/creator/identity", "/api/creator/starters/meridian"]);
+    });
+    it("resumes a saved city and leaves search results and the archive alone", async () => {
+      vi.stubEnv("NEXT_PUBLIC_CITY_EXPLORER", "1");
+      vi.stubGlobal("fetch", vi.fn(async () => list({ ...world, starter: "meridian" })));
+      render(<CreatorWorkspace />); await screen.findByRole("article");
+      expect(screen.getByRole("link", { name: "Resume Meridian" }).getAttribute("href")).toBe("/explore/s1?node=n1");
+      expect(screen.getByRole("link", { name: "Continue" }).getAttribute("href")).toBe("/explore/s1?node=n1");
+      expect(screen.getByRole("link", { name: "Explore artwork" }).getAttribute("href")).toBe("/play?continue=s1&node=n1");
+      fireEvent.change(screen.getByRole("textbox", { name: "Search worlds" }), { target: { value: "harbor" } });
+      expect(screen.queryByRole("region", { name: "Meridian" })).toBeNull();
+      fireEvent.change(screen.getByRole("textbox", { name: "Search worlds" }), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
+      expect(screen.queryByRole("region", { name: "Meridian" })).toBeNull();
+    });
   });
   it("reports load, configuration and mutation errors with recovery", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(json({ error: "Unavailable" }, 503)).mockResolvedValueOnce(json({ worlds: [world], next_cursor: null })).mockResolvedValueOnce(json({ error: "Save failed" }, 503)); vi.stubGlobal("fetch", fetcher);
