@@ -207,6 +207,7 @@ services:
         NEXT_PUBLIC_WORLD_SCENES: ${NEXT_PUBLIC_WORLD_SCENES:-0}
         NEXT_PUBLIC_SKETCH_ENABLED: ${NEXT_PUBLIC_SKETCH_ENABLED:-0}
         NEXT_PUBLIC_CITY_EXPLORER: ${NEXT_PUBLIC_CITY_EXPLORER:-}
+        NEXT_PUBLIC_CREATE_STUDIO: ${NEXT_PUBLIC_CREATE_STUDIO:-}
     container_name: openflipbook-web
     restart: unless-stopped
     # Same posture as the backend: the root .env (single-file demo) carries

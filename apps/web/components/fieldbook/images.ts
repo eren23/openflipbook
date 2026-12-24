@@ -30,6 +30,16 @@ export function asData(file: Blob) {
   });
 }
 
+export async function importArt(file: Blob) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 12 * 1024 * 1024)
+    throw new Error("Choose a PNG, JPEG or WebP up to 12 MiB.");
+  const source = await asData(file);
+  const image = await decode(source);
+  if (Math.max(image.width, image.height) > 4096 && !widePanorama(image.width, image.height))
+    throw new Error("Use up to 4096 pixels per side. For a 2:1 panorama, use up to 8192 × 4096.");
+  return source;
+}
+
 export function download(data: Blob, name: string) {
   const url = URL.createObjectURL(data);
   const link = document.createElement("a");
@@ -37,4 +47,15 @@ export function download(data: Blob, name: string) {
   link.href = url;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export async function cropImage(src: string, rect: { x: number; y: number; w: number; h: number }) {
+  const image = await decode(src);
+  const w = Math.max(16, Math.round(image.width * rect.w));
+  const h = Math.max(16, Math.round(image.height * rect.h));
+  const ctx = canvas(w, h);
+  const x = Math.min(image.width - w, Math.round(image.width * rect.x));
+  const y = Math.min(image.height - h, Math.round(image.height * rect.y));
+  ctx.drawImage(image, x, y, w, h, 0, 0, w, h);
+  return ctx.canvas.toDataURL();
 }

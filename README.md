@@ -152,6 +152,7 @@ docs/
 
 - **[Creator workspace](docs/CREATOR_WORKSPACE.md)**: saved-world library, reliable resume, private world/place notes, and browser-cookie access limits.
 - **[City explorer](docs/CITY_EXPLORER.md)**: a map with landmarks to pan, zoom and search, and a starter city. Off by default.
+- **[Create studio](docs/CREATE_STUDIO.md)**: start from an idea, a picture or a drawing. Add pages, camera moves and simple 3D. Off by default.
 - **[Current roadmap](docs/ROADMAP.md)** and **[controllable-model report](docs/research/15-controllable-model-landscape.md)** — priorities, tested evidence, model options, and decision gates for arrivals and spatial movement.
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — code layout, where things live, how the play surface is split into hooks vs components vs lib.
 - **[docs/STORY.md](docs/STORY.md)** — the backstory + reverse-engineered LTXF protocol.

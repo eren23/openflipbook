@@ -1,0 +1,297 @@
+.fb-camera {
+  --ink: #133e36;
+  --muted: #506961;
+  --paper: #faf7ee;
+  --border: #d7dace;
+  --rust: #b24721;
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(304px, 26vw, 360px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  font: 14px/1.35 system-ui, sans-serif;
+  color-scheme: light;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.fb-camera *, .fb-camera *::before, .fb-camera *::after { box-sizing: border-box; }
+.fb-camera h1, .fb-camera h2, .fb-camera p { padding: 0; margin: 0; }
+.fb-camera :is(button,input,select,a) { font: inherit; color: inherit; accent-color: var(--rust); min-width: 0; }
+.fb-camera :is(button,a,select,input[type=text]) {
+  background: #fffdf7;
+  border: 1px solid #cbd4c8;
+  border-radius: 9px;
+  min-height: 39px;
+  padding: 7px 10px;
+}
+.fb-camera :is(button,a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  min-width: 39px;
+  flex: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fb-camera :is(button,a) svg { height: 17px; width: 17px; }
+.fb-camera :is(button,a):hover:not(:disabled) { background: #f0ede1; border-color: #93aa9e; }
+.fb-camera :is(input,button,select,a):focus-visible { outline: 3px solid #d27d44; outline-offset: 2px; }
+.fb-camera :is(input,select,button):disabled { opacity: 0.53; cursor: default; }
+.fb-camera :is(input:not([type=checkbox]),select) { flex: 1; width: 100%; }
+.fb-camera input[type=range] { height: 28px; cursor: pointer; margin: 0; padding: 0; }
+.fb-camera button.fc-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.fb-camera button.fc-primary:hover:not(:disabled) { background: #245c4e; border-color: transparent; }
+.fb-camera .fc-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fb-camera header {
+  display: flex;
+  align-items: center;
+  grid-column: 1 / -1;
+  padding: 12px 18px;
+  padding-top: max(12px, env(safe-area-inset-top));
+  gap: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.fb-camera .fc-title { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; }
+.fb-camera .fc-title > svg { width: 33px; height: 33px; color: var(--rust); stroke-width: 1.4; flex: none; }
+.fb-camera .fc-title > div { min-width: 0; }
+.fb-camera .fc-title small {
+  display: block;
+  color: var(--rust);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.fb-camera h1, .fb-camera h2 { font: 400 24px/1.15 Georgia, serif; color: var(--ink); letter-spacing: -0.02em; }
+.fb-camera h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-camera .fc-actions > [aria-label="Viewport video"] { position: static; max-width: none; flex: none; }
+.fb-camera .fc-actions [aria-label="Viewport video"] :is(button,a) { height: 39px; border-radius: 9px; }
+.fb-camera .fc-actions span[role] {
+  position: absolute;
+  right: 12px;
+  top: 71px;
+  max-width: 280px;
+  border-radius: 6px;
+  background: var(--paper);
+  padding: 8px 12px;
+  box-shadow: 0 2px 12px #163c3833;
+}
+.fb-camera .fc-viewport {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+  place-items: center;
+  background: #0e2e2c;
+}
+.fb-camera:not([data-ready=true]) .fc-viewport { grid-column: 1/-1; grid-row: 2/-1; }
+.fb-camera canvas { display: block; cursor: grab; touch-action: none; max-width: none; max-height: none; }
+.fb-camera canvas:active { cursor: grabbing; }
+.fb-camera .fc-fallback { position: absolute; max-width: 410px; padding: 24px; color: var(--paper); font-size: 16px; }
+.fb-camera .fc-viewport [role=alert] { position: absolute; color: white; background: var(--rust); padding: 10px; }
+.fb-camera .fc-hint, .fb-camera .fc-tag {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  background: #0c302bd9;
+  color: #fffaf0;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 7px 12px;
+  border-radius: 20px;
+  pointer-events: none;
+  user-select: none;
+}
+.fb-camera .fc-tag { max-width: 50%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.fb-camera .fc-tag i { display: inline-block; height: 7px; width: 7px; background: #ffc478; border-radius: 50%; margin-right: 7px; }
+.fb-camera .fc-hint { left: auto; right: 18px; }
+.fb-camera .fc-nav {
+  position: absolute;
+  bottom: 18px;
+  left: 18px;
+  right: 18px;
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.fb-camera .fc-keys { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
+.fb-camera .fc-keys button:first-child { grid-column: 2; }
+.fb-camera .fc-keys button:nth-child(2) { grid-column: 1; }
+.fb-camera .fc-nav button {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  width: 43px;
+  height: 43px;
+  background: #fffdf2e8;
+  border-color: #ffffff99;
+  box-shadow: 0 2px 10px #0e312c2b;
+}
+.fb-camera .fc-nav button:active { color: #fffdf7; background: var(--ink); }
+.fb-camera .fc-nav svg { width: 20px; height: 20px; }
+.fb-camera aside {
+  grid-column: 2;
+  grid-row: 2 / -1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 17px 18px max(16px, env(safe-area-inset-bottom));
+  border-left: 1px solid var(--border);
+  scrollbar-width: thin;
+}
+.fb-camera .fc-heading { justify-content: space-between; margin-bottom: 10px; }
+.fb-camera .fc-heading button { background: #e6eee6; border-color: #d5e0d5; }
+.fb-camera .fc-map {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 24vh, 220px);
+  margin: 12px 0 7px;
+  border-radius: 11px;
+  background: radial-gradient(#4d756223 0.85px, transparent 1px) 0 0/10px 10px, #e1ece6;
+  border: 1px solid #c7d9cf;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.fb-camera .fc-map g { cursor: pointer; }
+.fb-camera .fc-note { font-size: 12px; line-height: 1.4; color: var(--muted); margin: 0 0 12px; }
+.fb-camera .fc-lens, .fb-camera .fc-details {
+  border-top: 1px solid var(--border);
+  margin: 14px 0 0;
+  padding: 11px 0;
+  font-size: 13px;
+}
+.fb-camera .fc-lens label { display: grid; grid-template-columns: 83px minmax(0,1fr) 49px; align-items: center; min-height: 34px; gap: 6px; }
+.fb-camera output { font: 500 12px/1.3 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; white-space: nowrap; }
+.fb-camera .fc-details { display: grid; gap: 8px; margin: 0; }
+.fb-camera .fc-details label { display: flex; align-items: center; gap: 6px; height: 34px; }
+.fb-camera .fc-details input { margin: 0; width: 17px; height: 17px; }
+.fb-camera .fc-details select { max-width: 86px; min-height: 34px; margin-left: auto; }
+.fb-camera footer {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+  padding: 14px 18px max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+}
+.fb-camera .fc-rec svg { width: 13px; height: 13px; fill: var(--rust); stroke: var(--rust); }
+.fb-camera .fc-scrub output { min-width: 74px; }
+@media (max-width: 1020px) {
+  .fb-camera footer { grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 9px 12px; }
+  .fb-camera .fc-scrub { grid-column: 1/-1; grid-row: 1; }
+  .fb-camera .fc-hint { display: none; }
+}
+@media (max-width: 740px) {
+  .fb-camera header { gap: 9px; padding: max(9px, env(safe-area-inset-top)) 10px 9px; }
+  .fb-camera header > button span, .fb-camera .fc-title > svg { display: none; }
+  .fb-camera .fc-title small { font-size: 9px; letter-spacing: 0.07em; }
+  .fb-camera h1 { font-size: 18px; }
+  .fb-camera .fc-actions { gap: 5px; }
+  .fb-camera .fc-tag { left: 10px; top: 10px; }
+  .fb-camera .fc-nav { bottom: 10px; left: 10px; right: 10px; }
+  .fb-camera .fc-nav button { width: 40px; height: 40px; }
+  .fb-camera input[type=text], .fb-camera select { font-size: 16px; }
+}
+@media (max-width: 740px) and (min-height: 501px), (max-width: 600px) {
+  .fb-camera { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(155px, 42%) auto minmax(0,1fr); }
+  .fb-camera aside { grid-column: 1; grid-row: 4; border: 0; border-top: 1px solid var(--border); padding: 10px 14px max(18px, env(safe-area-inset-bottom)); }
+  .fb-camera footer { grid-row: 3; }
+  .fb-camera .fc-map { height: 176px; }
+  .fb-camera .fc-lens label { min-height: 42px; }
+}
+@media (max-height: 500px) and (min-width: 601px) {
+  .fb-camera { grid-template-columns: minmax(0,1fr) 255px; }
+  .fb-camera header, .fb-camera footer { padding: 5px 10px; }
+  .fb-camera aside { padding: 9px; }
+  .fb-camera .fc-nav { bottom: 6px; }
+  .fb-camera .fc-heading button { font-size: 12px; }
+  .fb-camera .fc-hint { display: none; }
+}
+.fb-camera .fc-layout { display: flex; flex-direction: column; align-items: stretch; gap: 9px; margin-bottom: 14px; }
+.fb-camera .fc-layout .fc-row { gap: 5px; flex-wrap: wrap; }
+.fb-camera .fc-layout button { padding: 6px; gap: 4px; min-width: 35px; }
+.fb-camera .fc-layout button[aria-pressed] { flex: 1; }
+.fb-camera .fc-layout button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.fb-camera .fc-layout p { margin: 0; }
+.fb-camera .fc-plan { display: block; width: 100%; max-height: 36vh; background: #e1ece6; border-radius: 9px; cursor: crosshair; touch-action: none; user-select: none; }
+.fb-camera .fc-building { display: grid; gap: 6px; padding: 8px; border-radius: 9px; background: #e5eee5; font-size: 12px; }
+.fb-camera .fc-building label { display: flex; align-items: center; gap: 5px; }
+.fb-camera .fc-building output { min-width: 32px; }
+.fb-camera .fc-building input[type=color] { width: 30px; height: 34px; padding: 0; border: 0; cursor: pointer; background: transparent; }
+.fb-camera .fc-building select { min-width: 75px; padding: 4px; }
+.fb-camera .fc-layout[data-expanded=true] { position: fixed; inset: 0; z-index: 20; margin: 0; background: var(--paper); padding: 14px; align-items: center; overflow-y: auto; }
+.fb-camera .fc-layout[data-expanded=true] .fc-plan { flex: 1; min-height: 160px; max-height: none; width: 100%; }
+.fb-camera .fc-layout[data-expanded=true] .fc-building { width: min(100%, 460px); }
+.fb-camera .fc-levels { position: absolute; top: 13px; left: 14px; }
+.fb-camera .fc-levels button { box-shadow: 0 2px 9px #0e312c2b; }
+.fb-camera button.fc-find { color: #155347; background: #e4eee6; }
+.fb-camera .fc-choices strong { margin-right: auto; }
+.fb-camera .fc-layout[data-expanded=true] .fc-choices { width: min(100%, 470px); }
+.fb-camera .fc-layout .fc-commit button.fc-primary { flex: 1; }
+.fb-camera .fc-layout .fc-row i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid currentColor; }
+.fb-camera .fc-roofs rect[role=checkbox] {
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+  stroke: #214841;
+  stroke-width: 1.5px;
+  fill: #fff;
+  fill-opacity: 0.6;
+  stroke-dasharray: 4 2;
+}
+.fb-camera .fc-roofs rect[aria-checked=true] {
+  stroke: #044939;
+  stroke-dasharray: none;
+  fill: #48e1a4;
+  fill-opacity: 0.27;
+}
+.fb-camera .fc-roofs rect[role=checkbox]:is(:focus-visible,:hover) { stroke: #fff6aa; stroke-width: 3px; }
+.fb-camera .fc-roofs[data-picking=false] { cursor: default; }
+.fb-camera .fc-discover button { flex: 1; }
+.fb-camera .fc-layout[data-expanded=true] .fc-discover { width: min(100%, 340px); }
+.fb-camera .fc-layout .fc-commit { position: sticky; bottom: 0; background: var(--paper); padding: 4px 0; }
+@media (max-width: 740px) and (min-height: 501px), (max-width: 600px) {
+  .fb-camera[data-preview=true] footer { display: none; }
+  .fb-camera[data-preview=true] .fc-layout { gap: 6px; }
+  .fb-camera[data-preview=true] .fc-heading:first-child { display: none; }
+  .fb-camera[data-preview=true] .fc-layout[data-expanded=false] .fc-plan { max-height: 24vh; }
+}
+.fb-camera .fc-resize { cursor: nwse-resize; }
+.fb-camera .fc-plan rect[role=button]:focus-visible { stroke: #fff6aa; stroke-width: 4px; }
+.fb-camera .fc-panorama { display: block; width: 100%; aspect-ratio: 2; border-radius: 10px; margin: 12px 0 7px; cursor: crosshair; touch-action: none; user-select: none; }
+.fb-camera .fc-imagine { width: 100%; margin-top: 9px; color: white; background: var(--rust); border-color: var(--rust); }
+.fb-camera button.fc-imagine:hover:not(:disabled) { background: #92421e; }
+.fb-camera .fc-places { display: flex; gap: 7px; margin-bottom: 14px; }
+.fb-camera .fc-places button { color: #155347; background: #e4eee6; max-width: 46%; white-space: normal; overflow-wrap: anywhere; }
+.fb-camera .fc-places select { min-width: 0; }
+.fb-camera .fc-viewport .fc-clarity {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #fff;
+  background: #103c32e8;
+  padding: 8px 12px;
+  border: 1px solid #ffffff80;
+  border-radius: 22px;
+  font: 600 12px/1.2 system-ui;
+  white-space: nowrap;
+}
+.fb-camera button.fc-clarity:hover:not(:disabled) { background: #205444; }
+.fb-camera .fc-clarity[aria-pressed=false] { background: #263d40dc; }
+@media (max-width: 500px) {
+  .fb-camera .fc-viewport .fc-clarity { top: 10px; right: 10px; bottom: auto; left: auto; transform: none; padding: 6px 9px; }
+  .fb-camera .fc-tag { max-width: 48%; }
+}
