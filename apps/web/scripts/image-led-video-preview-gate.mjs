@@ -9,6 +9,7 @@ import { evaluateGate as evaluateStillGate, secureFile, sha256, canonical, REVIE
 
 const run = promisify(execFile), HASH = /^[a-f0-9]{64}$/;
 const SCOPES = ['source_identity', 'route_context'];
+const FILM = 'atlas-phone-walk-manifest-v1';
 const PILOTS = [{id:'forward-p1-p2',positions:[1,2]}, {id:'left-p3-p4',positions:[3,4]}];
 export const VIDEO_REVIEW_INDEX = 'image-led-video-review-index.jsonl';
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -24,12 +25,14 @@ async function readPin(root,pin,{maxBytes=64*1024*1024}={}) {
   return {path,bytes};
 }
 const numeric = (value,name) => { const n=Number(value);assert(Number.isFinite(n),`Invalid ${name}`);return n; };
-export function videoProbeSummary(probe) {
+export function videoProbeSummary(probe,seconds=5) {
   assert(probe&&Array.isArray(probe.streams),'Missing ffprobe streams');
   const videos=probe.streams.filter(s=>s.codec_type==='video'),audio=probe.streams.filter(s=>s.codec_type==='audio');
   assert(videos.length===1,'Expected one actual video stream');
   const video=videos[0],duration=numeric(video.duration??probe.format?.duration,'video duration');
-  assert(duration>=4&&duration<=6,'Five-second diagnostic output duration is outside 4–6 seconds');
+  // The model returns a film in blocks of 17 frames. It can be up to one block longer than the request.
+  if(seconds!==5)assert(duration>=seconds-.05&&duration<=seconds+.71,'Check the length of the film.');
+  else assert(duration>=4&&duration<=6,'Five-second diagnostic output duration is outside 4–6 seconds');
   assert(Number.isInteger(video.width)&&Number.isInteger(video.height)&&video.width>=32&&video.height>=32&&video.width<=4096&&video.height<=4096,'Invalid actual video dimensions');
   assert(video.width*video.height<=16_777_216,'Video exceeds bounded pixel count');
   const rotation=video.tags?.rotate??video.side_data_list?.find(s=>s.rotation!==undefined)?.rotation??0;
@@ -66,10 +69,10 @@ export async function createContactSheet(frameBytes,{tile_width,tile_height,colu
   return sharp({create:{width:columns*tile_width,height:rows*tile_height,channels:4,background:{r:24,g:27,b:22,alpha:1}}}).composite(tiles).png().toBuffer();
 }
 
-async function verifyDecodedEvidence(clip,root,raw,savedProbe,decodedProof) {
+async function verifyDecodedEvidence(clip,root,raw,savedProbe,decodedProof,seconds=5) {
   const sequence=clip.decoded_sequence;
   assert(sequence&&Array.isArray(sequence.frames)&&sequence.frames.length>=9&&sequence.frames.length<=900,'A complete decoded frame sequence is required');
-  const probe=videoProbeSummary(savedProbe);
+  const probe=videoProbeSummary(savedProbe,seconds);
   assert(probe.duration_seconds===clip.duration_seconds&&probe.width===clip.width&&probe.height===clip.height,'Declared actual video metadata differs from ffprobe');
   assert(probe.format_size===raw.bytes.length,'ffprobe video size differs from exact raw MP4');
   const frames=[];let totalFrameBytes=0;
@@ -104,7 +107,7 @@ async function verifyDecodedEvidence(clip,root,raw,savedProbe,decodedProof) {
   const cacheKey=sha256(canonical({raw:clip.raw,probe:clip.probe,sequence,samples:clip.samples,width:clip.width,height:clip.height,duration:clip.duration_seconds}));
   if(decodedCache.has(cacheKey))return;
   const actual=decodedProof?.probe??await actualProbe(raw.path);
-  assert(canonical(videoProbeSummary(actual))===canonical(probe),'Saved ffprobe metadata does not describe the actual MP4');
+  assert(canonical(videoProbeSummary(actual,seconds))===canonical(probe),'Saved ffprobe metadata does not describe the actual MP4');
   const timeline=decodedProof?.timeline??await actualTimeline(raw.path);
   assert(timeline.length===frames.length,'Declared complete sequence frame count differs from actual MP4');
   const {stdout}=decodedProof??await run('ffmpeg',['-v','error','-i',raw.path,'-map','0:v:0','-pix_fmt','rgba','-fps_mode','passthrough','-f','framemd5','-'],{maxBuffer:4*1024*1024,timeout:60000});
@@ -133,7 +136,7 @@ export async function extractClipEvidence(input,assetRoot,outputDirectory) {
   const root=await realpath(assetRoot),out=resolve(root,relative(lexicalRoot,lexicalOut));
   assert(within(root,out)&&within(root,await realpath(dirname(out))),'Extraction output escapes asset root');
   await mkdir(out,{mode:0o700});const frameDirectory=resolve(out,'frames');await mkdir(frameDirectory,{mode:0o700});
-  const raw=await readPin(root,input.raw),probe=await actualProbe(raw.path),summary=videoProbeSummary(probe),timeline=await actualTimeline(raw.path);
+  const seconds=input.seconds??5,raw=await readPin(root,input.raw),probe=await actualProbe(raw.path),summary=videoProbeSummary(probe,seconds),timeline=await actualTimeline(raw.path);
   const output=await run('ffmpeg',['-n','-v','error','-i',raw.path,
     '-map','0:v:0','-pix_fmt','rgba','-fps_mode','passthrough','-c:v','png','-threads','1',resolve(frameDirectory,'frame-%05d.png'),
     '-map','0:v:0','-pix_fmt','rgba','-fps_mode','passthrough','-f','framemd5','pipe:1'],{maxBuffer:4*1024*1024,timeout:120000});
@@ -152,13 +155,24 @@ export async function extractClipEvidence(input,assetRoot,outputDirectory) {
     contact_sheets.push({index,image,frame_indices:selected.map(f=>f.index),tile_width,tile_height,columns});
   }
   const selected=[...new Set(Array.from({length:9},(_,i)=>Math.round(i*(frames.length-1)/8)))];assert(selected.length===9,'Need nine distinct native temporal samples');
+  // A film also needs one sample for each stop. Its stops are 3 seconds apart.
+  const legs=input.seconds?seconds/3:1;
+  for(let i=1;i<legs;i++) {
+    const index=Math.round(i*(frames.length-1)/legs);
+    if(!selected.includes(index))selected.push(index);
+  }
+  selected.sort((a,b)=>a-b);
   const samples=selected.map((frame_index,index)=>({index,frame_index,time_seconds:frames[frame_index].time_seconds,image:frames[frame_index].image}));
   const clip={...input,probe:probePin,duration_seconds:summary.duration_seconds,width:summary.width,height:summary.height,decoded_sequence:{frame_md5,frames,contact_sheets},samples};
-  await verifyDecodedEvidence(clip,root,raw,probe,{...output,probe,timeline});return clip;
+  await verifyDecodedEvidence(clip,root,raw,probe,{...output,probe,timeline},seconds);return clip;
 }
 
 /** Actual immutable still, source, route, endpoint and complete footage binding. */
 export async function deriveVideoBinding(manifest,assetRoot) {
+  if(manifest?.kind===FILM) {
+    const {filmBinding}=await import('./film/folder.mjs');
+    return filmBinding(manifest,assetRoot,{readPin,verifyDecodedEvidence});
+  }
   assert(manifest?.kind==='image-led-video-preview-manifest-v1','Unsupported video preview manifest');
   const stillBytes=(await readPin(assetRoot,manifest.still_manifest)).bytes,still=JSON.parse(stillBytes);
   const stillGate=await evaluateStillGate(still,assetRoot);
@@ -221,10 +235,10 @@ export async function deriveVideoBinding(manifest,assetRoot) {
 
 async function inspectReport(root,registered,derived) {
   assert(registered&&typeof registered.judge_id==='string'&&registered.judge_id.trim()&&SCOPES.includes(registered.scope),'Judge registry author/scope is invalid');
-  const report=JSON.parse((await readPin(root,registered,{maxBytes:1024*1024})).bytes);
+  const report=JSON.parse((await readPin(root,registered,{maxBytes:1024*1024})).bytes),film=derived.binding.kind==='atlas-phone-walk-binding-v1';
   assert(report.kind==='image-led-video-preview-judge-v1'&&report.judge_id===registered.judge_id&&report.scope===registered.scope,'Video judge author/scope differs from exact registry');
   assert(report.binding_sha256===derived.binding_sha256,'Judge inspected another source, route, endpoints, video or sample set');
-  assert(Array.isArray(report.clips)&&report.clips.length===2,'Video judge must review both complete diagnostic clips');
+  assert(Array.isArray(report.clips)&&report.clips.length===derived.binding.clips.length,'Video judge must review every complete clip');
   for(const [i,clip] of derived.binding.clips.entries()) {
     const entry=report.clips[i];
     assert(entry?.id===clip.id&&entry.video_sha256===clip.raw.sha256&&entry.start_sha256===clip.start.sha256&&entry.end_sha256===clip.end.sha256,'Video judge endpoint or footage hash differs');
@@ -235,6 +249,10 @@ async function inspectReport(root,registered,derived) {
     assert(inspection.frame_count===clip.decoded_sequence.frames.length&&inspection.adjacent_progression_checked===true,'Full chronological footage and adjacent progression must be inspected');
     assert(canonical(inspection.native_samples)===canonical(clip.samples.map(s=>({index:s.index,time_seconds:s.time_seconds,image_sha256:s.image.sha256}))),'Judge did not inspect the exact native temporal sample set');
     assert(canonical(inspection.contact_sheet_sha256s)===canonical(clip.decoded_sequence.contact_sheets.map(s=>s.image.sha256)),'Judge complete sequence evidence differs');
+    if(film) {
+      assert(inspection.joins_checked===true&&entry.playback_sha256===clip.playback.sha256,'Check the exact playback and the first frame.');
+      assert(canonical(entry.checkpoint_sha256s)===canonical(clip.checkpoints.map(c=>c.sha256)),'Check all stops of the film.');
+    }
   }
   return report;
 }
@@ -253,14 +271,23 @@ async function readVideoIndex(root) {
   }
   return {file,entries,sha256:sha256(bytes),head};
 }
-export async function registerVideoReview(manifestPath,assetRoot) {
-  const root=await realpath(assetRoot),path=await secureFile(root,manifestPath),bytes=await readFile(path),manifest=JSON.parse(bytes);
+/** Check the form and the hashes of both reports. This does not change the journal. */
+export async function inspectVideoReports(manifest,root) {
   const derived=await deriveVideoBinding(manifest,root);
   assert(derived.binding_sha256===manifest.binding_sha256,'Video manifest binding is stale');
   assert(Array.isArray(manifest.reports)&&manifest.reports.length===2,'Register exactly two real video reports');
   const authors=new Set(),reports=[];
-  for(const registered of manifest.reports){assert(!authors.has(registered.judge_id),'Independent video judges require distinct authors');authors.add(registered.judge_id);reports.push(await inspectReport(root,registered,derived));}
+  for(const registered of manifest.reports){
+    assert(!authors.has(registered.judge_id),'Independent video judges require distinct authors');authors.add(registered.judge_id);
+    reports.push(await inspectReport(root,registered,derived).catch(error=>{throw new Error(`${registered.path}: ${error.message}`);}));
+  }
   assert(SCOPES.every(scope=>reports.some(r=>r.scope===scope)),'Both independent video scopes are required');
+  return derived;
+}
+
+export async function registerVideoReview(manifestPath,assetRoot) {
+  const root=await realpath(assetRoot),path=await secureFile(root,manifestPath),bytes=await readFile(path),manifest=JSON.parse(bytes);
+  const derived=await inspectVideoReports(manifest,root);
   const lockPath=resolve(root,`${VIDEO_REVIEW_INDEX}.lock`),lock=await open(lockPath,'wx',0o600);
   try {
     try{await writeFile(resolve(root,VIDEO_REVIEW_INDEX),'',{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST')throw error;}
@@ -297,6 +324,7 @@ export async function evaluateVideoGate(manifest,assetRoot) {
     for(const clip of report.clips)assert(clip.verdict==='PASS'&&clip.temporal_verdict==='PASS',`${report.scope} ${clip.verdict}/${clip.temporal_verdict} at ${clip.id}: ${clip.evidence} ${clip.temporal_evidence}`);
     reports.push(registered);
   }catch(error){failures.push(error.message);}
+  if(manifest?.kind===FILM)try{const {checkStops}=await import('./film/folder.mjs');await checkStops(assetRoot);}catch(error){failures.push(error.message);}
   for(const scope of SCOPES)if(!reports.some(r=>r.scope===scope))failures.push(`No complete passing ${scope} video report`);
   return {kind:'image-led-video-preview-gate-v1',status:failures.length?'REJECTED':'CLEARED',binding_sha256:derived?.binding_sha256??null,video_review_index_sha256:index?.sha256??null,
     still_review_index_sha256:derived?.stillGate.review_index_sha256??null,reports,failures,owner_review_changed:false,spend_changed:false,grants_owner_or_temporal_acceptance:false};
@@ -306,6 +334,12 @@ export async function evaluateVideoGate(manifest,assetRoot) {
 export async function authorizeVideoViewerFile({manifest,assetRoot,filename,bytes,viewerReceipt}) {
   const gate=await evaluateVideoGate(manifest,assetRoot);
   if(gate.status!=='CLEARED')return {allowed:false,gate};
+  if(manifest.kind===FILM) {
+    const [{playback}]=manifest.clips;
+    const allowed=viewerReceipt?.kind==='cleared-phone-route-v1'&&viewerReceipt.binding_sha256===gate.binding_sha256&&
+      filename==='crossing.mp4'&&bytes.length===playback.bytes&&sha256(bytes)===playback.sha256;
+    return {allowed,gate};
+  }
   assert(viewerReceipt?.kind==='cleared-two-diagnostic-video-viewer-v1'&&viewerReceipt.binding_sha256===gate.binding_sha256,'Viewer receipt differs from current exact video gate');
   const expected=viewerReceipt.files?.find(file=>file.name===filename);
   return {allowed:!!expected&&HASH.test(expected.sha256)&&expected.bytes===bytes.length&&sha256(bytes)===expected.sha256,gate};

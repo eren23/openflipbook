@@ -34,6 +34,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "knip": "knip --no-progress",
+    "film": "pnpm --silent --filter @openflipbook/web film",
     "prepare": "husky",
     "backend": "cd apps/modal-backend && PORT=8787 .venv/bin/python local_server.py",
     "modal:serve": "cd apps/modal-backend && modal serve generate.py",

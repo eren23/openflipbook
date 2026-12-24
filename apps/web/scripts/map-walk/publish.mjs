@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { sha256 } from "../image-led-preview-gate.mjs";
 
 export async function publish(folder, name, data) {
-  assert(/^[a-z0-9-]+\.(?:png|html)$/.test(name), "Choose a local file name.");
+  assert(/^[a-z0-9-]+\.(?:png|html|mp4)$/.test(name), "Choose a local file name.");
   const path = resolve(folder, name);
   await mkdir(folder, { recursive: true });
   if (name.endsWith(".html")) {

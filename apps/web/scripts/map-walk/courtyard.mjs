@@ -75,16 +75,42 @@ export function describe(samples) {
   });
 }
 
-// WorldPlay uses camera-to-world matrices with positive Z forward and one pose per four frames.
-export function worldPlay(samples) {
-  assert.equal(samples.length, 125);
+// OpenCV uses positive Z forward and positive Y down.
+function cameraMatrices(samples) {
   const inverse = samples[0].pose.clone().invert();
-  const result = {};
-  for (let i = 0; i < samples.length; i += 4) {
-    const relative = inverse.clone().multiply(samples[i].pose);
+  return samples.map(({ pose }) => {
+    const relative = inverse.clone().multiply(pose);
     assert(Math.abs(relative.determinant() - 1) < 1e-6);
     const m = relative.transpose().toArray();
-    const extrinsic = [0, 4, 8, 12].map((j) => m.slice(j, j + 4));
+    return [0, 4, 8, 12].map((j) => m.slice(j, j + 4));
+  });
+}
+
+// A constant camera mount changes the viewing angle without changing the walking path.
+export function alignCamera(samples, pitch) {
+  const first = samples[0];
+  const aim = new Matrix4()
+    .makeRotationY(-first.yaw)
+    .multiply(new Matrix4().makeRotationX(Math.PI + pitch))
+    .setPosition(first.p);
+  const mount = first.pose.clone().invert().multiply(aim);
+  const matrices = cameraMatrices(samples.map(({ pose }) => ({ pose: pose.clone().multiply(mount) })));
+  matrices[0] = [
+    [1, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 1, 0],
+    [0, 0, 0, 1],
+  ];
+  return matrices;
+}
+
+// WorldPlay takes one pose per four frames.
+export function worldPlay(samples) {
+  assert.equal(samples.length, 125);
+  const poses = cameraMatrices(samples);
+  const result = {};
+  for (let i = 0; i < samples.length; i += 4) {
+    const extrinsic = poses[i];
     // Center a 640 by 360 crop for the 16:9 model input. Keep the phone's estimated focal length.
     result[i / 4] = {
       extrinsic,

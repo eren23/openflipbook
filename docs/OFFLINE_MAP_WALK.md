@@ -88,3 +88,4 @@ Check the labels and landmark observations before you share it.
 
 The storyboard uses stills. The walk exporter excludes generated video.
 For a separate motion study, see [Compare two ways to animate a street walk](REVIEWED_MOTION_PLAN.md).
+For a short film with a moving camera, see [Make a film of a walk on a map](FILM.md).
