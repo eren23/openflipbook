@@ -22,6 +22,12 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(high).toBeCloseTo(0.21, 2);
   });
 
+  it("balanced whole-picture edit ≈ $0.16 – $0.31", () => {
+    const { low, high } = projectCost({ ...BALANCED, editScope: "whole" }, "edit");
+    expect(low).toBeCloseTo(0.16, 2);
+    expect(high).toBeCloseTo(0.31, 2);
+  });
+
   it("balanced fresh map ≈ $0.16, never looped", () => {
     const { low, high } = projectCost(BALANCED, "query");
     expect(low).toBeCloseTo(0.16, 2);

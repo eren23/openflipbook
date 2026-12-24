@@ -11,6 +11,8 @@ export type CostAction = "tap" | "edit" | "query";
 
 export interface CostBundle {
   tier: ImageTier;
+  /** What an edit repaints. An area goes to the fill model, a whole picture to the image model of the tier. */
+  editScope?: "region" | "whole";
   /** Judged-loop attempts, clamped server-side to [1, 4]. */
   maxAttempts: number;
   /** false -> the judged loops are skipped (one un-judged shot). */
@@ -62,11 +64,12 @@ export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
       return { low, high };
     }
     case "edit": {
+      const price = bundle.editScope === "whole" ? image : INPAINT_PRICE;
       if (!bundle.verify)
-        return point(INPAINT_PRICE + EDIT_VLM_UNJUDGED * VLM_CALL);
-      const low = INPAINT_PRICE + EDIT_VLM_FIRST * VLM_CALL;
+        return point(price + EDIT_VLM_UNJUDGED * VLM_CALL);
+      const low = price + EDIT_VLM_FIRST * VLM_CALL;
       const high =
-        attempts * INPAINT_PRICE +
+        attempts * price +
         (EDIT_VLM_FIRST + (attempts - 1) * EDIT_VLM_RETRY) * VLM_CALL;
       return { low, high };
     }

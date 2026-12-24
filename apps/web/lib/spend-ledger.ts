@@ -104,6 +104,7 @@ export async function recordSpend(
 export function estimateGenerationCost(body: GenerateRequestBody): number {
   const bundle: CostBundle = {
     tier: body.image_tier ?? "balanced",
+    editScope: body.edit_mask ? "region" : "whole",
     maxAttempts: body.max_attempts ?? 2,
     verify: body.verify ?? true,
   };

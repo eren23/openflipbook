@@ -51,6 +51,11 @@ describe("SpeedPreset", () => {
     );
   });
 
+  it("quotes an edit at the whole-picture price while area selection is off", () => {
+    setup();
+    expect(screen.getByTestId("cost-chip").getAttribute("title")).toContain("edit $0.16–0.31");
+  });
+
   it("the chip collapses for the fast un-judged shot", () => {
     setup({ imageTier: "fast", knobs: { maxAttempts: 1, verify: false } });
     expect(screen.getByTestId("cost-chip").textContent).toMatch(/\$0\.05\/tap/);
