@@ -74,6 +74,14 @@ describe("spend-ledger (durable cross-container cap)", () => {
     expect(await spendOverCap("cold")).toBeNull();
   });
 
+  it("counts a whole-picture edit at the image price and an area edit at the fill price", () => {
+    const edit = { mode: "edit", edit_instruction: "add rain" } as const;
+    const area = { ...edit, edit_mask: "data:image/png;base64,AAAA" };
+    expect(estimateGenerationCost(body({ ...edit, image_tier: "balanced" }))).toBeCloseTo(0.1575);
+    expect(estimateGenerationCost(body({ ...edit, image_tier: "pro" }))).toBeCloseTo(0.2475);
+    expect(estimateGenerationCost(body({ ...area, image_tier: "balanced" }))).toBeCloseTo(0.1075);
+  });
+
   it("estimateGenerationCost is positive and tier-monotonic", () => {
     const fast = estimateGenerationCost(body({ image_tier: "fast", mode: "query" }));
     const pro = estimateGenerationCost(body({ image_tier: "pro", mode: "query" }));

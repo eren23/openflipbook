@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ImageTier } from "@openflipbook/config";
 
+import { EDIT_REGION_ENABLED } from "@/app/play/_lib/play-helpers";
 import { formatCostRange, projectCost } from "@/lib/cost-estimate";
 import {
   type LoopKnobs,
@@ -68,7 +69,11 @@ export function SpeedPreset({
     };
   }, [open, models]);
   const active = presetFor(imageTier, knobs);
-  const bundle = { tier: imageTier, ...knobs };
+  const bundle = {
+    tier: imageTier,
+    ...knobs,
+    editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const),
+  };
   const tap = formatCostRange(projectCost(bundle, "tap"));
   const edit = formatCostRange(projectCost(bundle, "edit"));
   const fresh = formatCostRange(projectCost(bundle, "query"));
