@@ -7,7 +7,7 @@ import { deriveBinding, secureFile, sha256 } from "../image-led-preview-gate.mjs
 import { plan, restore } from "../../components/fieldbook/map-walk/route.ts";
 import { checkCrop } from "./evidence.mjs";
 
-function drawing(source, shots) {
+export function drawing(source, shots) {
   const px = ({ point: p }) => [p.x * source.width, p.y * source.height];
   const line = shots.map((s) => px(s).join(",")).join(" ");
   const stops = shots.map((s) => {
@@ -38,7 +38,7 @@ function drawing(source, shots) {
       "</svg>",
   );
 }
-function landmarks(input) {
+export function landmarks(input) {
   assert(
     Array.isArray(input) && input.length > 0 && input.length <= 8,
     "Choose 1 to 8 landmarks before you save the plan.",

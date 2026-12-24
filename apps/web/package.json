@@ -21,6 +21,7 @@
     "fieldbook:setup": "node scripts/fieldbook-depth.mjs",
     "fieldbook:export": "node scripts/export-fieldbook.mjs",
     "fieldbook:check": "node scripts/check-fieldbook.mjs",
+    "film": "tsx scripts/film/film.mjs",
     "worker:places": "tsx scripts/place-build-worker.ts",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",

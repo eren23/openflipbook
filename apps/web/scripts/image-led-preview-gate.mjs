@@ -184,18 +184,24 @@ async function checkReviewIndex(derived,root) {
   return {index,failures};
 }
 
-/** Appends an immutable exact-byte audit, including rejected/uncertain findings.
- * No deletion, replacement, owner review or provider submission is performed. */
-export async function registerPreviewReview(manifestPath,assetRoot) {
-  const root=await realpath(assetRoot),actual=await secureFile(root,manifestPath),bytes=await readFile(actual);
-  const manifest=JSON.parse(bytes),derived=await deriveBinding(manifest,root);
+/** Check the form and the hashes of all reports. This does not change the journal. */
+export async function inspectReviews(manifest,root) {
+  const derived=await deriveBinding(manifest,root);
   assert(manifest.binding_sha256===derived.binding_sha256,'Manifest binding changed');
   assert(Array.isArray(manifest.reports)&&manifest.reports.length>0,'No independent reports to register');
   const authors=new Set();
   for(const registered of manifest.reports) {
     assert(!authors.has(registered.judge_id),'Report authors must be distinct');authors.add(registered.judge_id);
-    await inspectReview(registered,manifest,derived,root);
+    await inspectReview(registered,manifest,derived,root).catch(error=>{throw new Error(`${registered.path}: ${error.message}`);});
   }
+  return derived;
+}
+
+/** Appends an immutable exact-byte audit, including rejected/uncertain findings.
+ * No deletion, replacement, owner review or provider submission is performed. */
+export async function registerPreviewReview(manifestPath,assetRoot) {
+  const root=await realpath(assetRoot),actual=await secureFile(root,manifestPath),bytes=await readFile(actual);
+  const manifest=JSON.parse(bytes),derived=await inspectReviews(manifest,root);
   const lockPath=resolve(root,`${REVIEW_INDEX}.lock`),lock=await open(lockPath,'wx',0o600);
   try {
     const index=await readReviewIndex(root),manifestPin={path:manifestPath,sha256:sha256(bytes),bytes:bytes.length};

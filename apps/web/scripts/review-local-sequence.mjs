@@ -6,6 +6,7 @@ import {
   canonical,
   deriveBinding,
   sha256,
+  inspectReviews,
   registerPreviewReview,
   evaluateGate,
   secureFile,
@@ -117,23 +118,30 @@ async function sheets(manifest) {
   );
 }
 
-async function review(manifest, scope, path = id + "-" + scope + ".json") {
+async function checkReport(manifest, scope, path) {
   const report = await json(path);
-  assert.equal(report.scope, scope);
-  assert.equal(report.binding_sha256, manifest.binding_sha256);
+  assert.equal(report.scope, scope, "Write the scope " + scope + ".");
+  assert.equal(report.binding_sha256, manifest.binding_sha256, "Copy binding_sha256 from " + id + ".base.json.");
   const all = await json(id + "-sheets.json");
-  assert.equal(report.positions.length, manifest.candidates.length);
+  assert.equal(report.positions?.length, manifest.candidates.length, "Give one entry for each picture.");
   for (const [i, p] of report.positions.entries()) {
-    assert.equal(p.native_sha256, manifest.candidates[i].sha256);
-    assert.equal(p.predecessor_sha256, manifest.candidates[i - 1]?.sha256 ?? null);
+    assert.equal(p.native_sha256, manifest.candidates[i].sha256, "Copy native_sha256 for each picture.");
+    assert.equal(p.predecessor_sha256, manifest.candidates[i - 1]?.sha256 ?? null, "Copy predecessor_sha256 for each picture.");
     if (scope !== "source_identity") continue;
-    assert.deepEqual(p.comparison_sheets, all[i]);
-    for (const r of manifest.references) assert(p.buildings[r.id]);
+    assert.deepEqual(p.comparison_sheets, all[i], "Copy the comparison sheets of each picture.");
+    for (const r of manifest.references) assert(p.buildings?.[r.id], "Give an entry for " + r.id + ".");
   }
   return { scope, judge_id: report.judge_id, ...(await pin(path)) };
 }
 
+const review = (manifest, scope, path = id + "-" + scope + ".json") =>
+  checkReport(manifest, scope, path).catch((error) => {
+    throw new Error(path + ": " + error.message);
+  });
+
 async function register(manifest, name) {
+  // Find a mistake in a report before the first file of this decision.
+  await inspectReviews(manifest, dir);
   await save(name + ".reviewed.json", manifest);
   await registerPreviewReview(name + ".reviewed.json", dir);
   const result = await evaluateGate(manifest, dir);
@@ -172,6 +180,10 @@ async function gate(manifest) {
 }
 async function prepare() {
   if (prior === "start") return firstView(dir, id);
+  if (prior === "film") {
+    const { filmStops } = await import("./film/folder.mjs");
+    return filmStops(dir);
+  }
   if (prior === "street") {
     const { street } = await import("./map-walk/chapter.mjs");
     const [square, start, origin, name] = process.argv.slice(6);

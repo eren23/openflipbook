@@ -1,0 +1,27 @@
+{
+  "name": "Over the bridge to the square",
+  "city": "Meridian",
+  "map": "../../public/demos/meridian/map.webp",
+  "pixels": [[577, 557], [577, 432], [625, 392]],
+  "labels": ["On the bridge", "End of the bridge", "In the square"],
+  "references": [
+    { "id": "observatory", "label": "Meridian Observatory", "source_rectangle": { "left": 470, "top": 87, "width": 223, "height": 262 } },
+    { "id": "clock-tower", "label": "Blue Clock Tower", "source_rectangle": { "left": 725, "top": 160, "width": 46, "height": 209 } },
+    { "id": "market", "label": "Saffron market", "source_rectangle": { "left": 282, "top": 278, "width": 202, "height": 103 } }
+  ],
+  "view": "Stand in the middle of the wide stone bridge and look straight ahead. The bridge leads to a pale stone square. The Observatory with its green dome stands behind the square. Green water lies on both sides of the bridge.",
+  "rules": [
+    "The Observatory has one green dome with a gold ball on top. Wide stairs lead to its blue door.",
+    "The Blue Clock Tower has a pointed blue roof. It stands to the right of the Observatory.",
+    "The bridge and the square are empty."
+  ],
+  "motion": {
+    "steps": [
+      "Start on the stone bridge and look straight ahead to the green dome.",
+      "Walk straight to the end of the bridge. The low stone walls pass on both sides and leave the picture.",
+      "Turn right and walk on across the square toward the Blue Clock Tower."
+    ],
+    "planned": ["The low walls of the bridge leave the picture on both sides."],
+    "phone_rotation": 0.35
+  }
+}
