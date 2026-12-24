@@ -152,6 +152,7 @@ jobs:
           NEXT_PUBLIC_SPATIAL_TRANSITIONS: ${{ matrix.spatial }}
           NEXT_PUBLIC_DESCENT_AUTO: ${{ matrix.spatial }}
           NEXT_PUBLIC_CITY_EXPLORER: "1"
+          NEXT_PUBLIC_CREATE_STUDIO: "1"
         run: docker compose up -d --build
       - name: Wait for the web app
         run: |
@@ -207,6 +208,7 @@ jobs:
           E2E_BASE_URL: http://localhost:3000
           E2E_MOCK: "1"
           E2E_CITY: "1"
+          E2E_CREATE: "1"
           E2E_SPATIAL: ${{ matrix.spatial }}
         run: pnpm e2e
       - name: Backend/web logs on failure

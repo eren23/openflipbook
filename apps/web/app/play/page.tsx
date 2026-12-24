@@ -16,6 +16,7 @@ import {
 } from "@/lib/image-click";
 import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
 import { exploreUrl, playNodeUrl } from "@/lib/play-url";
+import { createStudioEnabled } from "@/lib/create-studio-enabled";
 import { cityExplorerEnabled } from "@/lib/starters";
 import { coachPreDefault } from "@/lib/coach";
 import WorldMap from "@/components/world-map";
@@ -88,7 +89,7 @@ import { childrenOf, frameForView } from "@/lib/world-geometry";
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
 import type { Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
-import { ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
+import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { SpatialTransitionLayer } from "@/components/SpatialTransitionLayer";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
@@ -1121,6 +1122,7 @@ export default function PlayPage() {
 
       <div className="-mt-2 flex flex-wrap justify-end gap-2">
         <a href="/" className="mr-auto flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Library size={15} />My Worlds</a>
+        {createStudioEnabled() && page?.nodeId && <a href={`/create?node=${encodeURIComponent(page.nodeId)}`} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Aperture size={15} />Create &amp; film</a>}
         {(process.env.NEXT_PUBLIC_SKETCH_ENABLED === "1" || (process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_SKETCH_ENABLED !== "0")) && <a href={page?.nodeId ? `/sketch?source=${encodeURIComponent(page.nodeId)}` : "/sketch"} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Pencil size={15} />{page?.nodeId ? "Draw to Edit" : "Sketch"}</a>}
         {page?.sceneOutdated && <span className="text-xs text-amber-700">Saved illustration: world geometry has changed</span>}
         {creatorOwned && <button className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs" onClick={() => { if (closeInspector()) setNotebookOpen(true); }}><BookOpen size={15} />Notebook</button>}

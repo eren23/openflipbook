@@ -51,6 +51,23 @@ describe("creator workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Load more" })); await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
     fireEvent.change(screen.getByRole("textbox", { name: "Search worlds" }), { target: { value: "unknown" } }); await screen.findByText("No matching worlds"); expect(screen.queryByRole("article")).toBeNull();
   });
+  it("offers the Create studio only when it is on, and carries an idea to it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ worlds: [world], next_cursor: null })));
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    const view = render(<CreatorWorkspace />); await screen.findByRole("article");
+    expect(screen.queryByRole("region", { name: "Create" })).toBeNull();
+    view.unmount(); vi.stubEnv("NEXT_PUBLIC_CREATE_STUDIO", "1");
+    render(<CreatorWorkspace />); await screen.findByRole("article");
+    const idea = screen.getByRole("textbox", { name: "Describe an idea" });
+    fireEvent.change(idea, { target: { value: "  " } }); fireEvent.submit(idea.closest("form")!);
+    expect(assign).not.toHaveBeenCalled();
+    fireEvent.change(idea, { target: { value: "How do tides work?" } }); fireEvent.submit(idea.closest("form")!);
+    expect(sessionStorage.getItem("ofb-idea")).toBe("How do tides work?");
+    expect(assign).toHaveBeenCalledWith("/create?open=prompt");
+    vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    fireEvent.submit(idea.closest("form")!);
+    expect(assign).toHaveBeenLastCalledWith("/create?open=start");
+  });
   describe("starter cities", () => {
     const button = () => screen.findByRole("button", { name: "Explore Meridian" });
     const list = (...worlds: object[]) => json({ worlds, next_cursor: null });

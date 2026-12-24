@@ -5,9 +5,23 @@ export type Building = {
 };
 export type Point = { x: number; y: number };
 export const MAX_BUILDINGS = 80;
+export const SIDE = 48;
 export const unit = 1000;
 const minSpan = 10;
 const limit = (n: number, max: number) => Math.min(max, Math.max(0, Math.round(n)));
+
+export function mapSize(aspect: number) {
+  return { width: SIDE * Math.min(aspect, 1), depth: SIDE / Math.max(aspect, 1) };
+}
+
+export function mapPoint({ x,y }: Point, aspect: number) {
+  const { width, depth } = mapSize(aspect);
+  return { x:(x / unit - 0.5) * width, z:(y / unit - 0.5) * depth };
+}
+
+export function heading(a: {x:number; z:number}, b: {x:number; z:number}) {
+  return Math.atan2(b.x - a.x, a.z - b.z) * 180 / Math.PI;
+}
 
 export function mapCoords(x: number, y: number): Point {
   return { x:limit(x*unit,unit), y:limit(y*unit,unit) };
@@ -18,6 +32,16 @@ export function outline(a: Point, b: Point): Building | null {
   if (w < minSpan || h < minSpan) return null;
   return { x:Math.min(a.x,b.x), y:Math.min(a.y,b.y), w, h,
     height:4, wall:"#f0c797", roof:"#b75333", shape:"gable" };
+}
+
+export function shift(box: Building, a: Point, b: Point) {
+  return { ...box, x:limit(box.x + b.x - a.x, unit-box.w), y:limit(box.y + b.y - a.y, unit-box.h) };
+}
+
+export function resizeBuilding(box: Building, dx: number, dy: number): Building {
+  const w = Math.max(minSpan, limit(box.w + dx, unit - box.x));
+  const h = Math.max(minSpan, limit(box.h + dy, unit - box.y));
+  return { ...box, w, h };
 }
 
 function validExtent(start: unknown, span: unknown) {

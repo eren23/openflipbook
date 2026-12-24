@@ -5,7 +5,9 @@ import { Archive, ArchiveRestore, ArrowRight, BookOpen, Box, Check, Compass, Ima
 import { creatorArtworkUrl, creatorWorldUrl, type WorldSummary } from "@/lib/creator-types";
 import { placeScenesEnabled } from "@/lib/place-scene-enabled";
 import CityStarters from "./CityStarters";
+import { createStudioEnabled } from "@/lib/create-studio-enabled";
 import CreatorNotebook from "./creator-notebook";
+import Launch from "./fieldbook/Launch";
 import WorldImporter from "./world-importer";
 import WorldRecovery from "./world-recovery";
 import s from "./creator-workspace.module.css";
@@ -105,6 +107,7 @@ export default function CreatorWorkspace() {
 
   return <main className={s.workspace}>
     <header className={s.header}><a href="/" className={s.brand}>openflipbook</a><nav className={s.actions} aria-label="Workspace"><WorldRecovery onRecovered={() => { setQuery(""); setArchived(false); triggerRefresh(); }} /><a href="/gallery" className={s.button}><Compass size={16} />Explore</a><a href="/status" className={s.button}>Status</a></nav></header>
+    {createStudioEnabled() && <Launch />}
     <section className={s.content} aria-labelledby="worlds-title">
       <div className={s.title}><h1 id="worlds-title">My Worlds</h1><WorkspaceActionButtons onImported={triggerRefresh} /></div>
       <div className={s.filters}><div className={s.tabs} role="tablist" aria-label="World collection">{[false, true].map(value => <button key={String(value)} role="tab" aria-selected={archived === value} onClick={() => setArchived(value)}>{value ? "Archived" : "Active"}</button>)}</div><label className={s.search}><Search size={17} /><input aria-label="Search worlds" placeholder="Search worlds" value={query} onChange={e => setQuery(e.target.value)} maxLength={160} /></label></div>
