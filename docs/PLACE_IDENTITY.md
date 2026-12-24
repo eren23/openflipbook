@@ -13,6 +13,11 @@ same picture revision. After an edit, Enter draws a new view, because the saved
 view shows the old picture. Enter does not reuse an edited copy of a view, or a
 view with the note "world geometry has changed".
 
+A tap can come before the landmarks have names. Its view then has no landmark. A
+later tap reuses this view when both taps are close together and the first tap
+selects the same landmark. Enter keeps the open page when this page already
+shows the landmark. To draw another picture, select New view.
+
 Reference metadata stores an immutable image key, node ID, and normalized crop.
 Recropping does not silently swap in a later node revision. Owner-checked PATCH
 writes update linked Codex and geometry metadata in one Mongo transaction.

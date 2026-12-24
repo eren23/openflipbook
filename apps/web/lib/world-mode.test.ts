@@ -98,10 +98,14 @@ describe("findRevisitTarget", () => {
       expect(tap([...pages, redrawn], "edited")).toBe("redrawn");
     });
 
-    it("never reopens an outdated view, an edited copy or the open page", () => {
+    it("never reopens an outdated view or an edited copy", () => {
       expect(tap([map, { ...street, sceneOutdated: true }], "map")).toBeNull();
       expect(tap([map, { ...street, relation: "edit" }], "map")).toBeNull();
-      expect(tap([map, street], "street")).toBeNull();
+    });
+
+    it("stays on the open view of this landmark, unless it is outdated", () => {
+      expect(tap([map, street], "street")).toBe("street");
+      expect(tap([map, { ...street, sceneOutdated: true }], "street")).toBeNull();
     });
 
     it("keeps a zoom on the map apart from a close-up in the street", () => {
