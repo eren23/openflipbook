@@ -78,14 +78,29 @@ function cardinal(dx: number, dy: number): string {
   return dirs[Math.round(deg / 45) % 8] ?? "nearby";
 }
 
+/** Shorten a neighbour's visual description to one whole feature phrase,
+ *  never slicing inside a word. Pure. */
+export function compactNeighborFeature(visual: string, maxChars = 64): string {
+  const clean = visual.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const firstClause = clean.split(/[.;]/)[0]?.trim() ?? clean;
+  if (firstClause.length <= maxChars) return firstClause;
+  const commaParts = firstClause.split(",");
+  const lead = commaParts[0]?.trim() ?? firstClause;
+  if (lead.length >= 16 && lead.length <= maxChars) return lead;
+  const cut = firstClause.slice(0, maxChars + 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 12 ? cut.slice(0, lastSpace) : firstClause.slice(0, maxChars))
+    .replace(/[,:;-\s]+$/, "");
+}
+
 /** Describe the focus's frame-mates (same parent frame) as visible backdrop —
- *  each with its real bearing from the focus + its appearance — so an entered
- *  scene stays faithful to the map's geography. Pure; empty when the focus has no
- *  mapped neighbours (cold start → the planner's own surroundings stand). */
+ *  each with its real bearing from the focus + one concise feature — so an
+ *  entered scene stays faithful to the map's geography without truncating. Pure. */
 export function describeSurroundings(
   focusId: string,
   entities: WorldEntityGeo[],
-  max = 5,
+  max = 6,
 ): string {
   const focus = entities.find((e) => e.id === focusId);
   if (!focus) return "";
@@ -96,7 +111,7 @@ export function describeSurroundings(
     )
     .map((m) => ({
       label: m.label.trim(),
-      visual: (m.visual ?? "").trim(),
+      visual: compactNeighborFeature(m.visual ?? ""),
       dir: cardinal(m.pos.x - focus.pos.x, m.pos.y - focus.pos.y),
       // nearest first, so the most relevant backdrop survives the cap
       dist: Math.hypot(m.pos.x - focus.pos.x, m.pos.y - focus.pos.y),
@@ -123,7 +138,7 @@ export function describeVisibleSurroundings(
   focusId: string,
   entities: WorldEntityGeo[],
   observer: ObserverPose,
-  max = 5,
+  max = 6,
 ): { visible: string; behind: string } {
   const focus = entities.find((e) => e.id === focusId);
   if (!focus) return { visible: "", behind: "" };
@@ -159,7 +174,12 @@ export function describeVisibleSurroundings(
     if (inSight) {
       // Centre out of frame: word it by its nearest point in frame, the edge.
       const angle = Math.abs(d) <= lim ? d : Math.sign(d) * half;
-      seen.push({ label: m.label.trim(), visual: (m.visual ?? "").trim(), angle, dist });
+      seen.push({
+        label: m.label.trim(),
+        visual: compactNeighborFeature(m.visual ?? ""),
+        angle,
+        dist,
+      });
     } else {
       hidden.push({ label: m.label.trim(), dist });
     }
