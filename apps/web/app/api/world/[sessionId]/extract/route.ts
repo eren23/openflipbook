@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { markNodeGeoExtracted, recordError, updateNodeEstimatedView } from "@/lib/db";
+import {
+  markNodeGeoExtracted,
+  recordError,
+  stampUploadedRootSceneView,
+  updateNodeEstimatedView,
+} from "@/lib/db";
 import { listPriorEntitiesForExtraction, mergeExtraction } from "@/lib/world";
 import {
   deriveGeoFromExtraction,
@@ -394,22 +399,29 @@ async function seedExtractedGeometry(
 
 async function updateEstimatedViewBestEffort(
   nodeId: string,
+  sceneView: SceneView | null,
   viewSpec: ViewSpec | null,
-): Promise<void> {
+): Promise<SceneView | null> {
   // C12: the estimator's confident camera read becomes the node's view truth
   // (never over a user pin — the db helper guards). Best-effort: a failed
   // patch must not break extraction.
-  if (!nodeId || !viewSpec) return;
+  if (!nodeId || !viewSpec) return null;
   try {
-    await updateNodeEstimatedView(nodeId, viewSpec);
+    const updated = await updateNodeEstimatedView(nodeId, viewSpec);
+    if (!updated && !sceneView) {
+      return await stampUploadedRootSceneView(nodeId, viewSpec, MAP_IMAGE_FRAME);
+    }
+    return null;
   } catch {
     // best-effort only
+    return null;
   }
 }
 
 function buildExtractionResponse(
   merged: MergedExtraction,
   planRegistration: PlanRegistrationSummary | null,
+  estimatedSceneView: SceneView | null,
   traceId: string,
 ): NextResponse {
   // Inline projection of added/updated records so the debug HUD (and any
@@ -432,6 +444,7 @@ function buildExtractionResponse(
         .map(projectName)
         .filter((e): e is EntityDigest => e !== null),
       ...(planRegistration ? { plan_registration: planRegistration } : {}),
+      ...(estimatedSceneView ? { estimated_scene_view: estimatedSceneView } : {}),
       trace_id: traceId,
     },
     { headers: { [TRACE_HEADER]: traceId } },
@@ -466,21 +479,25 @@ export async function POST(req: Request, { params }: Params) {
       node_id: body.node_id,
       result: extracted.result,
     });
-    await updateEstimatedViewBestEffort(body.node_id, extracted.viewSpec);
+    const estimatedSceneView = await updateEstimatedViewBestEffort(
+      body.node_id,
+      body.scene_view ?? null,
+      extracted.viewSpec,
+    );
     // Geometric world (GEOMETRIC_WORLD): seed derived map coordinates from the
     // entities localized on this node — the world map populates for free.
     const { geoSeedOk, planRegistration } = await seedExtractedGeometry(
       sessionId,
       body.node_id,
       merged.snapshot.entities,
-      body.scene_view ?? null,
+      body.scene_view ?? estimatedSceneView,
       extracted.view,
       traceId,
     );
     // Durable "fully processed" stamp — set only after BOTH the codex merge and
     // (when applicable) geo seeding succeeded, or there was nothing to seed.
     if (geoSeedOk) await markNodeGeoExtracted(body.node_id).catch(() => {});
-    return buildExtractionResponse(merged, planRegistration, traceId);
+    return buildExtractionResponse(merged, planRegistration, estimatedSceneView, traceId);
   } catch (err) {
     return NextResponse.json(
       { error: `merge failed: ${(err as Error).message}`, trace_id: traceId },

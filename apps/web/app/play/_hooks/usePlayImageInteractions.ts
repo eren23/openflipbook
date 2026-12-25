@@ -56,6 +56,7 @@ import {
 import {
   buildTapGenerateBody,
   isHoverPointEnterable,
+  isRootMapPage,
   resolveWorldTapRouting,
   type PlaceIntent,
   type WorldResolvedClick,
@@ -361,7 +362,15 @@ async function loadMetaPreviewTap(
   if (!opts.worldEnabled) return null;
   const mapData = await fetchWorldMapFallback(opts.sessionId, opts.geoEntities, opts.geoBounds);
   if (mapData.entities.length === 0) return null;
-  const tap = geoTapRequest(mapData, page.nodeId ?? "", click, 16 / 9, undefined, page.sceneView);
+  const tap = geoTapRequest(
+    mapData,
+    page.nodeId ?? "",
+    click,
+    16 / 9,
+    undefined,
+    page.sceneView,
+    { isRoot: isRootMapPage(page) },
+  );
   const observer = tap?.scene_view.observer ?? null;
   return tap && observer ? { tap, observer, entities: mapData.entities } : null;
 }
@@ -850,6 +859,8 @@ function computeWideRegionCut(
     { x_pct: click.x_pct, y_pct: click.y_pct },
     16 / 9,
     page.sceneView,
+    0.5,
+    { isRoot: isRootMapPage(page) },
   );
 }
 
