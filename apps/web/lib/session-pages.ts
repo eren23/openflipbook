@@ -1,4 +1,11 @@
-import type { Citation, NodeRelation, SceneView, TransitionContextV1, StoredWalk } from "@openflipbook/config";
+import type {
+  Citation,
+  NodeRelation,
+  SceneView,
+  StoredWalk,
+  TransitionContextV1,
+  ViewVerdict,
+} from "@openflipbook/config";
 
 /** The in-session page graph node (play page state + history + map views). */
 export interface Page {
@@ -38,6 +45,15 @@ export interface Page {
   // tap-in / fresh page) — same default the server applies on the wire, so
   // the in-session map/minimap read breadth vs depth like the atlas does.
   relation?: NodeRelation;
+  // Consistency-check receipt from the backend render loop. When accepted is
+  // false, Play marks the page and blocks chaining a new view from it.
+  viewVerdict?: ViewVerdict | null;
+}
+
+/** Whether a page failed its consistency check and must not serve as a source
+ *  for later generation steps. Pure. */
+export function isFailedCheckPage(page: Page | null | undefined): boolean {
+  return page?.viewVerdict?.accepted === false;
 }
 
 /** One node as served by GET /api/sessions/[id] (the ?continue= hydration). */
@@ -62,6 +78,8 @@ export interface SessionNodeWire {
   // Optional for back-compat with servers that predate the field; the node
   // rows always carry it in Mongo (defaulted "descend" by toRow).
   relation?: NodeRelation;
+  // Consistency-check receipt from the backend render loop.
+  view_verdict?: ViewVerdict | null;
 }
 
 /** Fold the SSE final's scene_view stamp over the request's scene_view.
@@ -116,6 +134,7 @@ export function nodeToPage(n: SessionNodeWire): Page {
     // atlas gets the same concrete value off NodeRow, and world-layout keys
     // its zoom-in nesting shrink on the explicit form.
     ...(n.relation ? { relation: n.relation } : {}),
+    ...(n.view_verdict ? { viewVerdict: n.view_verdict } : {}),
     ...(n.click_in_parent
       ? {
           clickInParent: {
