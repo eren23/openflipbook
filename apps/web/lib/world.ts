@@ -73,6 +73,7 @@ interface EntityDoc {
   name: string;
   aliases: string[];
   appearance: string;
+  interior_appearance?: string;
   reference_image_url: string | null;
   facts: string[];
   state: EntityState;
@@ -119,6 +120,7 @@ function entityToWire(doc: EntityDoc): Entity {
     name: doc.name,
     aliases: doc.aliases,
     appearance: doc.appearance,
+    ...(doc.interior_appearance ? { interior_appearance: doc.interior_appearance } : {}),
     reference_image_url: doc.reference_image_url,
     facts: doc.facts,
     state: doc.state,
@@ -238,10 +240,17 @@ export async function listPriorEntitiesForExtraction(
   }));
 }
 
+export interface MergeExtractionOptions {
+  isInterior?: boolean;
+  checkFailed?: boolean;
+  focusEntityId?: string | null;
+}
+
 interface MergeExtractionInput {
   session_id: string;
   node_id: string;
   result: EntityExtractionResult;
+  options?: MergeExtractionOptions;
 }
 
 export interface MergeExtractionOutput {
@@ -273,6 +282,13 @@ const OPTIMISTIC_RETRY_LIMIT = 4;
 export async function mergeExtraction(
   input: MergeExtractionInput
 ): Promise<MergeExtractionOutput> {
+  if (input.options?.checkFailed) {
+    return {
+      snapshot: await getWorldState(input.session_id),
+      added_ids: [],
+      updated_ids: [],
+    };
+  }
   const col = await collection();
   // The merge result (added/updated ids) is produced as a side effect of
   // building the replacement doc; capture it from the winning build.
@@ -289,7 +305,8 @@ export async function mergeExtraction(
         entities,
         input.node_id,
         input.result,
-        now
+        now,
+        input.options
       );
       return {
         _id: input.session_id,
@@ -395,21 +412,124 @@ function createExtractedEntityDoc(a: ExtractedEntity, nodeId: string, now: Date)
   };
 }
 
+const PLACE_STOP_WORDS = new Set([
+  "room",
+  "hall",
+  "inside",
+  "interior",
+  "exterior",
+  "view",
+  "great",
+  "grand",
+  "large",
+  "small",
+  "main",
+  "central",
+  "north",
+  "south",
+  "east",
+  "west",
+  "city",
+  "town",
+  "place",
+  "building",
+  "street",
+]);
+
+function significantPlaceTokens(label: string): string[] {
+  return label
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 4 && !PLACE_STOP_WORDS.has(tok));
+}
+
+function normalizeFocusId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  return raw.startsWith("geo_") ? raw.slice(4) : raw;
+}
+
+function findFocusPlace(
+  entities: EntityDoc[],
+  focusEntityId: string | null | undefined,
+): EntityDoc | undefined {
+  const normalized = normalizeFocusId(focusEntityId);
+  if (!normalized) return undefined;
+  return entities.find(
+    (e) => e.id === normalized && !e.deleted_at && e.kind === "place",
+  );
+}
+
+function hasSharedPlaceToken(aTokens: string[], bTokens: string[]): boolean {
+  for (const a of aTokens) {
+    for (const b of bTokens) {
+      if (a === b || (a.length >= 5 && b.startsWith(a)) || (b.length >= 5 && a.startsWith(b))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isWholeFrameInteriorAddition(added: ExtractedEntity, isInterior: boolean): boolean {
+  if (!isInterior) return false;
+  if (!added.bbox) return true;
+  return added.bbox.w_pct * added.bbox.h_pct >= 0.45;
+}
+
+function isLikelyFocusPlaceAlias(
+  focus: EntityDoc,
+  added: ExtractedEntity,
+  isInterior: boolean,
+): boolean {
+  if (added.kind !== "place") return false;
+  if (isWholeFrameInteriorAddition(added, isInterior)) return true;
+  const focusNames = [focus.name, ...focus.aliases].map((s) => s.toLowerCase());
+  const addedAliases = (added.aliases ?? []).map((s) => s.toLowerCase());
+  if (addedAliases.some((a) => focusNames.includes(a))) return true;
+  const focusTokens = focusNames.flatMap(significantPlaceTokens);
+  const addedTokens = [added.name, ...(added.aliases ?? [])].flatMap(significantPlaceTokens);
+  return hasSharedPlaceToken(focusTokens, addedTokens);
+}
+
+function stripLocationForInterior(
+  state: EntityState,
+  protectExterior: boolean,
+): EntityState {
+  if (!protectExterior || !("location" in state)) return state;
+  const { location: _dropped, ...rest } = state;
+  return rest;
+}
+
 function mergeExtractedUpdate(
   u: EntityUpdate,
   nameIndex: EntityNameIndex,
   nodeId: string,
   now: Date,
   updatedIds: Set<string>,
+  options?: MergeExtractionOptions,
 ): void {
   const target = nameIndex.get(u.match_name);
   if (!target || target.deleted_at) return;
   if (u.confidence < MIN_ADDED_CONFIDENCE && !target.pinned_by_user) return;
   const prevName = target.name;
   const prevAliases = target.aliases;
-  applyUpdate(target, u, nodeId, now);
+  applyUpdate(target, u, nodeId, now, Boolean(options?.isInterior));
   nameIndex.refresh(target, prevName, prevAliases);
   updatedIds.add(target.id);
+}
+
+function resolveAdditionTarget(
+  a: ExtractedEntity,
+  nameIndex: EntityNameIndex,
+  focusPlace: EntityDoc | undefined,
+  isInterior: boolean,
+): { target: EntityDoc; addNameAsAlias: boolean } | null {
+  const direct = nameIndex.get(a.name);
+  if (direct) return { target: direct, addNameAsAlias: false };
+  if (focusPlace && isLikelyFocusPlaceAlias(focusPlace, a, isInterior)) {
+    return { target: focusPlace, addNameAsAlias: true };
+  }
+  return null;
 }
 
 function mergeExtractedAddition(
@@ -420,18 +540,27 @@ function mergeExtractedAddition(
   now: Date,
   addedIds: string[],
   updatedIds: Set<string>,
+  focusPlace: EntityDoc | undefined,
+  isInterior: boolean,
 ): void {
   if (a.confidence < MIN_ADDED_CONFIDENCE) return;
-  const existingMatch = nameIndex.get(a.name);
-  if (existingMatch) {
+  const matched = resolveAdditionTarget(a, nameIndex, focusPlace, isInterior);
+  if (matched) {
     // Tombstone wins: re-add by the same name is suppressed (the
     // whole point of soft-delete is to break the whack-a-mole loop).
-    if (existingMatch.deleted_at) return;
-    const prevName = existingMatch.name;
-    const prevAliases = existingMatch.aliases;
-    reconcileAddedIntoExisting(existingMatch, a, nodeId, now);
-    updatedIds.add(existingMatch.id);
-    nameIndex.refresh(existingMatch, prevName, prevAliases);
+    if (matched.target.deleted_at) return;
+    const prevName = matched.target.name;
+    const prevAliases = matched.target.aliases;
+    reconcileAddedIntoExisting(
+      matched.target,
+      a,
+      nodeId,
+      now,
+      isInterior,
+      matched.addNameAsAlias,
+    );
+    updatedIds.add(matched.target.id);
+    nameIndex.refresh(matched.target, prevName, prevAliases);
     return;
   }
   const doc = createExtractedEntityDoc(a, nodeId, now);
@@ -449,16 +578,32 @@ function applyExtractionToEntities(
   entities: EntityDoc[],
   nodeId: string,
   result: EntityExtractionResult,
-  now: Date
+  now: Date,
+  options?: MergeExtractionOptions,
 ): ApplyResult {
+  if (options?.checkFailed) {
+    return { added_ids: [], updated_ids: [] };
+  }
   const nameIndex = createEntityNameIndex(entities);
+  const focusPlace = findFocusPlace(entities, options?.focusEntityId);
+  const isInterior = Boolean(options?.isInterior);
   const added_ids: string[] = [];
   const updated_ids = new Set<string>();
   for (const u of result.updated) {
-    mergeExtractedUpdate(u, nameIndex, nodeId, now, updated_ids);
+    mergeExtractedUpdate(u, nameIndex, nodeId, now, updated_ids, options);
   }
   for (const a of result.added) {
-    mergeExtractedAddition(a, entities, nameIndex, nodeId, now, added_ids, updated_ids);
+    mergeExtractedAddition(
+      a,
+      entities,
+      nameIndex,
+      nodeId,
+      now,
+      added_ids,
+      updated_ids,
+      focusPlace,
+      isInterior,
+    );
   }
   return { added_ids, updated_ids: Array.from(updated_ids) };
 }
@@ -497,17 +642,39 @@ function recordEntityPresence(
   target.confidence = Math.min(1, Math.max(target.confidence, confidence));
 }
 
-function applyTextualChanges(target: EntityDoc, c: EntityUpdate["changes"]): void {
-  if (typeof c.name === "string" && c.name.trim() && !target.pinned_by_user) {
-    // Don't auto-rename pinned entities; user curation wins.
+function applyAppearanceUpdate(
+  target: EntityDoc,
+  rawAppearance: string | undefined,
+  protectExterior: boolean,
+): void {
+  if (typeof rawAppearance !== "string" || !rawAppearance.trim() || target.pinned_by_user) {
+    return;
+  }
+  if (protectExterior) {
+    target.interior_appearance = rawAppearance.trim();
+    return;
+  }
+  target.appearance = rawAppearance.trim();
+}
+
+function applyTextualChanges(
+  target: EntityDoc,
+  c: EntityUpdate["changes"],
+  protectExterior: boolean,
+): void {
+  if (
+    typeof c.name === "string" &&
+    c.name.trim() &&
+    !target.pinned_by_user &&
+    !protectExterior
+  ) {
+    // Do not auto-rename pinned entities or exterior place records from a room view.
     target.name = c.name.trim();
   }
   if (Array.isArray(c.aliases)) {
     target.aliases = dedupeStrings([...target.aliases, ...c.aliases]);
   }
-  if (typeof c.appearance === "string" && c.appearance.trim() && !target.pinned_by_user) {
-    target.appearance = c.appearance.trim();
-  }
+  applyAppearanceUpdate(target, c.appearance, protectExterior);
   if (Array.isArray(c.facts) && c.facts.length) {
     target.facts = dedupeStrings([...target.facts, ...c.facts]).slice(
       0,
@@ -525,17 +692,19 @@ function applyUpdate(
   target: EntityDoc,
   update: EntityUpdate,
   nodeId: string,
-  now: Date
+  now: Date,
+  isInterior = false,
 ): void {
+  const protectExterior = isInterior && target.kind === "place";
   const c = update.changes;
-  applyTextualChanges(target, c);
+  applyTextualChanges(target, c, protectExterior);
   if (c.state && typeof c.state === "object" && !Array.isArray(c.state)) {
     // Incoming-wins on extractor diffs; user-CRUD merges use target-wins.
     // Documented in mergeEntities so the two policies don't drift again.
     // Gate state writes on confidence + canonical key allow-list.
     target.state = mergeEntityState(
       target.state,
-      c.state as EntityState,
+      stripLocationForInterior(c.state as EntityState, protectExterior),
       update.confidence,
       target.pinned_by_user
     );
@@ -609,20 +778,49 @@ function normaliseStateValue(
   return undefined;
 }
 
+function reconcileAddedAppearance(
+  target: EntityDoc,
+  rawAppearance: string,
+  protectExterior: boolean,
+): void {
+  const trimmed = rawAppearance.trim();
+  if (target.pinned_by_user || !trimmed) return;
+  if (protectExterior) {
+    target.interior_appearance = trimmed;
+    return;
+  }
+  if (!target.appearance.trim()) {
+    target.appearance = trimmed;
+  }
+}
+
+function collectAddedAliases(
+  target: EntityDoc,
+  added: ExtractedEntity,
+  addNameAsAlias: boolean,
+): string[] {
+  const extra = added.aliases ? added.aliases.slice() : [];
+  if (addNameAsAlias && added.name.toLowerCase() !== target.name.toLowerCase()) {
+    extra.push(added.name);
+  }
+  return extra;
+}
+
 function reconcileAddedIntoExisting(
   target: EntityDoc,
   added: ExtractedEntity,
   nodeId: string,
-  now: Date
+  now: Date,
+  isInterior = false,
+  addNameAsAlias = false,
 ): void {
-  // Only fill blanks for non-pinned entries; never blow away curated values.
-  if (!target.pinned_by_user && !target.appearance.trim() && added.appearance.trim()) {
-    target.appearance = added.appearance.trim();
+  const protectExterior = isInterior && target.kind === "place";
+  reconcileAddedAppearance(target, added.appearance, protectExterior);
+  const extraAliases = collectAddedAliases(target, added, addNameAsAlias);
+  if (extraAliases.length) {
+    target.aliases = dedupeStrings([...target.aliases, ...extraAliases]);
   }
-  if (added.aliases && added.aliases.length) {
-    target.aliases = dedupeStrings([...target.aliases, ...added.aliases]);
-  }
-  if (added.facts && added.facts.length) {
+  if (added.facts?.length) {
     target.facts = dedupeStrings([...target.facts, ...added.facts]).slice(
       0,
       MAX_FACTS_PER_ENTITY
@@ -631,7 +829,7 @@ function reconcileAddedIntoExisting(
   if (added.state) {
     target.state = mergeEntityState(
       target.state,
-      added.state as EntityState,
+      stripLocationForInterior(added.state as EntityState, protectExterior),
       added.confidence,
       target.pinned_by_user
     );
@@ -1010,7 +1208,8 @@ export const __test = {
   mergeIntoEntities(
     existing: EntityDoc[],
     nodeId: string,
-    result: EntityExtractionResult
+    result: EntityExtractionResult,
+    options?: MergeExtractionOptions,
   ): {
     entities: EntityDoc[];
     added_ids: string[];
@@ -1018,7 +1217,7 @@ export const __test = {
   } {
     const entities = existing.map(cloneEntity);
     const now = new Date();
-    const out = applyExtractionToEntities(entities, nodeId, result, now);
+    const out = applyExtractionToEntities(entities, nodeId, result, now, options);
     return {
       entities,
       added_ids: out.added_ids,
