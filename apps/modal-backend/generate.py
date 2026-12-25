@@ -389,6 +389,7 @@ class GenerateBody(BaseModel):
     # closeup of the entered place — the establishing shot already happened,
     # so the enter descends to ground level instead of another aerial.
     from_closeup: bool = False
+    source_kind: Literal["map", "ground", "interior"] | None = None
     autonomy: str = "auto"
     render_mode: str | None = None
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client

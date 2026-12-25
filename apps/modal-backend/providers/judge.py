@@ -257,15 +257,27 @@ async def score_outward_place(source: bytes, candidate: bytes) -> JudgeResult:
     )
 
 
-async def score_continuation(region_crop: bytes, candidate: bytes) -> JudgeResult:
-    """B3 — visual coherence of an ENTERED place vs the map region it came from.
+_SOURCE_DESC = {
+    "map": ("a map", "a cropped region of a top-down map showing a specific place", "the map region you entered"),
+    "ground": ("a ground-level view", "a cropped region of a ground-level view showing a specific place", "the ground-level view region you entered"),
+    "interior": ("an indoor view", "a cropped region of an indoor view showing a specific room or opening", "the indoor view region you entered"),
+}
 
-    Image 1 is a crop of the top-down map (the spot you tapped); image 2 is the
-    generated closer/entered view that should be THAT SAME place, just nearer.
-    """
+_STEP_IN_DESC = {
+    "map": ("a cropped region of a map showing a specific place", "the tapped map region (the reference)"),
+    "ground": ("a cropped region of a ground-level view showing a specific place", "the tapped ground-level view region (the reference)"),
+    "interior": ("a cropped region of an indoor view showing a specific room or opening", "the tapped indoor view region (the reference)"),
+}
+
+
+async def score_continuation(
+    region_crop: bytes, candidate: bytes, *, source_kind: str = "map"
+) -> JudgeResult:
+    """B3 — visual coherence of an ENTERED place vs the source region it came from."""
+    kind_noun, image1_desc, user_image1 = _SOURCE_DESC.get(source_kind, _SOURCE_DESC["map"])
     system = (
-        "You judge VISUAL CONTINUITY between a map and a closer view. Image 1 is a "
-        "cropped region of a top-down map showing a specific place. Image 2 is a "
+        f"You judge VISUAL CONTINUITY between {kind_noun} and a closer view. Image 1 is "
+        f"{image1_desc}. Image 2 is a "
         "generated closer / entered view that is SUPPOSED to be that same place, "
         "just nearer. Score 0-10 how faithfully image 2 continues image 1: the same "
         "structures, colours, landmarks and layout — recognisably the SAME place, "
@@ -274,7 +286,7 @@ async def score_continuation(region_crop: bytes, candidate: bytes) -> JudgeResul
         ' Return JSON exactly: {"score": <0-10 number>, "rationale": "<one short sentence>"}.'
     )
     user_text = (
-        "Image 1 = the map region you entered. Image 2 = the rendered closer view. "
+        f"Image 1 = {user_image1}. Image 2 = the rendered closer view. "
         "Score how faithfully image 2 is a continuation of the SAME place (0-10)."
     )
     return await _ask_judge(
@@ -282,7 +294,9 @@ async def score_continuation(region_crop: bytes, candidate: bytes) -> JudgeResul
     )
 
 
-async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
+async def score_step_in(
+    region_crop: bytes, candidate: bytes, *, source_kind: str = "map"
+) -> JudgeResult:
     """Production twin of score_continuation with the ZOOM DIRECTION made
     explicit. The live failure it exists for: an "enter" edit that redraws
     the WHOLE CITY around the tapped courtyard scores 10/10 on plain
@@ -290,9 +304,10 @@ async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
     the render loop. A step IN must be closer/tighter than its reference —
     wider is a failure even when the place is right. The enter bench keeps
     score_continuation so its committed baseline stays comparable."""
+    image1_desc, user_image1 = _STEP_IN_DESC.get(source_kind, _STEP_IN_DESC["map"])
     system = (
         "You judge whether image 2 is a faithful STEP INTO image 1. Image 1 is "
-        "a cropped region of a map showing a specific place. Image 2 is a "
+        f"{image1_desc}. Image 2 is a "
         "generated view that is SUPPOSED to be that same place seen CLOSER or "
         "from within — a tighter framing covering LESS area than image 1. "
         "Score 0-10: 10 = unmistakably the same place, clearly closer or "
@@ -303,7 +318,7 @@ async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
         ' Return JSON exactly: {"score": <0-10 number>, "rationale": "<one short sentence>"}.'
     )
     user_text = (
-        "Image 1: the tapped map region (the reference). Image 2: the entered "
+        f"Image 1: {user_image1}. Image 2: the entered "
         "view. Is image 2 that same place seen CLOSER (high) — or the same "
         "framing (5), a wider/zoomed-out view (low), or a different place "
         "(low)? Score 0-10."

@@ -16,6 +16,7 @@ import type {
 } from "./world";
 
 export type GenerateMode = "query" | "tap" | "edit" | "expand" | "ascend";
+export type SourceKind = "map" | "ground" | "interior";
 
 export interface GenerateRequestBody {
   target_geo_id?: string;
@@ -62,6 +63,7 @@ export interface GenerateRequestBody {
   outward_depth?: number;
   outward_context?: string;
   from_closeup?: boolean;
+  source_kind?: SourceKind;
   known_neighbors?: string[];
   around_tier?: ScaleTier;
   scene_view?: SceneView;
