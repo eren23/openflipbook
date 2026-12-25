@@ -1599,3 +1599,20 @@ async def test_enter_without_layout_role_sends_no_layout(
     await _collect(_event_stream(_tap_body(), "t1"))
     assert edit.await_args.kwargs["layout_ref_url"] is None
     assert "block layout" not in edit.await_args.args[1]
+
+
+async def test_enter_attaches_city_crop_ref_when_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        condition_image_urls=["data:r", "data:city", "data:s"],
+        condition_roles=["region", "city_crop", "style"],
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    assert edit.await_args.kwargs["identity_ref_url"] == "data:city"
+    assert edit.await_args.kwargs["style_ref_url"] == "data:s"
+    assert "cropped from the city map" in edit.await_args.args[1]

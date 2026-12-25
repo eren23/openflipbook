@@ -439,13 +439,42 @@ export function frameCropToImageBox(
   };
 }
 
+/** Compute a normalized crop box around a mapped place's stored footprint
+ *  (expanded by marginFrac per side and floored at minFrac so tiny landmarks
+ *  still carry immediate neighbours). Returns null when the place is unknown
+ *  or outside the displayed map frame. Pure. */
+export function storedPlaceBox(
+  focusId: string,
+  entities: WorldEntityGeo[],
+  frame: MapCrop,
+  marginFrac = 0.25,
+  minFrac = 0.22,
+): { x: number; y: number; w: number; h: number } | null {
+  if (!focusId || entities.length === 0 || frame.w <= 0 || frame.h <= 0) return null;
+  const resolved = toAbsoluteEntities(entities, entities);
+  const target = resolved.find((e) => e.id === focusId);
+  if (!target) return null;
+  const cx = (target.pos.x - frame.x) / frame.w;
+  const cy = (target.pos.y - frame.y) / frame.h;
+  if (cx < 0 || cx > 1 || cy < 0 || cy > 1) return null;
+  const rawW = Math.max(0, target.footprint.w) / frame.w;
+  const rawH = Math.max(0, target.footprint.d) / frame.h;
+  const w = clamp01(Math.max(rawW * (1 + 2 * marginFrac), minFrac));
+  const h = clamp01(Math.max(rawH * (1 + 2 * marginFrac), minFrac));
+  const x = clamp01(Math.min(1 - w, Math.max(0, cx - w / 2)));
+  const y = clamp01(Math.min(1 - h, Math.max(0, cy - h / 2)));
+  return { x, y, w, h };
+}
+
 /** The conditioning-region decision for a world tap (pure, unit-testable):
  *  closeup/submap → the ROUTING window itself (the reference IS the promise);
  *  a transition tap (entering the place whose closeup fills this frame) → the
- *  WHOLE image as the region; anything else → null (the classic click crop). */
+ *  WHOLE image as the region; a direct scene enter from a map frame with a
+ *  mapped entity → that place's stored box with margin; else null. */
 export function regionBoxFor(
   tap: Pick<GeoTap, "kind" | "focus_id" | "scene_view">,
   currentView: SceneView | null | undefined,
+  entities?: WorldEntityGeo[],
 ):
   | { box: { x: number; y: number; w: number; h: number } }
   | { whole: true }
@@ -466,6 +495,20 @@ export function regionBoxFor(
     currentView.focus_id === tap.focus_id
   ) {
     return { whole: true };
+  }
+  if (
+    tap.kind === "scene" &&
+    tap.focus_id &&
+    entities &&
+    entities.length > 0 &&
+    (!currentView || currentView.level === "map")
+  ) {
+    const frame =
+      currentView?.level === "map" && currentView.map_crop
+        ? currentView.map_crop
+        : MAP_IMAGE_FRAME;
+    const box = storedPlaceBox(tap.focus_id, entities, frame);
+    if (box) return { box };
   }
   return null;
 }

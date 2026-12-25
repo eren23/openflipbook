@@ -11,7 +11,7 @@ import { canvasSource } from "./image-click";
  * backend just uploads these data URLs and hands them to nano-banana.
  */
 
-export type ConditionRole = "region" | "parent" | "anchor" | "style";
+export type ConditionRole = "region" | "city_crop" | "parent" | "anchor" | "style";
 
 export interface ConditionRefs {
   urls: string[];
@@ -72,6 +72,7 @@ export function cropBox(
  */
 export function orderedRefs(refs: {
   region?: string | null;
+  cityCrop?: string | null;
   parent?: string | null;
   anchor?: string | null;
   style?: string | null;
@@ -85,7 +86,10 @@ export function orderedRefs(refs: {
     }
   };
   push(refs.region, "region");
-  push(refs.parent, "parent");
+  push(refs.cityCrop, "city_crop");
+  // When both a region crop and a city_crop ride along, drop the whole parent
+  // so the stack stays within the 4-ref wire cap (leaving room for style + layout).
+  if (!refs.cityCrop) push(refs.parent, "parent");
   push(refs.anchor, "anchor");
   push(refs.style, "style");
   return { urls, roles };
@@ -164,10 +168,30 @@ export async function buildConditionRefs(opts: {
   // The node `parentDataUrl` belongs to, so the crop can read a stored render
   // same-origin (see canvasSource).
   parentNodeId?: string | null;
+  // On later steps (non-root page), also attach the place cropped from the
+  // original city picture so features lost in an intermediate step stay anchored.
+  cityCrop?: {
+    imageDataUrl: string;
+    nodeId?: string | null;
+    box: { x: number; y: number; w: number; h: number };
+  } | null;
 }): Promise<ConditionRefs> {
+  let cityCropUrl: string | null = null;
+  if (opts.cityCrop?.imageDataUrl) {
+    try {
+      cityCropUrl = await cropRegionRect(
+        opts.cityCrop.imageDataUrl,
+        opts.cityCrop.box,
+        opts.cityCrop.nodeId,
+      );
+    } catch {
+      cityCropUrl = null;
+    }
+  }
   if (opts.regionWhole && opts.parentDataUrl) {
     return orderedRefs({
       region: opts.parentDataUrl,
+      cityCrop: cityCropUrl,
       parent: null,
       anchor: opts.anchorDataUrl ?? null,
       style: opts.styleDataUrl ?? null,
@@ -192,6 +216,7 @@ export async function buildConditionRefs(opts: {
   }
   return orderedRefs({
     region,
+    cityCrop: cityCropUrl,
     parent: opts.parentDataUrl ?? null,
     anchor: opts.anchorDataUrl ?? null,
     style: opts.styleDataUrl ?? null,
