@@ -7,7 +7,7 @@ import { getWorldState } from "./world";
 
 function bindGeometry(spec: UnifiedCitySpec) {
   const { landmarks, streets, houses, wallRadiusM } = spec;
-  const revision = createHash("sha256").update(JSON.stringify([1, landmarks, streets, houses, wallRadiusM])).digest("hex");
+  const revision = createHash("sha256").update(JSON.stringify([2, landmarks, streets, houses, wallRadiusM])).digest("hex");
   return { ...spec, revision };
 }
 

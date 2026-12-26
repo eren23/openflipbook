@@ -52,6 +52,7 @@ interface EngineHandle {
 function initialPoseFor(spec: UnifiedCitySpec, focusId?: string | null): WalkPose {
   const lm = focusId ? spec.landmarks.find((l) => l.id === focusId || l.entityId === focusId) : undefined;
   if (lm) return poseForLandmark(lm);
+  if (spec.landmarks[0]) return poseForLandmark(spec.landmarks[0]);
   return { x: spec.start.x, y: spec.start.y, z: spec.start.z, yaw: spec.start.yaw, pitch: 0.06, aerial: false };
 }
 

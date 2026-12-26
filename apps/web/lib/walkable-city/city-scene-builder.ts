@@ -59,15 +59,16 @@ function addLandmarkDetail(
   }
   if (lm.archetype === "dome") {
     const rad = Math.min(lm.width, lm.depth) * 0.44;
-    const domeGeo = colorGeometry(new THREE.SphereGeometry(rad, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), lm.colors.roof);
+    const domeGeo = colorGeometry(new THREE.SphereGeometry(rad, 36, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), lm.colors.roof);
     const dome = new THREE.Mesh(domeGeo, mat);
     dome.position.set(0, baseH, 0);
     group.add(dome);
-    const ringGeo = colorGeometry(new THREE.TorusGeometry(rad * 1.18, 0.45, 6, 18), lm.colors.accent);
-    const ring = new THREE.Mesh(ringGeo, mat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(0, baseH + rad * 0.65, 0);
-    group.add(ring);
+    for (let i = 0; i < 10; i++) {
+      const rib = new THREE.Mesh(colorGeometry(new THREE.TorusGeometry(rad, 0.16, 5, 28, Math.PI), "#c09e68"), mat);
+      rib.position.y = baseH;
+      rib.rotation.y = Math.PI * i / 10;
+      group.add(rib);
+    }
     return;
   }
   if (lm.archetype === "tower") {
@@ -136,6 +137,35 @@ function addAuthored(group: THREE.Group, lm: UnifiedLandmark, authored: NonNulla
   }
 }
 
+function addArcade(group: THREE.Group, lm: UnifiedLandmark, mat: THREE.Material, h: number) {
+  const z = lm.depth / 2;
+  const half = lm.width / 2;
+  const count = Math.max(1, Math.floor((half - 2) / 3.8));
+  const span = (half - 2) / count;
+  const glass = lm.archetype === "dome" ? "#418ea5" : "#f2ae54";
+  const trim = "#685442";
+  const sill = Math.max(1, h * 0.15);
+  const height = Math.max(1.2, h * 0.5);
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < count; k++) {
+      const x = side * (2 + span * (k + 0.5));
+      const r = Math.min(1.2, span * 0.32);
+      const y = sill + height;
+      const arch = new THREE.Mesh(colorGeometry(new THREE.CircleGeometry(r, 18, 0, Math.PI), glass), mat);
+      arch.position.set(x, y, z + 0.28);
+      group.add(arch);
+      const rim = new THREE.Mesh(colorGeometry(new THREE.TorusGeometry(r, 0.11, 6, 18, Math.PI), trim), mat);
+      rim.position.set(x, y, z + 0.34);
+      group.add(rim);
+      addBox(group, mat, r*2, height, 0.1, x, sill + height/2, z+0.25, glass);
+      for (const offset of [-r, 0, r]) addBox(group, mat, 0.14, height, 0.18, x+offset, sill+height/2, z+0.38, trim);
+      for (const yy of [sill, y, y-height*0.42]) addBox(group, mat, 2*r+0.25, 0.14, 0.18, x, yy, z+0.38, trim);
+      addBox(group, mat, 0.48, h, 0.82, x-side*span/2, h/2, z+0.38, "#b29872");
+    }
+  }
+  for (const y of [h-0.42, h]) addBox(group, mat, lm.width+0.85, 0.24, lm.depth+0.9, 0, y, 0, "#ab8e6e");
+}
+
 function addRoom(group: THREE.Group, lm: UnifiedLandmark, mat: THREE.Material,
   colliders: WalkCollider[], doors: BuiltCityScene["doors"]) {
   const w = lm.width, d = lm.depth, h = Math.max(4, lm.height * 0.58);
@@ -143,11 +173,12 @@ function addRoom(group: THREE.Group, lm: UnifiedLandmark, mat: THREE.Material,
     addBox(group, mat, width, h, depth, x, h/2, z, lm.colors.walls);
     colliders.push(collider(lm, x, z, width, depth));
   };
+  addArcade(group, lm, mat, h);
   wall(0, -d/2, w, 0.38);
   for (const side of [-1, 1]) {
     wall(side*w/2, 0, 0.38, d);
     wall(side*(w+2.4)/4, d/2, (w-2.4)/2, 0.38);
-    addBox(group, mat, w*0.18, 1.9, 0.15, side*w*0.31, 2.4, d/2+0.21, "#eac690");
+
     addBox(group, mat, 1.2, 2.5, 0.6, side*w*0.32, 1.25, -d/2+0.6, "#784830");
   }
   addBox(group, mat, w, 0.3, d, 0, h, 0, lm.colors.walls);

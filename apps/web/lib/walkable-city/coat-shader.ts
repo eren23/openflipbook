@@ -96,12 +96,20 @@ void main() {
   }
   float ndl = max(dot(n, normalize(uSunDir)), 0.0);
   float hemi = n.y * 0.5 + 0.5;
-  vec3 base = vColor * (1.0 - 0.18 * uRain);
+  vec2 stone = abs(n.y) > 0.8 ? vWorldPos.xz * vec2(1.45, 2.9)
+    : vec2(abs(n.z) > 0.5 ? vWorldPos.x : vWorldPos.z, vWorldPos.y) * vec2(0.85, 1.85);
+  stone.x += mod(floor(stone.y), 2.) * 0.5;
+  float grain = fract(sin(dot(floor(stone), vec2(19.2, 61.7))) * 1831.73);
+  vec2 seams = min(fract(stone), 1.0 - fract(stone));
+  float mortar = smoothstep(0.014, 0.054, min(seams.x, seams.y));
+  float relief = mix(0.94, (0.78 + 0.19 * mortar) * (0.84 + grain * 0.26), 1. - smoothstep(35., 100., length(cameraPosition-vWorldPos)));
+  vec3 base = vColor * relief * (1.0 - 0.18 * uRain);
   vec3 lit = base * (mix(uAmbColor * 0.55, uAmbColor, hemi) + uSunColor * ndl);
   float dist = length(vWorldPos - cameraPosition);
   float fog = 1.0 - exp(-uFogDensity * dist);
   vec3 col = mix(lit, uFogColor, clamp(fog, 0.0, 0.85));
-  gl_FragColor = vec4(mix(col, skin.rgb, skin.a), 1.0);
+  vec3 displayColor = pow(max(col, vec3(0.)), vec3(0.48));
+  gl_FragColor = vec4(mix(displayColor, skin.rgb, skin.a), 1.0);
 }
 `;
 

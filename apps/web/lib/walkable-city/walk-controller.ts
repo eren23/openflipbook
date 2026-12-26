@@ -125,7 +125,7 @@ export function poseForLandmark(lm: UnifiedLandmark): WalkPose {
     y: lm.arrival.y,
     z: lm.arrival.z,
     yaw: lm.arrival.yaw,
-    pitch: 0.08,
+    pitch: lm.scene ? 0 : Math.min(0.27, lm.height / 95),
     aerial: false,
   };
 }

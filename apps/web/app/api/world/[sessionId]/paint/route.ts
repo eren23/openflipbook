@@ -25,9 +25,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
 }
 
 function localRequest(req: Request) {
-  const url = new URL(req.url);
+  const host = req.headers.get("host") ?? "";
   const origin = req.headers.get("origin");
-  return ["localhost", "127.0.0.1"].includes(url.hostname) && origin === url.origin;
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)
+    && origin === new URL(req.url).protocol + "//" + host;
 }
 
 async function checkAccess(sessionId: string, req: Request) {

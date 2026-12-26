@@ -97,7 +97,7 @@ const ARCHETYPE_RULES: ReadonlyArray<{ kind: LandmarkArchetype; pattern: RegExp 
   { kind: "citadel", pattern: /\b(citadel|castle|palace|cathedral|abbey|fortress|keep|bastion)\b/i },
   { kind: "bridge", pattern: /\b(bridge|aqueduct|viaduct|crossing)\b/i },
   { kind: "gate", pattern: /\b(gate|gatehouse|arch|portal|wall)\b/i },
-  { kind: "garden", pattern: /\b(garden|park|terrace|grove|courtyard|orchard)\b/i },
+  { kind: "garden", pattern: /\b(gardens?|park|terraces?|grove|courtyard|orchard)\b/i },
   { kind: "market", pattern: /\b(market|bazaar|square|plaza|harbor|harbour|quay|dock|wharf)\b/i },
 ];
 
@@ -169,7 +169,7 @@ export function eyeLevelCameraForLandmark(lm: UnifiedLandmark): {
   z: number;
   yaw: number;
 } {
-  const standOff = Math.max(12, Math.min(34, Math.max(lm.width, lm.depth) * 0.95 + lm.height * 0.45));
+  const standOff = lm.depth / 2 + Math.max(14, lm.width * 0.92, lm.height * 1.15);
   const x = Number((lm.x + Math.sin(lm.yaw) * standOff).toFixed(2));
   const z = Number((lm.z + Math.cos(lm.yaw) * standOff).toFixed(2));
   // Camera yaw in Three.js YXZ: yaw=0 looks along -Z, so looking from +Z toward landmark is 0.
@@ -265,6 +265,11 @@ function buildStreets(landmarks: UnifiedLandmark[], halfSpan: number): UnifiedSt
 
 function pointNearLandmark(x: number, z: number, landmarks: UnifiedLandmark[], pad: number): boolean {
   for (const lm of landmarks) {
+    const dx = x - lm.x, dz = z - lm.z;
+    const ahead = dx * Math.sin(lm.yaw) + dz * Math.cos(lm.yaw);
+    const across = dx * Math.cos(lm.yaw) - dz * Math.sin(lm.yaw);
+    const approach = Math.hypot(lm.arrival.x - lm.x, lm.arrival.z - lm.z);
+    if (ahead > 0 && ahead < approach + pad && Math.abs(across) < pad) return true;
     if (
       Math.abs(x - lm.x) < lm.width / 2 + pad &&
       Math.abs(z - lm.z) < lm.depth / 2 + pad
@@ -373,7 +378,7 @@ export function buildDemoCityInput(): CompileUnifiedWorldInput {
         parent_id: null,
         kind: "place",
         label: "Terraced River Gardens",
-        pos: { x: 46, y: 42 },
+        pos: { x: 32, y: 43 },
         height: 2.5,
         footprint: { w: 18, d: 11 },
         visual: "stepped stone-walled emerald green gardens overlooking the harbor canal",
