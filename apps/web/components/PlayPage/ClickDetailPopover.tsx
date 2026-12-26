@@ -33,6 +33,11 @@ const PROJECTION_PILLS: { key: string; label: string; view?: ViewSpec }[] = [
     view: { projection: "top_down", pitch_deg: -90, camera_height: "aerial", source: "user" },
   },
   {
+    key: "oblique",
+    label: "Aerial",
+    view: { projection: "oblique", pitch_deg: -45, camera_height: "aerial", source: "user" },
+  },
+  {
     key: "isometric",
     label: "2.5D iso",
     view: { projection: "isometric", pitch_deg: -35, source: "user" },

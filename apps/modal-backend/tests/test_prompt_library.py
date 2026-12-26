@@ -421,14 +421,13 @@ def test_policy_root_map_cells() -> None:
 def test_policy_scene_cascade() -> None:
     base: dict = {"render_mode": "place_scene", "world_mode": True}
     castle = policy.default_view(**base, subject="The Stone Castle", subject_context="a castle on a hill")
-    assert castle is not None and castle["projection"] == "oblique"
+    assert castle is not None and castle["projection"] == "eye_level"
     hall = policy.default_view(**base, subject="the castle's great hall")
-    assert hall is not None and hall["projection"] == "eye_level"  # interior beats complex
+    assert hall is not None and hall["projection"] == "eye_level"
     person = policy.default_view(**base, subject="The Harbormaster", focus_kind="person")
     assert person is not None and person["projection"] == "eye_level"
     eye_pill = policy.default_view(**base, level="eye", subject="castle")
-    assert eye_pill is not None and eye_pill["projection"] == "eye_level"  # S1 wins
-    # the classifier's locale-proof read beats the English tables (V1 f6)
+    assert eye_pill is not None and eye_pill["projection"] == "eye_level"
     tr = policy.default_view(
         **base,
         place_form="interior",
@@ -436,18 +435,21 @@ def test_policy_scene_cascade() -> None:
     )
     assert tr is not None and tr["projection"] == "eye_level"
     tr2 = policy.default_view(**base, place_form="complex", subject="Büyük Kale")
-    assert tr2 is not None and tr2["projection"] == "oblique"
-    # unmatched non-English at tier "place" falls SAFE (eye), not aerial
+    assert tr2 is not None and tr2["projection"] == "eye_level"
     unk = policy.default_view(**base, subject="Meyhane", scale_tier="place")
     assert unk is not None and unk["projection"] == "eye_level"
-    # real footprint signals
     big = policy.default_view(**base, subject="X", focus_footprint=(20.0, 15.0))
-    assert big is not None and big["projection"] == "oblique"
+    assert big is not None and big["projection"] == "eye_level"
     fake = policy.default_view(**base, subject="X", focus_footprint=(6.0, 6.0))
-    assert fake is not None and fake["projection"] == "eye_level"  # seed constant ignored -> S7
-    # city tier still establishes
+    assert fake is not None and fake["projection"] == "eye_level"
     city = policy.default_view(**base, subject="X", scale_tier="city")
-    assert city is not None and city["projection"] == "oblique"
+    assert city is not None and city["projection"] == "eye_level"
+    uni = policy.default_view(
+        **base,
+        subject="Glass Arboretum",
+        subject_context="domed conservatory in the university garden",
+    )
+    assert uni is not None and uni["projection"] == "eye_level"
 
 
 def test_policy_ascend_and_estimator() -> None:
@@ -534,7 +536,7 @@ def test_layout_ratio_words_and_budgets() -> None:
 def test_policy_remaining_cells() -> None:
     base: dict = {"render_mode": "place_scene", "world_mode": True}
     land = policy.default_view(**base, place_form="landscape", subject="Vadi")
-    assert land is not None and land["projection"] == "oblique"
+    assert land is not None and land["projection"] == "eye_level"
     tiny = policy.default_view(**base, subject="X", focus_footprint=(1.5, 1.0))
     assert tiny is not None and tiny["projection"] == "eye_level"
     astro = policy.default_view(**base, subject="X", scale_tier="galaxy")
