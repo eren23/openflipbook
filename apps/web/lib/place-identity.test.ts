@@ -56,6 +56,12 @@ describe("place-aware navigation", () => {
   it("returns both overlapping places, including imported roots without scene_view", () => {
     expect(placeCandidates([geo("a"), geo("b", 53)], [], "root", null, { x_pct: .52, y_pct: .5 }).map(e => e.id)).toEqual(["a", "b"]);
   });
+  it("selects a saved scene root only where the current picture has evidence", () => {
+    const scene = { ...geo("scene"), scene_id: "s1", identity_anchor: { node_id: "map", image_key: "old.png", bbox: box } };
+    expect(placeCandidates([scene], [], "map", null, { x_pct: .2, y_pct: .4 })).toEqual([scene]);
+    expect(placeCandidates([scene], [], "other", null, { x_pct: .2, y_pct: .4 })).toEqual([]);
+    expect(placeCandidates([scene], [], "map", null, { x_pct: .5, y_pct: .5 })).toEqual([]);
+  });
   it("a child wins containment without hiding sibling ambiguity", () => {
     const parent = { ...geo("region"), footprint: { w: 100, d: 60 } };
     const child = { ...geo("tower"), parent_id: "region", pos: { x: 0, y: 0 } };

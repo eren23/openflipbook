@@ -1,3 +1,5 @@
+import { useWorldMap } from "@/hooks/useWorldMap";
+import { hasWalkableMap, walkUrl } from "@/lib/play-url";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
@@ -207,6 +209,17 @@ export function Library({ book, open, file }: { book: Book; open: (id: string) =
   );
 }
 
+function SavedWalkLink({ session }: { session: string }) {
+  const map = useWorldMap(session);
+  if (map.snapshot?.session_id !== session || !hasWalkableMap(map.entities)) return null;
+  return (
+    <a href={walkUrl(session)}>
+      <ArrowUpRight />
+      <span>Walk the saved world<small>Use the last saved 3D layout.</small></span>
+    </a>
+  );
+}
+
 export function Tools({
   page,
   save,
@@ -248,6 +261,7 @@ export function Tools({
           </span>
         </a>
       )}
+      {world && <SavedWalkLink session={page.origin.session} />}
       {world && (
         <a href={"/sketch/world?source=" + source}>
           <ArrowUpRight />
