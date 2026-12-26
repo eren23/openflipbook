@@ -108,10 +108,36 @@ function buildPersistedPage(
     sources: evtSources,
     ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
     sceneView: foldedSceneView ? { ...foldedSceneView, node_id: saved.id } : null,
+    ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
     ...(body.mode === "tap" && body.click
       ? { clickInParent: { xPct: body.click.x_pct, yPct: body.click.y_pct } }
       : {}),
   };
+}
+
+function resolveVerdictChip(
+  evt: GenerateFinalEvent,
+  body: ClientGenerateBody,
+): EditVerdictChip | null {
+  if (evt.edit_verdict) {
+    return {
+      text: formatEditVerdict(evt.edit_verdict),
+      revertTo: body.mode === "edit" ? body.current_node_id || null : null,
+    };
+  }
+  if (evt.view_verdict && !evt.view_verdict.accepted) {
+    return {
+      text: "Consistency check failed. This view does not match the map.",
+      revertTo: body.current_node_id || null,
+    };
+  }
+  if (evt.render_unjudged) {
+    return {
+      text: "⚠ unverified render — critics were unavailable",
+      revertTo: null,
+    };
+  }
+  return null;
 }
 
 function emitFinalTelemetry(
@@ -129,17 +155,8 @@ function emitFinalTelemetry(
   if (typeof evt.session_spend_estimate === "number") {
     opts.setSessionSpend(evt.session_spend_estimate);
   }
-  if (evt.edit_verdict) {
-    opts.setEditVerdictChip({
-      text: formatEditVerdict(evt.edit_verdict),
-      revertTo: body.mode === "edit" ? body.current_node_id || null : null,
-    });
-  } else if (evt.render_unjudged) {
-    opts.setEditVerdictChip({
-      text: "⚠ unverified render — critics were unavailable",
-      revertTo: null,
-    });
-  }
+  const chip = resolveVerdictChip(evt, body);
+  if (chip) opts.setEditVerdictChip(chip);
   if (evt.layout_suppressed) hudEmit("layout:suppressed", {});
   if (evt.view_verdict) {
     hudEmit("view:verdict", {
@@ -231,6 +248,7 @@ async function handleFinalEvent(
       parentId: body.current_node_id || null,
       sources: evtSources,
       ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
+      ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
     });
     opts.setMorphFx((prev) => (prev ? { ...prev, isFinal: true } : prev));
   }

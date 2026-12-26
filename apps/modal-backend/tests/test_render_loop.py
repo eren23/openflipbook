@@ -118,6 +118,19 @@ async def test_keep_best_on_regression() -> None:
     assert conclude(attempts).image.jpeg_bytes == b"a"  # the retry never wins by tying
 
 
+async def test_conclude_does_not_let_wrong_building_at_eye_level_beat_faithful_attempt() -> None:
+    render = AsyncMock(side_effect=[_Img(b"faithful"), _Img(b"wrong_building")])
+    conf = AsyncMock(side_effect=[_j(6.5), _j(9.5)])
+    same = AsyncMock(side_effect=[_j(7.0), _j(2.0)])
+    attempts = await _drain(
+        render=render, projection="eye_level", region_bytes=b"r",
+        judge_conformance=conf, judge_same_place=same, config=_cfg(),
+    )
+    res = conclude(attempts)
+    assert res.accepted is False
+    assert res.image.jpeg_bytes == b"faithful"
+
+
 async def test_same_place_gate_drives_retry_and_feedback() -> None:
     render = AsyncMock(side_effect=[_Img(b"a"), _Img(b"b")])
     conf = AsyncMock(return_value=_j(9.0))

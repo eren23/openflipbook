@@ -87,7 +87,7 @@ import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
 import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
-import type { Page } from "@/lib/session-pages";
+import { isFailedCheckPage, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
@@ -1040,6 +1040,7 @@ export default function PlayPage() {
     setHoverPos,
     setEditDragRect,
     setEditRegion,
+    setEditVerdictChip,
     setStrokeState,
   });
 
@@ -1483,6 +1484,26 @@ export default function PlayPage() {
                   >
                     ✕
                   </button>
+                </div>
+              )}
+
+              {!editVerdictChip && isFailedCheckPage(page) && (
+                <div
+                  role="alert"
+                  className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-full border border-amber-400/60 bg-amber-950/85 px-3 py-1 text-xs text-amber-50"
+                >
+                  <span>Consistency check failed. This view does not match the map.</span>
+                  {page?.parentId && (
+                    <button
+                      type="button"
+                      className="rounded-full bg-white/15 px-2.5 py-0.5 font-medium hover:bg-white/25"
+                      onClick={() => {
+                        if (page.parentId) selectFromMap(page.parentId);
+                      }}
+                    >
+                      ↩ Retry from previous view
+                    </button>
+                  )}
                 </div>
               )}
 
