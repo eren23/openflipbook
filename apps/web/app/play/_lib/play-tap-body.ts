@@ -5,6 +5,7 @@ import type {
   GenerateRequestBody,
   ImageTier,
   MapCrop,
+  SceneView,
   SourceKind,
   WorldEntityGeo,
 } from "@openflipbook/config";
@@ -321,6 +322,60 @@ export function sourceKindForPage(page: Page): SourceKind {
   return "ground";
 }
 
+// The frame of a pinned map zoom: a cut of the parent map around the click.
+function pinnedMapCut(page: Page, click: NormalizedClick): MapCrop {
+  const parentFrame = page.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
+  const frac = 0.42;
+  const w = parentFrame.w * frac;
+  const h = parentFrame.h * frac;
+  const x = Math.max(parentFrame.x, Math.min(parentFrame.x + parentFrame.w - w, parentFrame.x + click.x_pct * parentFrame.w - w / 2));
+  const y = Math.max(parentFrame.y, Math.min(parentFrame.y + parentFrame.h - h, parentFrame.y + click.y_pct * parentFrame.h - h / 2));
+  return { x, y, w, h };
+}
+
+// A zoom from a street or a room is not a map: it keeps the level of its page.
+function pinnedZoomView(
+  mode: "place_submap" | "place_closeup",
+  page: Page,
+  click: NormalizedClick,
+  focusId: string | null | undefined,
+): SceneView | undefined {
+  const isMap = mode === "place_submap";
+  const level = isMap ? "map" : page.sceneView?.level;
+  if (!level) return undefined;
+  return {
+    node_id: "",
+    level,
+    observer: null,
+    map_crop: isMap ? pinnedMapCut(page, click) : null,
+    closeup: !isMap,
+    ...(focusId ? { focus_id: focusId } : {}),
+  };
+}
+
+function applyPinnedZoom(
+  body: ClientGenerateBody,
+  mode: "place_submap" | "place_closeup" | null,
+  page: Page,
+  click: NormalizedClick,
+  worldTap: GeoTap | null,
+): ClientGenerateBody {
+  if (!mode) return body;
+  const focusId = worldTap?.focus_id;
+  const { scene_view: _routed, ...rest } = body;
+  const view = pinnedZoomView(mode, page, click, focusId);
+  return {
+    ...rest,
+    render_mode: mode,
+    ...(view ? { scene_view: view } : {}),
+    // The tap routing described another picture than this zoom.
+    expected_layout: [],
+    layout_legend: [],
+    surroundings_pov: false,
+    ...(mode === "place_closeup" ? { suppress_map_labels: true } : {}),
+  };
+}
+
 export function buildTapGenerateBody(args: {
   page: Page;
   click: NormalizedClick;
@@ -347,7 +402,9 @@ export function buildTapGenerateBody(args: {
   geoEntities: WorldEntityGeo[];
 }): ClientGenerateBody {
   const { page, click, worldTap, condition } = args;
-  return {
+  const strictFields = buildStrictFields(args.worldEnabled, worldTap, page, args.geoEntities);
+  if (args.pinnedRenderMode) delete strictFields.arrival_intent;
+  const body: ClientGenerateBody = {
     query: page.query,
     aspect_ratio: "16:9",
     web_search: true,
@@ -361,7 +418,7 @@ export function buildTapGenerateBody(args: {
       args.worldEntities,
       args.geoEntities,
     ),
-    ...buildStrictFields(args.worldEnabled, worldTap, page, args.geoEntities),
+    ...strictFields,
     image: args.annotated,
     parent_query: page.query,
     parent_title: page.title,
@@ -387,7 +444,7 @@ export function buildTapGenerateBody(args: {
     ...buildWorldTapFields(worldTap, args.layoutControl),
     ...buildSceneCloseupFields(args.sceneCloseup, page.nodeId ?? ""),
     ...buildWideCutFields(args.wideCut),
-    ...(args.pinnedRenderMode ? { render_mode: args.pinnedRenderMode } : {}),
     ...(args.styleAnchorStyle ? { session_style_anchor: args.styleAnchorStyle } : {}),
   };
+  return applyPinnedZoom(body, args.pinnedRenderMode, page, click, worldTap);
 }

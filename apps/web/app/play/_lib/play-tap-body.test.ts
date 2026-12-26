@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MapCrop, WorldEntityGeo } from "@openflipbook/config";
 import type { Page } from "@/lib/session-pages";
 import {
+  buildTapGenerateBody,
   isHoverPointEnterable,
   isRootMapPage,
   resolveWorldTapRouting,
@@ -135,6 +136,67 @@ describe("map-root guard (PR 2)", () => {
       worldResolved: null,
     });
     expect(tap?.focus_id).toBe("geo_dome");
+  });
+});
+
+describe("zoom in here", () => {
+  const street = page({
+    parentId: "n0",
+    sceneView: { node_id: "n1", level: "street", observer: null, map_crop: null },
+  });
+  // What the tap routing adds for a street picture before the zoom is pinned.
+  const streetTap = {
+    kind: "scene",
+    focus_id: "geo_dome",
+    surroundings_pov: true,
+    expected_layout: [{ label: "Glass Conservatory" }],
+    scene_view: { node_id: "", level: "eye", observer: null, map_crop: null },
+  } as unknown as NonNullable<Parameters<typeof buildTapGenerateBody>[0]["worldTap"]>;
+
+  function body(from: Page, pinnedRenderMode: "place_submap" | "place_closeup") {
+    return buildTapGenerateBody({
+      page: from,
+      click: { x_pct: 0.5, y_pct: 0.5 } as Parameters<typeof buildTapGenerateBody>[0]["click"],
+      annotated: "data:,",
+      imageTier: "balanced",
+      loopWire: {},
+      devModel: null,
+      outputLocale: "en",
+      condition: { urls: [], roles: [] },
+      hint: "",
+      cached: undefined,
+      wandering: false,
+      worldResolved: null,
+      worldEnabled: true,
+      worldAutonomy: "semi",
+      worldDomLabels: false,
+      worldTap: streetTap,
+      layoutControl: null,
+      sceneCloseup: null,
+      wideCut: null,
+      pinnedRenderMode,
+      styleAnchorStyle: null,
+      worldEntities: [],
+      geoEntities: [],
+    });
+  }
+
+  it("does not turn a street view into a map", () => {
+    const sent = body(street, "place_closeup");
+    expect(sent.scene_view).toMatchObject({ level: "street", map_crop: null, closeup: true });
+    expect(sent.expected_layout).toEqual([]);
+    expect(sent.layout_legend).toEqual([]);
+    expect(sent.surroundings_pov).toBe(false);
+  });
+
+  it("sends no frame for a child page that has none", () => {
+    expect(body(page({ parentId: "n0" }), "place_closeup").scene_view).toBeUndefined();
+  });
+
+  it("still cuts a map from a map", () => {
+    const sent = body(page(), "place_submap");
+    expect(sent.scene_view).toMatchObject({ level: "map", map_crop: expect.objectContaining({ w: 42 }) });
+    expect(sent.expected_layout).toEqual([]);
   });
 });
 

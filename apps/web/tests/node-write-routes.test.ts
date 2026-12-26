@@ -59,6 +59,11 @@ beforeEach(() => {
 });
 
 describe("node write session boundaries", () => {
+  it("keeps the mark of an unframed query", async () => {
+    mocks.getNode.mockResolvedValue({ ...child, image_key: "original.png", scene_view: null });
+    await createNode(request({ ...createBody, unframed: true }));
+    expect(mocks.insertNode).toHaveBeenCalledWith(expect.objectContaining({ unframed: true }));
+  });
   it("rejects an incomplete arrival receipt before storing bytes", async () => {
     const response = await createNode(request({ ...createBody, view_verdict: { accepted: true, arrival: { status: "unknown" } } }));
     expect(response.status).toBe(422);

@@ -191,7 +191,8 @@ async function resolveWorldContext(parsed: GenerateRequestBody): Promise<WorldCo
     query: parsed.query,
     parentTitle: parsed.parent_title ?? null,
     parentQuery: parsed.parent_query ?? null,
-    parentNodeId: parsed.current_node_id || null,
+    // Without the page before, only places that the prompt names go in.
+    parentNodeId: parsed.unframed ? null : parsed.current_node_id || null,
     subject: parsed.prefetched_subject ?? null,
   });
   if (worldContext.length === 0) return null;

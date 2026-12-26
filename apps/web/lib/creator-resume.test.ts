@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadCreatorSession } from "./creator-resume";
+import { loadCreatorSession, loadOutdatedIds } from "./creator-resume";
 
 const row = (i: number) => ({ id: `n${i}`, parent_id: i ? `n${i - 1}` : null, session_id: "world", page_title: `View ${i}`, query: "map", image_url: "/saved.jpg", image_key: "saved.jpg", click_in_parent: null, geo_extracted: false });
 const reply = (nodes: unknown[], next_cursor: string | null = null) => new Response(JSON.stringify({ nodes, next_cursor }));
@@ -25,5 +25,16 @@ describe("creator resume", () => {
   it("cancels before installing a saved view", async () => {
     const ac = new AbortController(); ac.abort();
     await expect(loadCreatorSession("world", null, ac.signal, vi.fn().mockResolvedValue(reply([row(0)])))).rejects.toThrow();
+  });
+});
+
+describe("loadOutdatedIds", () => {
+  it("reads the outdated pages from the server", async () => {
+    const row = (id: string, scene_outdated?: boolean) => ({
+      id, parent_id: null, session_id: "s1", query: "q", page_title: "t", image_url: "/a.png",
+      click_in_parent: null, ...(scene_outdated ? { scene_outdated } : {}),
+    });
+    const request = async () => Response.json({ nodes: [row("n1"), row("n2", true)] });
+    expect(await loadOutdatedIds("s1", request as typeof fetch)).toEqual(new Set(["n2"]));
   });
 });

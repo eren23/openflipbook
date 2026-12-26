@@ -43,7 +43,8 @@ describe("GeoEditSection", () => {
     );
     vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
 
-    render(<GeoEditSection sessionId="s1" />);
+    const onChanged = vi.fn();
+    render(<GeoEditSection sessionId="s1" onChanged={onChanged} />);
     await waitFor(() =>
       expect(screen.getByTestId("geo-chips").textContent).toContain("lighthouse"),
     );
@@ -61,5 +62,10 @@ describe("GeoEditSection", () => {
     const sentBody = JSON.parse(String((editCall![1] as RequestInit).body));
     expect(sentBody.dry_run).toBe(true);
     expect(sentBody.instruction).toBe("move the lighthouse north");
+
+    // Only an applied edit changes the map.
+    expect(onChanged).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(/^apply/i));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 });

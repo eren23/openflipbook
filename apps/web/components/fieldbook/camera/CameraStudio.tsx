@@ -305,7 +305,7 @@ function useAim(studio: Studio, focus: Props["focus"], aspect:number) {
   return { start, move, aim };
 }
 
-const titles = { panorama:"360° panorama", garden:"3D conservatory", depth:"Depth mesh", layout:"Illustrative layout" };
+const titles = { panorama:"360° panorama", garden:"3D conservatory (sample room)", depth:"Depth mesh", layout:"Illustrative layout" };
 
 function ViewTag({studio,aspect}:{studio:Studio;aspect:number}) {
   if (studio.track.scene !== "layout") return <div className="fc-tag"><i/>{studio.station.name}</div>;

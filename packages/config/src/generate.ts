@@ -38,6 +38,7 @@ export interface GenerateRequestBody {
   image_model?: string;
   max_attempts?: number;
   verify?: boolean;
+  skip_draft?: boolean;
   edit_instruction?: string;
   sketch_input?: Record<string, unknown> | null;
   edit_mask?: string;
@@ -60,6 +61,9 @@ export interface GenerateRequestBody {
   autonomy?: Autonomy;
   render_mode?: RenderMode;
   suppress_map_labels?: boolean;
+  /** A typed prompt on a later page. Its level is not known, and the places of
+   *  the page before are not part of it. */
+  unframed?: boolean;
   outward_depth?: number;
   outward_context?: string;
   from_closeup?: boolean;

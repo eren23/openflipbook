@@ -26,6 +26,7 @@ import type {
   Entity,
   EntityExtractionResult,
   EntityKind,
+  MapCrop,
   SceneView,
   ViewEstimate,
   ViewSpec,
@@ -402,6 +403,7 @@ async function updateEstimatedViewBestEffort(
   nodeId: string,
   sceneView: SceneView | null,
   viewSpec: ViewSpec | null,
+  frame: MapCrop,
 ): Promise<SceneView | null> {
   // C12: the estimator's confident camera read becomes the node's view truth
   // (never over a user pin — the db helper guards). Best-effort: a failed
@@ -410,7 +412,7 @@ async function updateEstimatedViewBestEffort(
   try {
     const updated = await updateNodeEstimatedView(nodeId, viewSpec);
     if (!updated && !sceneView) {
-      return await stampUploadedRootSceneView(nodeId, viewSpec, MAP_IMAGE_FRAME);
+      return await stampUploadedRootSceneView(nodeId, viewSpec, frame);
     }
     return null;
   } catch {
@@ -473,6 +475,32 @@ function resolveExtractionContext(
   return { sceneView, isInterior, focusEntityId };
 }
 
+// An unframed query page that shows a map gets its own part of the world map,
+// to the right of all places that are there.
+function ownFrame(map: MapSnapshot | null): MapCrop {
+  if (!map?.entities.length) return MAP_IMAGE_FRAME;
+  return { ...MAP_IMAGE_FRAME, x: map.bounds.x + map.bounds.w + MAP_IMAGE_FRAME.w };
+}
+
+/** The world map before an unframed page adds to it, else null. */
+async function mapBeforeUnframed(sessionId: string, node: Awaited<ReturnType<typeof getNode>>) {
+  return node?.unframed ? getWorldMap(sessionId) : null;
+}
+
+async function seedPageGeometry(
+  before: MapSnapshot | null,
+  ...[sessionId, nodeId, entities, seedView, view, traceId]: Parameters<typeof seedExtractedGeometry>
+) {
+  // Without a frame, an unframed page must not seed: the default is the city map.
+  if (before && !seedView) return { geoSeedOk: true, planRegistration: null };
+  // A place that is on the map already stays where it is.
+  const mapped = new Set(before?.entities.map((g) => g.id));
+  const fresh = entities.filter((e) => !mapped.has(`geo_${e.id}`));
+  return seedExtractedGeometry(sessionId, nodeId, fresh, seedView, view, traceId);
+}
+
+type MapSnapshot = Awaited<ReturnType<typeof getWorldMap>>;
+
 function failedView(node: Awaited<ReturnType<typeof getNode>>) {
   return node?.view_verdict?.accepted === false && !node.check_waived;
 }
@@ -513,14 +541,17 @@ async function extractNode(sessionId: string, traceId: string, body: ValidatedEx
     });
     // A failure here leaves geometry on a removed id, and nothing else.
     await repointEntityGeos(sessionId, merged.merged_ids).catch(() => {});
+    const before = await mapBeforeUnframed(sessionId, node);
     const estimatedSceneView = await updateEstimatedViewBestEffort(
       body.node_id,
       body.scene_view ?? null,
       extracted.viewSpec,
+      ownFrame(before),
     );
     // Geometric world (GEOMETRIC_WORLD): seed derived map coordinates from the
     // entities localized on this node — the world map populates for free.
-    const { geoSeedOk, planRegistration } = await seedExtractedGeometry(
+    const { geoSeedOk, planRegistration } = await seedPageGeometry(
+      before,
       sessionId,
       body.node_id,
       merged.snapshot.entities,

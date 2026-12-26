@@ -1,4 +1,10 @@
-import type { GenerateEvent, GenerateFinalEvent, GenerateRequestBody, SceneView } from "@openflipbook/config";
+import type {
+  GenerateEvent,
+  GenerateFinalEvent,
+  GenerateRequestBody,
+  SceneView,
+  ViewVerdict,
+} from "@openflipbook/config";
 import { center, mapFrame, type Destination, type Landmark } from "@/lib/exploration";
 import type { ExploreActions } from "@/components/PlayPage/ExploreWorld";
 import type { Page } from "@/lib/session-pages";
@@ -7,6 +13,35 @@ import { sseData } from "@/lib/sse";
 import { newTraceId } from "@/lib/trace";
 import { persistNode } from "./play-helpers";
 import { buildPersistPayload, checkStrictFinal, fetchGenerateStream } from "./generate-stream";
+
+export class VerificationRejectedError extends Error {
+  readonly verdict: ViewVerdict | undefined;
+  readonly candidateImageUrl: string | undefined;
+
+  constructor(
+    message: string,
+    opts?: { verdict?: ViewVerdict | undefined; candidateImageUrl?: string | undefined },
+  ) {
+    super(message);
+    this.name = "VerificationRejectedError";
+    this.verdict = opts?.verdict;
+    this.candidateImageUrl = opts?.candidateImageUrl;
+  }
+}
+
+export function formatRejectionReason(
+  fallback: string,
+  verdict?: ViewVerdict | null,
+): string {
+  if (!verdict) return fallback;
+  const parts: string[] = [];
+  if (typeof verdict.conformance === "number") parts.push(`camera ${verdict.conformance}/10`);
+  if (typeof verdict.same_place === "number") parts.push(`identity ${verdict.same_place}/10`);
+  if (typeof verdict.medium === "number") parts.push(`style ${verdict.medium}/10`);
+  if (typeof verdict.detail === "number") parts.push(`detail ${verdict.detail}/10`);
+  const scores = parts.length ? ` (${parts.join(", ")})` : "";
+  return `${fallback}${scores}`;
+}
 
 function checkSource(page: Page, item: Landmark, entering: boolean) {
   if (!page.nodeId || page.sceneOutdated) throw new Error("Open a current saved view.");
@@ -36,10 +71,21 @@ async function verifiedFinal(stream: ReadableStream<Uint8Array>, body: GenerateR
   let final: GenerateFinalEvent | undefined;
   for await (const payload of sseData(stream)) {
     const event = JSON.parse(payload) as GenerateEvent;
-    if (event.type === "error") throw new Error(event.message);
+    if (event.type === "error") {
+      if (event.candidate_image_data_url || event.view_verdict) {
+        throw new VerificationRejectedError(
+          formatRejectionReason(event.message, event.view_verdict),
+          { verdict: event.view_verdict, candidateImageUrl: event.candidate_image_data_url },
+        );
+      }
+      throw new Error(event.message);
+    }
     if (event.type !== "final") continue;
     if (final || event.session_id !== body.session_id || !checkStrictFinal(event, body)) {
-      throw new Error("The view failed verification. Your world has not changed.");
+      throw new VerificationRejectedError(
+        formatRejectionReason("The view failed verification. Your world has not changed.", event.view_verdict),
+        { verdict: event.view_verdict, candidateImageUrl: event.image_data_url },
+      );
     }
     final = event;
   }
