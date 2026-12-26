@@ -15,7 +15,7 @@ import {
   type NormalizedClick,
 } from "@/lib/image-click";
 import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
-import { exploreUrl, playNodeUrl } from "@/lib/play-url";
+import { exploreUrl, playNodeUrl, walkUrl } from "@/lib/play-url";
 import { createStudioEnabled } from "@/lib/create-studio-enabled";
 import { cityExplorerEnabled } from "@/lib/starters";
 import { coachPreDefault } from "@/lib/coach";
@@ -1255,6 +1255,13 @@ export default function PlayPage() {
               title="Open this session's atlas in a new tab"
             >
               ↗ atlas
+            </a>
+            <a
+              href={walkUrl(sessionId, page?.sceneView?.focus_id ?? null)}
+              className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5"
+              title="Walk this world in unified 3D with persistent paint plates"
+            >
+              Walk 3D
             </a>
             {cityExplorerEnabled() && creatorOwned && page?.nodeId && (
               <a
