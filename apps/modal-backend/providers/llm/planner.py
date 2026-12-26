@@ -247,6 +247,12 @@ def _build_plan_system_prompt(
     world_clause = _format_world_context_clause(world_context)
     if world_clause:
         system_parts.append(world_clause)
+        if rmode == "place_scene":
+            system_parts.append(
+                "KNOWN PLACE RULE: when describing a place already in the "
+                "world context, follow its stored appearance strictly. Do not "
+                "invent new domes, wings, towers, spires, or material changes."
+            )
     return " ".join(system_parts)
 
 

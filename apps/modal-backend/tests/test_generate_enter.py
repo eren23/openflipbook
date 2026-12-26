@@ -1599,3 +1599,46 @@ async def test_enter_without_layout_role_sends_no_layout(
     await _collect(_event_stream(_tap_body(), "t1"))
     assert edit.await_args.kwargs["layout_ref_url"] is None
     assert "block layout" not in edit.await_args.args[1]
+
+
+async def test_known_place_uses_stored_description_and_drops_invented_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A known world_context place must keep its stored appearance and must NOT
+    # inject freshly invented planner facts under "exactly these landmarks".
+    monkeypatch.setattr(
+        llm_mod,
+        "plan_page",
+        AsyncMock(
+            return_value=PagePlan(
+                "The Glass Conservatory",
+                "a scene",
+                [
+                    "Floating shards orbit the highest point of the glass ceiling",
+                    "Twin side glass wings with gothic turrets",
+                ],
+                [],
+            )
+        ),
+    )
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        prefetched_subject="The Glass Conservatory",
+        prefetched_subject_context="generic click guess",
+        world_context=[
+            {
+                "id": "e1",
+                "kind": "place",
+                "name": "The Glass Conservatory",
+                "appearance": "A single ribbed glass dome ringed by floating blue crystals",
+            }
+        ],
+    )
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "A single ribbed glass dome ringed by floating blue crystals" in instruction
+    assert "generic click guess" not in instruction
+    assert "highest point of the glass ceiling" not in instruction
+    assert "Twin side glass wings" not in instruction
+    assert "Do not invent new wings, towers, roof forms" in instruction

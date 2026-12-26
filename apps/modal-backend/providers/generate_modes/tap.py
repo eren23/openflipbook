@@ -167,6 +167,7 @@ class _RenderPlan:
     interior_enter: bool
     enter_instruction: str
     enter_layout_ref: str | None
+    enter_facts: tuple[str, ...] = ()
 
 
 @dataclass
@@ -504,6 +505,40 @@ def _resolve_view_spec(
     return view_spec
 
 
+def _match_stored_entity(
+    body: GenerateBody, ctx: _TapContext, hooks: _TapHooks
+) -> dict[str, Any] | None:
+    geo_id = body.target_geo_id or (body.scene_view.focus_id if body.scene_view else None)
+    if geo_id:
+        raw_id = geo_id[4:] if geo_id.startswith("geo_") else geo_id
+        for ent in body.world_context:
+            if ent.id in (geo_id, raw_id):
+                return ent.model_dump()
+    return hooks.match_entity(body.world_context, ctx.view_subject or ctx.query)
+
+
+def _known_place_context(
+    body: GenerateBody,
+    ctx: _TapContext,
+    interior_enter: bool,
+    hooks: _TapHooks,
+) -> tuple[bool, str | None]:
+    """Use the stored description for a known exterior place and withhold
+    planner-invented facts so they cannot override the city picture."""
+    if interior_enter or ctx.render_mode != "place_scene":
+        return False, ctx.subject_context
+    matched = _match_stored_entity(body, ctx, hooks)
+    if matched:
+        stored = str(matched.get("appearance") or "").strip()
+        return True, stored or ctx.subject_context
+    has_geo_target = bool(
+        body.target_geo_id or (body.scene_view and body.scene_view.focus_id)
+    )
+    if has_geo_target and ctx.subject_context and ctx.subject_context.strip():
+        return True, ctx.subject_context
+    return False, ctx.subject_context
+
+
 def _exterior_appearance(
     body: GenerateBody, ctx: _TapContext, interior_enter: bool, hooks: _TapHooks
 ) -> str | None:
@@ -572,11 +607,15 @@ def _prepare_render_plan(
     if enter_view is not None and enter_family == "kontext":
         log("warn", "view.kontext_enter_fallback", model=enter_model_slug)
     interior_enter = ctx.place_form == "interior" and ctx.render_mode == "place_scene"
+    known_place, effective_subject_context = _known_place_context(
+        body, ctx, interior_enter, hooks
+    )
+    enter_facts = [] if known_place else plan.facts
     enter_instruction = image_edit_provider.build_enter_instruction(
         plan.page_title,
-        plan.facts,
+        enter_facts,
         style_anchor=ctx.style_anchor,
-        subject_context=ctx.subject_context,
+        subject_context=effective_subject_context,
         surroundings=ctx.surroundings,
         layout_clause=layout_clause,
         view=enter_view,
@@ -586,6 +625,7 @@ def _prepare_render_plan(
         surroundings_behind=ctx.surroundings_behind,
         interior=interior_enter,
         exterior_appearance=_exterior_appearance(body, ctx, interior_enter, hooks),
+        known_place=known_place,
     )
     enter_layout_ref = _resolve_enter_layout_ref(
         body, use_enter_edit, enter_view, interior_enter, (enter_model_slug, enter_retry_slug), hooks
@@ -618,6 +658,7 @@ def _prepare_render_plan(
         interior_enter=interior_enter,
         enter_instruction=enter_instruction,
         enter_layout_ref=enter_layout_ref,
+        enter_facts=tuple(enter_facts),
     )
 
 
@@ -935,7 +976,7 @@ async def _stream_enter_edit(
     async def _render_first(suffix: str) -> GeneratedImage:
         return await _render_attempt(suffix, 0)
 
-    detail_features = [f for f in rp.plan.facts if f and f.strip()]
+    detail_features = [f for f in rp.enter_facts if f and f.strip()]
     detail_title = rp.plan.page_title or ctx.query
 
     async def _judge_detail(img_bytes: bytes) -> JudgeResult:

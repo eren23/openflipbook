@@ -272,7 +272,15 @@ def _lr_consistent_with_map(view: ViewSpec) -> bool:
     return delta <= 45.0
 
 
-def _invariants_sentence(named: list[str], view: ViewSpec) -> str:
+_KNOWN_PLACE_GUARD = (
+    " Do not invent new wings, towers, roof forms, or architectural features "
+    "absent from the reference."
+)
+
+
+def _invariants_sentence(
+    named: list[str], view: ViewSpec, *, known_place: bool = False
+) -> str:
     text = (
         "This is the SAME place as the map, not a new one: keep its "
         "architecture and structure shapes, materials, colour palette"
@@ -280,8 +288,10 @@ def _invariants_sentence(named: list[str], view: ViewSpec) -> str:
     if named:
         text += ", and exactly these landmarks: " + "; ".join(named[:8])
     if _lr_consistent_with_map(view):
-        return text + ". Keep left/right relations consistent with the map."
-    return text + ". Keep their relative positions as seen from this viewpoint."
+        out = text + ". Keep left/right relations consistent with the map."
+    else:
+        out = text + ". Keep their relative positions as seen from this viewpoint."
+    return out + _KNOWN_PLACE_GUARD if known_place else out
 
 
 def _pov_surroundings_text(surroundings: str | None, behind: str | None) -> str:
@@ -393,6 +403,7 @@ def _enter_nano(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    known_place: bool = False,
 ) -> str:
     anchor = f'"{title}"'
     if subject_context and subject_context.strip():
@@ -412,7 +423,7 @@ def _enter_nano(
         text += " " + _interior_invariants_sentence(named, exterior_appearance)
     else:
         text += _transform_sentence(view)
-        text += " " + _invariants_sentence(named, view)
+        text += " " + _invariants_sentence(named, view, known_place=known_place)
     text += _surroundings_sentence(
         surroundings,
         pov=surroundings_pov,
@@ -472,6 +483,7 @@ def _gpt_preserve_sentence(
     *,
     interior: bool,
     exterior_appearance: str | None,
+    known_place: bool = False,
 ) -> str:
     if interior:
         return _interior_invariants_sentence(named, exterior_appearance)
@@ -482,8 +494,10 @@ def _gpt_preserve_sentence(
     if named:
         text += f", this exact landmark set ({'; '.join(named[:8])})"
     if _lr_consistent_with_map(view):
-        return text + ", and their left/right relations as the map implies."
-    return text + ", and their relative positions as seen from this viewpoint."
+        out = text + ", and their left/right relations as the map implies."
+    else:
+        out = text + ", and their relative positions as seen from this viewpoint."
+    return out + _KNOWN_PLACE_GUARD if known_place else out
 
 
 def _gpt_surroundings_sentence(
@@ -528,6 +542,7 @@ def _enter_gpt(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    known_place: bool = False,
 ) -> str:
     proj = str(view.get("projection") or "")
     ctx = (
@@ -542,7 +557,11 @@ def _enter_gpt(
         refs += " Image 2 is a style reference only — take no content from it."
         ref_name = "Image 2"
     preserve = _gpt_preserve_sentence(
-        named, view, interior=interior, exterior_appearance=exterior_appearance
+        named,
+        view,
+        interior=interior,
+        exterior_appearance=exterior_appearance,
+        known_place=known_place,
     )
     text = f"{change} {refs} {preserve}"
     text += _gpt_surroundings_sentence(
@@ -888,6 +907,7 @@ def build_enter_instruction(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    known_place: bool = False,
 ) -> str:
     """Enter: a view CHANGE that keeps the place. view=None -> today's exact
     string. All four projections are honored — top_down renders the place as
@@ -929,6 +949,7 @@ def build_enter_instruction(
             surroundings_behind=surroundings_behind,
             style_ref=style_ref,
             interior=interior, exterior_appearance=exterior_appearance,
+            known_place=known_place,
         )
     return _enter_nano(
         title, named,
@@ -938,6 +959,7 @@ def build_enter_instruction(
         surroundings_behind=surroundings_behind,
         style_ref=style_ref,
         interior=interior, exterior_appearance=exterior_appearance,
+        known_place=known_place,
     )
 
 
