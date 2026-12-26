@@ -5,6 +5,7 @@ import type {
   GenerateRequestBody,
   ImageTier,
   MapCrop,
+  SourceKind,
   WorldEntityGeo,
 } from "@openflipbook/config";
 import { viewNeutralAppearance } from "@/lib/appearance";
@@ -306,6 +307,15 @@ function buildStrictFields(
   };
 }
 
+/** Describe what kind of image the tap started from so prompts and judges
+ *  never call a ground-level view or indoor room "the overhead map". Pure. */
+export function sourceKindForPage(page: Page): SourceKind {
+  if (page.sceneView?.place_form === "interior") return "interior";
+  if (page.sceneView?.level === "map") return "map";
+  if (!page.sceneView && page.parentId === null) return "map";
+  return "ground";
+}
+
 export function buildTapGenerateBody(args: {
   page: Page;
   click: NormalizedClick;
@@ -350,6 +360,7 @@ export function buildTapGenerateBody(args: {
     image: args.annotated,
     parent_query: page.query,
     parent_title: page.title,
+    source_kind: sourceKindForPage(page),
     click,
     image_tier: args.imageTier,
     ...args.loopWire,

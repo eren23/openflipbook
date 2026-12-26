@@ -539,6 +539,27 @@ def _known_place_context(
     return False, ctx.subject_context
 
 
+def _source_kind_for(body: GenerateBody) -> str:
+    kind = (body.source_kind or "map").strip().lower()
+    return kind if kind in ("map", "ground", "interior") else "map"
+
+
+def _same_place_judge_for(
+    hooks: _TapHooks, judge_mod: Any, source_kind: str
+) -> Callable[[bytes, bytes], Awaitable[JudgeResult]]:
+    base = hooks.same_place_judge(judge_mod)
+    if source_kind == "map":
+        return base
+
+    async def _wrapped(region_bytes: bytes, candidate_bytes: bytes) -> JudgeResult:
+        try:
+            return await base(region_bytes, candidate_bytes, source_kind=source_kind)  # type: ignore[call-arg]
+        except TypeError:
+            return await base(region_bytes, candidate_bytes)
+
+    return _wrapped
+
+
 def _exterior_appearance(
     body: GenerateBody, ctx: _TapContext, interior_enter: bool, hooks: _TapHooks
 ) -> str | None:
@@ -626,6 +647,7 @@ def _prepare_render_plan(
         interior=interior_enter,
         exterior_appearance=_exterior_appearance(body, ctx, interior_enter, hooks),
         known_place=known_place,
+        source_kind=_source_kind_for(body),
     )
     enter_layout_ref = _resolve_enter_layout_ref(
         body, use_enter_edit, enter_view, interior_enter, (enter_model_slug, enter_retry_slug), hooks
@@ -885,7 +907,7 @@ async def _judged_zoom_task(
         samples = max(1, int(os.environ.get("TAP_ZOOM_MAP_SAMPLES", "3"))) if is_map else 1
     except ValueError:
         samples = 3 if is_map else 1
-    step_in = hooks.same_place_judge(judge)
+    step_in = _same_place_judge_for(hooks, judge, _source_kind_for(body))
 
     def _ok(v: JudgeResult, d: JudgeResult | None) -> bool:
         return v.score >= accept and (d is None or d.score >= detail_accept)
@@ -994,7 +1016,11 @@ async def _stream_enter_edit(
         projection=rp.enter_projection or "",
         region_bytes=render_loop.data_url_bytes(enter_source),
         judge_conformance=judge.score_view_conformance,
-        judge_same_place=None if rp.interior_enter else hooks.same_place_judge(judge),
+        judge_same_place=(
+            None
+            if rp.interior_enter
+            else _same_place_judge_for(hooks, judge, _source_kind_for(body))
+        ),
         config=loop_cfg,
         judge_detail=_judge_detail,
         judge_medium=judge.score_style_pair,

@@ -1654,3 +1654,30 @@ async def test_known_place_uses_stored_description_and_drops_invented_facts(
     assert "highest point of the glass ceiling" not in instruction
     assert "Twin side glass wings" not in instruction
     assert "Do not invent new wings, towers, roof forms" in instruction
+
+
+async def test_ground_source_kind_flows_to_enter_instruction_and_judge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import providers.judge as judge_mod
+
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    seen_prompts: list[str] = []
+
+    async def _fake_ask(system: str, user_text: str, images: list[Any]) -> Any:
+        seen_prompts.append(system + "\n" + user_text)
+        return judge_mod.JudgeResult(score=9.0, rationale="ok", raw="")
+
+    monkeypatch.setattr(judge_mod, "_ask_judge", _fake_ask)
+    res = await judge_mod.score_step_in(b"a", b"b", source_kind="ground")
+    assert res.score == 9.0
+    assert "ground-level view" in seen_prompts[0]
+    assert "top-down map" not in seen_prompts[0]
+
+    body = _tap_body(source_kind="ground", verify=False)
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "a ground-level view of" in instruction
+    assert "overhead map" not in instruction

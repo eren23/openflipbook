@@ -767,3 +767,32 @@ def test_known_place_forbids_invented_structures() -> None:
     assert "Do not invent new wings, towers, roof forms" in g
     # known_place=False keeps the frozen nano golden untouched
     assert _rich_enter(view=_NANO_VIEW, style_ref=True, known_place=False) == GOLDEN_ENTER_NANO
+
+
+def test_source_kind_names_ground_and_interior_sources_honestly() -> None:
+    ground = _rich_enter(view=_NANO_VIEW, style_ref=True, source_kind="ground")
+    assert "Image 1 is a ground-level view of" in ground
+    assert "overhead map" not in ground
+    assert "SAME place as the source view" in ground
+    assert "consistent with the map" not in ground
+
+    indoor = _rich_enter(view=_NANO_VIEW, style_ref=False, source_kind="interior")
+    assert "The provided image is an indoor view of" in indoor
+    assert "overhead map" not in indoor
+
+    gpt_ground = _rich_enter(
+        view={"projection": "eye_level"},
+        family="gpt_image",
+        style_ref=True,
+        source_kind="ground",
+    )
+    assert "from the ground-level view (Image 1)" in gpt_ground
+    assert "Image 1 is a ground-level view of the place itself." in gpt_ground
+    assert "overhead map" not in gpt_ground
+
+    legacy_ground = _rich_enter(source_kind="ground")
+    assert "overhead map" not in legacy_ground
+
+    # Default source_kind="map" stays byte-identical to both frozen goldens.
+    assert _rich_enter(source_kind="map") == GOLDEN_ENTER_RICH
+    assert _rich_enter(view=_NANO_VIEW, style_ref=True, source_kind="map") == GOLDEN_ENTER_NANO
