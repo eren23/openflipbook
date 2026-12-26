@@ -756,3 +756,14 @@ def test_interior_feedback_clause() -> None:
     assert "INSIDE the building" in s
     # composes alongside the other axes; absent -> silent
     assert feedback.retry_feedback_clause("eye_level") == ""
+
+
+def test_known_place_forbids_invented_structures() -> None:
+    s = _rich_enter(view=_NANO_VIEW, style_ref=True, known_place=True)
+    assert "Do not invent new wings, towers, roof forms" in s
+    g = _rich_enter(
+        view={"projection": "eye_level"}, family="gpt_image", style_ref=True, known_place=True
+    )
+    assert "Do not invent new wings, towers, roof forms" in g
+    # known_place=False keeps the frozen nano golden untouched
+    assert _rich_enter(view=_NANO_VIEW, style_ref=True, known_place=False) == GOLDEN_ENTER_NANO
