@@ -106,6 +106,7 @@ async function ensureIndexes(db: Db): Promise<void> {
     db.collection("illustration_assets").createIndex({ session_id: 1, "view_dependency.view_id": 1, created_at: -1 }, { name: "illustration_asset_idx" }),
     db.collection("generation_workers").createIndex({ last_seen: 1 }, { name: "generation_worker_ttl_idx", expireAfterSeconds: 120 }),
     db.collection("creator_notes").createIndex({ session_id: 1, updated_at: -1 }, { name: "creator_notes_session_idx" }),
+    db.collection("studio_projects").createIndex({ owner_token: 1, updated_at: -1 }, { name: "studio_projects_owner_idx" }),
     presenceCol.createIndex(
       { last_seen: 1 },
       { name: "presence_ttl_idx", expireAfterSeconds: 120 }
@@ -160,6 +161,8 @@ export interface NodeSource {
 }
 
 export interface NodeDoc extends Document {
+  /** A typed prompt on a later page: its level and frame come from the estimator. */
+  unframed?: boolean;
   scene_outdated?: boolean;
   transition_context?: TransitionContextV1 | null;
   _id: string;
@@ -216,6 +219,7 @@ export interface NodeDoc extends Document {
 }
 
 export interface NodeInsert {
+  unframed?: boolean;
   transition_context?: TransitionContextV1 | null;
   // Optional caller-supplied id (default: a fresh UUID). Lets the OUTWARD reparent
   // build the new parent's self-referential scene_view.node_id before inserting.
@@ -242,6 +246,7 @@ export interface NodeInsert {
 }
 
 export interface NodeRow {
+  unframed?: boolean;
   scene_outdated?: boolean;
   transition_context?: TransitionContextV1 | null;
   id: string;
@@ -359,6 +364,7 @@ function nodeInsertOptionalFields(n: NodeInsert) {
     view_verdict: n.view_verdict ?? null,
     ...nodeProvenanceFields(n),
     ...(n.grounding ? { grounding: n.grounding } : {}),
+    unframed: n.unframed === true,
   };
 }
 
@@ -403,6 +409,16 @@ export async function updateNodeParent(id: string, parentId: string | null): Pro
     { $set: { parent_id: parentId } },
   );
   return res.matchedCount === 1;
+}
+
+/** Geometry changed: the saved views of this session no longer show the world.
+ *  The same pages as before: every child page and every view of one place. */
+export async function markSessionScenesOutdated(sessionId: string): Promise<void> {
+  const collection = await nodes();
+  await collection.updateMany(
+    { session_id: sessionId, $or: [{ parent_id: { $ne: null } }, { "scene_view.focus_id": { $type: "string" } }] },
+    { $set: { scene_outdated: true } },
+  );
 }
 
 /** Delete a node by id — used only to roll back an orphaned parent P when an
@@ -567,7 +583,8 @@ export function buildUploadedRootSceneView(
     : { node_id: id, level: "street", observer: null, map_crop: null, view };
 }
 
-/** Classify an uploaded root image once view estimation finishes. */
+/** Classify an uploaded root image, or an unframed query page, once view
+ *  estimation finishes. */
 export async function stampUploadedRootSceneView(
   id: string,
   view: ViewSpec,
@@ -578,9 +595,8 @@ export async function stampUploadedRootSceneView(
   const res = await collection.updateOne(
     {
       _id: id,
-      parent_id: null,
-      image_model: "user-upload",
-      $or: [{ scene_view: null }, { scene_view: { $exists: false } }],
+      scene_view: null,
+      $or: [{ parent_id: null, image_model: "user-upload" }, { unframed: true }],
     },
     { $set: { scene_view: stamped } },
   );

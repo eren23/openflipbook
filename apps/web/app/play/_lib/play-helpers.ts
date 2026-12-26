@@ -95,6 +95,7 @@ export interface PersistBody {
   click_in_parent?: { x_pct: number; y_pct: number } | null;
   sources?: { url: string; title: string | null }[] | null;
   relation?: "descend" | "expand" | "edit";
+  unframed?: boolean;
   scale?: "component" | "peer" | "container";
   scale_tier?: ScaleTier;
   scene_view?: SceneView | null;

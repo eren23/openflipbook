@@ -49,6 +49,7 @@ export function buildPersistPayload(
         : null,
     sources: evtSources.map((s) => ({ url: s.url, title: s.title ?? null })),
     scene_view: foldedSceneView,
+    ...(body.unframed ? { unframed: true } : {}),
     transition_context: body.transitionSeed,
     view_verdict: evt.view_verdict ?? null,
     ...provenanceFields(evt),

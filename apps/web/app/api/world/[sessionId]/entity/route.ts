@@ -9,7 +9,7 @@ import {
   getWorldState,
 } from "@/lib/world";
 import { geosTouchedByRemoval, getWorldMap, removeEntityGeos, upsertEntityGeos } from "@/lib/world-map";
-import { recordError } from "@/lib/db";
+import { markSessionScenesOutdated, recordError } from "@/lib/db";
 import { PlaceError, updatePlace } from "@/lib/places";
 import { parsePlaceUpdate } from "@/lib/place-identity";
 import { requireOwner } from "@/lib/session-owner";
@@ -83,6 +83,7 @@ async function applyDeleteMutation(sessionId: string, id: string): Promise<NextR
   // overlay + world bounds. Best-effort — the codex delete is the source
   // of truth; a later re-sighting re-seeds geometry.
   await removeEntityGeos(sessionId, [geoId]).catch(() => {});
+  if (touched.length) await markSessionScenesOutdated(sessionId);
   return NextResponse.json(snapshot);
 }
 
@@ -102,6 +103,7 @@ async function applyUndoDeleteMutation(sessionId: string, id: string): Promise<N
         source: "backend",
       }).catch(() => {}),
     );
+    await markSessionScenesOutdated(sessionId);
   }
   return NextResponse.json(snapshot);
 }

@@ -41,11 +41,18 @@ function DefaultAction({ page, run, online }: Controls) {
     );
   if (hasModel(page))
     return (
-      <button className="fb-main" onClick={() => run("enter")}>
-        <DoorOpen />
-        {page.example === "harbor" ? "Enter glasshouse" : "Open 3D model"}
-        <ChevronRight />
-      </button>
+      <>
+        <button
+          className="fb-main"
+          title="Sample 3D room (built-in demo scene, not read from your painting)"
+          onClick={() => run("enter")}
+        >
+          <DoorOpen />
+          {page.example === "harbor" ? "Enter glasshouse" : "Open 3D model"}
+          <ChevronRight />
+        </button>
+        <small>Sample 3D room (built-in demo)</small>
+      </>
     );
   if (lesson(page))
     return (

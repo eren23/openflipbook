@@ -126,6 +126,16 @@ export function foldSceneViewStamp(
   return { ...prior, ...stamp };
 }
 
+/** Mark a page of an open Play tab that the server calls outdated. */
+export function withOutdated(page: Page, ids: ReadonlySet<string>): Page {
+  return page.nodeId && ids.has(page.nodeId) ? { ...page, sceneOutdated: true } : page;
+}
+
+/** Give a saved page the frame that the view estimator read, if it has none. */
+export function withEstimatedView(page: Page, nodeId: string, view: SceneView): Page {
+  return page.nodeId === nodeId && !page.sceneView ? { ...page, sceneView: view } : page;
+}
+
 /** Server node row → in-session Page, for ?continue= hydration. */
 export function nodeToPage(n: SessionNodeWire): Page {
   return {

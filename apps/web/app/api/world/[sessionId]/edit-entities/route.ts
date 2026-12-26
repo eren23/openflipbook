@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { markSessionScenesOutdated } from "@/lib/db";
 import { getWorldState } from "@/lib/world";
 import {
   applyEntityEdits,
@@ -191,6 +192,8 @@ async function applyPlanChanges(
     const snapshot = targetScene
       ? await getWorldMap(sessionId)
       : await applyEntityEdits(sessionId, plan.edits as EntityGeoEdit[]);
+    // A scene edit marks its own pages. A new look does not change the geometry.
+    if (!targetScene && plan.edits.some((e) => e.op !== "set_appearance")) await markSessionScenesOutdated(sessionId);
     return NextResponse.json({ plan, snapshot, trace_id: traceId }, { headers: { [TRACE_HEADER]: traceId } });
   } catch (err) {
     return NextResponse.json(

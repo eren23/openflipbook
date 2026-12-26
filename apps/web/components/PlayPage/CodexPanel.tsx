@@ -43,6 +43,7 @@ interface Props {
   onGeoApplyToImage?:
     | ((plan: EntityEditPlan, entitiesAtApply: WorldEntityGeo[]) => void)
     | undefined;
+  onGeoChanged?: (() => void) | undefined;
 }
 
 interface UndoToastState {
@@ -132,6 +133,7 @@ export function CodexPanel({
   geoEditSessionId,
   geoEditPrefill,
   onGeoApplyToImage,
+  onGeoChanged,
   onInspectPlace,
 }: Props) {
   const [tab, setTab] = useState<TabKind>("all");
@@ -234,6 +236,7 @@ export function CodexPanel({
           geoEditSessionId={geoEditSessionId}
           geoEditPrefill={geoEditPrefill}
           onGeoApplyToImage={onGeoApplyToImage}
+          onGeoChanged={onGeoChanged}
         />
         {undoToast && onMutate && (
           <UndoDeleteToast
@@ -315,6 +318,7 @@ function CodexBody({
   geoEditSessionId,
   geoEditPrefill,
   onGeoApplyToImage,
+  onGeoChanged,
 }: {
   tab: TabKind;
   visible: Entity[];
@@ -329,6 +333,7 @@ function CodexBody({
   onGeoApplyToImage?:
     | ((plan: EntityEditPlan, entitiesAtApply: WorldEntityGeo[]) => void)
     | undefined;
+  onGeoChanged?: (() => void) | undefined;
 }) {
   const showEmpty = !error && visible.length === 0 && !loading;
   const editable = Boolean(overrideEnabled && onMutate);
@@ -367,6 +372,7 @@ function CodexBody({
             sessionId={geoEditSessionId}
             prefill={geoEditPrefill}
             onApplyToImage={onGeoApplyToImage}
+            onChanged={onGeoChanged}
           />
         </section>
       )}
