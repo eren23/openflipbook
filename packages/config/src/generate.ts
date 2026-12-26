@@ -68,7 +68,6 @@ export interface GenerateRequestBody {
   unframed?: boolean;
   outward_depth?: number;
   outward_context?: string;
-  from_closeup?: boolean;
   source_kind?: SourceKind;
   known_neighbors?: string[];
   around_tier?: ScaleTier;

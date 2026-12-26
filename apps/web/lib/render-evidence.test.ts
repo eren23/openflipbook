@@ -4,7 +4,7 @@ import { GET } from "@/app/api/world/[sessionId]/evidence/route";
 import { CreatorError } from "./creator-error";
 import { filterEvidence, prepareEvidence } from "./render-evidence";
 
-const mock = vi.hoisted(() => ({ owner: vi.fn(), insertOne: vi.fn(), findOne: vi.fn(), find: vi.fn() }));
+const mock = vi.hoisted(() => ({ owner: vi.fn(), insertOne: vi.fn(), findOne: vi.fn(), find: vi.fn(), deleteMany: vi.fn() }));
 vi.mock("./creator", async original => ({ ...await original<object>(), requireCreator: mock.owner }));
 const session = { params: Promise.resolve({ sessionId: "city" }) };
 const get = (query = "") => GET(new Request("http://localhost/api/world/city/evidence" + query), session);
@@ -15,7 +15,14 @@ const line = (body: object) => "data: " + JSON.stringify(body) + "\n\n";
 beforeEach(() => {
   vi.resetAllMocks();
   mock.owner.mockResolvedValue({ collection: () => mock });
+  stored([]);
+  vi.unstubAllEnvs();
 });
+function stored(records: object[]) {
+  mock.find.mockReturnValue({ sort: () => ({ limit: () => ({ toArray: async () => records }), toArray: async () => records }) });
+}
+const filtered = (text: string, writer: Parameters<typeof filterEvidence>[1]) =>
+  new Response(filterEvidence(new Response(text).body!, writer)).text();
 
 it("limits capture to the existing owner and strips the client flag", async () => {
   mock.owner.mockRejectedValue(new CreatorError("Denied", 403));
@@ -72,7 +79,6 @@ it("limits each response to sixteen images", async () => {
 });
 
 it("lists private metadata and requires the same world to retrieve the image", async () => {
-  mock.find.mockReturnValue({ sort: () => ({ limit: () => ({ toArray: () => [] }) }) });
   const response = await get("?trace=abc");
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(await response.json()).toEqual({ records: [] });
@@ -88,4 +94,37 @@ it("suppresses unexpected private frames when capture is off", async () => {
   const text = line(picture) + ': keepalive\n\ndata: {"type":"final"}';
   const filtered = await new Response(filterEvidence(new Response(text).body!)).text();
   expect(filtered.trim()).toBe(': keepalive\n\ndata: {"type":"final"}');
+});
+
+it.each(["0", "false"])("captures and stores nothing with RENDER_EVIDENCE=%s", async value => {
+  vi.stubEnv("RENDER_EVIDENCE", value);
+  const result = await prepareEvidence(tap, "trace");
+  expect(result).toEqual({ raw: tap });
+  expect(mock.owner).not.toHaveBeenCalled();
+});
+
+it("keeps one world under 200 MB, oldest first, with one query for each stream", async () => {
+  const MB = 1024 * 1024;
+  stored([{ _id: "new", bytes: 150 * MB }, { _id: "older", bytes: 60 * MB }, { _id: "oldest", bytes: 1 }]);
+  const { writer } = await prepareEvidence(tap, "trace");
+  await filtered(line(picture) + line(picture) + line(picture), writer);
+  await vi.waitFor(() => expect(mock.deleteMany).toHaveBeenCalledWith({ session_id: "city", _id: { $in: ["older", "oldest"] } }));
+  expect(mock.find).toHaveBeenCalledTimes(1);
+  expect(mock.find).toHaveBeenCalledWith({ session_id: "city" }, { projection: { bytes: 1 } });
+});
+
+it("does not hold the final frame for a write that never ends", async () => {
+  mock.insertOne.mockReturnValue(new Promise(() => {}));
+  const { writer } = await prepareEvidence(tap, "trace");
+  const final = line({ type: "final" });
+  expect((await filtered(line(picture) + final, writer)).trim()).toBe(final.trim());
+}, 1000);
+
+it("parses only lines that can be private, and every unfinished line", async () => {
+  const parse = vi.spyOn(JSON, "parse");
+  const preview = line({ type: "progress", image: "x".repeat(1000) });
+  expect(await filtered(preview, undefined)).toBe(preview);
+  expect(parse).not.toHaveBeenCalled();
+  parse.mockRestore();
+  expect(await filtered(preview + 'data: {"type":"priv', undefined)).toBe(preview);
 });

@@ -1,6 +1,6 @@
 """(place, scale, enter_as) -> the deliberate camera. Pure + table-driven.
 
-No env reads, no I/O. generate.py gates with VIEW_GRAMMAR and passes plain
+No env reads, no I/O. generate.py passes plain
 values; this module never sees a request object. All wording lives in
 camera.py / instructions.py — policy emits ViewSpec dicts only.
 

@@ -216,7 +216,6 @@ function buildWorldModeFields(
     world_mode: true,
     autonomy: worldAutonomy,
     ...(worldDomLabels ? { suppress_map_labels: true } : {}),
-    ...(page.sceneView?.closeup === true ? { from_closeup: true } : {}),
     ...(mappedMode !== "explainer" ? { render_mode: mappedMode } : {}),
   };
 }

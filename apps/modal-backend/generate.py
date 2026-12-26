@@ -394,10 +394,6 @@ class GenerateBody(BaseModel):
     # this from extracted Codex/geometric labels so an upload titled "Uploaded
     # image" still zooms out from the established map, not the placeholder.
     outward_context: str | None = None
-    # The transition tap's origin (tap descent ladder): the SOURCE frame was a
-    # closeup of the entered place — the establishing shot already happened,
-    # so the enter descends to ground level instead of another aerial.
-    from_closeup: bool = False
     source_kind: Literal["map", "ground", "interior"] | None = None
     # A typed prompt on a later page: the web server reads this field, to keep
     # the page out of the frame of the page before. Declared here for the parity
@@ -611,9 +607,7 @@ def _view_spec_for(
     world_mode: bool,
     has_region: bool,
 ) -> ViewSpecDict | None:
-    """Resolve the deliberate camera: user/persisted pin > policy > None.
-    VIEW_GRAMMAR=false -> None unconditionally (the strict kill-switch:
-    byte-identical legacy renders, V1 must-fix 3)."""
+    """Resolve the deliberate camera: user/persisted pin > policy > None."""
     sv = body.scene_view
     if sv and sv.view is not None:
         return cast("ViewSpecDict", sv.view.model_dump(exclude_none=True))

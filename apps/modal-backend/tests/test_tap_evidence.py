@@ -1,8 +1,11 @@
 """Private evidence must precede the terminal event and match the actual render inputs."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from providers import judge
+from providers.generate_modes import tap
 from providers.image import GeneratedImage, encode_data_url
 from providers.judge import JudgeResult
 from tests.test_generate_enter import (
@@ -17,6 +20,14 @@ from tests.test_generate_enter import (
 )
 from tests.test_generate_place_identity import strict as strict
 from tests.test_generate_view import _mock_judges, _steep_body
+
+
+def _two_renders(mock):
+    # A real provider returns a new object for each render.
+    mock.side_effect = [
+        GeneratedImage(data, "image/jpeg", "fal-ai/nano-banana-pro/edit", None)
+        for data in [b"first", b"second"]
+    ]
 
 
 def _evidence(events):
@@ -82,7 +93,7 @@ async def test_strict_attempts_are_private_even_without_a_final(strict, accept_l
 async def test_zoom_keeps_crop_and_first_rejected_result(monkeypatch):
     monkeypatch.setenv("TAP_ZOOM_MAP_SAMPLES", "1")
     _mock_plan(monkeypatch)
-    _mock_continue(monkeypatch)
+    _two_renders(_mock_continue(monkeypatch))
     _mock_step_in(monkeypatch, [2.0, 9.0])
     crop = encode_data_url(b"region")
     body = _classic_body(
@@ -91,7 +102,7 @@ async def test_zoom_keeps_crop_and_first_rejected_result(monkeypatch):
     events = await _collect(_event_stream(body, "zoom"))
     assert [(e["role"], e["data_url"]) for e in _evidence(events)] == [
         ("region", crop),
-        ("rejected", encode_data_url(b"jpeg")),
+        ("rejected", encode_data_url(b"first")),
     ]
     assert events[-1]["type"] == "final"
 
@@ -106,4 +117,49 @@ async def test_zoom_retry_with_missing_verdict_is_unjudged(monkeypatch):
         capture_evidence=True, condition_image_urls=[encode_data_url(b"crop")], condition_roles=["region"]
     )
     events = await _collect(_event_stream(body, "zoom"))
-    assert [e["role"] for e in _evidence(events)] == ["region", "rejected", "unjudged"]
+    # The first picture is delivered, so it is the page and not a refusal.
+    assert [e["role"] for e in _evidence(events)] == ["region", "unjudged"]
+
+
+def _rejected(events):
+    return [e["attempt"] for e in _evidence(events) if e["role"] == "rejected"]
+
+
+async def test_zoom_does_not_store_the_delivered_first_picture_as_rejected(monkeypatch):
+    monkeypatch.setenv("TAP_ZOOM_MAP_SAMPLES", "1")
+    _mock_plan(monkeypatch)
+    _two_renders(_mock_continue(monkeypatch))
+    _mock_step_in(monkeypatch, [4.0, 2.0])
+    body = _classic_body(
+        capture_evidence=True, condition_image_urls=[encode_data_url(b"crop")], condition_roles=["region"]
+    )
+    events = await _collect(_event_stream(body, "zoom"))
+    assert events[-1]["type"] == "final"
+    assert _rejected(events) == [2]
+
+
+async def test_enter_does_not_store_the_delivered_picture_as_rejected(monkeypatch):
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    edit.side_effect = [
+        GeneratedImage(data, "image/jpeg", "fal-ai/nano-banana-pro/edit", None)
+        for data in [b"first", b"second"]
+    ]
+    _mock_judges(monkeypatch, [(3.0, "better"), (2.0, "worse")])
+    events = await _collect(_event_stream(_steep_body(capture_evidence=True), "keep"))
+    assert events[-1]["image_data_url"] == encode_data_url(b"first")
+    assert _rejected(events) == [2]
+
+
+async def test_evidence_is_sent_when_a_render_raises_after_a_candidate(monkeypatch):
+    monkeypatch.setenv("TAP_ZOOM_MAP_SAMPLES", "1")
+    _mock_plan(monkeypatch)
+    _mock_continue(monkeypatch)
+    _mock_step_in(monkeypatch, [2.0])
+    monkeypatch.setattr(tap, "_decide_zoom", AsyncMock(side_effect=RuntimeError("late failure")))
+    body = _classic_body(
+        capture_evidence=True, condition_image_urls=[encode_data_url(b"crop")], condition_roles=["region"]
+    )
+    events = await _collect(_event_stream(body, "late"))
+    assert events[-1]["type"] == "error"
+    assert [e["role"] for e in _evidence(events)] == ["region", "rejected"]

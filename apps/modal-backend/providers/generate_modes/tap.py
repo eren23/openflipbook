@@ -163,10 +163,12 @@ class _TapEvidence:
         if self.enabled and not accepted:
             self.rejected.append((index + 1, image, role))
 
-    def finish_strict(self, accepted: bool) -> None:
-        # The strict loop stops at the first accepted image.
-        if accepted and self.rejected:
-            self.rejected.pop()
+    def delivered(self, image: object) -> None:
+        # The picture that the user gets is the page, not a refusal.
+        for i in range(len(self.rejected) - 1, -1, -1):
+            if self.rejected[i][1] is image and self.rejected[i][2] == "rejected":
+                del self.rejected[i]
+                return
 
     def frames(self, sse: Callable[..., bytes], trace_id: str) -> Iterator[bytes]:
         for role, url in self.refs:
@@ -1043,6 +1045,10 @@ async def _run_strict_tap(
         )
         return report
 
+    sent_refs = _collect_sent_refs([
+        ("region" if refs.context else "context", refs.source),
+        ("region", refs.identity), ("context", refs.context), ("layout", rp.enter_layout_ref),
+    ], hooks.evidence)
     verified = await verify_and_render(
         _render,
         budget=budget,
@@ -1060,11 +1066,6 @@ async def _run_strict_tap(
         map_zoom=rp.use_continuation and rp.zoom_register == "map",
         grounding=_strict_ground if body.expected_layout else None,
     )
-    sent_refs = _collect_sent_refs([
-        ("region" if refs.context else "context", refs.source),
-        ("region", refs.identity), ("context", refs.context), ("layout", rp.enter_layout_ref),
-    ], hooks.evidence)
-    hooks.evidence.finish_strict(verified.verdict["accepted"])
     if not verified.verdict["accepted"]:
         return _RenderOutcome(
             error_event={
@@ -1586,6 +1587,27 @@ async def _execute_render(
         yield frame
 
 
+async def _render_with_evidence(
+    body: GenerateBody,
+    ctx: _TapContext,
+    rp: _RenderPlan,
+    trace_id: str,
+    hooks: _TapHooks,
+    out: list[_RenderOutcome],
+) -> AsyncIterator[bytes]:
+    """Render, then send the private evidence, also when the render raises."""
+    try:
+        async for frame in _execute_render(body, ctx, rp, trace_id, hooks, out):
+            yield frame
+    except Exception:
+        for private_frame in hooks.evidence.frames(hooks.sse, trace_id):
+            yield private_frame
+        raise
+    hooks.evidence.delivered(out[0].image)
+    for private_frame in hooks.evidence.frames(hooks.sse, trace_id):
+        yield private_frame
+
+
 async def stream_tap(
     body: GenerateBody,
     trace_id: str,
@@ -1656,11 +1678,9 @@ async def stream_tap(
     yield _sse({"type": "status", "stage": "generating_image", "page_title": plan.page_title}, trace_id)
 
     outcomes: list[_RenderOutcome] = []
-    async for frame in _execute_render(body, ctx, rp, trace_id, hooks, outcomes):
+    async for frame in _render_with_evidence(body, ctx, rp, trace_id, hooks, outcomes):
         yield frame
     outcome = outcomes[0]
-    for private_frame in hooks.evidence.frames(_sse, trace_id):
-        yield private_frame
     if outcome.error_event is not None:
         yield _sse(outcome.error_event, trace_id)
         return
