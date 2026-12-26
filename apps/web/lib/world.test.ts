@@ -790,3 +790,120 @@ describe("mergeEntitiesPure", () => {
     expect(survivor.state).toEqual({ door: "open", lit: false });
   });
 });
+
+describe("mergeIntoEntities protection guards", () => {
+  it("skips all additions and updates when the view failed its consistency check", () => {
+    const existing = __test.makeEntity({
+      id: "e1",
+      kind: "place",
+      name: "Great Glasshouse",
+      appearance: "ribbed glass dome with floating blue crystal ring",
+    });
+    const out = __test.mergeIntoEntities(
+      [existing],
+      "node-bad",
+      {
+        added: [
+          makeAdded({
+            kind: "place",
+            name: "Invented Brick Warehouse",
+            appearance: "red brick factory",
+          }),
+        ],
+        updated: [
+          makeUpdate({
+            match_name: "Great Glasshouse",
+            changes: { appearance: "empty stone shed" },
+          }),
+        ],
+      },
+      { checkFailed: true },
+    );
+    expect(out.added_ids).toEqual([]);
+    expect(out.updated_ids).toEqual([]);
+    expect(out.entities).toHaveLength(1);
+    expect(out.entities[0]!.appearance).toBe(
+      "ribbed glass dome with floating blue crystal ring",
+    );
+  });
+
+  it("keeps exterior place appearance intact when updating from an interior view", () => {
+    const existing = __test.makeEntity({
+      id: "e1",
+      kind: "place",
+      name: "Great Glasshouse",
+      appearance: "ribbed glass dome with floating blue crystal ring",
+      state: { location: "center of city" },
+    });
+    const out = __test.mergeIntoEntities(
+      [existing],
+      "node-room",
+      {
+        added: [],
+        updated: [
+          makeUpdate({
+            match_name: "Great Glasshouse",
+            changes: {
+              name: "Indoor Atrium",
+              appearance: "stone walkway between fern planters under glass arches",
+              state: { location: "indoors", lit: true },
+            },
+          }),
+        ],
+      },
+      { isInterior: true, focusEntityId: "geo_e1" },
+    );
+    expect(out.entities).toHaveLength(1);
+    const place = out.entities[0]!;
+    expect(place.name).toBe("Great Glasshouse");
+    expect(place.appearance).toBe(
+      "ribbed glass dome with floating blue crystal ring",
+    );
+    expect(place.interior_appearance).toBe(
+      "stone walkway between fern planters under glass arches",
+    );
+    expect(place.state).toEqual({ location: "center of city", lit: true });
+  });
+
+  it("merges renamed interior or duplicate place extraction into the focus entity as an alias", () => {
+    const existing = __test.makeEntity({
+      id: "e1",
+      kind: "place",
+      name: "Great Glasshouse",
+      appearance: "ribbed glass dome with floating blue crystal ring",
+    });
+    const out = __test.mergeIntoEntities(
+      [existing],
+      "node-room",
+      {
+        added: [
+          makeAdded({
+            kind: "place",
+            name: "Botanical Conservatory Atrium",
+            appearance: "lush tropical fern walkway with central pool",
+            bbox: { x_pct: 0.05, y_pct: 0.05, w_pct: 0.9, h_pct: 0.9 },
+          }),
+          makeAdded({
+            kind: "item",
+            name: "Brass Watering Can",
+            appearance: "tarnished brass can beside fern bed",
+            bbox: { x_pct: 0.2, y_pct: 0.7, w_pct: 0.1, h_pct: 0.1 },
+          }),
+        ],
+        updated: [],
+      },
+      { isInterior: true, focusEntityId: "geo_e1" },
+    );
+    expect(out.entities).toHaveLength(2);
+    const place = out.entities.find((e) => e.id === "e1")!;
+    expect(place.appearance).toBe(
+      "ribbed glass dome with floating blue crystal ring",
+    );
+    expect(place.interior_appearance).toBe(
+      "lush tropical fern walkway with central pool",
+    );
+    expect(place.aliases).toContain("Botanical Conservatory Atrium");
+    expect(out.added_ids).toHaveLength(1);
+    expect(out.updated_ids).toEqual(["e1"]);
+  });
+});
