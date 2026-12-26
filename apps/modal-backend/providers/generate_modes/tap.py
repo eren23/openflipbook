@@ -62,6 +62,43 @@ def _sanitize_hint(raw: str | None, max_len: int) -> str:
     return cleaned[:max_len]
 
 
+def _sanitize_whole_entries(
+    raw: str | None, max_len: int, *, max_entries: int = 6
+) -> str:
+    """Sanitize a semicolon-separated neighbour list without cutting mid-entry
+    or mid-word. Keeps at most `max_entries` complete entries within `max_len`."""
+    if not raw:
+        return ""
+    cleaned = "".join(ch for ch in raw if ch == "\n" or ch == "\t" or ch >= " ").strip()
+    if not cleaned:
+        return ""
+    had_period = cleaned.endswith(".")
+    body_text = cleaned[:-1].strip() if had_period else cleaned
+    entries = [e.strip() for e in body_text.split(";") if e.strip()][:max_entries]
+    kept: list[str] = []
+    budget = max_len - (1 if had_period else 0)
+    used = 0
+    for entry in entries:
+        sep = 2 if kept else 0
+        if used + sep + len(entry) <= budget:
+            kept.append(entry)
+            used += sep + len(entry)
+        elif not kept:
+            # First entry alone exceeds budget: trim cleanly at a word boundary.
+            cut = entry[: budget + 1]
+            space = cut.rfind(" ")
+            trimmed = (cut[:space] if space > 12 else entry[:budget]).rstrip(" ,;:-")
+            if trimmed:
+                kept.append(trimmed)
+            break
+        else:
+            break
+    if not kept:
+        return ""
+    out = "; ".join(kept)
+    return out + "." if had_period else out
+
+
 def _score_or_none(j: JudgeResult | None) -> float | None:
     return round(float(j.score), 1) if j is not None else None
 
@@ -212,9 +249,9 @@ def _apply_prefetched_tap(ctx: _TapContext, body: GenerateBody, cleaned_subject:
     ctx.query = cleaned_subject
     ctx.style_anchor = _sanitize_hint(body.prefetched_style, 320) or None
     ctx.subject_context = _sanitize_hint(body.prefetched_subject_context, 400) or None
-    ctx.surroundings = _sanitize_hint(body.prefetched_surroundings, 240) or None
+    ctx.surroundings = _sanitize_whole_entries(body.prefetched_surroundings, 640, max_entries=6) or None
     ctx.surroundings_pov = bool(body.surroundings_pov)
-    ctx.surroundings_behind = _sanitize_hint(body.surroundings_behind, 240) or None
+    ctx.surroundings_behind = _sanitize_whole_entries(body.surroundings_behind, 360, max_entries=6) or None
     prefetched_form = (body.prefetched_place_form or "").strip().lower()
     if prefetched_form in _VALID_PLACE_FORMS:
         ctx.place_form = prefetched_form

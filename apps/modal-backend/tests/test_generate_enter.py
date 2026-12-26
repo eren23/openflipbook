@@ -1681,3 +1681,39 @@ async def test_ground_source_kind_flows_to_enter_instruction_and_judge(
     instruction = edit.await_args.args[1]
     assert "a ground-level view of" in instruction
     assert "overhead map" not in instruction
+
+
+async def test_prefetched_surroundings_never_cuts_mid_word(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression: a 240-char slice previously cut neighbour entries mid-word.
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    long_list = "; ".join(
+        [
+            "at the far left of frame close by, Alchemists' Trade Row (timber buildings with terracotta roofs)",
+            "ahead to the left in the middle distance, Obsidian Towers (three tall dark spires wrapped in glowing blue rings)",
+            "straight ahead close by, Central Glass Dome (ribbed glass conservatory ringed by floating blue shards)",
+            "ahead to the right in the middle distance, Winding Blue River (curved stone bridge over blue canal water)",
+            "at the far right of frame far off, White Stone Wall (octagonal fortress rampart with square bastions)",
+            "at the far right of frame far off, Riverside Market (colorful awnings along the sandy bank)",
+            "at the far right of frame far off, Seventh Overflow Place (should be capped cleanly)",
+        ]
+    ) + "."
+    body = _tap_body(
+        prefetched_surroundings=long_list,
+        surroundings_pov=True,
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "Alchemists' Trade Row" in instruction
+    assert "Obsidian Towers" in instruction
+    assert "Central Glass Dome" in instruction
+    assert "Seventh Overflow Place" not in instruction
+    # Every included neighbour entry must end cleanly with a closing parenthesis.
+    marker = "only mapped landmarks in sight are: "
+    after = instruction.split(marker, 1)[1].split(". They stay", 1)[0]
+    for entry in after.split("; "):
+        assert entry.endswith(")"), f"truncated neighbour entry: {entry!r}"

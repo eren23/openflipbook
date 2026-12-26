@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { MapCrop, SceneView, WorldEntityGeo } from "@openflipbook/config";
 
 import {
+  compactNeighborFeature,
   degradedSubmapTap,
   describeSurroundings,
   describeVisibleSurroundings,
@@ -122,6 +123,25 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
     const s = describeSurroundings("sq", entities);
     expect(s).toMatch(/north-east, The Citadel \(square-towered keep\)/);
     expect(s).toMatch(/south, The Docks \(masted ships\)/);
+  });
+
+  it("describeSurroundings keeps up to six whole concise entries without mid-word cuts", () => {
+    const longVisual =
+      "A dense block of timber-framed buildings with orange terracotta roofs, distinguished by glowing purple and green magical signs and oversized glass vials mounted on the facades.";
+    expect(compactNeighborFeature(longVisual).length).toBeLessThanOrEqual(64);
+    expect(compactNeighborFeature(longVisual)).not.toMatch(/[,:;-]$/);
+    const entities = [
+      geo("center", "Center", 50, 30),
+      ...Array.from({ length: 8 }, (_, i) =>
+        geo(`n${i}`, `Place ${i}`, 50 + (i + 1) * 5, 30, { visual: longVisual }),
+      ),
+    ];
+    const s = describeSurroundings("center", entities);
+    const entries = s.slice(0, -1).split("; ");
+    expect(entries).toHaveLength(6);
+    for (const entry of entries) {
+      expect(entry).toMatch(/\([^)]+\)$/);
+    }
   });
 
   it("describeSurroundings is empty for a lone focus (cold start)", () => {
