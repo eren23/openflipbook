@@ -1,3 +1,4 @@
+import { handleSavedPlace } from "../_lib/landmark-action";
 import { useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
 import type {
@@ -745,6 +746,11 @@ function selectHitOrOpenOverlay(args: {
   return { handled: false, selectedPlace };
 }
 
+function interceptSavedPlace(opts: UsePlayImageInteractionsOptions, place: WorldEntityGeo | undefined, explicit: boolean) {
+  if (explicit || !opts.worldEnabled) return false;
+  return handleSavedPlace(opts.sessionId, place, opts.imageTier, opts.loopWire);
+}
+
 async function handleImageClick(
   evt: MouseEvent,
   img: HTMLImageElement,
@@ -769,6 +775,10 @@ async function handleImageClick(
   if (selection.handled) return;
 
   opts.clickInFlightRef.current = true;
+  if (await interceptSavedPlace(opts, selection.selectedPlace, Boolean(placeIntent || pinnedRenderMode))) {
+    opts.clickInFlightRef.current = false;
+    return;
+  }
   const revisitId = tryRevisitTarget({
     evt,
     click,

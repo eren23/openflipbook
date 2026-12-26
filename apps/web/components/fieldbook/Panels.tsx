@@ -249,6 +249,12 @@ export function Tools({
         </a>
       )}
       {world && (
+        <a href={"/walk/" + encodeURIComponent(page.origin.session)}>
+          <ArrowUpRight />
+          <span>Walk the saved world<small>Use the last saved 3D layout.</small></span>
+        </a>
+      )}
+      {world && (
         <a href={"/sketch/world?source=" + source}>
           <ArrowUpRight />
           <span>

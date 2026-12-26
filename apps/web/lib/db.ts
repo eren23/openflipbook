@@ -107,6 +107,7 @@ async function ensureIndexes(db: Db): Promise<void> {
     db.collection("generation_workers").createIndex({ last_seen: 1 }, { name: "generation_worker_ttl_idx", expireAfterSeconds: 120 }),
     db.collection("creator_notes").createIndex({ session_id: 1, updated_at: -1 }, { name: "creator_notes_session_idx" }),
     db.collection("studio_projects").createIndex({ owner_token: 1, updated_at: -1 }, { name: "studio_projects_owner_idx" }),
+    db.collection("world_paint_plates").createIndex({ session_id: 1, created_at: -1 }, { name: "world_paint_plates_session_idx" }),
     presenceCol.createIndex(
       { last_seen: 1 },
       { name: "presence_ttl_idx", expireAfterSeconds: 120 }

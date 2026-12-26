@@ -7,7 +7,7 @@ import { projectCost } from "@/lib/cost-estimate";
 import { readCamera, type Camera } from "@/lib/explore-camera";
 import { center, landmarks, mapFrame, savedView, type City, type Landmark, type Destination } from "@/lib/exploration";
 import type { Page } from "@/lib/session-pages";
-import { exploreUrl, playNodeUrl } from "@/lib/play-url";
+import { exploreUrl, playNodeUrl, walkUrl } from "@/lib/play-url";
 import ExploreCanvas from "./ExploreCanvas";
 import "./explore.css";
 
@@ -268,6 +268,7 @@ export default function ExploreWorld({ initial, actions }: { initial: City; acti
         {page.parentId && <button aria-label="Back to parent" onClick={() => open(page.parentId!)}><ArrowLeft size={17} /></button>}
         {crumbs.map(c => <button key={c.nodeId} aria-current={c.nodeId === city.selected ? "page" : undefined} onClick={() => open(c.nodeId)}>{c.title}</button>)}
       </nav>
+      <a href={walkUrl(page.sessionId)}>Walk 3D <ArrowUpRight size={15} /></a>
       <a href={playNodeUrl(page.sessionId, city.selected)}>Editor <ArrowUpRight size={15} /></a>
     </header>
     {error && <div className="city-alert" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}><X size={15} /></button></div>}
