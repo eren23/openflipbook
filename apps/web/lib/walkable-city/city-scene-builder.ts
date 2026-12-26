@@ -185,6 +185,7 @@ function addCityWall(
   mat: THREE.Material,
   radius: number,
   wallHex: string,
+  colliders: WalkCollider[],
 ): void {
   const segments = 24;
   for (let i = 0; i < segments; i++) {
@@ -197,6 +198,7 @@ function addCityWall(
     const z2 = Math.sin(a2) * radius;
     const len = Math.hypot(x2 - x1, z2 - z1);
     const angle = Math.atan2(x2 - x1, z2 - z1);
+    colliders.push({ x: (x1+x2)/2, z: (z1+z2)/2, hw: 1.65, hd: len/2+0.25, yaw: angle });
     addBox(parent, mat, 2.8, 8.5, len + 0.5, (x1 + x2) / 2, 4.25, (z1 + z2) / 2, wallHex, angle);
   }
 }
@@ -257,7 +259,7 @@ export function buildUnifiedCityScene(
     colliders.push({ x: house.x, z: house.z, yaw: house.yaw, hw: house.width / 2 + 0.4, hd: house.depth / 2 + 0.4 });
   }
 
-  addCityWall(root, solidMaterial, spec.wallRadiusM, spec.palette.wall);
+  addCityWall(root, solidMaterial, spec.wallRadiusM, spec.palette.wall, colliders);
 
   const dispose = () => {
     root.traverse((obj) => {

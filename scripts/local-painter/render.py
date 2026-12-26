@@ -32,7 +32,9 @@ def unpack(url):
 
 def paint(data):
     start = swap_mb()
-    from painter import Painter, lines
+    from painter import Painter, lines, mx
+
+    mx.set_cache_limit(128 * 1024 * 1024)
 
     def guard(*_):
         if swap_mb() - start >= 4096:

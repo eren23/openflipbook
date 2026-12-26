@@ -25,6 +25,7 @@ import {
 } from "@/lib/walkable-city/walk-controller";
 import { exploreUrl, playNodeUrl } from "@/lib/play-url";
 
+import { cityLife, rainSound } from "@/lib/walkable-city/life";
 import { resetLandmarkAction } from "@/app/play/_lib/landmark-action";
 import { computePaintStrengthMask } from "@/lib/walkable-city/paint-mask";
 
@@ -43,6 +44,7 @@ interface EngineHandle {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   built: BuiltCityScene;
+  life: ReturnType<typeof cityLife>;
   uniforms: PaintUniforms;
   plates: PaintPlateSystem;
 }
@@ -110,6 +112,7 @@ function captureCurrentPlate(engine: EngineHandle, pose: WalkPose, revision: str
   const focal = PLATE_H / 2 / Math.tan((62 * Math.PI) / 360);
   const matrix = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).toArray();
   try {
+    engine.life.root.visible = false;
     renderer.setPixelRatio(1);
     renderer.setSize(PLATE_W, PLATE_H, false);
     uniforms.uPainted.value = 0;
@@ -128,6 +131,7 @@ function captureCurrentPlate(engine: EngineHandle, pose: WalkPose, revision: str
       width: PLATE_W, height: PLATE_H, depth_b64: uint16ToBase64(encodeHalfDepth(buffer)),
     }};
   } finally {
+    engine.life.root.visible = true;
     uniforms.uPainted.value = painted;
     renderer.setPixelRatio(ratio);
     renderer.setSize(size.x, size.y, false);
@@ -181,11 +185,28 @@ export default function WalkableCityView({ spec, initialPlates, focusLandmarkId,
   const keysRef = useRef<Set<string>>(new Set());
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
 
+  useEffect(() => {
+    const key = "walk-position:" + spec.sessionId + ":" + spec.revision;
+    const pose = poseRef.current;
+    try {
+      const prior = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (!focusLandmarkId && prior && [prior.x, prior.z, prior.yaw, prior.pitch].every(Number.isFinite)) {
+        pose.x = prior.x; pose.z = prior.z; pose.yaw = prior.yaw; pose.pitch = prior.pitch;
+      }
+    } catch { /* Start at the entrance. */ }
+    const save = () => {
+      try { localStorage.setItem(key, JSON.stringify(poseRef.current)); } catch { /* Storage is optional. */ }
+    };
+    window.addEventListener("pagehide", save);
+    return () => { save(); window.removeEventListener("pagehide", save); };
+  }, [spec, focusLandmarkId]);
+
   const [started, setStarted] = useState(false);
   const [loadPct, setLoadPct] = useState(15);
   const [aerial, setAerial] = useState(false);
   const [timePreset, setTimePreset] = useState<TimePreset>("golden");
   const [rain, setRain] = useState(false);
+  useEffect(() => { if (rain && typeof AudioContext === "function") return rainSound(); }, [rain]);
   const [paintedOn, setPaintedOn] = useState(true);
   const [plateCount, setPlateCount] = useState(initialPlates.length);
   const [status, setStatus] = useState("Ready — click anywhere or press any key to walk");
@@ -208,10 +229,11 @@ export default function WalkableCityView({ spec, initialPlates, focusLandmarkId,
     const camera = new THREE.PerspectiveCamera(62, (canvas.clientWidth || 960) / (canvas.clientHeight || 540), 0.15, 2200);
     const uniforms = createPaintUniforms();
     const built = buildUnifiedCityScene(spec, uniforms);
-    scene.add(built.root);
+    const life = cityLife(spec);
+    scene.add(built.root, life.root);
     applyLightPreset(built.solidMaterial, scene, "golden", false);
     const plates = createPaintPlateSystem(uniforms);
-    const handle: EngineHandle = { renderer, scene, camera, built, uniforms, plates };
+    const handle: EngineHandle = { renderer, scene, camera, built, life, uniforms, plates };
     engineRef.current = handle;
     setLoadPct(75);
 
@@ -243,6 +265,7 @@ export default function WalkableCityView({ spec, initialPlates, focusLandmarkId,
       const dt = (now - prev) / 1000;
       prev = now;
       poseRef.current = stepWalkPose(poseRef.current, keysRef.current, dt, built.colliders);
+      life.frame(now / 1000, poseRef.current, built.solidMaterial.uniforms.uRain!.value > 0);
       for (const door of built.doors) {
         const near = Math.hypot(door.x - poseRef.current.x, door.z - poseRef.current.z) < 3.2;
         door.open = near && !poseRef.current.aerial;
@@ -268,6 +291,7 @@ export default function WalkableCityView({ spec, initialPlates, focusLandmarkId,
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", onResize);
       plates.dispose();
+      life.dispose();
       built.dispose();
       renderer.dispose();
       engineRef.current = null;
@@ -331,9 +355,12 @@ export default function WalkableCityView({ spec, initialPlates, focusLandmarkId,
       if (!e.repeat && e.code === "KeyV") flipAerial();
     };
     const onUp = (e: KeyboardEvent) => keysRef.current.delete(e.code);
+    const clear = () => keysRef.current.clear();
+    window.addEventListener("blur", clear);
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     return () => {
+      window.removeEventListener("blur", clear);
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
     };
@@ -394,6 +421,16 @@ export default function WalkableCityView({ spec, initialPlates, focusLandmarkId,
           }}
         />
 
+        <nav className="absolute bottom-4 left-4 grid grid-cols-3 gap-1 md:hidden" aria-label="Move">
+          {["KeyA", "KeyW", "KeyD", "KeyS"].map((code, index) => (
+            <button type="button" key={code} aria-label={["Left", "Forward", "Right", "Back"][index]}
+              className="h-12 w-12 touch-none rounded-xl bg-black/70 text-white last:col-start-2"
+              onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); keysRef.current.add(code); }}
+              onLostPointerCapture={() => keysRef.current.delete(code)}>
+              {["←", "↑", "→", "↓"][index]}
+            </button>
+          ))}
+        </nav>
         <aside className="w-32 md:w-64 overflow-y-auto border-l border-white/10 bg-neutral-900/90 p-3 text-xs">
           <h2 className="mb-2 font-semibold uppercase tracking-wide text-neutral-400">Landmarks ({spec.landmarks.length})</h2>
           <div className="flex flex-col gap-1.5">
