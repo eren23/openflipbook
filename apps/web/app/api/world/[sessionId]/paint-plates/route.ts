@@ -5,6 +5,7 @@ import { signPlate } from "@/lib/paint-proof";
 import { isSafeId } from "@/lib/ids";
 import { requireOwner } from "@/lib/session-owner";
 import {
+  PlateLimitError,
   deletePaintPlate,
   isValidPaintPlateInput,
   listPaintPlates,
@@ -58,8 +59,17 @@ export async function POST(
   if (!process.env.LOCAL_PAINTER_TOKEN || req.headers.get("x-plate-proof") !== signPlate(sessionId, body)) {
     return NextResponse.json({ error: "Paint verification failed." }, { status: 403 });
   }
-  const plate = await savePaintPlate(sessionId, body);
-  return NextResponse.json({ plate }, { status: 201 });
+  return persistPlate(sessionId, body);
+}
+
+async function persistPlate(sessionId: string, body: Parameters<typeof savePaintPlate>[1]) {
+  try {
+    const plate = await savePaintPlate(sessionId, body);
+    return NextResponse.json({ plate }, { status: 201, headers: worldReadHeaders });
+  } catch (error) {
+    if (!(error instanceof PlateLimitError)) throw error;
+    return NextResponse.json({ error: error.message }, { status: 409, headers: worldReadHeaders });
+  }
 }
 
 export async function DELETE(

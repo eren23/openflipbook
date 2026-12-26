@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Collection, Document } from "mongodb";
 import { getDb } from "./db";
 
@@ -27,6 +28,7 @@ export interface WorldPaintPlate {
 }
 
 interface PaintPlateDoc extends Document {
+  claim?: string;
   _id: string;
   session_id: string;
   revision: string;
@@ -110,12 +112,48 @@ export async function listPaintPlates(sessionId: string, revision?: string): Pro
   }));
 }
 
+export class PlateLimitError extends Error {
+  constructor() {
+    super("This world already has 24 paint plates. Delete a plate before you add another.");
+  }
+}
+
+function freeClaim(sessionId: string, revision: string, docs: PaintPlateDoc[]) {
+  if (docs.length >= MAX_PLATES_PER_WORLD) throw new PlateLimitError();
+  const claims = new Set(docs.map(doc => doc.claim));
+  const prefix = sessionId + ":" + revision + ":";
+  let slot = 0;
+  while (claims.has(prefix + slot)) slot++;
+  return prefix + slot;
+}
+
+// MongoDB enforces a unique slot per revision and a unique ID per plate.
+// A concurrent insert can take the same slot. Read the slot list again on that conflict.
+async function reservePlate(col: Collection<PaintPlateDoc>, doc: PaintPlateDoc): Promise<Date> {
+  const { session_id, revision } = doc;
+  for (let retry = 0; retry <= MAX_PLATES_PER_WORLD; retry++) {
+    const docs = await col.find({ session_id, revision }, {
+      projection: { _id: 1, claim: 1, created_at: 1 },
+    }).toArray();
+    const existing = docs.find(d => d._id === doc._id);
+    if (existing) return existing.created_at;
+    const claim = freeClaim(session_id, revision, docs);
+    try {
+      await col.insertOne({ ...doc, claim });
+      return doc.created_at;
+    } catch (error) {
+      if ((error as { code?: number })?.code !== 11000) throw error;
+    }
+  }
+  throw new PlateLimitError();
+}
+
 export async function savePaintPlate(
   sessionId: string,
   input: Omit<WorldPaintPlate, "id" | "session_id" | "created_at">,
 ): Promise<WorldPaintPlate> {
   const col = await platesCol();
-  const id = `plate_${crypto.randomUUID()}`;
+  const id = "plate_" + createHash("sha256").update(JSON.stringify([sessionId, input])).digest("hex");
   const created = new Date();
   const doc: PaintPlateDoc = {
     _id: id,
@@ -130,7 +168,7 @@ export async function savePaintPlate(
     source: input.source,
     created_at: created,
   };
-  await col.insertOne(doc);
+  const storedAt = await reservePlate(col, doc);
   return {
     id,
     session_id: sessionId,
@@ -142,7 +180,7 @@ export async function savePaintPlate(
     image_data_url: doc.image_data_url,
     depth_b64: doc.depth_b64,
     source: doc.source,
-    created_at: created.toISOString(),
+    created_at: storedAt.toISOString(),
   };
 }
 

@@ -1,7 +1,7 @@
 """The painter. It gets a view of the city with exact distances and gives back a painted picture. It works on this Mac, without a network and without cost.
 
 A strength map says what may change: 0 keep this paint, 0.6 make this coarse paint finer, 1 paint something new.
-Model: Z-Image-Turbo with ControlNet Union 2.1 (Apache-2.0), in the 4 bit version for Apple computers."""
+The model card for the 4-bit Z-Image-Turbo ControlNet Union 2.1 download lists Apache-2.0."""
 
 import hashlib
 import os

@@ -1,3 +1,9 @@
+import type { WorldEntityGeo } from "@openflipbook/config";
+
+export function hasWalkableMap(places: Pick<WorldEntityGeo, "kind" | "parent_id">[]) {
+  return places.some(place => place.kind === "place" && !place.parent_id);
+}
+
 /** Keep the live explorer reloadable; /n/ is the separate read-only share page. */
 export function playNodeUrl(sessionId: string, nodeId?: string | null): string {
   const params = new URLSearchParams({ continue: sessionId });

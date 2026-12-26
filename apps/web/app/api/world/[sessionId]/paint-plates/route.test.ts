@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
+import { PlateLimitError } from "@/lib/paint-plate-store";
 import type * as PaintPlateStore from "@/lib/paint-plate-store";
 import { DELETE, GET, POST } from "./route";
 
@@ -77,6 +78,16 @@ describe("/api/world/[sessionId]/paint-plates", () => {
     const result = await GET(new Request("http://test"), { params: Promise.resolve({ sessionId: "s1" }) });
     expect(result.status).toBe(403);
     expect(mockList).not.toHaveBeenCalled();
+  });
+
+  it("reports a full set of plates as a conflict", async () => {
+    vi.stubEnv("LOCAL_PAINTER_TOKEN", "test");
+    mockSave.mockRejectedValueOnce(new PlateLimitError());
+    const full = await POST(
+      new Request("http://test", { method: "POST", headers: { "x-plate-proof": "signed" }, body: JSON.stringify(validBody) }),
+      { params: Promise.resolve({ sessionId: "s1" }) },
+    );
+    expect(full.status).toBe(409);
   });
 
   it("saves and deletes plates with owner authorization", async () => {

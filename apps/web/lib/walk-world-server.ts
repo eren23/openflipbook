@@ -1,3 +1,4 @@
+import { hasWalkableMap } from "./play-url";
 import { createHash } from "node:crypto";
 import { getDb, getSessionRootNode } from "./db";
 import type { SceneDoc } from "./place-scene-store";
@@ -18,7 +19,7 @@ export async function readWalkSpec(sessionId: string) {
     getWorldMap(sessionId), getWorldState(sessionId), getSessionRootNode(sessionId),
     db.collection<SceneDoc>("place_scenes").find({ session_id: sessionId }).toArray(),
   ]);
-  if (!map?.entities.some(e => e.kind === "place" && !e.parent_id)) return null;
+  if (!map || !hasWalkableMap(map.entities)) return null;
   return bindGeometry(compileUnifiedWorld({
     sessionId, title: root?.page_title ?? placeScenes[0]?.definition.label ?? "World",
     bounds: map.bounds, geoEntities: map.entities, codexEntities: state?.entities,

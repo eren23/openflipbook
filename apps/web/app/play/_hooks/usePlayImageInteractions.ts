@@ -746,8 +746,8 @@ function selectHitOrOpenOverlay(args: {
   return { handled: false, selectedPlace };
 }
 
-function interceptSavedPlace(opts: UsePlayImageInteractionsOptions, place: WorldEntityGeo | undefined, intent: PlaceIntent | null, pinned: string | null) {
-  if (intent || pinned || !opts.worldEnabled) return false;
+function interceptSavedPlace(evt: MouseEvent, opts: UsePlayImageInteractionsOptions, place: WorldEntityGeo | undefined, intent: PlaceIntent | null, pinned: string | null) {
+  if (evt.metaKey || evt.ctrlKey || intent || pinned || !opts.worldEnabled) return false;
   return handleSavedPlace(opts.sessionId, place, opts.imageTier, opts.loopWire);
 }
 
@@ -775,10 +775,6 @@ async function handleImageClick(
   if (selection.handled) return;
 
   opts.clickInFlightRef.current = true;
-  if (await interceptSavedPlace(opts, selection.selectedPlace, placeIntent, pinnedRenderMode)) {
-    opts.clickInFlightRef.current = false;
-    return;
-  }
   const revisitId = tryRevisitTarget({
     evt,
     click,
@@ -791,6 +787,11 @@ async function handleImageClick(
   if (revisitId) {
     opts.clickInFlightRef.current = false;
     opts.selectFromMap(revisitId);
+    return;
+  }
+
+  if (await interceptSavedPlace(evt, opts, selection.selectedPlace, placeIntent, pinnedRenderMode)) {
+    opts.clickInFlightRef.current = false;
     return;
   }
 

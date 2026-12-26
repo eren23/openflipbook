@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  PlateLimitError,
   computePaintStrengthMask,
   deletePaintPlate,
   isValidPaintPlateInput,
@@ -13,7 +14,8 @@ const mockDeleteOne = vi.fn();
 const mockToArray = vi.fn();
 const mockLimit = vi.fn(() => ({ toArray: mockToArray }));
 const mockSort = vi.fn(() => ({ limit: mockLimit }));
-const mockFind = vi.fn(() => ({ sort: mockSort }));
+const mockSlots = vi.fn();
+const mockFind = vi.fn(() => ({ sort: mockSort, toArray: mockSlots }));
 
 vi.mock("./db", () => ({
   getDb: vi.fn(async () => ({
@@ -46,6 +48,7 @@ const samplePlate = {
 describe("paint-plate-store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSlots.mockResolvedValue([]);
   });
 
   it("validates plate payloads and computes keep/refine/new strength masks", () => {
@@ -65,6 +68,25 @@ describe("paint-plate-store", () => {
     ]);
     const mask = computePaintStrengthMask(buf, 4);
     expect(Array.from(mask).map((v) => Number(v.toFixed(1)))).toEqual([0, 0, 0.6, 0.8]);
+  });
+
+  it("reuses the winner when two requests save the same plate", async () => {
+    const first = await savePaintPlate("s1", samplePlate);
+    const prior = { _id: first.id, created_at: new Date(first.created_at) };
+    mockSlots.mockResolvedValueOnce([]).mockResolvedValueOnce([prior]);
+    mockInsertOne.mockRejectedValueOnce({ code: 11000 });
+    expect(await savePaintPlate("s1", samplePlate)).toEqual(first);
+    expect(mockInsertOne).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a slot collision and rejects a 25th plate", async () => {
+    mockSlots.mockResolvedValueOnce([]).mockResolvedValueOnce([{ claim: "s1:world1:0" }]);
+    mockInsertOne.mockRejectedValueOnce({ code: 11000 });
+    await savePaintPlate("s1", samplePlate);
+    expect(mockInsertOne).toHaveBeenLastCalledWith(expect.objectContaining({ claim: "s1:world1:1" }));
+    mockSlots.mockResolvedValueOnce(Array.from({ length: 24 }, (_, i) => ({ _id: String(i) })));
+    await expect(savePaintPlate("s1", samplePlate)).rejects.toBeInstanceOf(PlateLimitError);
+    expect(mockInsertOne).toHaveBeenCalledTimes(2);
   });
 
   it("saves, lists, and deletes paint plates in MongoDB", async () => {
