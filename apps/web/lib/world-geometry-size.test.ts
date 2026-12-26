@@ -55,3 +55,31 @@ describe("FIX A — oblique footprints track box width (size/map alignment)", ()
     expect(fw(0.002)).toBe(0.5); // 0.2 -> floored low
   });
 });
+
+describe("a height is guessed from the name of a place only", () => {
+  const map = { node_id: "n", level: "map" as const, observer: null, map_crop: { x: 0, y: 0, w: 100, h: 60 } };
+  const est = (label: string, kind = "place", visual = "") =>
+    estimateGeoFromBBox({ x_pct: 0.4, y_pct: 0.4, w_pct: 0.1, h_pct: 0.1 }, map, 16 / 9, "top_down", -60, { label, kind, visual });
+
+  it("ignores the description", () => {
+    expect(est("Stone Cottage", "place", "a house with a red dome")).toMatchObject({ height: 4 });
+  });
+
+  it("marks each height that the picture does not show, the default too", () => {
+    expect(est("Stone Cottage")).toMatchObject({ height: 4, height_guessed: true });
+    const tall = estimateGeoFromBBox({ x_pct: 0.4, y_pct: 0.1, w_pct: 0.1, h_pct: 0.6 }, map, 16 / 9, "oblique", -60, { label: "Stone Cottage", kind: "place", visual: "" });
+    expect(tall.height).toBeGreaterThan(4);
+    expect(tall.height_guessed).toBeUndefined();
+  });
+
+  it("ignores people and items", () => {
+    expect(est("Lighthouse keeper", "person").height).toBe(4);
+  });
+
+  it("matches whole words, singular and plural, and marks the guess", () => {
+    for (const label of ["Twin Towers", "Old Arches", "Two Libraries"]) {
+      expect(est(label)).toMatchObject({ height_guessed: true });
+    }
+    expect(est("Towering Cliff").height).toBe(4);
+  });
+});

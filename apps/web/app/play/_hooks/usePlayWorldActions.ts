@@ -24,7 +24,7 @@ import {
 import type { PlaceIntent } from "@/app/play/_lib/play-tap-body";
 import { playNodeUrl } from "@/lib/play-url";
 import { selectNeighbors } from "@/lib/scale-neighbors";
-import type { Page } from "@/lib/session-pages";
+import { failedCheckChip, type Page } from "@/lib/session-pages";
 import { toAbsoluteEntities } from "@/lib/world-geometry";
 
 interface HistoryState {
@@ -302,6 +302,8 @@ export function usePlayWorldActions(opts: UsePlayWorldActionsOptions) {
   const triggerExpand = useCallback(() => {
     if (!page?.imageDataUrl || phase === "generating") return;
     if (bloom && !bloom.done) return;
+    const chip = failedCheckChip(page);
+    if (chip) return setEditVerdictChip(chip);
     startBloom(
       buildExpandBody({
         page,
@@ -329,6 +331,7 @@ export function usePlayWorldActions(opts: UsePlayWorldActionsOptions) {
     history.items,
     worldEnabled,
     geoEntities,
+    setEditVerdictChip,
   ]);
 
   const enterInspectedPlace = useCallback(
@@ -439,6 +442,8 @@ export function usePlayWorldActions(opts: UsePlayWorldActionsOptions) {
 
   const handleAscend = useCallback(() => {
     if (!page?.nodeId || !page.imageDataUrl) return;
+    const chip = failedCheckChip(page);
+    if (chip) return setEditVerdictChip(chip);
     startAscend(sessionId, {
       nodeId: page.nodeId,
       query: page.query,
@@ -464,8 +469,7 @@ export function usePlayWorldActions(opts: UsePlayWorldActionsOptions) {
     worldEnabled,
     worldDomLabels,
     worldEntities,
-    geoEntities,
-  ]);
+    geoEntities, setEditVerdictChip]);
 
   return {
     localizeCurrentNode,

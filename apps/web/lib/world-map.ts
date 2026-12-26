@@ -266,6 +266,7 @@ export function applyEntityEdit(
       next.pos = { x: e.pos.x + edit.dx, y: e.pos.y + edit.dy };
     } else if (edit.op === "set_height") {
       next.height = edit.height;
+      delete next.height_guessed;
     } else if (edit.op === "set_appearance") {
       next.visual = edit.visual;
     }
@@ -441,6 +442,48 @@ export async function removeEntityGeos(
   return snapshotFromDoc(next);
 }
 
+/** Point the geometry of merged codex records at the survivor. The geo ids
+ *  stay, because saved pages and child places refer to them. */
+export function repointGeos(
+  entities: WorldEntityGeo[],
+  merged: readonly { from: string; into: string }[],
+): WorldEntityGeo[] {
+  const into = new Map(merged.map((m) => [m.from, m.into]));
+  return entities.map((e) => {
+    const next = e.entity_id ? into.get(e.entity_id) : undefined;
+    return next ? { ...e, entity_id: next } : e;
+  });
+}
+
+export async function repointEntityGeos(
+  sessionId: string,
+  merged: readonly { from: string; into: string }[],
+): Promise<void> {
+  if (merged.length === 0) return;
+  const col = await collection();
+  await optimisticReplace<WorldMapDoc>(
+    col,
+    sessionId,
+    (existing) => {
+      const entities = repointGeos(existing ? existing.entities : [], merged);
+      return {
+        _id: sessionId,
+        entities,
+        bounds: recomputeBounds(entities),
+        schema_version: SCHEMA_VERSION,
+        updated_at: new Date(),
+      };
+    },
+    { retryLimit: OPTIMISTIC_RETRY_LIMIT, isDuplicateKeyError, label: "repointEntityGeos" },
+  );
+}
+
+/** The size of a place as a fact for the planner. A height that was only
+ *  guessed from the name is left out. */
+export function sizeHint(geo: WorldEntityGeo): { footprint: WorldEntityGeo["footprint"]; height?: number } {
+  return { footprint: geo.footprint, ...(geo.height_guessed ? {} : { height: geo.height }) };
+}
+
 // ── Seeding bridge: extraction → derived map geometry ────────────────────────
 
 export interface ExtractedGeoItem {
@@ -520,6 +563,7 @@ function buildDerivedGeo(
     label: item.label,
     pos: est.pos,
     height: est.height,
+    ...(est.height_guessed ? { height_guessed: true } : {}),
     footprint: est.footprint,
     ...(scaleTier ? { scale_tier: scaleTier } : {}),
     ...derivedBorderExtras(item, view, projection, bordersOn),
@@ -718,12 +762,10 @@ function fitAndApplyRegister(
   );
   // Already registered (or trivially in register): skip the churn.
   if (fit === null || isNearIdentityFit(fit)) return null;
-  // §4 fit-health gate (WORLD_REGISTER_GATE, default on): a fit whose scale
-  // saturated the [0.5,2] clamp, whose residual is high, or that rode only 2
-  // anchors is untrustworthy — applying it re-expresses EVERY plan geo through
-  // a bad transform and corrupts the world (phase-1 probe: doubles error).
-  // Skip it and keep the plan positions. WORLD_REGISTER_GATE=0 restores the
-  // legacy behaviour: apply any non-identity fit with ≥2 matches.
+  // §4 fit-health gate: a fit whose scale saturated the [0.5,2] clamp, whose
+  // residual is high, or that rode only 2 anchors is untrustworthy. Applying it
+  // re-expresses EVERY plan geo through a bad transform and corrupts the world
+  // (phase-1 probe: doubles error). Skip it and keep the plan positions.
   if (opts?.gate && !isFitHealthy(fit)) return null;
   const updated = from.map((g) => ({
     ...g,

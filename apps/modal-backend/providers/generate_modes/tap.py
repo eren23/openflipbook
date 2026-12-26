@@ -15,11 +15,13 @@ import asyncio as _asyncio
 import contextlib
 import dataclasses
 import hashlib
+import ipaddress
 import os
 import time as _time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
 
 from _env import env_flag
 from obs import log
@@ -57,6 +59,8 @@ _CLASSIC_ENTER_AS_TO_RENDER: dict[str, str] = {
 
 _VALID_RENDER_MODES = frozenset({"place_scene", "place_submap", "place_closeup", "explainer"})
 _VALID_PLACE_FORMS = frozenset({"interior", "complex", "landscape", "generic"})
+# The source picture plus at most three references.
+_MAX_REFERENCE_PICTURES = 4
 
 
 def _sanitize_hint(raw: str | None, max_len: int) -> str:
@@ -175,25 +179,39 @@ def _collect_rejected_attempts(attempts: list[Attempt]) -> list[RejectedAttemptR
     return rejected[:6]
 
 
+def _sendable_ref(url: str | None) -> str | None:
+    """The provider fetches a URL itself: only inline data or public https."""
+    url = (url or "").strip()
+    if not url or url.startswith("data:"):
+        return url or None
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    try:
+        public = ipaddress.ip_address(host).is_global
+    except ValueError:
+        public = "." in host and not host.endswith((".localhost", ".local", ".internal"))
+    if parts.scheme == "https" and public:
+        return url
+    log("warn", "tap.identity_ref_unusable")
+    return None
+
+
 def _resolve_identity_ref(
     body: GenerateBody, ctx: _TapContext, hooks: _TapHooks
 ) -> str | None:
-    pinned = hooks.condition_url(body, "identity")
+    pinned = _sendable_ref(hooks.condition_url(body, "identity"))
     if pinned:
         return pinned
     matched = hooks.match_entity(
         body.world_context or [], ctx.view_subject or body.prefetched_subject or ctx.query
     )
-    if matched:
-        ref = matched.get("reference_image_url")
-        if isinstance(ref, str) and ref.strip():
-            return ref.strip()
-    return None
+    ref = matched.get("reference_image_url") if matched else None
+    return _sendable_ref(ref) if isinstance(ref, str) else None
 
 
-def _zoom_receipt(v: JudgeResult, d: JudgeResult | None, attempts: int, ok: bool) -> ViewVerdict:
+def _zoom_receipt(v: JudgeResult | None, d: JudgeResult | None, attempts: int, ok: bool) -> ViewVerdict:
     return {
-        "same_place": round(float(v.score), 1),
+        "same_place": _score_or_none(v),
         "conformance": None,
         "medium": None,
         "detail": round(float(d.score), 1) if d is not None else None,
@@ -281,6 +299,8 @@ class _RenderPlan:
     stored_context: str | None = None
     enter_facts: tuple[str, ...] = ()
     enter_city_ref: str | None = None
+    enter_identity_ref: str | None = None
+    enter_style_ref: str | None = None
 
 
 @dataclass
@@ -610,9 +630,6 @@ def _resolve_view_spec(
         ctx.render_mode,
         world_mode=ctx.effective_world_mode,
         has_region=has_region,
-        subject=ctx.view_subject,
-        subject_context=ctx.subject_context,
-        place_form=ctx.place_form,
     )
     if ctx.arrival_intent == "exterior" and view_spec is not None:
         view_spec = {**view_spec, "projection": "eye_level", "source": "policy"}
@@ -683,28 +700,92 @@ def _same_place_judge_for(
         return base
 
     async def _wrapped(region_bytes: bytes, candidate_bytes: bytes) -> JudgeResult:
-        try:
-            return await base(region_bytes, candidate_bytes, source_kind=source_kind)  # type: ignore[call-arg]
-        except TypeError:
-            return await base(region_bytes, candidate_bytes)
+        return await base(region_bytes, candidate_bytes, source_kind=source_kind)  # type: ignore[call-arg]
 
     return _wrapped
 
 
-def _exterior_appearance(
+def _stored_interior_looks(
     body: GenerateBody, ctx: _TapContext, interior_enter: bool, hooks: _TapHooks
-) -> str | None:
+) -> tuple[str | None, str | None]:
+    """The saved (outside, inside) look of the place an interior enter goes into."""
     if not interior_enter:
-        return None
-    matched = hooks.match_entity(body.world_context, ctx.view_subject or ctx.query)
-    appearance = str(matched.get("appearance") or "").strip() or None if matched else None
+        return None, None
+    matched = hooks.match_entity(body.world_context, ctx.view_subject or ctx.query) or {}
+    outside = str(matched.get("appearance") or "").strip() or None
+    inside = str(matched.get("interior_appearance") or "").strip().rstrip(".") or None
     log(
         "info",
         "tap.interior_enter",
         subject=ctx.view_subject or ctx.query,
-        has_appearance=appearance is not None,
+        has_appearance=outside is not None,
+        has_interior=inside is not None,
     )
-    return appearance
+    return outside, inside
+
+
+def _takes_references(model_slugs: tuple[str | None, str | None]) -> bool:
+    return all(image_edit_provider.supports_identity_reference(m) for m in model_slugs if m)
+
+
+def _fit_pictures(*by_priority: str | None) -> list[str | None]:
+    """Keep the most important references; the source picture takes one place."""
+    room = _MAX_REFERENCE_PICTURES - 1
+    kept: list[str | None] = []
+    for url in by_priority:
+        kept.append(url if url and room > 0 else None)
+        room -= bool(kept[-1])
+    return kept
+
+
+def _enter_pictures(
+    body: GenerateBody,
+    ctx: _TapContext,
+    hooks: _TapHooks,
+    *,
+    use_enter_edit: bool,
+    interior: bool,
+    view: ViewSpecDict | None,
+    family: str,
+    models: tuple[str | None, str | None],
+) -> list[str | None]:
+    """The identity, city, layout and style pictures that go with an enter.
+    The instruction is built from this same list."""
+    layout = _resolve_enter_layout_ref(body, use_enter_edit, view, interior, models, hooks)
+    identity = city = style = None
+    # Strict mode sends its own reference set (arrival.reference_inputs).
+    extras = use_enter_edit and not body.strict_world
+    if extras and not interior and _takes_references(models):
+        identity = _resolve_identity_ref(body, ctx, hooks)
+    # The instruction without a view never names the city crop.
+    if extras and view is not None:
+        city = _resolve_enter_city_ref(body, use_enter_edit, interior, models, hooks)
+    if extras and family != "kontext":
+        style = hooks.condition_url(body, "style")
+    return _fit_pictures(identity, city, layout, style)
+
+
+def _finish_enter_instruction(
+    text: str,
+    body: GenerateBody,
+    *,
+    inside_look: str | None,
+    layout_ref: str | None,
+    identity_ref: str | None,
+) -> str:
+    if inside_look:
+        text += f"\n\nThis room has been seen before. Keep this established look: {inside_look}."
+    if layout_ref:
+        text += "\n\n" + image_edit_provider.layout_reference_sentence(
+            [(item.color, item.label) for item in body.layout_legend]
+        )
+    if identity_ref:
+        # The pinned reference is sent second, so later pictures move up by one.
+        text = (
+            text.replace("Image 3", "Image 4").replace("Image 2", "Image 3")
+            + " Image 2 is the pinned identity reference. Keep its distinctive features."
+        )
+    return text
 
 
 def _prepare_render_plan(
@@ -762,9 +843,16 @@ def _prepare_render_plan(
     known_place, effective_subject_context = _known_place_context(
         body, ctx, interior_enter, hooks
     )
-    enter_facts = [] if known_place else plan.facts
-    enter_city_ref = _resolve_enter_city_ref(
-        body, use_enter_edit, interior_enter, (enter_model_slug, enter_retry_slug), hooks
+    outside_look, inside_look = _stored_interior_looks(body, ctx, interior_enter, hooks)
+    # Planner guesses must not override a place or a room that is already saved.
+    enter_facts = [] if known_place or inside_look else plan.facts
+    identity_ref, city_ref, layout_ref, style_ref = _enter_pictures(
+        body, ctx, hooks,
+        use_enter_edit=use_enter_edit,
+        interior=interior_enter,
+        view=enter_view,
+        family=enter_family,
+        models=(enter_model_slug, enter_retry_slug),
     )
     enter_instruction = image_edit_provider.build_enter_instruction(
         plan.page_title,
@@ -775,24 +863,21 @@ def _prepare_render_plan(
         layout_clause=layout_clause,
         view=enter_view,
         family=enter_family,
-        style_ref=bool(hooks.condition_url(body, "style")),
+        style_ref=bool(style_ref),
         surroundings_pov=ctx.surroundings_pov,
         surroundings_behind=ctx.surroundings_behind,
         interior=interior_enter,
-        exterior_appearance=_exterior_appearance(body, ctx, interior_enter, hooks),
+        exterior_appearance=outside_look,
         known_place=known_place,
         source_kind=_source_kind_for(body),
-        city_ref=bool(enter_city_ref),
+        city_ref=bool(city_ref),
     )
-    enter_layout_ref = _resolve_enter_layout_ref(
-        body, use_enter_edit, enter_view, interior_enter, (enter_model_slug, enter_retry_slug), hooks
+    enter_instruction = _finish_enter_instruction(
+        enter_instruction, body,
+        inside_look=inside_look, layout_ref=layout_ref, identity_ref=identity_ref,
     )
-    if enter_layout_ref:
-        enter_instruction += "\n\n" + image_edit_provider.layout_reference_sentence(
-            [(item.color, item.label) for item in body.layout_legend]
-        )
     if use_enter_edit:
-        log("info", "tap.layout_control", attached=enter_layout_ref is not None, legend=len(body.layout_legend))
+        log("info", "tap.layout_control", attached=layout_ref is not None, legend=len(body.layout_legend))
     return _RenderPlan(
         plan=plan,
         composed_prompt=composed_prompt,
@@ -814,10 +899,12 @@ def _prepare_render_plan(
         enter_family=enter_family,
         interior_enter=interior_enter,
         enter_instruction=enter_instruction,
-        enter_layout_ref=enter_layout_ref,
+        enter_layout_ref=layout_ref,
         stored_context=effective_subject_context,
         enter_facts=tuple(enter_facts),
-        enter_city_ref=enter_city_ref,
+        enter_city_ref=city_ref,
+        enter_identity_ref=identity_ref,
+        enter_style_ref=style_ref,
     )
 
 
@@ -985,17 +1072,18 @@ async def _score_zoom_pair(
     samples: int,
     detail_on: bool,
     judge_mod: Any,
-) -> tuple[JudgeResult, JudgeResult | None]:
+) -> tuple[list[JudgeResult | None], Exception | None]:
+    from providers.render_loop import judge_concurrently
+
     async def _median_step() -> JudgeResult:
         runs = await _asyncio.gather(*(step_in(region_bytes, img_bytes) for _ in range(samples)))
         return sorted(runs, key=lambda r: r.score)[len(runs) // 2]
 
-    if not detail_on:
-        return await _median_step(), None
-    step_res, leg_res = await _asyncio.gather(
-        _median_step(), judge_mod.score_map_legibility(img_bytes)
-    )
-    return step_res, leg_res
+    calls: list[Awaitable[JudgeResult | None]] = [_median_step()]
+    if detail_on:
+        calls.append(judge_mod.score_map_legibility(img_bytes))
+    results, failure = await judge_concurrently(*calls)
+    return [*results, None][:2], failure
 
 
 async def _decide_zoom(
@@ -1018,6 +1106,20 @@ async def _decide_zoom(
         incumbent={"accept": "yes" if accepted else "no", "retry_worth_it": "yes" if retryable else "no"},
         session_id=session_id,
     )
+
+
+def _zoom_judge_outage(
+    image: Any,
+    v: JudgeResult | None,
+    d: JudgeResult | None,
+    failure: Exception | None,
+    accept: float,
+    detail_accept: float,
+) -> _RenderOutcome:
+    """Unjudged, unless the judge that did answer rejects the picture."""
+    log("warn", "tap.zoom_judge_failed", attempt=1, error=f"{type(failure).__name__}: {failure}")
+    rejected = (v is not None and v.score < accept) or (d is not None and d.score < detail_accept)
+    return _RenderOutcome(image=image, view_verdict=_zoom_receipt(v, d, 1, False) if rejected else None)
 
 
 async def _judged_zoom_task(
@@ -1058,13 +1160,11 @@ async def _judged_zoom_task(
     def _rank(v: JudgeResult, d: JudgeResult | None) -> float:
         return v.score if d is None else min(v.score, d.score)
 
-    try:
-        v1, d1 = await _score_zoom_pair(
-            first.jpeg_bytes, region_bytes, step_in, samples=samples, detail_on=is_map, judge_mod=judge
-        )
-    except Exception as exc:
-        log("warn", "tap.zoom_judge_failed", attempt=1, error=f"{type(exc).__name__}: {exc}")
-        return _RenderOutcome(image=first)
+    (v1, d1), failure = await _score_zoom_pair(
+        first.jpeg_bytes, region_bytes, step_in, samples=samples, detail_on=is_map, judge_mod=judge
+    )
+    if failure is not None or v1 is None:
+        return _zoom_judge_outage(first, v1, d1, failure, accept, detail_accept)
 
     ok1 = _ok(v1, d1)
     log("info", "tap.zoom_judge", attempt=1, score=v1.score, legibility=d1.score if d1 else None, accepted=ok1)
@@ -1076,9 +1176,11 @@ async def _judged_zoom_task(
     retry_instr = _zoom_retry_instruction(rp.zoom_instruction, v1, d1, accept, detail_accept)
     try:
         second = await _render_zoom(retry_instr)
-        v2, d2 = await _score_zoom_pair(
+        (v2, d2), failure = await _score_zoom_pair(
             second.jpeg_bytes, region_bytes, step_in, samples=samples, detail_on=is_map, judge_mod=judge
         )
+        if failure is not None or v2 is None:
+            raise failure or RuntimeError("zoom judge returned nothing")
     except Exception as exc:
         log("warn", "tap.zoom_retry_failed", attempt=2, error=f"{type(exc).__name__}: {exc}")
         return _RenderOutcome(image=first, view_verdict=_zoom_receipt(v1, d1, 2, False))
@@ -1125,7 +1227,12 @@ def _make_same_place_judge(
     if hooks.same_place_judge(judge_mod) is not judge_mod.score_step_in:
         return base_judge
     features = judge_mod.extract_expected_features(rp.stored_context, list(rp.enter_facts))
-    neighbors = judge_mod.extract_expected_neighbors(ctx.surroundings)
+    # Map bearings (not view-relative text) can name places behind the camera.
+    view: ViewSpecDict = rp.enter_view or {"projection": "top_down"}
+    mapped = not ctx.surroundings_pov and view.get("projection") != "top_down"
+    neighbors = judge_mod.extract_expected_neighbors(
+        ctx.surroundings, facing_deg=view.get("azimuth_deg") if mapped else None
+    )
     if not features and not neighbors:
         return base_judge
 
@@ -1142,23 +1249,6 @@ def _make_same_place_judge(
     return _structured
 
 
-def _with_pinned_identity(
-    body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, hooks: _TapHooks
-) -> tuple[_RenderPlan, str | None]:
-    enter_identity_ref = _resolve_identity_ref(body, ctx, hooks)
-    if rp.interior_enter or not all(
-        image_edit_provider.supports_identity_reference(m)
-        for m in (rp.enter_model_slug, rp.enter_retry_model_slug) if m
-    ):
-        enter_identity_ref = None
-    if enter_identity_ref:
-        rp = dataclasses.replace(rp, enter_instruction=(
-            rp.enter_instruction.replace("Image 3", "Image 4").replace("Image 2", "Image 3")
-            + " Image 2 is the pinned identity reference. Keep its distinctive features."
-        ))
-    return rp, enter_identity_ref
-
-
 async def _stream_enter_edit(
     body: GenerateBody,
     ctx: _TapContext,
@@ -1169,11 +1259,10 @@ async def _stream_enter_edit(
 ) -> AsyncIterator[bytes]:
     assert rp.enter_source is not None
     enter_source = rp.enter_source
-    enter_style_ref = hooks.condition_url(body, "style")
-    rp, enter_identity_ref = _with_pinned_identity(body, ctx, rp, hooks)
+    enter_style_ref, enter_identity_ref = rp.enter_style_ref, rp.enter_identity_ref
     sent_refs = _collect_sent_refs([
         ("region", enter_source), ("identity", enter_identity_ref), ("city_crop", rp.enter_city_ref),
-        ("style", enter_style_ref if rp.enter_family != "kontext" else None), ("layout", rp.enter_layout_ref),
+        ("style", enter_style_ref), ("layout", rp.enter_layout_ref),
     ])
     view_loop = rp.enter_view is not None and body.verify is not False
     log(
@@ -1247,13 +1336,12 @@ async def _stream_enter_edit(
         attempts.append(att)
         if (
             not att.accepted
-            and att.conformance is not None
             and att.index + 1 < loop_cfg.max_attempts
             and att.index != 0
         ):
             yield await progress_frame(hooks.sse, att.image.jpeg_bytes, att.index, trace_id)
     loop_res = render_loop.conclude(attempts)
-    unjudged = loop_res.best.conformance is None
+    unjudged = loop_res.best.unjudged
     verdict = None if unjudged else _verdict_from_attempt(loop_res.best, len(attempts), loop_res.accepted)
     rejected = _collect_rejected_attempts(attempts)
     out.append(

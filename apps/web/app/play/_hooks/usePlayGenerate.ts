@@ -13,7 +13,7 @@ import { SPATIAL_TRANSITIONS_ENABLED, spatialPage } from "@/lib/spatial-mode";
 import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, fetchGenerateStream } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
-import { foldSceneViewStamp, withEstimatedView, type Page } from "@/lib/session-pages";
+import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
 import { sseData } from "@/lib/sse";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
@@ -224,6 +224,18 @@ function applyCommittedPage(
     opts.setPage((prev) => prev && withEstimatedView(prev, savedId, stamped));
     opts.setHistory((prev) => ({ ...prev, items: prev.items.map((p) => withEstimatedView(p, savedId, stamped)) }));
   });
+}
+
+/** An edit of a failed page keeps the mark until a check passes. */
+export function keepFailedMark(
+  evt: GenerateEvent,
+  body: ClientGenerateBody,
+  source: Page | null,
+): GenerateEvent {
+  if (evt.type !== "final" || body.mode !== "edit" || evt.view_verdict) return evt;
+  return source?.viewVerdict && source.nodeId === body.current_node_id && isFailedCheckPage(source)
+    ? { ...evt, view_verdict: source.viewVerdict }
+    : evt;
 }
 
 async function handleFinalEvent(
@@ -454,6 +466,7 @@ async function executeGenerateRequest(
   body: ClientGenerateBody,
   opts: UsePlayGenerateOptions,
 ): Promise<void> {
+  const sourcePage = opts.pageRef.current;
   const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(body, opts);
   const runState: StreamRunState = {
     completed: false,
@@ -465,7 +478,7 @@ async function executeGenerateRequest(
     const stream = await fetchGenerateStream(body, traceId, ac.signal);
     for await (const payload of sseData(stream)) {
       if (isStale()) return;
-      const evt = JSON.parse(payload) as GenerateEvent;
+      const evt = keepFailedMark(JSON.parse(payload) as GenerateEvent, body, sourcePage);
       await processSseEvent(
         evt,
         body,

@@ -4,6 +4,7 @@ import type {
   Autonomy,
   ClipPlaybackState,
   Entity,
+  EntityBBox,
   GenerateRequestBody,
   ImageTier,
   MapCrop,
@@ -23,9 +24,7 @@ import { dragToRegion, type EditRegionBox } from "@/lib/edit-mask";
 import { entityAtPoint } from "@/lib/entity-hit";
 import {
   geoTapRequest,
-  MAP_IMAGE_FRAME,
   regionBoxFor,
-  storedPlaceBox,
   wideRegionCut,
   type GeoTap,
   type GeoTapOverride,
@@ -40,12 +39,16 @@ import {
   type NormalizedClick,
 } from "@/lib/image-click";
 import {
+  CONDITION_REF_LIMIT,
+  cropRegionRect,
+  trimRefs,
   buildConditionRefs,
   diveOriginPx,
   orderedRefs,
   REGION_FRAC,
 } from "@/lib/image-condition";
 import { renderLayoutControl, type LayoutControl } from "@/lib/layout-control";
+import { cityCropSource, pinnedReferenceSource } from "@/lib/place-refs";
 import { placeCandidates } from "@/lib/place-selection";
 import {
   EDIT_REGION_ENABLED,
@@ -59,12 +62,13 @@ import {
   buildTapGenerateBody,
   isHoverPointEnterable,
   isRootMapPage,
+  sourceKindForPage,
   resolveWorldTapRouting,
   type PlaceIntent,
   type WorldResolvedClick,
 } from "@/app/play/_lib/play-tap-body";
 import { sceneCloseupSpec, type SceneCloseupSpec } from "@/lib/scene-closeup";
-import { isFailedCheckPage, type Page } from "@/lib/session-pages";
+import { failedCheckChip, isFailedCheckPage, type Page } from "@/lib/session-pages";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import { emit as hudEmit, nowMs } from "@/lib/trace";
 import { toAbsoluteEntities } from "@/lib/world-geometry";
@@ -374,7 +378,7 @@ async function loadMetaPreviewTap(
     16 / 9,
     undefined,
     page.sceneView,
-    { isRoot: isRootMapPage(page) },
+    { isRoot: isRootMapPage(page, mapData.entities) },
   );
   const observer = tap?.scene_view.observer ?? null;
   return tap && observer ? { tap, observer, entities: mapData.entities } : null;
@@ -488,10 +492,11 @@ function maybeAttachLayoutControl(
   );
   const url = rendered.visible.length ? layoutControlDataUrl(rendered) : null;
   if (!url) return { condition, layoutControl: null };
+  const kept = trimRefs(condition, CONDITION_REF_LIMIT - 1);
   return {
     condition: {
-      urls: [...condition.urls, url],
-      roles: [...condition.roles, "layout"],
+      urls: [...kept.urls, url],
+      roles: [...kept.roles, "layout"],
     },
     layoutControl: rendered,
   };
@@ -537,22 +542,16 @@ async function annotateStrokeSafely(
   }
 }
 
-const FAILED_CHECK_TAP_MSG =
-  "This view failed the consistency check. Return to the previous view to try again.";
-
 function warnIfFailedCheckPage(
   page: Page,
   opts: UsePlayImageInteractionsOptions,
 ): boolean {
-  if (!isFailedCheckPage(page)) return false;
-  opts.setEditVerdictChip({
-    text: FAILED_CHECK_TAP_MSG,
-    revertTo: page.parentId ?? null,
-  });
-  return true;
+  const chip = failedCheckChip(page);
+  if (chip) opts.setEditVerdictChip(chip);
+  return chip !== null;
 }
 
-function buildStrokeTapBody(
+export function buildStrokeTapBody(
   page: Page,
   annotated: string,
   click: NormalizedClick,
@@ -574,6 +573,7 @@ function buildStrokeTapBody(
     image: annotated,
     parent_query: page.query,
     parent_title: page.title,
+    source_kind: sourceKindForPage(page),
     click,
     click_hint:
       "User circled / annotated this region with a freehand stroke. Treat the stroked area as the focus.",
@@ -820,13 +820,21 @@ function resolveTapRegionSpec(
   worldTap: GeoTap | null,
   sceneView: Page["sceneView"],
   geoEntities: WorldEntityGeo[],
+  detected: EntityBBox | undefined,
 ) {
   if (sceneCloseup) {
     return sceneCloseup.kind === "closeup"
       ? { box: sceneCloseup.regionBox }
       : ({ whole: true } as const);
   }
-  return worldTap ? regionBoxFor(worldTap, sceneView ?? null, geoEntities) : null;
+  return worldTap ? regionBoxFor(worldTap, sceneView ?? null, geoEntities, detected) : null;
+}
+
+/** Where the detector saw the tapped place on a given page. */
+function detectedBoxes(worldTap: GeoTap | null, geoEntities: WorldEntityGeo[], entities: Entity[]) {
+  const id = geoEntities.find((g) => g.id === worldTap?.focus_id)?.entity_id;
+  const boxes = entities.find((e) => e.id === id)?.appearance_bboxes;
+  return (nodeId: string) => boxes?.[nodeId];
 }
 
 function resolveCityCropSpec(
@@ -834,17 +842,28 @@ function resolveCityCropSpec(
   worldTap: GeoTap | null,
   geoEntities: WorldEntityGeo[],
   history: HistoryState,
+  detectedOn: ReturnType<typeof detectedBoxes>,
 ) {
   if (page.parentId == null || worldTap?.kind !== "scene" || !worldTap.focus_id) {
     return null;
   }
-  const rootPage =
-    history.items.find((p) => p.parentId === null && p.imageDataUrl) ??
-    history.items[0];
-  if (!rootPage?.imageDataUrl || rootPage.nodeId === page.nodeId) return null;
-  const box = storedPlaceBox(worldTap.focus_id, geoEntities, MAP_IMAGE_FRAME);
-  if (!box) return null;
-  return { imageDataUrl: rootPage.imageDataUrl, nodeId: rootPage.nodeId, box };
+  return cityCropSource(page, worldTap.focus_id, geoEntities, history.items, detectedOn);
+}
+
+/** The identity picture of the tapped place: the reference pinned in the
+ *  inspector (cut from its page), else the one stored on the codex entry. */
+async function identityRef(
+  worldTap: GeoTap | null,
+  geoEntities: WorldEntityGeo[],
+  opts: UsePlayImageInteractionsOptions,
+): Promise<string | null> {
+  const source = worldTap?.focus_id
+    ? pinnedReferenceSource(worldTap.focus_id, geoEntities, opts.history.items)
+    : null;
+  const crop = source
+    ? await cropRegionRect(source.imageDataUrl, source.box, source.nodeId).catch(() => null)
+    : null;
+  return crop ?? resolvePinnedIdentityRef(worldTap, opts);
 }
 
 function resolvePinnedIdentityRef(
@@ -874,10 +893,13 @@ async function buildTapConditionRefsSafe(args: {
 }): Promise<{ urls: string[]; roles: string[] }> {
   const { currentImage, page, click, sceneCloseup, worldTap, geoEntities, opts } = args;
   const styleRefUrl = resolveStyleRefUrl(opts.styleAnchor, opts.history);
-  const identityRefUrl = resolvePinnedIdentityRef(worldTap, opts);
+  const identityRefUrl = await identityRef(worldTap, geoEntities, opts);
   try {
-    const regionSpec = resolveTapRegionSpec(sceneCloseup, worldTap, page.sceneView, geoEntities);
-    const cityCrop = resolveCityCropSpec(page, worldTap, geoEntities, opts.history);
+    const detectedOn = detectedBoxes(worldTap, geoEntities, opts.worldEntities);
+    const regionSpec = resolveTapRegionSpec(
+      sceneCloseup, worldTap, page.sceneView, geoEntities, detectedOn(page.nodeId ?? ""),
+    );
+    const cityCrop = resolveCityCropSpec(page, worldTap, geoEntities, opts.history, detectedOn);
     return await buildConditionRefs({
       parentDataUrl: currentImage,
       parentNodeId: page.nodeId,
@@ -936,7 +958,7 @@ function computeWideRegionCut(
     16 / 9,
     page.sceneView,
     0.5,
-    { isRoot: isRootMapPage(page) },
+    { isRoot: isRootMapPage(page, mapData.entities) },
   );
 }
 

@@ -242,7 +242,6 @@ export async function listPriorEntitiesForExtraction(
 
 export interface MergeExtractionOptions {
   isInterior?: boolean;
-  checkFailed?: boolean;
   focusEntityId?: string | null;
 }
 
@@ -257,6 +256,8 @@ export interface MergeExtractionOutput {
   snapshot: WorldStateSnapshot;
   added_ids: string[];
   updated_ids: string[];
+  /** Duplicate places that this write folded into an older record. */
+  merged_ids: MergedPair[];
 }
 
 // Optimistic-concurrency retries. Two parallel extractions for the same
@@ -282,17 +283,10 @@ const OPTIMISTIC_RETRY_LIMIT = 4;
 export async function mergeExtraction(
   input: MergeExtractionInput
 ): Promise<MergeExtractionOutput> {
-  if (input.options?.checkFailed) {
-    return {
-      snapshot: await getWorldState(input.session_id),
-      added_ids: [],
-      updated_ids: [],
-    };
-  }
   const col = await collection();
   // The merge result (added/updated ids) is produced as a side effect of
   // building the replacement doc; capture it from the winning build.
-  let result: ApplyResult = { added_ids: [], updated_ids: [] };
+  let result: ApplyResult = { added_ids: [], updated_ids: [], merged_ids: [] };
   const next = await optimisticReplace<WorldStateDoc>(
     col,
     input.session_id,
@@ -325,6 +319,7 @@ export async function mergeExtraction(
     snapshot: snapshotFromDoc(next),
     added_ids: result.added_ids,
     updated_ids: result.updated_ids,
+    merged_ids: result.merged_ids,
   };
 }
 
@@ -351,6 +346,7 @@ function cloneEntity(e: EntityDoc): EntityDoc {
 interface ApplyResult {
   added_ids: string[];
   updated_ids: string[];
+  merged_ids: MergedPair[];
 }
 
 interface EntityNameIndex {
@@ -359,26 +355,84 @@ interface EntityNameIndex {
   refresh(entity: EntityDoc, prevName: string, prevAliases: string[]): void;
 }
 
+/** The form in which two names are compared: lower case, no accents, no
+ *  punctuation, no leading (English) article. */
+function normalizeName(name: string): string {
+  const clean = name
+    .normalize("NFD")
+    .replace(/[\p{M}'\u2019]/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/^(the|a|an) /, "");
+  return clean || name.trim().toLowerCase();
+}
+
+/** Fold `source` into `target`. The target's data wins, or the source's. */
+function absorbEntity(target: EntityDoc, source: EntityDoc, preferSource = false): void {
+  const [first, second] = preferSource ? [source, target] : [target, source];
+  target.aliases = dedupeStrings([...target.aliases, source.name, ...source.aliases]);
+  target.facts = dedupeStrings([...first.facts, ...second.facts]).slice(0, MAX_FACTS_PER_ENTITY);
+  // Later writes win on the same key, so the preferred record is applied last.
+  target.state = { ...second.state, ...first.state };
+  target.appearance = first.appearance || second.appearance;
+  const interior = first.interior_appearance || second.interior_appearance;
+  if (interior) target.interior_appearance = interior;
+  target.reference_image_url = first.reference_image_url || second.reference_image_url;
+  target.appears_on_node_ids = [...new Set([...target.appears_on_node_ids, ...source.appears_on_node_ids])];
+  target.appearance_bboxes = { ...second.appearance_bboxes, ...first.appearance_bboxes };
+  target.appearance_borders = { ...second.appearance_borders, ...first.appearance_borders };
+  target.pinned_by_user ||= source.pinned_by_user;
+  target.confidence = Math.max(target.confidence, source.confidence);
+  target.updated_at = new Date();
+}
+
+interface MergedPair {
+  from: string;
+  into: string;
+}
+
+/** Merge stored places that carry the same complete name into the oldest one
+ *  (array order is creation order). Mutates `entities`. */
+function mergeDuplicatePlaces(entities: EntityDoc[]): MergedPair[] {
+  const oldest = new Map<string, EntityDoc>();
+  const merged: MergedPair[] = [];
+  for (const e of [...entities]) {
+    if (e.kind !== "place" || e.deleted_at || e.scene_id) continue;
+    const key = normalizeName(e.name);
+    const keeper = oldest.get(key);
+    if (!keeper) {
+      oldest.set(key, e);
+      continue;
+    }
+    // Pinned data wins over the age of the record.
+    absorbEntity(keeper, e, e.pinned_by_user && !keeper.pinned_by_user);
+    entities.splice(entities.indexOf(e), 1);
+    merged.push({ from: e.id, into: keeper.id });
+  }
+  return merged;
+}
+
 function createEntityNameIndex(entities: EntityDoc[]): EntityNameIndex {
-  const byNameLower = new Map<string, EntityDoc>();
+  const byName = new Map<string, EntityDoc>();
   const index = (e: EntityDoc) => {
-    byNameLower.set(e.name.toLowerCase(), e);
-    for (const a of e.aliases) byNameLower.set(a.toLowerCase(), e);
+    byName.set(normalizeName(e.name), e);
+    for (const a of e.aliases) byName.set(normalizeName(a), e);
   };
   // Tombstoned entries DO go into the index so the extractor's re-add path can
   // be silently suppressed (see `added` loop below). But they do NOT get
   // presence pings or facts merges; the user explicitly deleted them.
   for (const e of entities) index(e);
   return {
-    get: (name: string) => byNameLower.get(name.toLowerCase()),
+    get: (name: string) => byName.get(normalizeName(name)),
     index,
     // Drop stale keys pointing at `entity` that are not among its current
     // name/aliases. Necessary after a mid-payload rename so a later entry
     // mentioning the OLD name doesn't collapse into the renamed record.
     refresh(entity: EntityDoc, prevName: string, prevAliases: string[]) {
       if (entity.name !== prevName || entity.aliases !== prevAliases) {
-        for (const k of [prevName.toLowerCase(), ...prevAliases.map((a) => a.toLowerCase())]) {
-          if (byNameLower.get(k) === entity) byNameLower.delete(k);
+        for (const k of [prevName, ...prevAliases].map(normalizeName)) {
+          if (byName.get(k) === entity) byName.delete(k);
         }
       }
       index(entity);
@@ -412,37 +466,6 @@ function createExtractedEntityDoc(a: ExtractedEntity, nodeId: string, now: Date)
   };
 }
 
-const PLACE_STOP_WORDS = new Set([
-  "room",
-  "hall",
-  "inside",
-  "interior",
-  "exterior",
-  "view",
-  "great",
-  "grand",
-  "large",
-  "small",
-  "main",
-  "central",
-  "north",
-  "south",
-  "east",
-  "west",
-  "city",
-  "town",
-  "place",
-  "building",
-  "street",
-]);
-
-function significantPlaceTokens(label: string): string[] {
-  return label
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((tok) => tok.length >= 4 && !PLACE_STOP_WORDS.has(tok));
-}
-
 function normalizeFocusId(raw: string | null | undefined): string | null {
   if (!raw) return null;
   return raw.startsWith("geo_") ? raw.slice(4) : raw;
@@ -459,36 +482,16 @@ function findFocusPlace(
   );
 }
 
-function hasSharedPlaceToken(aTokens: string[], bTokens: string[]): boolean {
-  for (const a of aTokens) {
-    for (const b of bTokens) {
-      if (a === b || (a.length >= 5 && b.startsWith(a)) || (b.length >= 5 && a.startsWith(b))) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function isWholeFrameInteriorAddition(added: ExtractedEntity, isInterior: boolean): boolean {
-  if (!isInterior) return false;
-  if (!added.bbox) return true;
-  return added.bbox.w_pct * added.bbox.h_pct >= 0.45;
-}
-
 function isLikelyFocusPlaceAlias(
   focus: EntityDoc,
   added: ExtractedEntity,
   isInterior: boolean,
 ): boolean {
   if (added.kind !== "place") return false;
-  if (isWholeFrameInteriorAddition(added, isInterior)) return true;
-  const focusNames = [focus.name, ...focus.aliases].map((s) => s.toLowerCase());
-  const addedAliases = (added.aliases ?? []).map((s) => s.toLowerCase());
-  if (addedAliases.some((a) => focusNames.includes(a))) return true;
-  const focusTokens = focusNames.flatMap(significantPlaceTokens);
-  const addedTokens = [added.name, ...(added.aliases ?? [])].flatMap(significantPlaceTokens);
-  return hasSharedPlaceToken(focusTokens, addedTokens);
+  // A view from inside that one box fills is the place itself.
+  if (isInterior && added.bbox && added.bbox.w_pct * added.bbox.h_pct >= 0.45) return true;
+  const focusNames = new Set([focus.name, ...focus.aliases].map(normalizeName));
+  return [added.name, ...(added.aliases ?? [])].some((n) => focusNames.has(normalizeName(n)));
 }
 
 function stripLocationForInterior(
@@ -581,9 +584,7 @@ function applyExtractionToEntities(
   now: Date,
   options?: MergeExtractionOptions,
 ): ApplyResult {
-  if (options?.checkFailed) {
-    return { added_ids: [], updated_ids: [] };
-  }
+  const merged_ids = mergeDuplicatePlaces(entities);
   const nameIndex = createEntityNameIndex(entities);
   const focusPlace = findFocusPlace(entities, options?.focusEntityId);
   const isInterior = Boolean(options?.isInterior);
@@ -605,7 +606,7 @@ function applyExtractionToEntities(
       isInterior,
     );
   }
-  return { added_ids, updated_ids: Array.from(updated_ids) };
+  return { added_ids, updated_ids: Array.from(updated_ids), merged_ids };
 }
 
 function recordEntityPresence(
@@ -919,6 +920,7 @@ function entityToContext(e: Entity): WorldContextEntity {
     name: e.name,
     aliases: e.aliases,
     appearance: e.appearance,
+    ...(e.interior_appearance ? { interior_appearance: e.interior_appearance } : {}),
     reference_image_url: e.reference_image_url ?? null,
     state: e.state,
   };
@@ -936,6 +938,7 @@ export async function resolveEntitiesForPrompt(args: {
   parentTitle?: string | null;
   parentQuery?: string | null;
   parentNodeId?: string | null;
+  subject?: string | null;
 }): Promise<WorldContextEntity[]> {
   try {
     const col = await collection();
@@ -952,6 +955,7 @@ export async function resolveEntitiesForPrompt(args: {
     const entitiesAsWire = liveDocs.map(entityDocToWire);
     const hint = [
       args.query,
+      args.subject ?? "",
       args.parentTitle ?? "",
       args.parentQuery ?? "",
     ]
@@ -1092,31 +1096,7 @@ export async function mergeEntities(
     const sourceIdx = entities.findIndex((e) => e.id === sourceId);
     const source = sourceIdx >= 0 ? entities[sourceIdx] : undefined;
     if (!target || !source) return;
-    target.aliases = dedupeStrings([
-      ...target.aliases,
-      source.name,
-      ...source.aliases,
-    ]);
-    target.facts = dedupeStrings([...target.facts, ...source.facts]).slice(
-      0,
-      MAX_FACTS_PER_ENTITY
-    );
-    // Unified state-merge policy: later writes win on the same key. The
-    // extractor's "updated" diff uses incoming-wins, so consolidations
-    // here use source-then-target (target's curated state wins by being
-    // applied last). Documented so applyUpdate vs mergeEntities don't
-    // drift again.
-    target.state = { ...source.state, ...target.state };
-    for (const nid of source.appears_on_node_ids) {
-      if (!target.appears_on_node_ids.includes(nid)) {
-        target.appears_on_node_ids.push(nid);
-      }
-    }
-    // Pin propagation: if either record was user-pinned, the survivor is
-    // pinned. Losing curation flags via a merge would be a silent
-    // regression of explicit user intent.
-    if (source.pinned_by_user) target.pinned_by_user = true;
-    target.updated_at = new Date();
+    absorbEntity(target, source);
     entities.splice(sourceIdx, 1);
   });
 }
@@ -1205,6 +1185,7 @@ function defaultEntityPresence(overrides: Partial<EntityDoc>, now: Date) {
 // operation) are exposed so the database-bound code paths can stay thin.
 export const __test = {
   scoreEntitiesForContinuity,
+  entityToContext,
   mergeIntoEntities(
     existing: EntityDoc[],
     nodeId: string,
@@ -1214,6 +1195,7 @@ export const __test = {
     entities: EntityDoc[];
     added_ids: string[];
     updated_ids: string[];
+    merged_ids: MergedPair[];
   } {
     const entities = existing.map(cloneEntity);
     const now = new Date();
@@ -1222,6 +1204,7 @@ export const __test = {
       entities,
       added_ids: out.added_ids,
       updated_ids: out.updated_ids,
+      merged_ids: out.merged_ids,
     };
   },
   mergeEntitiesPure(
@@ -1234,23 +1217,7 @@ export const __test = {
     const sourceIdx = entities.findIndex((e) => e.id === sourceId);
     const source = sourceIdx >= 0 ? entities[sourceIdx] : undefined;
     if (!target || !source) return entities;
-    target.aliases = dedupeStrings([
-      ...target.aliases,
-      source.name,
-      ...source.aliases,
-    ]);
-    target.facts = dedupeStrings([...target.facts, ...source.facts]).slice(
-      0,
-      MAX_FACTS_PER_ENTITY
-    );
-    target.state = { ...source.state, ...target.state };
-    for (const nid of source.appears_on_node_ids) {
-      if (!target.appears_on_node_ids.includes(nid)) {
-        target.appears_on_node_ids.push(nid);
-      }
-    }
-    if (source.pinned_by_user) target.pinned_by_user = true;
-    target.updated_at = new Date();
+    absorbEntity(target, source);
     entities.splice(sourceIdx, 1);
     return entities;
   },

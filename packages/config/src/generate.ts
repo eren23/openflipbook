@@ -90,6 +90,8 @@ export interface WorldContextEntity {
   name: string;
   aliases: string[];
   appearance: string;
+  /** The saved look of the inside, for the next entry. */
+  interior_appearance?: string;
   reference_image_url?: string | null;
   state?: EntityState;
   footprint?: { w: number; d: number };

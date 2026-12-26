@@ -1752,3 +1752,57 @@ async def test_enter_keeps_pinned_identity_city_and_style_in_order(monkeypatch):
     assert call.kwargs["style_ref_url"] == "data:s"
     assert "Image 2 is the pinned identity" in call.args[1]
     assert "Image 3 is the same place cropped" in call.args[1]
+
+
+@pytest.mark.parametrize("model", [None, "fal-ai/flux-pro/kontext", "openai/gpt-image-2/edit"])
+async def test_interior_reenter_reuses_the_saved_room_look(
+    monkeypatch: pytest.MonkeyPatch, model: str | None
+) -> None:
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    _interior_resolution(monkeypatch, "interior")
+    body = _interior_body(
+        verify=False,
+        image_model=model,
+        world_context=[{
+            "id": "c", "kind": "place", "name": "The Tower of Art",
+            "appearance": "grey granite keep",
+            "interior_appearance": "vaulted hall with a green tile stove.",
+        }],
+    )
+
+    await _collect(_event_stream(body, "t1"))
+
+    instruction = edit.await_args.args[1]
+    assert "vaulted hall with a green tile stove" in instruction
+    assert "The Inner Bailey" not in instruction  # planner guesses must not override it
+
+
+async def test_zoom_judge_outage_does_not_hide_a_failed_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from providers import judge as judge_mod
+
+    _mock_plan(monkeypatch)
+    _mock_edit(monkeypatch)
+    cont = _mock_continue(monkeypatch)
+    _mock_fresh(monkeypatch)
+    monkeypatch.setattr(
+        judge_mod, "score_step_in", AsyncMock(side_effect=RuntimeError("judge down"))
+    )
+    _mock_legibility(monkeypatch, [1.0])
+
+    events = await _collect(
+        _event_stream(
+            _classic_body(
+                condition_image_urls=[_region_data_url(), "data:p"],
+                condition_roles=["region", "parent"],
+            ),
+            "t1",
+        )
+    )
+
+    cont.assert_awaited_once()
+    final = next(e for e in events if e["type"] == "final")
+    assert final["view_verdict"]["accepted"] is False

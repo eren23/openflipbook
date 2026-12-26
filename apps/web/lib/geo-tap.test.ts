@@ -915,3 +915,34 @@ describe("describeVisibleSurroundings (the sightline cull)", () => {
     }
   });
 });
+
+describe("surroundings within the size limit of the request", () => {
+  const long = "weathered granite walls with narrow green shutters and a slate roof";
+  const focus = geo("f", "Focus", 0, 0, { footprint: { w: 8, d: 8 } });
+  // Listed far first; the far ones are on the left of the view.
+  const mates = Array.from({ length: 6 }, (_, i) =>
+    geo(`m${i}`, `Landmark number ${i} of the long harbour quarter`, 60 - i * 8, (i - 3) * 6, { visual: long }),
+  );
+
+  it.each([
+    ["by compass", () => describeSurroundings("f", [focus, ...mates])],
+    ["by view", () => describeVisibleSurroundings("f", [focus, ...mates], { pos: { x: -20, y: 0 }, gaze: 0, fov: 1.6, eye_height: 2, pitch: 0 }).visible],
+  ])("keeps the nearest whole entries, %s", (_name, run) => {
+    const text = run();
+    expect(text.length).toBeLessThanOrEqual(640);
+    expect(text).toContain("Landmark number 5");
+    expect(text).not.toContain("Landmark number 0");
+    for (const entry of text.slice(0, -1).split("; ")) expect(entry.endsWith(")")).toBe(true);
+  });
+});
+
+describe("the crop of a tall place", () => {
+  const tower = geo("t", "Tower", 50, 40, { footprint: { w: 10, d: 6 } });
+  const seen = { x_pct: 0.45, y_pct: 0.1, w_pct: 0.1, h_pct: 0.62 };
+
+  it("covers the footprint and the detected box of the same page", () => {
+    const box = storedPlaceBox("t", [tower], { x: 0, y: 0, w: 100, h: 60 }, 0.25, 0.22, seen)!;
+    expect(box.y).toBeLessThanOrEqual(0.1);
+    expect(box.y + box.h).toBeGreaterThanOrEqual(0.72);
+  });
+});

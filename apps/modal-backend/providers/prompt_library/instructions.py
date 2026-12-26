@@ -344,12 +344,20 @@ def _pov_surroundings_text(surroundings: str | None, behind: str | None) -> str:
     return text
 
 
+def _placed_by(source_kind: str) -> str:
+    """Only a map source has a map that placed the neighbours."""
+    if source_kind == "map":
+        return "the map placed them (map bearings, not view directions)"
+    return "the parent image had them"
+
+
 def _surroundings_sentence(
     surroundings: str | None,
     *,
     pov: bool = False,
     behind: str | None = None,
     interior: bool = False,
+    source_kind: str = "map",
 ) -> str:
     """Neighbours framed EXPLICITLY as map bearings — the instruction's own
     facing is view-relative, and mixing registers silently is the A2
@@ -368,8 +376,8 @@ def _surroundings_sentence(
         )
         if interior
         else (
-            " Through openings and beyond the walls, keep the neighbours where the "
-            f"map placed them (map bearings, not view directions): {surroundings.strip()}"
+            " Through openings and beyond the walls, keep the neighbours where "
+            f"{_placed_by(source_kind)}: {surroundings.strip()}"
         )
     )
     if not text.endswith("."):
@@ -464,6 +472,7 @@ def _enter_nano(
         pov=surroundings_pov,
         behind=surroundings_behind,
         interior=interior,
+        source_kind=source_kind,
     )
     text += " " + _medium_sentence(proj, style_anchor, ref_name)
     text += f" {ASPECT_GUARD}"
@@ -549,6 +558,7 @@ def _gpt_surroundings_sentence(
     pov: bool,
     behind: str | None,
     interior: bool,
+    source_kind: str = "map",
 ) -> str:
     if pov:
         return _pov_surroundings_text(surroundings, behind)
@@ -556,10 +566,12 @@ def _gpt_surroundings_sentence(
         return _surroundings_sentence(surroundings, interior=True)
     if not (surroundings and surroundings.strip()):
         return ""
-    part = (
-        " Keep the neighbours where the map placed them (map bearings): "
-        f"{surroundings.strip()}"
+    placed = (
+        "the map placed them (map bearings)"
+        if source_kind == "map"
+        else "the parent image had them"
     )
+    part = f" Keep the neighbours where {placed}: {surroundings.strip()}"
     if not part.endswith("."):
         part += "."
     # Anti-widen (see _surroundings_sentence): neighbours are context,
@@ -625,6 +637,7 @@ def _enter_gpt(
         pov=surroundings_pov,
         behind=surroundings_behind,
         interior=interior,
+        source_kind=source_kind,
     )
     text += " " + _medium_sentence(proj, style_anchor, ref_name)
     text += (

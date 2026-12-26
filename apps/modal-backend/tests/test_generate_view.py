@@ -624,7 +624,6 @@ def test_azimuth_flag_on_rotates_a_revisit() -> None:
     try:
         spec = _view_spec_for(
             _enter_index_body(1), "place_scene", world_mode=True, has_region=False,
-            subject="a tavern", subject_context="interior", place_form="interior",
         )
     finally:
         del os.environ["ENTER_AZIMUTH_ROTATE"]
@@ -650,7 +649,6 @@ def test_pinned_view_beats_enter_index_rotation() -> None:
     try:
         spec = _view_spec_for(
             body, "place_scene", world_mode=True, has_region=False,
-            subject="a tavern", subject_context="interior", place_form="interior",
         )
     finally:
         del os.environ["ENTER_AZIMUTH_ROTATE"]

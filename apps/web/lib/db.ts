@@ -193,6 +193,8 @@ export interface NodeDoc extends Document {
   // The render receipt: the judges' scores on the kept attempt (judged
   // enter/zoom paths only). Optional + null for unjudged / legacy nodes.
   view_verdict?: ViewVerdict | null;
+  // Set by the owner: use this picture although its check failed.
+  check_waived?: boolean;
   sent_refs?: SentRefRecord[] | null;
   rejected_attempts?: RejectedAttemptRecord[] | null;
   // Layout grounding (VLM_GROUNDING): the detector's score of the kept image
@@ -269,6 +271,7 @@ export interface NodeRow {
   // The render receipt shown on the share surfaces. Null on unjudged paths
   // and every pre-receipts node.
   view_verdict: ViewVerdict | null;
+  check_waived?: boolean;
   sent_refs?: SentRefRecord[] | null;
   rejected_attempts?: RejectedAttemptRecord[] | null;
   // Fork lineage (root nodes of forked sessions only).
@@ -620,6 +623,12 @@ export async function setNodeWalk(id: string, walk: StoredWalk): Promise<boolean
   const collection = await nodes();
   const res = await collection.updateOne({ _id: id }, { $set: { walk } });
   return res.matchedCount > 0;
+}
+
+/** Lift the mark of a failed check. Extraction skipped the page, so it may run again. */
+export async function setCheckWaived(id: string): Promise<void> {
+  const collection = await nodes();
+  await collection.updateOne({ _id: id }, { $set: { check_waived: true }, $unset: { geo_extracted_at: "" } });
 }
 
 export async function markNodeGeoExtracted(id: string): Promise<void> {

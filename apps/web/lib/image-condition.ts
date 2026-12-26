@@ -97,6 +97,20 @@ export function orderedRefs(refs: {
   return { urls, roles };
 }
 
+/** The number of pictures that one generate request accepts. */
+export const CONDITION_REF_LIMIT = 4;
+
+const KEEP_FIRST = ["region", "identity", "city_crop", "layout", "style", "parent", "anchor"];
+
+/** Drop the least important pictures until `limit` remain. The order of the
+ *  kept pictures does not change. */
+export function trimRefs<R extends { urls: string[]; roles: string[] }>(refs: R, limit: number): R {
+  if (refs.urls.length <= limit) return refs;
+  const rank = (i: number) => KEEP_FIRST.indexOf(refs.roles[i]!);
+  const keep = new Set(refs.urls.map((_, i) => i).sort((a, b) => rank(a) - rank(b)).slice(0, limit));
+  return { ...refs, urls: refs.urls.filter((_, i) => keep.has(i)), roles: refs.roles.filter((_, i) => keep.has(i)) };
+}
+
 // The models redraw at ~1MP from whatever we hand them: a 0.28-fraction crop
 // of a ~1.3k-wide map is a ~370px postage stamp, and a model told to stay
 // faithful to a postage stamp paints mush (the photocopier closeup). Upscale

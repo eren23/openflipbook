@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getIdempotentResult: vi.fn(),
   saveIdempotentResult: vi.fn(),
   getWorldMap: vi.fn(),
+  setCheckWaived: vi.fn(),
   upsertEntityGeos: vi.fn(),
   removeEntityGeos: vi.fn(),
 }));
@@ -27,6 +28,7 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/env-flag", () => ({ envFlag: () => true }));
 
 import { POST as createNode } from "@/app/api/nodes/route";
+import { PATCH as patchNode } from "@/app/api/nodes/[id]/route";
 import { POST as ascend } from "@/app/api/world/[sessionId]/ascend/route";
 
 const child = { id: "child", parent_id: null, session_id: "s1", scale_tier: "city", aspect_ratio: "16:9" };
@@ -192,5 +194,31 @@ describe("OUTWARD tier boundary", () => {
   it("persists a valid wider container", async () => {
     expect((await ascend(request(ascendBody), params)).status).toBe(200);
     expect(mocks.updateNodeParent).toHaveBeenCalledWith("child", expect.any(String));
+  });
+});
+
+describe("client records of a saved node", () => {
+  it("keeps only well-formed, limited provenance", async () => {
+    const ref = { role: "r".repeat(300), sha256: "ab", bytes: 3, extra: "x".repeat(9000) };
+    const rejected = { attempt: 1, sha256: "cd", same_place: 4, conformance: null, medium: "8", detail: 1, interior: null, rationale: "y".repeat(300) };
+    await createNode(request({ ...createBody, sent_refs: [null, "no", { role: 1 }, ...Array(20).fill(ref)], rejected_attempts: [rejected] }));
+    const saved = mocks.insertNode.mock.calls[0]![0];
+    expect(saved.sent_refs).toHaveLength(12);
+    expect(saved.sent_refs[0]).toEqual({ role: "r".repeat(200), sha256: "ab", bytes: 3 });
+    expect(saved.rejected_attempts).toEqual([{ ...rejected, medium: null, rationale: "y".repeat(200) }]);
+  });
+
+  it("lets the owner lift the mark of a failed check", async () => {
+    const patch = () => patchNode(
+      new Request("http://localhost/api/nodes/n1", { method: "PATCH", body: JSON.stringify({ check_waived: true }) }),
+      { params: Promise.resolve({ id: "n1" }) },
+    );
+    expect((await patch()).status).toBe(200);
+    expect(mocks.setCheckWaived).toHaveBeenCalledWith("n1");
+
+    mocks.setCheckWaived.mockClear();
+    mocks.requireOwner.mockResolvedValue({ ok: false, res: new Response(null, { status: 403 }) });
+    expect((await patch()).status).toBe(403);
+    expect(mocks.setCheckWaived).not.toHaveBeenCalled();
   });
 });

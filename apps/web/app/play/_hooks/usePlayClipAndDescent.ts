@@ -3,7 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { ClipPlaybackState, VideoTier } from "@openflipbook/config";
 import { useAnimationClip } from "@/hooks/useAnimationClip";
 import { isDescentClipUrl, saveDescentClip, shouldAutoDescend } from "@/lib/descent-clip";
-import type { Page } from "@/lib/session-pages";
+import { failedCheckChip, isFailedCheckPage, type Page } from "@/lib/session-pages";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 
 interface HistoryState {
@@ -28,6 +28,7 @@ export interface UsePlayClipAndDescentOptions {
   clipPrompt: string;
   setClipState: Dispatch<SetStateAction<ClipPlaybackState>>;
   setError: Dispatch<SetStateAction<string | null>>;
+  setEditVerdictChip: Dispatch<SetStateAction<{ text: string; revertTo: string | null } | null>>;
   setPage: Dispatch<SetStateAction<Page | null>>;
   setHistory: Dispatch<SetStateAction<HistoryState>>;
   startObjectClipRef: MutableRefObject<
@@ -53,6 +54,10 @@ function replaceMatchingClipUrl(
   return prev;
 }
 
+function parentPageOf(page: Page | null, items: Page[]): Page | undefined {
+  return page?.parentId ? items.find((p) => p.nodeId === page.parentId) : undefined;
+}
+
 export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
   const {
     sessionId,
@@ -63,10 +68,15 @@ export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
     clipPrompt,
     setClipState,
     setError,
+    setEditVerdictChip,
     setPage,
     setHistory,
     startObjectClipRef,
   } = opts;
+
+  const descentParent = parentPageOf(page, historyItems);
+  // A picture that failed its check is not the source of a clip.
+  const blockedChip = failedCheckChip(page) ?? failedCheckChip(descentParent);
 
   const { request: requestClip, cancel: cancelClip } = useAnimationClip(
     `${sessionId}:${page?.nodeId ?? ""}:${page?.imageDataUrl ?? ""}`,
@@ -96,13 +106,13 @@ export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
 
   useEffect(() => {
     startObjectClipRef.current = (focus, image, title) => {
+      const chip = failedCheckChip(page);
+      if (chip) return setEditVerdictChip(chip);
       void requestClip({ image_data_url: image, prompt: title, video_tier: videoTier, focus });
     };
-  }, [requestClip, videoTier, startObjectClipRef]);
+  }, [requestClip, videoTier, startObjectClipRef, page, setEditVerdictChip]);
 
-  const descentParentImage = page?.parentId
-    ? historyItems.find((p) => p.nodeId === page.parentId)?.imageDataUrl
-    : undefined;
+  const descentParentImage = descentParent?.imageDataUrl ?? undefined;
 
   const persistDescentClip = useCallback(
     (nodeId: string, sourceUrl: string) => {
@@ -149,6 +159,7 @@ export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
       return;
     }
     if (!page?.imageDataUrl || !descentParentImage) return;
+    if (blockedChip) return setEditVerdictChip(blockedChip);
     const forNode = page.nodeId;
     void requestClip({
       image_data_url: descentParentImage,
@@ -168,6 +179,8 @@ export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
     persistDescentClip,
     sessionId,
     setClipState,
+    blockedChip,
+    setEditVerdictChip,
   ]);
 
   const descentAutoFiredRef = useRef<Set<string>>(new Set());
@@ -180,6 +193,7 @@ export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
       !nodeId ||
       !page?.imageDataUrl ||
       !descentParentImage ||
+      isFailedCheckPage(page) ||
       !shouldAutoDescend({
         enabled: descentAutoEnabled,
         nodeId,
@@ -212,13 +226,15 @@ export function usePlayClipAndDescent(opts: UsePlayClipAndDescentOptions) {
 
   const connectStream = useCallback(async () => {
     if (!page?.imageDataUrl) return;
+    const chip = failedCheckChip(page);
+    if (chip) return setEditVerdictChip(chip);
     await requestClip({
       image_data_url: page.imageDataUrl,
       prompt: clipPrompt.trim() || page.title,
       video_tier: videoTier,
       session_id: sessionId,
     });
-  }, [page, videoTier, requestClip, sessionId, clipPrompt]);
+  }, [page, videoTier, requestClip, sessionId, clipPrompt, setEditVerdictChip]);
 
   return {
     descentParentImage,
