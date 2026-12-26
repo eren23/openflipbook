@@ -57,6 +57,8 @@ export async function GET(req: Request, { params }: Params) {
       // clients ignore it, and toRow defaults missing Mongo values "descend".
       relation: row.relation,
       scene_view: row.scene_view,
+      view_verdict: row.view_verdict ?? null,
+      ...(row.check_waived ? { check_waived: true } : {}),
       ...(row.scene_outdated ? { scene_outdated: true } : {}),
       geo_extracted: row.geo_extracted,
       descent_video_url: row.descent_video_url,

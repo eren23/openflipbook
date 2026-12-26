@@ -140,11 +140,16 @@ ENTER_RETRY_DEFAULT = "fal-ai/nano-banana-pro/edit"
 
 
 def select_enter_model(projection: str | None) -> str | None:
-    """The enter model for a deliberate camera: steep transforms route to the
-    steep default (FAL_ENTER_MODEL_STEEP override); everything else —
-    including the legacy no-view enter — keeps the enter_scene slot."""
+    """The enter model for a deliberate camera: steep transforms route to
+    FAL_ENTER_MODEL_STEEP, then FAL_ENTER_MODEL, then the steep default;
+    everything else — including the legacy no-view enter — keeps the
+    enter_scene slot."""
     if projection in STEEP_ENTER_PROJECTIONS:
-        return os.environ.get("FAL_ENTER_MODEL_STEEP") or STEEP_ENTER_DEFAULT
+        return (
+            os.environ.get("FAL_ENTER_MODEL_STEEP")
+            or os.environ.get("FAL_ENTER_MODEL")
+            or STEEP_ENTER_DEFAULT
+        )
     return resolve_model("enter_scene")
 
 

@@ -13,7 +13,7 @@ import { SPATIAL_TRANSITIONS_ENABLED, spatialPage } from "@/lib/spatial-mode";
 import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, fetchGenerateStream } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
-import { foldSceneViewStamp, type Page } from "@/lib/session-pages";
+import { foldSceneViewStamp, type Page, isFailedCheckPage } from "@/lib/session-pages";
 import { sseData } from "@/lib/sse";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
@@ -108,10 +108,36 @@ function buildPersistedPage(
     sources: evtSources,
     ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
     sceneView: foldedSceneView ? { ...foldedSceneView, node_id: saved.id } : null,
+    ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
     ...(body.mode === "tap" && body.click
       ? { clickInParent: { xPct: body.click.x_pct, yPct: body.click.y_pct } }
       : {}),
   };
+}
+
+function resolveVerdictChip(
+  evt: GenerateFinalEvent,
+  body: ClientGenerateBody,
+): EditVerdictChip | null {
+  if (evt.edit_verdict) {
+    return {
+      text: formatEditVerdict(evt.edit_verdict),
+      revertTo: body.mode === "edit" ? body.current_node_id || null : null,
+    };
+  }
+  if (evt.view_verdict && !evt.view_verdict.accepted) {
+    return {
+      text: "Consistency check failed. This view does not match the map.",
+      revertTo: body.current_node_id || null,
+    };
+  }
+  if (evt.render_unjudged) {
+    return {
+      text: "⚠ unverified render — critics were unavailable",
+      revertTo: null,
+    };
+  }
+  return null;
 }
 
 function emitFinalTelemetry(
@@ -129,17 +155,8 @@ function emitFinalTelemetry(
   if (typeof evt.session_spend_estimate === "number") {
     opts.setSessionSpend(evt.session_spend_estimate);
   }
-  if (evt.edit_verdict) {
-    opts.setEditVerdictChip({
-      text: formatEditVerdict(evt.edit_verdict),
-      revertTo: body.mode === "edit" ? body.current_node_id || null : null,
-    });
-  } else if (evt.render_unjudged) {
-    opts.setEditVerdictChip({
-      text: "⚠ unverified render — critics were unavailable",
-      revertTo: null,
-    });
-  }
+  const chip = resolveVerdictChip(evt, body);
+  if (chip) opts.setEditVerdictChip(chip);
   if (evt.layout_suppressed) hudEmit("layout:suppressed", {});
   if (evt.view_verdict) {
     hudEmit("view:verdict", {
@@ -204,6 +221,18 @@ function applyCommittedPage(
   });
 }
 
+/** An edit of a failed page keeps the mark until a check passes. */
+export function keepFailedMark(
+  evt: GenerateEvent,
+  body: ClientGenerateBody,
+  source: Page | null,
+): GenerateEvent {
+  if (evt.type !== "final" || body.mode !== "edit" || evt.view_verdict) return evt;
+  return source?.viewVerdict && source.nodeId === body.current_node_id && isFailedCheckPage(source)
+    ? { ...evt, view_verdict: source.viewVerdict }
+    : evt;
+}
+
 async function handleFinalEvent(
   evt: GenerateFinalEvent,
   body: ClientGenerateBody,
@@ -231,6 +260,7 @@ async function handleFinalEvent(
       parentId: body.current_node_id || null,
       sources: evtSources,
       ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
+      ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
     });
     opts.setMorphFx((prev) => (prev ? { ...prev, isFinal: true } : prev));
   }
@@ -431,6 +461,7 @@ async function executeGenerateRequest(
   body: ClientGenerateBody,
   opts: UsePlayGenerateOptions,
 ): Promise<void> {
+  const sourcePage = opts.pageRef.current;
   const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(body, opts);
   const runState: StreamRunState = {
     completed: false,
@@ -442,7 +473,7 @@ async function executeGenerateRequest(
     const stream = await fetchGenerateStream(body, traceId, ac.signal);
     for await (const payload of sseData(stream)) {
       if (isStale()) return;
-      const evt = JSON.parse(payload) as GenerateEvent;
+      const evt = keepFailedMark(JSON.parse(payload) as GenerateEvent, body, sourcePage);
       await processSseEvent(
         evt,
         body,

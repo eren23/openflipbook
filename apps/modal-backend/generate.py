@@ -174,6 +174,8 @@ class WorldContextEntity(BaseModel):
     name: str
     aliases: list[str] = Field(default_factory=list)
     appearance: str
+    # The saved look of the inside of a place, reused when it is entered again.
+    interior_appearance: str | None = None
     reference_image_url: str | None = None
     # Mirrors EntityState in packages/config: a key/value bag whose values are
     # primitives only (door=open, lantern=lit, mira_present=true). The tightened
@@ -294,6 +296,11 @@ class PlaceRenderReference(BaseModel):
     provenance: dict[str, str] | None = None
 
 
+# Most reference pictures one request may carry, and which are dropped last.
+MAX_CONDITION_IMAGES = 4
+_CONDITION_PRIORITY = ("region", "identity", "city_crop", "layout", "style")
+
+
 class GenerateBody(BaseModel):
     target_geo_id: str | None = None
     place_reference: PlaceRenderReference | None = None
@@ -364,7 +371,7 @@ class GenerateBody(BaseModel):
     # Image conditioning — ordered reference data URLs (region crop → parent →
     # anchor) the generator blends so the page stays in the same world.
     # `condition_roles` labels each url in order. Built client-side. Capped.
-    condition_image_urls: list[str] | None = Field(default=None, max_length=4)
+    condition_image_urls: list[str] | None = Field(default=None, max_length=16)
     condition_roles: list[str] | None = None
     # World Mode (gated server-side by the WORLD_MODE env). When on, a tap
     # ENTERS the tapped place (scene / closer sub-map) instead of explaining a
@@ -389,6 +396,7 @@ class GenerateBody(BaseModel):
     # closeup of the entered place — the establishing shot already happened,
     # so the enter descends to ground level instead of another aerial.
     from_closeup: bool = False
+    source_kind: Literal["map", "ground", "interior"] | None = None
     autonomy: str = "auto"
     render_mode: str | None = None
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client
@@ -404,6 +412,25 @@ class GenerateBody(BaseModel):
     # block render of the world map).
     layout_legend: list[LayoutLegendItem] = Field(default_factory=list, max_length=8)
     trace_id: str | None = None
+
+    @model_validator(mode="after")
+    def _trim_reference_pictures(self) -> GenerateBody:
+        """Too many pictures lose the least important ones, not the request."""
+        urls = self.condition_image_urls or []
+        if len(urls) <= MAX_CONDITION_IMAGES:
+            return self
+        roles = self.condition_roles or []
+
+        def _rank(index: int) -> int:
+            role = roles[index] if index < len(roles) else ""
+            known = role in _CONDITION_PRIORITY
+            return _CONDITION_PRIORITY.index(role) if known else len(_CONDITION_PRIORITY)
+
+        ranked = sorted(range(len(urls)), key=_rank)[:MAX_CONDITION_IMAGES]
+        self.condition_image_urls = [urls[i] for i in ranked]
+        if roles:
+            self.condition_roles = [roles[i] for i in ranked if i < len(roles)]
+        return self
 
 
 # World Mode graduated to default ON (2026-08-21) — WORLD_MODE=0 is the
@@ -571,33 +598,12 @@ def _match_world_entity(
     return best
 
 
-def _focus_world_entry(body: GenerateBody, subject: str | None) -> dict | None:
-    """The world_context entry for the tapped place: focus_id match first,
-    else name/alias equality against the resolved subject (pre-hint)."""
-    sv = body.scene_view
-    focus_id = sv.focus_id if sv else None
-    subj = (subject or "").strip().lower()
-    for e in body.world_context:
-        d = e.model_dump()
-        if focus_id and d.get("id") == focus_id:
-            return d
-        names = [str(d.get("name") or "").strip().lower()] + [
-            str(a).strip().lower() for a in (d.get("aliases") or [])
-        ]
-        if subj and subj in names:
-            return d
-    return None
-
-
 def _view_spec_for(
     body: GenerateBody,
     render_mode: str,
     *,
     world_mode: bool,
     has_region: bool,
-    subject: str | None,
-    subject_context: str | None,
-    place_form: str | None,
 ) -> ViewSpecDict | None:
     """Resolve the deliberate camera: user/persisted pin > policy > None.
     VIEW_GRAMMAR=false -> None unconditionally (the strict kill-switch:
@@ -607,12 +613,6 @@ def _view_spec_for(
         return cast("ViewSpecDict", sv.view.model_dump(exclude_none=True))
     from providers.prompt_library import policy as view_policy
 
-    focus = _focus_world_entry(body, subject)
-    fp: tuple[float, float] | None = None
-    if focus and isinstance(focus.get("footprint"), dict):
-        f = focus["footprint"]
-        if f.get("w") and f.get("d"):
-            fp = (float(f["w"]), float(f["d"]))
     enter_index = int(sv.enter_index) if sv and sv.enter_index and sv.enter_index > 0 else 0
     return view_policy.default_view(
         render_mode=render_mode or None,
@@ -621,12 +621,6 @@ def _view_spec_for(
         scale_tier=sv.scale_tier if sv else None,
         has_observer=bool(sv and sv.observer is not None),
         has_region=has_region,
-        place_form=place_form,
-        from_closeup=bool(body.from_closeup),
-        subject=subject,
-        subject_context=subject_context,
-        focus_kind=str(focus.get("kind") or "") if focus else None,
-        focus_footprint=fp,
         enter_index=enter_index,
     )
 

@@ -17,6 +17,7 @@ export interface Entity {
   name: string;
   aliases: string[];
   appearance: string;
+  interior_appearance?: string;
   reference_image_url: string | null;
   facts: string[];
   state: EntityState;
@@ -74,6 +75,8 @@ export interface WorldEntityGeo {
   label: string;
   pos: WorldVec2;
   height: number;
+  /** The picture does not show the height: it is a guess or the default. */
+  height_guessed?: boolean;
   elevation?: number;
   footprint: { w: number; d: number };
   scale?: number;

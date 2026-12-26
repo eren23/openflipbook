@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { cropBox, diveOriginPx, orderedRefs, REGION_FRAC, regionUpscale } from "./image-condition";
+import { cropBox, diveOriginPx, orderedRefs, REGION_FRAC, regionUpscale, trimRefs } from "./image-condition";
 
 /**
  * Pure core of the image-conditioning reference stack: where the region crop
@@ -71,6 +71,17 @@ describe("orderedRefs", () => {
     expect(orderedRefs({}).urls).toEqual([]);
     expect(orderedRefs({ region: null, parent: null, anchor: null }).roles).toEqual([]);
   });
+
+  it("places city_crop right after region and drops whole parent to keep <= 4 refs", () => {
+    const out = orderedRefs({
+      region: "r",
+      cityCrop: "c",
+      parent: "p",
+      style: "s",
+    });
+    expect(out.roles).toEqual(["region", "city_crop", "style"]);
+    expect(out.urls).toEqual(["r", "c", "s"]);
+  });
 });
 
 describe("buildConditionRefs regionWhole (transition tap)", () => {
@@ -134,5 +145,14 @@ describe("diveOriginPx (the dive's convergence point)", () => {
 
   it("REGION_FRAC is the conditioning default", () => {
     expect(REGION_FRAC).toBe(0.42);
+  });
+});
+
+describe("trimRefs", () => {
+  it("keeps region, identity, city crop and style, in the sent order", () => {
+    const five = { urls: ["r", "c", "p", "i", "s"], roles: ["region", "city_crop", "parent", "identity", "style"] };
+    expect(trimRefs(five, 4)).toEqual({ urls: ["r", "c", "i", "s"], roles: ["region", "city_crop", "identity", "style"] });
+    const four = { urls: ["r", "c", "i", "s"], roles: ["region", "city_crop", "identity", "style"] };
+    expect(trimRefs(four, 3)).toEqual({ urls: ["r", "c", "i"], roles: ["region", "city_crop", "identity"] });
   });
 });

@@ -8,7 +8,7 @@ import { validReferenceBox } from "./place-identity";
 import { isSafeId } from "./ids";
 import { PlaceError } from "./places";
 import { getStoredBytes } from "./r2";
-import { getWorldMap } from "./world-map";
+import { getWorldMap, sizeHint } from "./world-map";
 import { getWorldState } from "./world";
 
 /** Resolve the target from our world, before reserving any generation spend. */
@@ -78,8 +78,8 @@ export async function resolvePlaceGeneration(body: GenerateRequestBody): Promise
   next.surroundings_pov = tap.surroundings_pov ?? false;
   next.surroundings_behind = tap.surroundings_behind ?? "";
   const state = await getWorldState(body.session_id);
-  next.world_context = [{ id: place.entity_id ?? place.id, kind: "place", name: place.label, aliases: [], appearance: place.visual, footprint: place.footprint, height: place.height, state: place.state }];
   const entity = state.entities.find(e => e.id === place.entity_id);
+  next.world_context = [{ id: place.entity_id ?? place.id, kind: "place", name: place.label, aliases: [], appearance: place.visual, ...(entity?.interior_appearance ? { interior_appearance: entity.interior_appearance } : {}), ...sizeHint(place), state: place.state }];
   const localBox = entity?.appearance_bboxes[node._id];
   const box = frameCropToImageBox(placeCrop, node.scene_view?.map_crop ?? MAP_IMAGE_FRAME);
   const projected = node.scene_view?.level === "map" || (!exterior && !node.scene_view) ? { x_pct: box.x, y_pct: box.y, w_pct: box.w, h_pct: box.h } : null;

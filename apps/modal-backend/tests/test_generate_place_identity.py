@@ -21,7 +21,7 @@ def strict(monkeypatch):
     Image.new("RGB", (32, 32), "white").save(data, "PNG")
     raw = data.getvalue()
     url = encode_data_url(raw, "image/png")
-    for name in ("score_style_pair", "score_view_conformance", "score_entity_consistency", "score_interior", "score_feature_articulation", "score_map_legibility", "score_step_in", "score_outward_place"):
+    for name in ("score_style_pair", "score_view_conformance", "score_step_in_structured", "score_entity_consistency", "score_interior", "score_feature_articulation", "score_map_legibility", "score_step_in", "score_outward_place"):
         monkeypatch.setattr(judge, name, AsyncMock(return_value=JudgeResult(9, "pass", "")))
 
     async def render(*args, **kwargs):
@@ -52,7 +52,7 @@ async def test_verified_enter_echoes_server_focus_without_preview(strict):
 @pytest.mark.parametrize("score", [None, 4])
 async def test_rejected_enter_never_emits_final_or_preview(strict, score):
     body, edit = strict
-    judge.score_entity_consistency.return_value = None if score is None else JudgeResult(score, "wrong castle", "")
+    judge.score_step_in_structured.return_value = None if score is None else JudgeResult(score, "wrong castle", "")
     events = await _collect(_event_stream(body, "strict-reject"))
     assert not any(e["type"] in ("final", "progress", "ascend_ready") for e in events)
     rejected = next(e for e in events if e["type"] == "error")

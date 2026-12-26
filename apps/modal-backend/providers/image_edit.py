@@ -242,6 +242,9 @@ def build_enter_instruction(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    known_place: bool = False,
+    source_kind: str = "map",
+    city_ref: bool = False,
 ) -> str:
     """Delegates to prompt_library.instructions (the body moved verbatim;
     view=None is byte-identical to the pre-grammar string). With a view, the
@@ -265,6 +268,9 @@ def build_enter_instruction(
         surroundings_behind=surroundings_behind,
         interior=interior,
         exterior_appearance=exterior_appearance,
+        known_place=known_place,
+        source_kind=source_kind,
+        city_ref=city_ref,
     )
 
 

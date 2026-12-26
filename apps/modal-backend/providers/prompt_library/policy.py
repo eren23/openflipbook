@@ -4,61 +4,18 @@ No env reads, no I/O. generate.py gates with VIEW_GRAMMAR and passes plain
 values; this module never sees a request object. All wording lives in
 camera.py / instructions.py — policy emits ViewSpec dicts only.
 
-Dead signals (audited, never consulted here): entity height (constant 4 for
-every extraction seed), observer eye_height/pitch/fov (synthesized constants
-in /play), level "street"/"building" (the height>=12 gate can never fire).
-Observer gaze is not read here either, but it is live: tap.py stamps it as
-the place enter's azimuth_deg (ENTER_OBSERVER_FACING). The trusted
-signals, in cascade order: an explicit "eye" level pill; the click
-classifier's place_kind (locale-proof); the focus entity's kind; the
-English word tables (fallback); a REAL footprint; the scale-ladder rung.
-
-Policy never picks isometric: auto-establishing is oblique (the proven aerial
-register); isometric is an aesthetic with a known 3D-render drift trap, so it
-is pill-only (the user opts in).
+Every place enter (`place_scene`) defaults to eye level unless the scale tier
+is astronomical (where no architectural camera applies). Users who want an
+aerial establishing view opt in with a user-pinned ViewSpec (source: "user").
+Maps (`place_submap` without region, `scale_parent`, map queries) stay flat
+top-down with north locked at azimuth 0.
 """
 from __future__ import annotations
-
-import re
 
 from providers.prompt_library.types import ViewSpec
 
 # SCALE_LADDER mirror (packages/config; coarsest->finest). Membership only.
 _ASTRO_TIERS = frozenset({"universe", "galaxy", "star_system"})
-_EYE_TIERS = frozenset({"room", "object"})
-# Deliberately conservative (V1 red-team: word tables are English-only, so an
-# unmatched non-English interior at tier "place"/"district" must fall to the
-# safe eye_level default, not become an aerial establishing shot).
-_ESTABLISHING_TIERS = frozenset({"planet", "world", "region", "city"})
-
-_NON_PLACE_KINDS = frozenset({"person", "item", "creature"})
-
-# Place-type word tables (lowercase; single words match on \b, phrases on
-# substring). English-only FALLBACK — the classifier's locale-proof
-# place_kind wins over these. Tunable lists; adding a word is not a
-# behavior-contract change.
-_INTERIOR_WORDS: tuple[str, ...] = (
-    "room", "hall", "chamber", "tavern", "inn", "pub", "bar", "shop", "store",
-    "library", "kitchen", "cellar", "vault", "study", "bedroom", "workshop",
-    "forge", "office", "cabin", "hut", "cottage", "tent", "sanctum", "crypt",
-    "throne room", "great hall", "interior", "inside",
-    # INTERIOR_ENTERS: discrete roofed buildings whose natural next view is
-    # from within (interior beats complex on conflict, so "keep"/"manor"/
-    # "cathedral" now land at eye level — deliberate).
-    "tower", "cathedral", "temple", "church", "chapel", "house", "manor",
-    "mill", "windmill", "lighthouse", "keep", "barracks", "granary", "smithy",
-)
-_COMPLEX_WORDS: tuple[str, ...] = (
-    "castle", "fortress", "citadel", "keep", "palace", "campus", "university",
-    "harbor", "harbour", "port", "docks", "shipyard", "market", "square",
-    "plaza", "bazaar", "village", "town", "city", "district", "quarter",
-    "garden", "park", "monastery", "abbey", "cathedral", "temple complex",
-    "arena", "stadium", "farm", "estate", "manor", "ruins", "necropolis",
-)
-
-_PERSPECTIVE_SEED_FOOTPRINT = (6.0, 6.0)  # A1: deriveGeo perspective constant — not real
-_MAP_FRAME_W = 100.0  # MAP_IMAGE_FRAME width (geo-tap.ts)
-_COMPLEX_FRAC, _TINY_FRAC = 0.10, 0.02
 
 # "Another angle" on re-enter: each repeat enter of the same place rotates the
 # scene camera one step, so a revisit is seen from a new side instead of the
@@ -97,22 +54,9 @@ def top_down_map() -> ViewSpec:
     return _spec("top_down", -90.0, "aerial", azimuth=0.0)
 
 
-def oblique_establishing() -> ViewSpec:
-    """The castle register: 2.5D high-angle establishing shot."""
-    return _spec("oblique", -45.0, "aerial")
-
-
 def eye_level_scene() -> ViewSpec:
-    """The interior register — today's eval-proven enter, stated explicitly."""
+    """The eye-level scene register: ground level at 1.7 m."""
     return _spec("eye_level", 0.0, "eye")
-
-
-def _matches(text: str, words: tuple[str, ...]) -> bool:
-    return any(
-        (" " in w and w in text)
-        or (" " not in w and re.search(rf"\b{re.escape(w)}\b", text))
-        for w in words
-    )
 
 
 def default_view(
@@ -123,25 +67,13 @@ def default_view(
     scale_tier: str | None = None,
     has_observer: bool = False,
     has_region: bool = False,
-    enter_as: str | None = None,
-    place_form: str | None = None,
-    from_closeup: bool = False,
-    subject: str | None = None,
-    subject_context: str | None = None,
-    focus_kind: str | None = None,
-    focus_footprint: tuple[float, float] | None = None,
     enter_index: int = 0,
 ) -> ViewSpec | None:
     """The deliberate camera for a render, or None (legacy bytes).
 
-    enter_as is accepted but no cell branches on it — render_mode already
-    encodes the same decision; a second switch for the same fact is how the
-    audit's dead gates were born.
-
     enter_index > 0 rotates a SCENE enter to another angle (the 'another angle'
     feature); 0 (the default) is byte-identical. Only place_scene consumes it —
     maps stay north-locked."""
-    del enter_as
     rmode = (render_mode or "").strip().lower()
     if rmode == "scale_parent":
         # OUTWARD fresh container: containers are maps (the ascend route mints
@@ -149,17 +81,7 @@ def default_view(
         tier = (scale_tier or "").strip().lower()
         return None if tier in _ASTRO_TIERS else top_down_map()
     if rmode == "place_scene":
-        return _scene_view(
-            level,
-            scale_tier,
-            place_form,
-            subject,
-            subject_context,
-            focus_kind,
-            focus_footprint,
-            from_closeup=from_closeup,
-            enter_index=enter_index,
-        )
+        return _scene_view(scale_tier, enter_index=enter_index)
     if rmode == "place_submap":
         # WITH a region crop this is a Kontext zoom-continue: projection is
         # dictated by the reference pixels (preserve-form rides the inherited
@@ -177,122 +99,16 @@ def default_view(
     return None
 
 
-def _scene_view(
-    level: str | None,
-    scale_tier: str | None,
-    place_form: str | None,
-    subject: str | None,
-    subject_context: str | None,
-    focus_kind: str | None,
-    focus_footprint: tuple[float, float] | None,
-    from_closeup: bool = False,
-    enter_index: int = 0,
-) -> ViewSpec | None:
-    """The scene camera, rotated to a new side on re-enter. The projection
-    cascade lives in _scene_base; this wrapper only stamps the 'another angle'
-    azimuth (eye_level + oblique scene specs carry none by default, so a first
-    enter is byte-identical)."""
-    base = _scene_base(
-        level,
-        scale_tier,
-        place_form,
-        subject,
-        subject_context,
-        focus_kind,
-        focus_footprint,
-        from_closeup=from_closeup,
-    )
-    if base is None:
+def _scene_view(scale_tier: str | None, *, enter_index: int = 0) -> ViewSpec | None:
+    """The scene camera: eye level except at astronomical scales, rotated to a
+    new side on re-enter. A first enter carries no azimuth (byte-identical)."""
+    if (scale_tier or "").strip().lower() in _ASTRO_TIERS:
         return None
+    base = eye_level_scene()
     az = azimuth_for_enter_index(enter_index)
     if az is not None:
         base["azimuth_deg"] = az  # fresh dict from _spec each call — safe to stamp
     return base
-
-
-_SCENE_SPEC_FACTORIES = {
-    "eye_level": eye_level_scene,
-    "oblique": oblique_establishing,
-}
-
-
-def _scene_register_from_place(
-    place_form: str | None,
-    subject: str | None,
-    subject_context: str | None,
-) -> str | None:
-    """S3'/S4' (locale-proof place_form) then S3/S4 (English word tables;
-    interior beats complex on conflict)."""
-    pk = (place_form or "").strip().lower()
-    if pk == "interior":
-        return "eye_level"
-    if pk in ("complex", "landscape"):
-        return "oblique"
-    text = " ".join(s for s in (subject, subject_context) if s).lower()
-    if text and _matches(text, _INTERIOR_WORDS):
-        return "eye_level"
-    if text and _matches(text, _COMPLEX_WORDS):
-        return "oblique"
-    return None
-
-
-def _scene_register_from_footprint(
-    focus_footprint: tuple[float, float] | None,
-) -> str | None:
-    """S5 — footprint is the ONE trustworthy geometric size signal (A1), and
-    only when it isn't the perspective-seed constant."""
-    if not focus_footprint:
-        return None
-    w, d = float(focus_footprint[0]), float(focus_footprint[1])
-    if w <= 0 or d <= 0 or (w, d) == _PERSPECTIVE_SEED_FOOTPRINT:
-        return None
-    frac = max(w, d) / _MAP_FRAME_W
-    if frac >= _COMPLEX_FRAC:
-        return "oblique"
-    if frac <= _TINY_FRAC:
-        return "eye_level"
-    return None
-
-
-def _scene_register_from_tier(scale_tier: str | None) -> str | None:
-    """S6 — the scale-ladder rung (conservative set, see _ESTABLISHING_TIERS)."""
-    tier = (scale_tier or "").strip().lower()
-    if tier in _EYE_TIERS:
-        return "eye_level"
-    if tier in _ESTABLISHING_TIERS:
-        return "oblique"
-    if tier in _ASTRO_TIERS:
-        return "none"
-    return None
-
-
-def _scene_base(
-    level: str | None,
-    scale_tier: str | None,
-    place_form: str | None,
-    subject: str | None,
-    subject_context: str | None,
-    focus_kind: str | None,
-    focus_footprint: tuple[float, float] | None,
-    from_closeup: bool = False,
-) -> ViewSpec | None:
-    # Descent from a closeup, explicit "eye" level pill (S1), or non-place
-    # focus (S2) always lands at ground / eye level.
-    if (
-        from_closeup
-        or (level or "").lower() == "eye"
-        or (focus_kind or "").lower() in _NON_PLACE_KINDS
-    ):
-        return eye_level_scene()
-    # S3'/S4' -> S3/S4 -> S5 -> S6 -> S7 (default eye level).
-    register = (
-        _scene_register_from_place(place_form, subject, subject_context)
-        or _scene_register_from_footprint(focus_footprint)
-        or _scene_register_from_tier(scale_tier)
-        or "eye_level"
-    )
-    factory = _SCENE_SPEC_FACTORIES.get(register)
-    return factory() if factory is not None else None
 
 
 # --- The estimator bridge -----------------------------------------------------

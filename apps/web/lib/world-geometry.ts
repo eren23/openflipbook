@@ -214,6 +214,7 @@ export interface Neighbor {
 export interface GeoEstimate {
   pos: WorldVec2;
   height: number;
+  height_guessed?: boolean;
   footprint: { w: number; d: number };
 }
 
@@ -225,66 +226,90 @@ const DEFAULT_HEIGHT = 4;
 const MAX_FOOTPRINT = 40;
 const clampFootprint = (v: number): number => clamp(v, 0.5, MAX_FOOTPRINT);
 
+export interface HeightEstimateMeta {
+  label?: string;
+  visual?: string;
+  kind?: string;
+}
+
+// Whole words, singular and plural.
+const words = (list: string): RegExp => new RegExp(`\\b(?:${list})\\b`, "i");
+
+const HEIGHT_ARCHETYPES: ReadonlyArray<{ pattern: RegExp; ratio: number; min: number; max: number }> = [
+  { pattern: words("(?:spire|lighthouse|obelisk|minaret|belfry|bell tower|watchtower|tower)s?|belfries"), ratio: 2.2, min: 10, max: 36 },
+  { pattern: words("(?:cathedral|citadel|castle|palace|glasshouse|conservatory|observatory|dome|temple|abbey|basilica)s?|conservatories|observatories"), ratio: 1.35, min: 8, max: 28 },
+  { pattern: words("(?:bridge|aqueduct|wall|gate|gatehouse|bastion)s?|arch(?:es)?"), ratio: 0.65, min: 5, max: 14 },
+  { pattern: words("(?:hall|guild|university|library|academy|inn|tavern|mill|mansion|manor|house|workshop|theatre|theater)s?|universities|libraries|academies"), ratio: 0.9, min: 5.5, max: 16 },
+  { pattern: words("(?:garden|park|terrace|square|plaza|market|courtyard|harbor|harbour|quay|dock|field|meadow|river|canal|pond|lake)s?"), ratio: 0.25, min: 1.5, max: 3.5 },
+];
+
+/** A height from the kind of building that the name of a place says, else the default.
+ *  The description is not used: "a house with a red dome" is not a dome. */
+export function estimateArchitecturalHeight(
+  footprint: { w: number; d: number },
+  meta?: HeightEstimateMeta,
+): number {
+  const isPlace = !meta?.kind || meta.kind === "place";
+  const rule = isPlace && HEIGHT_ARCHETYPES.find((r) => r.pattern.test(meta?.label ?? ""));
+  if (!rule) return DEFAULT_HEIGHT;
+  const span = Math.max(footprint.w, footprint.d, 1);
+  return Number(clamp(span * rule.ratio, rule.min, rule.max).toFixed(2));
+}
+
+/** `measured` is the height that the picture shows (0 = none). */
+function withHeight(measured: number, footprint: { w: number; d: number }, meta?: HeightEstimateMeta) {
+  const height = Math.max(measured, estimateArchitecturalHeight(footprint, meta));
+  return { height, ...(height > measured ? { height_guessed: true } : {}) };
+}
+
+function estimateMapGeo(
+  bbox: EntityBBox,
+  crop: MapCrop,
+  projection: ViewProjection,
+  pitchDeg: number,
+  meta?: HeightEstimateMeta,
+): GeoEstimate {
+  const pos = {
+    x: crop.x + (bbox.x_pct + bbox.w_pct / 2) * crop.w,
+    y: crop.y + (bbox.y_pct + bbox.h_pct / 2) * crop.h,
+  };
+  if (projection !== "top_down") {
+    const foreshorten = Math.abs(Math.cos((pitchDeg * Math.PI) / 180));
+    const w = clampFootprint(bbox.w_pct * crop.w);
+    const d = clampFootprint(w * (0.5 + 0.5 * foreshorten));
+    return {
+      pos,
+      footprint: { w, d },
+      ...withHeight(bbox.h_pct * crop.h * foreshorten, { w, d }, meta),
+    };
+  }
+  const footprint = {
+    w: Math.max(bbox.w_pct * crop.w, 0.5),
+    d: Math.max(bbox.h_pct * crop.h, 0.5),
+  };
+  return { pos, footprint, ...withHeight(0, footprint, meta) };
+}
+
 export function estimateGeoFromBBox(
   bbox: EntityBBox,
   view: SceneView,
   _aspect: number,
   projection: ViewProjection = "top_down",
-  // Camera tilt from horizontal, degrees: 0 = horizon, -90 = straight down.
-  // Default -60° = the classic bird's-eye, where cos = 0.5.
   pitchDeg = -60,
+  meta?: HeightEstimateMeta,
 ): GeoEstimate {
+  if (view.level === "map" && view.map_crop) {
+    return estimateMapGeo(bbox, view.map_crop, projection, pitchDeg, meta);
+  }
   const cx = bbox.x_pct + bbox.w_pct / 2;
   const cy = bbox.y_pct + bbox.h_pct / 2;
-  if (view.level === "map" && view.map_crop) {
-    const crop: MapCrop = view.map_crop;
-    const pos = { x: crop.x + cx * crop.w, y: crop.y + cy * crop.h };
-    if (projection !== "top_down") {
-      // On a 2.5D / oblique map the box's vertical extent reads as apparent
-      // HEIGHT, not footprint depth — so derive a rough, varied height instead
-      // of a flat default. Relative, not metric: a detection box wraps a
-      // cluster, not one wall. Footprint falls back to a default.
-      // The extent reads as TRUE height only when the camera looks
-      // near-horizontal. Tilted toward nadir, the extent is mostly roof
-      // footprint, so damp it by cos(pitch): 1 at the horizon, 0.5 at the
-      // -60deg oblique, ~0 looking straight down (where height-from-extent is
-      // meaningless → the default floor kicks in).
-      const foreshorten = Math.abs(Math.cos((pitchDeg * Math.PI) / 180));
-      // The box WIDTH still reads as real ground width on an oblique map,
-      // so derive footprint.w from it instead of a flat default; depth (toward
-      // the camera) is foreshortened, so damp it off the width by cos(pitch).
-      // Still relative, not metric — but a wide building no longer seeds at 6×6,
-      // so its map footprint tracks the size it was rendered at.
-      const w = clampFootprint(bbox.w_pct * crop.w);
-      const d = clampFootprint(w * (0.5 + 0.5 * foreshorten));
-      return {
-        pos,
-        footprint: { w, d },
-        height: Math.max(bbox.h_pct * crop.h * foreshorten, DEFAULT_HEIGHT),
-      };
-    }
-    return {
-      pos,
-      footprint: {
-        w: Math.max(bbox.w_pct * crop.w, 0.5),
-        d: Math.max(bbox.h_pct * crop.h, 0.5),
-      },
-      height: DEFAULT_HEIGHT,
-    };
-  }
+  const footprint = { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT };
   const obs = view.observer;
   if (!obs) {
-    return {
-      pos: { x: cx, y: cy },
-      footprint: { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT },
-      height: DEFAULT_HEIGHT,
-    };
+    return { pos: { x: cx, y: cy }, footprint, ...withHeight(0, footprint, meta) };
   }
-  // Inverse of project(): x_pct = 0.5 + tan(rel)/(2 tan(halfFov)).
   const halfFov = obs.fov / 2;
-  const rel = Math.atan((cx - 0.5) * 2 * Math.tan(halfFov));
-  const bearing = obs.gaze + rel;
-  // Distance is depth-ambiguous from one box → assume a default real footprint.
+  const bearing = obs.gaze + Math.atan((cx - 0.5) * 2 * Math.tan(halfFov));
   const dist = Math.max(
     DEFAULT_FOOTPRINT / (Math.max(bbox.w_pct, 1e-3) * 2 * Math.tan(halfFov)),
     1,
@@ -294,8 +319,8 @@ export function estimateGeoFromBBox(
       x: obs.pos.x + dist * Math.cos(bearing),
       y: obs.pos.y + dist * Math.sin(bearing),
     },
-    footprint: { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT },
-    height: DEFAULT_HEIGHT,
+    footprint,
+    ...withHeight(0, footprint, meta),
   };
 }
 

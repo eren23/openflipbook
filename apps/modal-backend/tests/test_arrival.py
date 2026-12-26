@@ -119,7 +119,7 @@ async def test_physical_crop_reaches_both_renderer_and_identity_judge(strict, mo
     assert any(e["type"] == "final" for e in events)
     from providers.image import encode_data_url
     assert edit.await_args.kwargs["identity_ref_url"] == encode_data_url(crop, "image/png")
-    assert judge.score_entity_consistency.await_args.args[2] == crop
+    assert judge.score_step_in_structured.await_args.args[0] == crop
     assert resolver.await_args.kwargs["curated"] is curated
 
 

@@ -1,4 +1,5 @@
 import type {
+  EntityBBox,
   MapCrop,
   ObserverPose,
   ProjectedEntity,
@@ -78,14 +79,40 @@ function cardinal(dx: number, dy: number): string {
   return dirs[Math.round(deg / 45) % 8] ?? "nearby";
 }
 
+/** Shorten a neighbour's visual description to one whole feature phrase,
+ *  never slicing inside a word. Pure. */
+export function compactNeighborFeature(visual: string, maxChars = 64): string {
+  const clean = visual.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const firstClause = clean.split(/[.;]/)[0]?.trim() ?? clean;
+  if (firstClause.length <= maxChars) return firstClause;
+  const commaParts = firstClause.split(",");
+  const lead = commaParts[0]?.trim() ?? firstClause;
+  if (lead.length >= 16 && lead.length <= maxChars) return lead;
+  const cut = firstClause.slice(0, maxChars + 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 12 ? cut.slice(0, lastSpace) : firstClause.slice(0, maxChars))
+    .replace(/[,:;-\s]+$/, "");
+}
+
+// The backend reads at most this much of the surroundings and drops the rest.
+const SURROUNDINGS_LIMIT = 640;
+
+/** The entries (nearest first) that fit the limit, whole. It stops at the first
+ *  one that does not fit, so a far place never replaces a near one. */
+function withinLimit<T>(nearestFirst: T[], text: (item: T) => string): T[] {
+  let used = 1; // the closing period
+  const end = nearestFirst.findIndex((item, i) => (used += text(item).length + (i ? 2 : 0)) > SURROUNDINGS_LIMIT);
+  return end < 0 ? nearestFirst : nearestFirst.slice(0, end);
+}
+
 /** Describe the focus's frame-mates (same parent frame) as visible backdrop —
- *  each with its real bearing from the focus + its appearance — so an entered
- *  scene stays faithful to the map's geography. Pure; empty when the focus has no
- *  mapped neighbours (cold start → the planner's own surroundings stand). */
+ *  each with its real bearing from the focus + one concise feature — so an
+ *  entered scene stays faithful to the map's geography without truncating. Pure. */
 export function describeSurroundings(
   focusId: string,
   entities: WorldEntityGeo[],
-  max = 5,
+  max = 6,
 ): string {
   const focus = entities.find((e) => e.id === focusId);
   if (!focus) return "";
@@ -96,7 +123,7 @@ export function describeSurroundings(
     )
     .map((m) => ({
       label: m.label.trim(),
-      visual: (m.visual ?? "").trim(),
+      visual: compactNeighborFeature(m.visual ?? ""),
       dir: cardinal(m.pos.x - focus.pos.x, m.pos.y - focus.pos.y),
       // nearest first, so the most relevant backdrop survives the cap
       dist: Math.hypot(m.pos.x - focus.pos.x, m.pos.y - focus.pos.y),
@@ -104,11 +131,9 @@ export function describeSurroundings(
     .sort((a, b) => a.dist - b.dist)
     .slice(0, max);
   if (mates.length === 0) return "";
-  return (
-    mates
-      .map((m) => `to the ${m.dir}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`)
-      .join("; ") + "."
-  );
+  const entry = (m: (typeof mates)[number]) =>
+    `to the ${m.dir}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`;
+  return withinLimit(mates, entry).map(entry).join("; ") + ".";
 }
 
 /** Sightline-aware surroundings for an ENTERED scene: the observer pose's view
@@ -123,7 +148,7 @@ export function describeVisibleSurroundings(
   focusId: string,
   entities: WorldEntityGeo[],
   observer: ObserverPose,
-  max = 5,
+  max = 6,
 ): { visible: string; behind: string } {
   const focus = entities.find((e) => e.id === focusId);
   if (!focus) return { visible: "", behind: "" };
@@ -159,17 +184,17 @@ export function describeVisibleSurroundings(
     if (inSight) {
       // Centre out of frame: word it by its nearest point in frame, the edge.
       const angle = Math.abs(d) <= lim ? d : Math.sign(d) * half;
-      seen.push({ label: m.label.trim(), visual: (m.visual ?? "").trim(), angle, dist });
+      seen.push({
+        label: m.label.trim(),
+        visual: compactNeighborFeature(m.visual ?? ""),
+        angle,
+        dist,
+      });
     } else {
       hidden.push({ label: m.label.trim(), dist });
     }
   }
-  // The nearest mates survive the cap, then read left to right. Screen coords
-  // (y down): a positive gaze-relative angle is to the RIGHT.
-  const shown = seen
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, max)
-    .sort((a, b) => a.angle - b.angle);
+  // Screen coords (y down): a positive gaze-relative angle is to the RIGHT.
   hidden.sort((a, b) => a.dist - b.dist);
   const side = (a: number): string =>
     a < -half * 0.6
@@ -183,11 +208,12 @@ export function describeVisibleSurroundings(
             : "straight ahead";
   const distWord = (d: number): string =>
     d < unit * 3 ? "close by" : d < unit * 8 ? "in the middle distance" : "far off";
-  const visible = shown
-    .map(
-      (m) =>
-        `${side(m.angle)} ${distWord(m.dist)}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`,
-    )
+  const entry = (m: (typeof seen)[number]) =>
+    `${side(m.angle)} ${distWord(m.dist)}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`;
+  // The nearest mates survive the caps, then read left to right.
+  const visible = withinLimit(seen.sort((a, b) => a.dist - b.dist).slice(0, max), entry)
+    .sort((a, b) => a.angle - b.angle)
+    .map(entry)
     .join("; ");
   return {
     visible: visible ? visible + "." : "",
@@ -218,6 +244,18 @@ export interface GeoTapOverride {
   view?: ViewSpec;
 }
 
+/** Whether a page's frame may be routed against the city map.
+ *  A page without sceneView only counts as the map when the caller explicitly
+ *  marks it as the root page; child pages without view data never fall back to
+ *  the city map. Pure. */
+export function isMapFrame(
+  currentView: SceneView | null | undefined,
+  opts?: { isRoot?: boolean },
+): boolean {
+  if (currentView) return currentView.level === "map";
+  return opts?.isRoot === true;
+}
+
 export function geoTapRequest(
   map: { entities: WorldEntityGeo[]; bounds: MapCrop },
   nodeId: string,
@@ -232,9 +270,13 @@ export function geoTapRequest(
   currentView?: SceneView | null,
   // Threaded to routeClick: tap = enter (skip the closeup rung). See
   // routeClick's enterDirect note; absent = the historical ladder.
-  opts?: { enterDirect?: boolean },
+  opts?: { enterDirect?: boolean; isRoot?: boolean },
 ): GeoTap | null {
   if (map.entities.length === 0) return null;
+  // A page without sceneView may only route against the city map when it is
+  // explicitly the root map page (prevents tapping an inside/uncalibrated page
+  // from opening an unrelated part of the city).
+  if (!currentView && !opts?.isRoot) return null;
   // Imported perspective images have no calibrated camera. Defer to image
   // classification rather than treating local world coordinates as map pixels.
   if (currentView && currentView.level !== "map" && !currentView.observer) return null;
@@ -439,13 +481,52 @@ export function frameCropToImageBox(
   };
 }
 
+/** The union of the footprint and the detected box on one axis. */
+function span(centre: number, size: number, start = centre, length = 0): [number, number] {
+  return [Math.min(centre - size / 2, start), Math.max(centre + size / 2, start + length)];
+}
+
+/** Compute a normalized crop box around a mapped place's stored footprint
+ *  (expanded by marginFrac per side and floored at minFrac so tiny landmarks
+ *  still carry immediate neighbours). Returns null when the place is unknown
+ *  or outside the displayed map frame. Pure. */
+export function storedPlaceBox(
+  focusId: string,
+  entities: WorldEntityGeo[],
+  frame: MapCrop,
+  marginFrac = 0.25,
+  minFrac = 0.22,
+  // The box where the detector saw the place on the page that is cropped.
+  detected?: EntityBBox,
+): { x: number; y: number; w: number; h: number } | null {
+  if (!focusId || entities.length === 0 || frame.w <= 0 || frame.h <= 0) return null;
+  const resolved = toAbsoluteEntities(entities, entities);
+  const target = resolved.find((e) => e.id === focusId);
+  if (!target) return null;
+  const cx = (target.pos.x - frame.x) / frame.w;
+  const cy = (target.pos.y - frame.y) / frame.h;
+  if (cx < 0 || cx > 1 || cy < 0 || cy > 1) return null;
+  const foot = { w: Math.max(0, target.footprint.w) / frame.w, h: Math.max(0, target.footprint.d) / frame.h };
+  // A footprint has no height, so a tall building needs the detected box too.
+  const [left, right] = span(cx, foot.w, detected?.x_pct, detected?.w_pct);
+  const [top, bottom] = span(cy, foot.h, detected?.y_pct, detected?.h_pct);
+  const w = clamp01(Math.max((right - left) * (1 + 2 * marginFrac), minFrac));
+  const h = clamp01(Math.max((bottom - top) * (1 + 2 * marginFrac), minFrac));
+  const x = clamp01(Math.min(1 - w, Math.max(0, (left + right) / 2 - w / 2)));
+  const y = clamp01(Math.min(1 - h, Math.max(0, (top + bottom) / 2 - h / 2)));
+  return { x, y, w, h };
+}
+
 /** The conditioning-region decision for a world tap (pure, unit-testable):
  *  closeup/submap → the ROUTING window itself (the reference IS the promise);
  *  a transition tap (entering the place whose closeup fills this frame) → the
- *  WHOLE image as the region; anything else → null (the classic click crop). */
+ *  WHOLE image as the region; a direct scene enter from a map frame with a
+ *  mapped entity → that place's stored box with margin; else null. */
 export function regionBoxFor(
   tap: Pick<GeoTap, "kind" | "focus_id" | "scene_view">,
   currentView: SceneView | null | undefined,
+  entities?: WorldEntityGeo[],
+  detected?: EntityBBox,
 ):
   | { box: { x: number; y: number; w: number; h: number } }
   | { whole: true }
@@ -466,6 +547,20 @@ export function regionBoxFor(
     currentView.focus_id === tap.focus_id
   ) {
     return { whole: true };
+  }
+  if (
+    tap.kind === "scene" &&
+    tap.focus_id &&
+    entities &&
+    entities.length > 0 &&
+    (!currentView || currentView.level === "map")
+  ) {
+    const frame =
+      currentView?.level === "map" && currentView.map_crop
+        ? currentView.map_crop
+        : MAP_IMAGE_FRAME;
+    const box = storedPlaceBox(tap.focus_id, entities, frame, undefined, undefined, detected);
+    if (box) return { box };
   }
   return null;
 }
@@ -496,11 +591,12 @@ export function degradedSubmapTap(
   click: ClickPoint,
   aspect: number,
   currentView?: SceneView | null,
+  opts?: { isRoot?: boolean },
 ): GeoTap | null {
   if (map.entities.length === 0) return null;
-  // Map frames only — inside an entered place the classic tap stands (its
-  // frame isn't the map the cut would continue).
-  if (currentView && currentView.level !== "map") return null;
+  // Map frames only — inside an entered place or a viewless child page, the
+  // classic tap stands (its frame isn't the map the cut would continue).
+  if (!isMapFrame(currentView, opts)) return null;
   // Same displayed-frame routing as geoTapRequest: a submap node's click
   // coords live in its crop window, not the seeded frame.
   const mapView: SceneView = {
@@ -587,11 +683,12 @@ export function wideRegionCut(
   aspect: number,
   currentView?: SceneView | null,
   minFrameFrac = 0.5,
+  opts?: { isRoot?: boolean },
 ): WideRegionCut | null {
-  // Only at the top-level map frame — inside an entered place the classic
-  // tap stands (its frame isn't the city map the cut would continue).
-  if (currentView && currentView.level !== "map") return null;
-  const tap = geoTapRequest(map, nodeId, click, aspect, undefined, currentView ?? null);
+  // Only at the top-level map frame — inside an entered place or a viewless
+  // child page, the classic tap stands.
+  if (!isMapFrame(currentView, opts)) return null;
+  const tap = geoTapRequest(map, nodeId, click, aspect, undefined, currentView ?? null, opts);
   if (!tap?.focus_id || !tap.focus_label) return null;
   const focus = map.entities.find((e) => e.id === tap.focus_id);
   if (!focus || (focus.parent_id ?? null) !== null) return null;

@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
-import { markNodeGeoExtracted, recordError, updateNodeEstimatedView } from "@/lib/db";
-import { listPriorEntitiesForExtraction, mergeExtraction } from "@/lib/world";
+import {
+  getNode, markNodeGeoExtracted,
+  recordError,
+  stampUploadedRootSceneView,
+  updateNodeEstimatedView,
+} from "@/lib/db";
+import { getWorldState, listPriorEntitiesForExtraction, mergeExtraction } from "@/lib/world";
 import {
   deriveGeoFromExtraction,
   getWorldMap,
   registerPlanToImage,
   extractionSeedTarget,
+  repointEntityGeos,
   upsertEntityGeos,
 } from "@/lib/world-map";
 import { MAP_IMAGE_FRAME } from "@/lib/geo-tap";
@@ -394,22 +400,29 @@ async function seedExtractedGeometry(
 
 async function updateEstimatedViewBestEffort(
   nodeId: string,
+  sceneView: SceneView | null,
   viewSpec: ViewSpec | null,
-): Promise<void> {
+): Promise<SceneView | null> {
   // C12: the estimator's confident camera read becomes the node's view truth
   // (never over a user pin — the db helper guards). Best-effort: a failed
   // patch must not break extraction.
-  if (!nodeId || !viewSpec) return;
+  if (!nodeId || !viewSpec) return null;
   try {
-    await updateNodeEstimatedView(nodeId, viewSpec);
+    const updated = await updateNodeEstimatedView(nodeId, viewSpec);
+    if (!updated && !sceneView) {
+      return await stampUploadedRootSceneView(nodeId, viewSpec, MAP_IMAGE_FRAME);
+    }
+    return null;
   } catch {
     // best-effort only
+    return null;
   }
 }
 
 function buildExtractionResponse(
   merged: MergedExtraction,
   planRegistration: PlanRegistrationSummary | null,
+  estimatedSceneView: SceneView | null,
   traceId: string,
 ): NextResponse {
   // Inline projection of added/updated records so the debug HUD (and any
@@ -432,6 +445,7 @@ function buildExtractionResponse(
         .map(projectName)
         .filter((e): e is EntityDigest => e !== null),
       ...(planRegistration ? { plan_registration: planRegistration } : {}),
+      ...(estimatedSceneView ? { estimated_scene_view: estimatedSceneView } : {}),
       trace_id: traceId,
     },
     { headers: { [TRACE_HEADER]: traceId } },
@@ -448,6 +462,21 @@ function buildExtractionResponse(
 //
 // Off the critical path of the next click — the client fires this fire-and-
 // forget. Failures return a non-2xx but never block UX.
+function resolveExtractionContext(
+  bodySceneView: SceneView | null | undefined,
+  nodeSceneView: SceneView | null | undefined,
+): { sceneView: SceneView | null; isInterior: boolean; focusEntityId: string | null } {
+  const sceneView = bodySceneView ?? nodeSceneView ?? null;
+  const isInterior =
+    sceneView?.place_form === "interior" || sceneView?.scale_tier === "room";
+  const focusEntityId = sceneView?.focus_id ?? null;
+  return { sceneView, isInterior, focusEntityId };
+}
+
+function failedView(node: Awaited<ReturnType<typeof getNode>>) {
+  return node?.view_verdict?.accepted === false && !node.check_waived;
+}
+
 export async function POST(req: Request, { params }: Params) {
   const { sessionId } = await params;
   const traceId = req.headers.get(TRACE_HEADER) || newTraceId();
@@ -455,6 +484,18 @@ export async function POST(req: Request, { params }: Params) {
   if (!validated.ok) return validated.res;
 
   const { modalApiUrl, body } = validated;
+  return extractNode(sessionId, traceId, body, modalApiUrl);
+}
+
+async function extractNode(sessionId: string, traceId: string, body: ValidatedExtractBody, modalApiUrl: string) {
+  const node = await getNode(body.node_id).catch(() => null);
+  if (failedView(node)) {
+    await markNodeGeoExtracted(body.node_id).catch(() => {});
+    const snapshot = await getWorldState(sessionId);
+    return buildExtractionResponse({ snapshot, added_ids: [], updated_ids: [], merged_ids: [] }, null, null, traceId);
+  }
+
+  const ctx = resolveExtractionContext(body.scene_view, node?.scene_view);
   body.image_data_url = await inlineExtractImage(body.image_data_url);
   const priorEntities = await loadPriorEntities(sessionId, body);
   const extracted = await callExtractUpstream(modalApiUrl, sessionId, body, priorEntities, traceId);
@@ -465,22 +506,32 @@ export async function POST(req: Request, { params }: Params) {
       session_id: sessionId,
       node_id: body.node_id,
       result: extracted.result,
+      options: {
+        isInterior: ctx.isInterior,
+        focusEntityId: ctx.focusEntityId,
+      },
     });
-    await updateEstimatedViewBestEffort(body.node_id, extracted.viewSpec);
+    // A failure here leaves geometry on a removed id, and nothing else.
+    await repointEntityGeos(sessionId, merged.merged_ids).catch(() => {});
+    const estimatedSceneView = await updateEstimatedViewBestEffort(
+      body.node_id,
+      body.scene_view ?? null,
+      extracted.viewSpec,
+    );
     // Geometric world (GEOMETRIC_WORLD): seed derived map coordinates from the
     // entities localized on this node — the world map populates for free.
     const { geoSeedOk, planRegistration } = await seedExtractedGeometry(
       sessionId,
       body.node_id,
       merged.snapshot.entities,
-      body.scene_view ?? null,
+      ctx.sceneView ?? estimatedSceneView,
       extracted.view,
       traceId,
     );
     // Durable "fully processed" stamp — set only after BOTH the codex merge and
     // (when applicable) geo seeding succeeded, or there was nothing to seed.
     if (geoSeedOk) await markNodeGeoExtracted(body.node_id).catch(() => {});
-    return buildExtractionResponse(merged, planRegistration, traceId);
+    return buildExtractionResponse(merged, planRegistration, estimatedSceneView, traceId);
   } catch (err) {
     return NextResponse.json(
       { error: `merge failed: ${(err as Error).message}`, trace_id: traceId },

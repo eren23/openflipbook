@@ -285,6 +285,20 @@ async function persistUploadedSeed(
     imageDataUrl: dataUrl,
     caption: seedTitle,
     traceId: uploadTrace,
+  }).then((res) => {
+    if (signal.aborted || !res?.estimatedSceneView) return;
+    const stamped = res.estimatedSceneView;
+    setPage((prev) =>
+      prev && prev.nodeId === saved.id && !prev.sceneView
+        ? { ...prev, sceneView: stamped }
+        : prev,
+    );
+    setHistory((prev) => ({
+      ...prev,
+      items: prev.items.map((p) =>
+        p.nodeId === saved.id && !p.sceneView ? { ...p, sceneView: stamped } : p,
+      ),
+    }));
   });
 }
 

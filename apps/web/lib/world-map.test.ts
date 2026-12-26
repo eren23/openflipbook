@@ -54,6 +54,8 @@ import {
   removeEntityGeos,
   upsertEntityGeos,
   registerFrames,
+  repointGeos,
+  sizeHint,
 } from "./world-map";
 
 const { applyGeoUpsert, removeAndReroot, recomputeBounds, applyEntityEdit, blastRadius, buildGeoReferences } =
@@ -867,5 +869,21 @@ describe("registerFrames", () => {
   it("refuses a frame it cannot match, and itself", () => {
     expect(registerFrames(world, "old", "missing", "x", { gate: true })).toBeNull();
     expect(registerFrames(world, "old", "old", "x", { gate: true })).toBeNull();
+  });
+});
+
+describe("merged and guessed geometry", () => {
+  const geo = (entity_id: string) => ({
+    id: `geo_${entity_id}`, entity_id, kind: "place" as const, label: "Tower", pos: { x: 1, y: 1 }, height: 22,
+    footprint: { w: 10, d: 10 }, visual: "", state: {}, confidence: 1, source: "derived" as const, updated_at: "t",
+  });
+
+  it("moves the geometry of a merged record to the survivor and keeps its id", () => {
+    expect(repointGeos([geo("new")], [{ from: "new", into: "old" }])).toEqual([{ ...geo("new"), entity_id: "old" }]);
+  });
+
+  it("does not send a guessed height as a fact", () => {
+    expect(sizeHint(geo("a"))).toEqual({ footprint: { w: 10, d: 10 }, height: 22 });
+    expect(sizeHint({ ...geo("a"), height_guessed: true })).toEqual({ footprint: { w: 10, d: 10 } });
   });
 });
