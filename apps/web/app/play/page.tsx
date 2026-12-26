@@ -87,7 +87,7 @@ import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
 import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
-import type { Page } from "@/lib/session-pages";
+import { markHistorySceneOutdated, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
@@ -2034,7 +2034,15 @@ export default function PlayPage() {
         chipsEnabled={entityChipsEnabled}
         onToggleChips={() => setEntityChipsEnabled((v) => !v)}
         overrideEnabled={worldState.overrideEnabled}
-        onMutate={async mutation => { const result = await mutateWorldEntity(mutation); if (result.ok) await geoRefetch(); return result; }}
+        onMutate={async mutation => {
+          const result = await mutateWorldEntity(mutation);
+          if (result.ok) {
+            await geoRefetch();
+            setHistory((prev) => ({ ...prev, items: markHistorySceneOutdated(prev.items) }));
+            setPage((prev) => (prev && (prev.parentId != null || prev.sceneView?.focus_id) ? { ...prev, sceneOutdated: true } : prev));
+          }
+          return result;
+        }}
         geoEditSessionId={sessionId}
         geoEditPrefill={geoEditPrefill}
         onGeoApplyToImage={geoApplyToImage}

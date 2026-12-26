@@ -37,6 +37,7 @@ export interface GenerateRequestBody {
   image_model?: string;
   max_attempts?: number;
   verify?: boolean;
+  skip_draft?: boolean;
   edit_instruction?: string;
   sketch_input?: Record<string, unknown> | null;
   edit_mask?: string;

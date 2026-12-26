@@ -295,6 +295,34 @@ function buildStrictFields(
   };
 }
 
+function buildPinnedZoomOverrides(
+  pinnedRenderMode: "place_submap" | "place_closeup" | null,
+  page: Page,
+  click: NormalizedClick,
+  worldTap: GeoTap | null,
+): Partial<GenerateRequestBody> {
+  if (!pinnedRenderMode) return {};
+  const parentFrame = page.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
+  const frac = 0.42;
+  const w = parentFrame.w * frac;
+  const h = parentFrame.h * frac;
+  const x = Math.max(parentFrame.x, Math.min(parentFrame.x + parentFrame.w - w, parentFrame.x + click.x_pct * parentFrame.w - w / 2));
+  const y = Math.max(parentFrame.y, Math.min(parentFrame.y + parentFrame.h - h, parentFrame.y + click.y_pct * parentFrame.h - h / 2));
+  const zoomView = {
+    node_id: "",
+    level: "map" as const,
+    observer: null,
+    map_crop: { x, y, w, h },
+    closeup: pinnedRenderMode === "place_closeup",
+    ...(worldTap?.focus_id ? { focus_id: worldTap.focus_id } : {}),
+  };
+  return {
+    render_mode: pinnedRenderMode,
+    scene_view: zoomView,
+    ...(pinnedRenderMode === "place_closeup" ? { suppress_map_labels: true } : {}),
+  };
+}
+
 export function buildTapGenerateBody(args: {
   page: Page;
   click: NormalizedClick;
@@ -321,6 +349,9 @@ export function buildTapGenerateBody(args: {
   geoEntities: WorldEntityGeo[];
 }): ClientGenerateBody {
   const { page, click, worldTap, condition } = args;
+  const strictFields = args.pinnedRenderMode
+    ? {}
+    : buildStrictFields(args.worldEnabled, worldTap, page);
   return {
     query: page.query,
     aspect_ratio: "16:9",
@@ -335,7 +366,7 @@ export function buildTapGenerateBody(args: {
       args.worldEntities,
       args.geoEntities,
     ),
-    ...buildStrictFields(args.worldEnabled, worldTap, page),
+    ...strictFields,
     image: args.annotated,
     parent_query: page.query,
     parent_title: page.title,
@@ -360,7 +391,7 @@ export function buildTapGenerateBody(args: {
     ...buildWorldTapFields(worldTap, args.layoutControl),
     ...buildSceneCloseupFields(args.sceneCloseup, page.nodeId ?? ""),
     ...buildWideCutFields(args.wideCut),
-    ...(args.pinnedRenderMode ? { render_mode: args.pinnedRenderMode } : {}),
+    ...buildPinnedZoomOverrides(args.pinnedRenderMode, page, click, worldTap),
     ...(args.styleAnchorStyle ? { session_style_anchor: args.styleAnchorStyle } : {}),
   };
 }

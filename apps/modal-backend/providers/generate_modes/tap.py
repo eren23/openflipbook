@@ -999,6 +999,7 @@ async def _stream_fresh_with_draft(
     target_tier = (body.image_tier or "balanced").lower()
     wants_draft = (
         env_flag("PROGRESSIVE_DRAFT", "true")
+        and not body.skip_draft
         and target_tier != "fast"
         and not body.image_model
         and image_provider.active_provider() == "fal"

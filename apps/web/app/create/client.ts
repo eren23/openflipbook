@@ -50,6 +50,7 @@ export function generateBody(input: Request, projectId: string): GenerateRequest
     aspect_ratio: "16:9",
     image_tier: "balanced",
     verify: true,
+    skip_draft: true,
     max_attempts: 1,
     web_search: false,
   };

@@ -530,6 +530,12 @@ export function usePlayUploadsAndEdits(opts: UsePlayUploadsAndEditsOptions) {
     [acceptUploadedImage, acceptImportJson, setIsDraggingFile],
   );
 
+function isolatedQuerySceneView(page: Page | null) {
+  return page?.nodeId
+    ? { scene_view: { node_id: "", level: "eye" as const, observer: null, map_crop: null } }
+    : {};
+}
+
   const submitQuery = useCallback(
     (e: FormEvent<HTMLFormElement>) => {
       e.preventDefault();
@@ -548,6 +554,7 @@ export function usePlayUploadsAndEdits(opts: UsePlayUploadsAndEditsOptions) {
         output_locale: resolveOutputLocale(outputLocale),
         ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
         ...(worldEnabled && worldDomLabels ? { suppress_map_labels: true } : {}),
+        ...isolatedQuerySceneView(page),
       });
     },
     [

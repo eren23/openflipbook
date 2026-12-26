@@ -318,6 +318,7 @@ class GenerateBody(BaseModel):
     # to the loops' hard cap server-side.
     max_attempts: int | None = None
     verify: bool | None = None
+    skip_draft: bool = False
     edit_instruction: str | None = None
     sketch_input: dict[str, Any] | None = None
     # Mask-scoped edit (EDIT_REGION, default off): an opaque PNG data URL at
