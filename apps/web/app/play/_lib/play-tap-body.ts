@@ -57,10 +57,14 @@ export interface PlaceIntent {
 /** Whether a page without stored sceneView may still count as the root city map.
  *  Child pages (parentId !== null), edits, and unclassified uploaded images
  *  never default to the city map. Pure. */
-export function isRootMapPage(page: Page | null | undefined): boolean {
+export function isRootMapPage(
+  page: Page | null | undefined,
+  geoEntities: WorldEntityGeo[] = [],
+): boolean {
   if (!page || page.parentId !== null || page.relation === "edit") return false;
-  if (page.query === "Uploaded image" && page.title === "Uploaded image") return false;
-  return true;
+  if (page.query !== "Uploaded image" || page.title !== "Uploaded image") return true;
+  // Old sessions saved no view for an uploaded map, but its places are mapped.
+  return geoEntities.some((e) => e.kind === "place" && !e.parent_id);
 }
 
 export function isHoverPointEnterable(
@@ -70,7 +74,7 @@ export function isHoverPointEnterable(
   pointer: NormalizedClick | null,
 ): boolean {
   if (!worldEnabled || geoEntities.length === 0 || !pointer) return false;
-  if (!isMapFrame(page?.sceneView, { isRoot: isRootMapPage(page) })) return false;
+  if (!isMapFrame(page?.sceneView, { isRoot: isRootMapPage(page, geoEntities) })) return false;
   const frame = page?.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
   const places = geoEntities.filter((e) => e.kind === "place");
   return focusOnMap(toAbsoluteEntities(places, geoEntities), frame, pointer) != null;
@@ -106,7 +110,7 @@ function resolveDirectGeoTap(args: {
     16 / 9,
     args.geoOverride,
     args.page.sceneView,
-    { enterDirect: TAP_ENTER_DIRECT_ENABLED, isRoot: isRootMapPage(args.page) },
+    { enterDirect: TAP_ENTER_DIRECT_ENABLED, isRoot: isRootMapPage(args.page, args.geoEntities) },
   );
 }
 
@@ -116,7 +120,7 @@ function canFallbackMapTap(
   page: Page,
 ): boolean {
   if (!worldEnabled || geoEntities.length === 0) return false;
-  return isMapFrame(page.sceneView, { isRoot: isRootMapPage(page) });
+  return isMapFrame(page.sceneView, { isRoot: isRootMapPage(page, geoEntities) });
 }
 
 export function resolveWorldTapRouting(args: {
@@ -150,7 +154,7 @@ export function resolveWorldTapRouting(args: {
     { x_pct: args.click.x_pct, y_pct: args.click.y_pct },
     16 / 9,
     args.page.sceneView,
-    { isRoot: isRootMapPage(args.page) },
+    { isRoot: isRootMapPage(args.page, args.geoEntities) },
   );
 }
 
@@ -294,12 +298,13 @@ function buildStrictFields(
   worldEnabled: boolean,
   worldTap: GeoTap | null,
   page: Page,
+  geoEntities: WorldEntityGeo[],
 ): Partial<GenerateRequestBody> {
   const strict = worldEnabled && STRICT_WORLD_ENABLED;
   const isMapScene =
     strict &&
     worldTap?.kind === "scene" &&
-    isMapFrame(page.sceneView, { isRoot: isRootMapPage(page) });
+    isMapFrame(page.sceneView, { isRoot: isRootMapPage(page, geoEntities) });
   return {
     ...(strict ? { strict_world: true } : {}),
     ...(isMapScene ? { arrival_intent: "exterior" as const } : {}),
@@ -356,7 +361,7 @@ export function buildTapGenerateBody(args: {
       args.worldEntities,
       args.geoEntities,
     ),
-    ...buildStrictFields(args.worldEnabled, worldTap, page),
+    ...buildStrictFields(args.worldEnabled, worldTap, page, args.geoEntities),
     image: args.annotated,
     parent_query: page.query,
     parent_title: page.title,

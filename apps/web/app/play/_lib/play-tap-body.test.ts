@@ -90,16 +90,16 @@ describe("map-root guard (PR 2)", () => {
       title: "Uploaded image",
       sceneView: null,
     });
-    expect(isRootMapPage(unclassifiedUpload)).toBe(false);
+    expect(isRootMapPage(unclassifiedUpload, [])).toBe(false);
     expect(
-      isHoverPointEnterable(true, entities, unclassifiedUpload, { x_pct: 0.5, y_pct: 0.5 }),
+      isHoverPointEnterable(true, [], unclassifiedUpload, { x_pct: 0.5, y_pct: 0.5 }),
     ).toBe(false);
     expect(
       resolveWorldTapRouting({
         worldEnabled: true,
         selectedPlace: undefined,
         placeIntent: null,
-        geoEntities: entities,
+        geoEntities: [],
         geoBounds: BOUNDS,
         page: unclassifiedUpload,
         click: { x_pct: 0.5, y_pct: 0.5 },
@@ -135,5 +135,20 @@ describe("map-root guard (PR 2)", () => {
       worldResolved: null,
     });
     expect(tap?.focus_id).toBe("geo_dome");
+  });
+});
+
+describe("an old session with an uploaded map", () => {
+  const upload = page({ query: "Uploaded image", title: "Uploaded image", sceneView: null });
+  const route = (geoEntities: WorldEntityGeo[]) => resolveWorldTapRouting({
+    worldEnabled: true, selectedPlace: undefined, placeIntent: null, geoEntities, geoBounds: BOUNDS,
+    page: upload, click: { x_pct: 0.5, y_pct: 0.5 }, geoOverride: undefined, worldResolved: null,
+  });
+
+  it("routes taps as before when the map already has geometry", () => {
+    const entities = [place("geo_dome", "Glass Conservatory", 50, 30)];
+    expect(isRootMapPage(upload, entities)).toBe(true);
+    expect(isHoverPointEnterable(true, entities, upload, { x_pct: 0.5, y_pct: 0.5 })).toBe(true);
+    expect(route(entities)?.focus_id).toBe("geo_dome");
   });
 });

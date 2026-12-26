@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getNode, setNodeDescentClip } from "@/lib/db";
+import { getNode, setCheckWaived, setNodeDescentClip } from "@/lib/db";
 import { descentVideoPath, isDescentClipUrl } from "@/lib/descent-clip";
 import { descentProviderUrl, storeDescentVideo } from "@/lib/descent-video-store";
 import { CreatorError } from "@/lib/creator-error";
@@ -123,17 +123,22 @@ async function authorizeNodePatch(
   return { ok: true, row };
 }
 
-// DESCENT_AUTO: store the background-generated arrival clip on the node.
-// Owner-gated (a stored URL is served to every future visitor) and
+// Two owner-only changes: lift the mark of a failed check, and (DESCENT_AUTO)
+// store the background-generated arrival clip on the node. Owner-gated (a stored URL is served to every future visitor) and
 // write-once — the clip is per-edge, not per-view.
 export async function PATCH(req: Request, { params }: Params) {
   const { id } = await params;
   const auth = await authorizeNodePatch(id);
   if (!auth.ok) return auth.res;
   const { row } = auth;
+  const body = (await req.json().catch(() => null)) as
+    | { descent_video_url?: unknown; check_waived?: unknown }
+    | null;
+  if (body?.check_waived === true) {
+    await setCheckWaived(id);
+    return NextResponse.json({ ok: true }, { headers: worldReadHeaders });
+  }
   if (row.descent_video) return savedClipResponse(descentVideoPath(id), true);
-
-  const body = (await req.json().catch(() => null)) as { descent_video_url?: unknown } | null;
   const url = body?.descent_video_url;
   if (!isDescentClipUrl(url)) {
     return NextResponse.json({ error: "invalid descent_video_url" }, { status: 400 });

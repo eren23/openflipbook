@@ -11,6 +11,7 @@ import {
   getWorldMap,
   registerPlanToImage,
   extractionSeedTarget,
+  repointEntityGeos,
   upsertEntityGeos,
 } from "@/lib/world-map";
 import { MAP_IMAGE_FRAME } from "@/lib/geo-tap";
@@ -473,7 +474,7 @@ function resolveExtractionContext(
 }
 
 function failedView(node: Awaited<ReturnType<typeof getNode>>) {
-  return node?.view_verdict?.accepted === false;
+  return node?.view_verdict?.accepted === false && !node.check_waived;
 }
 
 export async function POST(req: Request, { params }: Params) {
@@ -491,7 +492,7 @@ async function extractNode(sessionId: string, traceId: string, body: ValidatedEx
   if (failedView(node)) {
     await markNodeGeoExtracted(body.node_id).catch(() => {});
     const snapshot = await getWorldState(sessionId);
-    return buildExtractionResponse({ snapshot, added_ids: [], updated_ids: [] }, null, null, traceId);
+    return buildExtractionResponse({ snapshot, added_ids: [], updated_ids: [], merged_ids: [] }, null, null, traceId);
   }
 
   const ctx = resolveExtractionContext(body.scene_view, node?.scene_view);
@@ -507,10 +508,11 @@ async function extractNode(sessionId: string, traceId: string, body: ValidatedEx
       result: extracted.result,
       options: {
         isInterior: ctx.isInterior,
-        checkFailed: false,
         focusEntityId: ctx.focusEntityId,
       },
     });
+    // A failure here leaves geometry on a removed id, and nothing else.
+    await repointEntityGeos(sessionId, merged.merged_ids).catch(() => {});
     const estimatedSceneView = await updateEstimatedViewBestEffort(
       body.node_id,
       body.scene_view ?? null,

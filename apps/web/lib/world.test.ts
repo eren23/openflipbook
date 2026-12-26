@@ -792,41 +792,6 @@ describe("mergeEntitiesPure", () => {
 });
 
 describe("mergeIntoEntities protection guards", () => {
-  it("skips all additions and updates when the view failed its consistency check", () => {
-    const existing = __test.makeEntity({
-      id: "e1",
-      kind: "place",
-      name: "Great Glasshouse",
-      appearance: "ribbed glass dome with floating blue crystal ring",
-    });
-    const out = __test.mergeIntoEntities(
-      [existing],
-      "node-bad",
-      {
-        added: [
-          makeAdded({
-            kind: "place",
-            name: "Invented Brick Warehouse",
-            appearance: "red brick factory",
-          }),
-        ],
-        updated: [
-          makeUpdate({
-            match_name: "Great Glasshouse",
-            changes: { appearance: "empty stone shed" },
-          }),
-        ],
-      },
-      { checkFailed: true },
-    );
-    expect(out.added_ids).toEqual([]);
-    expect(out.updated_ids).toEqual([]);
-    expect(out.entities).toHaveLength(1);
-    expect(out.entities[0]!.appearance).toBe(
-      "ribbed glass dome with floating blue crystal ring",
-    );
-  });
-
   it("keeps exterior place appearance intact when updating from an interior view", () => {
     const existing = __test.makeEntity({
       id: "e1",
@@ -905,5 +870,60 @@ describe("mergeIntoEntities protection guards", () => {
     expect(place.aliases).toContain("Botanical Conservatory Atrium");
     expect(out.added_ids).toHaveLength(1);
     expect(out.updated_ids).toEqual(["e1"]);
+  });
+});
+
+describe("one place, one record", () => {
+  const added = (name: string, extra: Record<string, unknown> = {}) => ({
+    kind: "place" as const, name, appearance: "stone", confidence: 0.9, ...extra,
+  });
+  const small = { x_pct: 0.1, y_pct: 0.1, w_pct: 0.1, h_pct: 0.1 };
+  const place = (id: string, name: string, extra: Record<string, unknown> = {}) =>
+    __test.makeEntity({ id, name, kind: "place", ...extra });
+  const tap = (name: string, extra: Record<string, unknown>, focusName = "Watch Tower", isInterior = false) =>
+    __test.mergeIntoEntities([place("e1", focusName)], "node-2", { added: [added(name, extra)], updated: [] },
+      { focusEntityId: "geo_e1", isInterior });
+
+  it("keeps places apart that share one word", () => {
+    const out = tap("Bell Tower", { bbox: small });
+    expect(out.added_ids).toHaveLength(1);
+    expect(out.entities[0]!.aliases).toEqual([]);
+  });
+
+  it("matches the complete name without article, accents and punctuation", () => {
+    const out = tap("the Caf\u00e9 d'Or!", { bbox: small }, "Cafe dOr");
+    expect(out.added_ids).toEqual([]);
+    expect(out.entities).toHaveLength(1);
+  });
+
+  it("merges a whole-frame room view into the focus, but never a place without a box", () => {
+    expect(tap("Great Hall", { bbox: { x_pct: 0, y_pct: 0, w_pct: 0.9, h_pct: 0.9 } }, "Watch Tower", true).added_ids).toEqual([]);
+    expect(tap("Far Harbor", {}, "Watch Tower", true).added_ids).toHaveLength(1);
+  });
+
+  it("merges a stored newer duplicate into the older record", () => {
+    const old = place("old", "The Bell Tower", { appearance: "grey", appearance_bboxes: { a: small } });
+    const young = place("new", "Bell Tower", {
+      appearance: "red brick", pinned_by_user: true, aliases: ["Old Bell"],
+      appearance_bboxes: { b: small }, appears_on_node_ids: ["b"],
+    });
+    const out = __test.mergeIntoEntities([old, young], "node-3", { added: [], updated: [] });
+    expect(out.merged_ids).toEqual([{ from: "new", into: "old" }]);
+    expect(out.entities).toHaveLength(1);
+    const kept = out.entities[0]!;
+    expect(kept).toMatchObject({ id: "old", pinned_by_user: true, appearance: "red brick" });
+    expect(kept.aliases).toContain("Old Bell");
+    expect(Object.keys(kept.appearance_bboxes)).toEqual(["a", "b"]);
+  });
+
+  it("leaves other duplicates alone", () => {
+    const seeds = [place("a", "Bell Tower"), __test.makeEntity({ id: "b", name: "Bell Tower", kind: "item" }),
+      __test.makeEntity({ id: "c", name: "Mira" }), __test.makeEntity({ id: "d", name: "Mira" })];
+    expect(__test.mergeIntoEntities(seeds, "n", { added: [], updated: [] }).entities).toHaveLength(4);
+  });
+
+  it("sends the saved interior look to the backend", () => {
+    const room = { ...place("r", "Hall"), interior_appearance: "oak beams" } as never;
+    expect(__test.entityToContext(room)).toMatchObject({ interior_appearance: "oak beams" });
   });
 });

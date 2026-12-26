@@ -3,7 +3,7 @@ import type { GenerateRequestBody, WorldEntityGeo } from "@openflipbook/config";
 
 const mocks = vi.hoisted(() => ({ node: vi.fn(), map: vi.fn(), state: vi.fn(), bytes: vi.fn() }));
 vi.mock("./db", () => ({ getDb: async () => ({ collection: () => ({ findOne: mocks.node }) }) }));
-vi.mock("./world-map", () => ({ getWorldMap: mocks.map }));
+vi.mock("./world-map", async (load) => ({ ...(await load<object>()), getWorldMap: mocks.map }));
 vi.mock("./world", () => ({ getWorldState: mocks.state }));
 vi.mock("./r2", () => ({ getStoredBytes: mocks.bytes }));
 import { resolvePlaceGeneration } from "./place-generation";

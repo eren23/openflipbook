@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { cropBox, diveOriginPx, orderedRefs, REGION_FRAC, regionUpscale } from "./image-condition";
+import { cropBox, diveOriginPx, orderedRefs, REGION_FRAC, regionUpscale, trimRefs } from "./image-condition";
 
 /**
  * Pure core of the image-conditioning reference stack: where the region crop
@@ -145,5 +145,14 @@ describe("diveOriginPx (the dive's convergence point)", () => {
 
   it("REGION_FRAC is the conditioning default", () => {
     expect(REGION_FRAC).toBe(0.42);
+  });
+});
+
+describe("trimRefs", () => {
+  it("keeps region, identity, city crop and style, in the sent order", () => {
+    const five = { urls: ["r", "c", "p", "i", "s"], roles: ["region", "city_crop", "parent", "identity", "style"] };
+    expect(trimRefs(five, 4)).toEqual({ urls: ["r", "c", "i", "s"], roles: ["region", "city_crop", "identity", "style"] });
+    const four = { urls: ["r", "c", "i", "s"], roles: ["region", "city_crop", "identity", "style"] };
+    expect(trimRefs(four, 3)).toEqual({ urls: ["r", "c", "i"], roles: ["region", "city_crop", "identity"] });
   });
 });

@@ -214,6 +214,7 @@ export interface Neighbor {
 export interface GeoEstimate {
   pos: WorldVec2;
   height: number;
+  height_guessed?: boolean;
   footprint: { w: number; d: number };
 }
 
@@ -231,31 +232,34 @@ export interface HeightEstimateMeta {
   kind?: string;
 }
 
+// Whole words, singular and plural.
+const words = (list: string): RegExp => new RegExp(`\\b(?:${list})\\b`, "i");
+
 const HEIGHT_ARCHETYPES: ReadonlyArray<{ pattern: RegExp; ratio: number; min: number; max: number }> = [
-  { pattern: /\b(spire|lighthouse|obelisk|minaret|belfry|bell tower|watchtower|tower)\b/i, ratio: 2.2, min: 10, max: 36 },
-  { pattern: /\b(cathedral|citadel|castle|palace|glasshouse|conservatory|observatory|dome|temple|abbey|basilica)\b/i, ratio: 1.35, min: 8, max: 28 },
-  { pattern: /\b(bridge|aqueduct|wall|gate|gatehouse|bastion|arch)\b/i, ratio: 0.65, min: 5, max: 14 },
-  { pattern: /\b(hall|guild|university|library|academy|inn|tavern|mill|mansion|manor|house|workshop|theatre|theater)\b/i, ratio: 0.9, min: 5.5, max: 16 },
-  { pattern: /\b(garden|park|terrace|square|plaza|market|courtyard|harbor|harbour|quay|dock|field|meadow|river|canal|pond|lake)\b/i, ratio: 0.25, min: 1.5, max: 3.5 },
+  { pattern: words("(?:spire|lighthouse|obelisk|minaret|belfry|bell tower|watchtower|tower)s?|belfries"), ratio: 2.2, min: 10, max: 36 },
+  { pattern: words("(?:cathedral|citadel|castle|palace|glasshouse|conservatory|observatory|dome|temple|abbey|basilica)s?|conservatories|observatories"), ratio: 1.35, min: 8, max: 28 },
+  { pattern: words("(?:bridge|aqueduct|wall|gate|gatehouse|bastion)s?|arch(?:es)?"), ratio: 0.65, min: 5, max: 14 },
+  { pattern: words("(?:hall|guild|university|library|academy|inn|tavern|mill|mansion|manor|house|workshop|theatre|theater)s?|universities|libraries|academies"), ratio: 0.9, min: 5.5, max: 16 },
+  { pattern: words("(?:garden|park|terrace|square|plaza|market|courtyard|harbor|harbour|quay|dock|field|meadow|river|canal|pond|lake)s?"), ratio: 0.25, min: 1.5, max: 3.5 },
 ];
 
+/** A height from the kind of building that the name of a place says, else the default.
+ *  The description is not used: "a house with a red dome" is not a dome. */
 export function estimateArchitecturalHeight(
   footprint: { w: number; d: number },
   meta?: HeightEstimateMeta,
 ): number {
-  const text = `${meta?.label ?? ""} ${meta?.visual ?? ""}`.trim();
+  const isPlace = !meta?.kind || meta.kind === "place";
+  const rule = isPlace && HEIGHT_ARCHETYPES.find((r) => r.pattern.test(meta?.label ?? ""));
+  if (!rule) return DEFAULT_HEIGHT;
   const span = Math.max(footprint.w, footprint.d, 1);
-  if (!text) return DEFAULT_HEIGHT;
-  for (const rule of HEIGHT_ARCHETYPES) {
-    if (rule.pattern.test(text)) {
-      return Number(clamp(span * rule.ratio, rule.min, rule.max).toFixed(2));
-    }
-  }
-  return Number(clamp(span * 0.7, 3, 12).toFixed(2));
+  return Number(clamp(span * rule.ratio, rule.min, rule.max).toFixed(2));
 }
 
-function resolvedHeight(footprint: { w: number; d: number }, meta?: HeightEstimateMeta): number {
-  return meta ? estimateArchitecturalHeight(footprint, meta) : DEFAULT_HEIGHT;
+/** `measured` is the height that the picture shows (0 = none). */
+function withHeight(measured: number, footprint: { w: number; d: number }, meta?: HeightEstimateMeta) {
+  const height = Math.max(measured, estimateArchitecturalHeight(footprint, meta));
+  return { height, ...(height > measured ? { height_guessed: true } : {}) };
 }
 
 function estimateMapGeo(
@@ -276,14 +280,14 @@ function estimateMapGeo(
     return {
       pos,
       footprint: { w, d },
-      height: Math.max(bbox.h_pct * crop.h * foreshorten, resolvedHeight({ w, d }, meta)),
+      ...withHeight(bbox.h_pct * crop.h * foreshorten, { w, d }, meta),
     };
   }
   const footprint = {
     w: Math.max(bbox.w_pct * crop.w, 0.5),
     d: Math.max(bbox.h_pct * crop.h, 0.5),
   };
-  return { pos, footprint, height: resolvedHeight(footprint, meta) };
+  return { pos, footprint, ...withHeight(0, footprint, meta) };
 }
 
 export function estimateGeoFromBBox(
@@ -302,7 +306,7 @@ export function estimateGeoFromBBox(
   const footprint = { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT };
   const obs = view.observer;
   if (!obs) {
-    return { pos: { x: cx, y: cy }, footprint, height: resolvedHeight(footprint, meta) };
+    return { pos: { x: cx, y: cy }, footprint, ...withHeight(0, footprint, meta) };
   }
   const halfFov = obs.fov / 2;
   const bearing = obs.gaze + Math.atan((cx - 0.5) * 2 * Math.tan(halfFov));
@@ -316,7 +320,7 @@ export function estimateGeoFromBBox(
       y: obs.pos.y + dist * Math.sin(bearing),
     },
     footprint,
-    height: resolvedHeight(footprint, meta),
+    ...withHeight(0, footprint, meta),
   };
 }
 

@@ -3,7 +3,7 @@ import type { GenerateRequestBody } from "@openflipbook/config";
 import { locationPhrase } from "@/lib/location-phrase";
 import { inlineStoredImage } from "@/lib/r2";
 import { resolveEntitiesForPrompt } from "@/lib/world";
-import { getWorldMap } from "@/lib/world-map";
+import { getWorldMap, sizeHint } from "@/lib/world-map";
 import { modalAuthHeaders, modalUrl as joinModalUrl } from "@/lib/modal";
 import { verifyOwnerReadonly } from "@/lib/session-owner";
 import {
@@ -163,7 +163,7 @@ async function attachGeoHints(sessionId: string, worldContext: WorldContextEntry
     const sizeById = new Map(
       geo.entities
         .filter((g) => g.entity_id)
-        .map((g) => [g.entity_id as string, { footprint: g.footprint, height: g.height }]),
+        .map((g) => [g.entity_id as string, sizeHint(g)]),
     );
     // Spatial half of continuity: a compass phrase from the TOP-LEVEL
     // geos only (a nested geo's pos is in its parent's local frame —
@@ -175,10 +175,7 @@ async function attachGeoHints(sessionId: string, worldContext: WorldContextEntry
     );
     for (const wc of worldContext) {
       const s = sizeById.get(wc.id);
-      if (s) {
-        wc.footprint = s.footprint;
-        wc.height = s.height;
-      }
+      if (s) Object.assign(wc, s);
       const hint = hintById.get(wc.id);
       if (hint) wc.location_hint = hint;
     }
@@ -195,6 +192,7 @@ async function resolveWorldContext(parsed: GenerateRequestBody): Promise<WorldCo
     parentTitle: parsed.parent_title ?? null,
     parentQuery: parsed.parent_query ?? null,
     parentNodeId: parsed.current_node_id || null,
+    subject: parsed.prefetched_subject ?? null,
   });
   if (worldContext.length === 0) return null;
   await attachGeoHints(parsed.session_id, worldContext);

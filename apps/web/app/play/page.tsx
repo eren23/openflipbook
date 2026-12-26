@@ -1067,6 +1067,33 @@ export default function PlayPage() {
     });
   }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor]);
 
+  // The owner's way out of a failed check: lift the mark and save that on the page.
+  const waiveCheck = useCallback(() => {
+    const nodeId = page?.nodeId;
+    if (!nodeId) return;
+    setEditVerdictChip(null);
+    setPage((prev) => (prev?.nodeId === nodeId ? { ...prev, checkWaived: true } : prev));
+    setHistory((prev) => ({
+      ...prev,
+      items: prev.items.map((p) => (p.nodeId === nodeId ? { ...p, checkWaived: true } : p)),
+    }));
+    const notSaved = () => setError("Could not save that choice. It holds only until you reload.");
+    void fetch(`/api/nodes/${nodeId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ check_waived: true }),
+    }).then((res) => (res.ok ? undefined : notSaved()), notSaved);
+  }, [page?.nodeId]);
+  const waiveCheckButton = isFailedCheckPage(page) && page?.nodeId && (
+    <button
+      type="button"
+      className="rounded-full bg-white/15 px-2.5 py-0.5 font-medium hover:bg-white/25"
+      onClick={waiveCheck}
+    >
+      Use it anyway
+    </button>
+  );
+
   const {
     descentParentImage,
     disconnectStream,
@@ -1082,6 +1109,7 @@ export default function PlayPage() {
     clipPrompt,
     setClipState,
     setError,
+    setEditVerdictChip,
     setPage,
     setHistory,
     startObjectClipRef,
@@ -1462,6 +1490,7 @@ export default function PlayPage() {
                 // overflowed narrow screens and overlapped the toolbar chips.
                 <div className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-full bg-black/70 px-3 py-1 text-xs text-white">
                   <span>{editVerdictChip.text}</span>
+                  {waiveCheckButton}
                   {editVerdictChip.revertTo && (
                     <button
                       type="button"
@@ -1504,6 +1533,7 @@ export default function PlayPage() {
                       ↩ Retry from previous view
                     </button>
                   )}
+                  {waiveCheckButton}
                 </div>
               )}
 
@@ -2000,7 +2030,7 @@ export default function PlayPage() {
       )}
 
       {STREET_WALK_ENABLED && page?.nodeId && page.imageDataUrl && page.sceneView?.level === "street" && (
-        <StreetWalkPlayer key={page.nodeId} nodeId={page.nodeId} imageUrl={page.imageDataUrl} title={page.title} disabled={phase === "generating" || spatialPending}/>
+        <StreetWalkPlayer key={page.nodeId} nodeId={page.nodeId} imageUrl={page.imageDataUrl} title={page.title} disabled={phase === "generating" || spatialPending || isFailedCheckPage(page)}/>
       )}
 
       {page?.nodeId && (

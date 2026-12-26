@@ -75,6 +75,8 @@ export interface WorldEntityGeo {
   label: string;
   pos: WorldVec2;
   height: number;
+  /** The picture does not show the height: it is a guess or the default. */
+  height_guessed?: boolean;
   elevation?: number;
   footprint: { w: number; d: number };
   scale?: number;

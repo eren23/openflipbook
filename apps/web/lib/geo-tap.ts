@@ -1,4 +1,5 @@
 import type {
+  EntityBBox,
   MapCrop,
   ObserverPose,
   ProjectedEntity,
@@ -94,6 +95,17 @@ export function compactNeighborFeature(visual: string, maxChars = 64): string {
     .replace(/[,:;-\s]+$/, "");
 }
 
+// The backend reads at most this much of the surroundings and drops the rest.
+const SURROUNDINGS_LIMIT = 640;
+
+/** The entries (nearest first) that fit the limit, whole. It stops at the first
+ *  one that does not fit, so a far place never replaces a near one. */
+function withinLimit<T>(nearestFirst: T[], text: (item: T) => string): T[] {
+  let used = 1; // the closing period
+  const end = nearestFirst.findIndex((item, i) => (used += text(item).length + (i ? 2 : 0)) > SURROUNDINGS_LIMIT);
+  return end < 0 ? nearestFirst : nearestFirst.slice(0, end);
+}
+
 /** Describe the focus's frame-mates (same parent frame) as visible backdrop —
  *  each with its real bearing from the focus + one concise feature — so an
  *  entered scene stays faithful to the map's geography without truncating. Pure. */
@@ -119,11 +131,9 @@ export function describeSurroundings(
     .sort((a, b) => a.dist - b.dist)
     .slice(0, max);
   if (mates.length === 0) return "";
-  return (
-    mates
-      .map((m) => `to the ${m.dir}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`)
-      .join("; ") + "."
-  );
+  const entry = (m: (typeof mates)[number]) =>
+    `to the ${m.dir}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`;
+  return withinLimit(mates, entry).map(entry).join("; ") + ".";
 }
 
 /** Sightline-aware surroundings for an ENTERED scene: the observer pose's view
@@ -184,12 +194,7 @@ export function describeVisibleSurroundings(
       hidden.push({ label: m.label.trim(), dist });
     }
   }
-  // The nearest mates survive the cap, then read left to right. Screen coords
-  // (y down): a positive gaze-relative angle is to the RIGHT.
-  const shown = seen
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, max)
-    .sort((a, b) => a.angle - b.angle);
+  // Screen coords (y down): a positive gaze-relative angle is to the RIGHT.
   hidden.sort((a, b) => a.dist - b.dist);
   const side = (a: number): string =>
     a < -half * 0.6
@@ -203,11 +208,12 @@ export function describeVisibleSurroundings(
             : "straight ahead";
   const distWord = (d: number): string =>
     d < unit * 3 ? "close by" : d < unit * 8 ? "in the middle distance" : "far off";
-  const visible = shown
-    .map(
-      (m) =>
-        `${side(m.angle)} ${distWord(m.dist)}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`,
-    )
+  const entry = (m: (typeof seen)[number]) =>
+    `${side(m.angle)} ${distWord(m.dist)}, ${m.label}${m.visual ? ` (${m.visual})` : ""}`;
+  // The nearest mates survive the caps, then read left to right.
+  const visible = withinLimit(seen.sort((a, b) => a.dist - b.dist).slice(0, max), entry)
+    .sort((a, b) => a.angle - b.angle)
+    .map(entry)
     .join("; ");
   return {
     visible: visible ? visible + "." : "",
@@ -475,6 +481,11 @@ export function frameCropToImageBox(
   };
 }
 
+/** The union of the footprint and the detected box on one axis. */
+function span(centre: number, size: number, start = centre, length = 0): [number, number] {
+  return [Math.min(centre - size / 2, start), Math.max(centre + size / 2, start + length)];
+}
+
 /** Compute a normalized crop box around a mapped place's stored footprint
  *  (expanded by marginFrac per side and floored at minFrac so tiny landmarks
  *  still carry immediate neighbours). Returns null when the place is unknown
@@ -485,6 +496,8 @@ export function storedPlaceBox(
   frame: MapCrop,
   marginFrac = 0.25,
   minFrac = 0.22,
+  // The box where the detector saw the place on the page that is cropped.
+  detected?: EntityBBox,
 ): { x: number; y: number; w: number; h: number } | null {
   if (!focusId || entities.length === 0 || frame.w <= 0 || frame.h <= 0) return null;
   const resolved = toAbsoluteEntities(entities, entities);
@@ -493,12 +506,14 @@ export function storedPlaceBox(
   const cx = (target.pos.x - frame.x) / frame.w;
   const cy = (target.pos.y - frame.y) / frame.h;
   if (cx < 0 || cx > 1 || cy < 0 || cy > 1) return null;
-  const rawW = Math.max(0, target.footprint.w) / frame.w;
-  const rawH = Math.max(0, target.footprint.d) / frame.h;
-  const w = clamp01(Math.max(rawW * (1 + 2 * marginFrac), minFrac));
-  const h = clamp01(Math.max(rawH * (1 + 2 * marginFrac), minFrac));
-  const x = clamp01(Math.min(1 - w, Math.max(0, cx - w / 2)));
-  const y = clamp01(Math.min(1 - h, Math.max(0, cy - h / 2)));
+  const foot = { w: Math.max(0, target.footprint.w) / frame.w, h: Math.max(0, target.footprint.d) / frame.h };
+  // A footprint has no height, so a tall building needs the detected box too.
+  const [left, right] = span(cx, foot.w, detected?.x_pct, detected?.w_pct);
+  const [top, bottom] = span(cy, foot.h, detected?.y_pct, detected?.h_pct);
+  const w = clamp01(Math.max((right - left) * (1 + 2 * marginFrac), minFrac));
+  const h = clamp01(Math.max((bottom - top) * (1 + 2 * marginFrac), minFrac));
+  const x = clamp01(Math.min(1 - w, Math.max(0, (left + right) / 2 - w / 2)));
+  const y = clamp01(Math.min(1 - h, Math.max(0, (top + bottom) / 2 - h / 2)));
   return { x, y, w, h };
 }
 
@@ -511,6 +526,7 @@ export function regionBoxFor(
   tap: Pick<GeoTap, "kind" | "focus_id" | "scene_view">,
   currentView: SceneView | null | undefined,
   entities?: WorldEntityGeo[],
+  detected?: EntityBBox,
 ):
   | { box: { x: number; y: number; w: number; h: number } }
   | { whole: true }
@@ -543,7 +559,7 @@ export function regionBoxFor(
       currentView?.level === "map" && currentView.map_crop
         ? currentView.map_crop
         : MAP_IMAGE_FRAME;
-    const box = storedPlaceBox(tap.focus_id, entities, frame);
+    const box = storedPlaceBox(tap.focus_id, entities, frame, undefined, undefined, detected);
     if (box) return { box };
   }
   return null;

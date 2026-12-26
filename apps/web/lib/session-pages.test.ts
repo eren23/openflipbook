@@ -2,6 +2,8 @@ import type { SceneView } from "@openflipbook/config";
 import { describe, expect, it } from "vitest";
 
 import {
+  FAILED_CHECK_MSG,
+  failedCheckChip,
   foldSceneViewStamp,
   isFailedCheckPage,
   nodeToPage,
@@ -131,5 +133,19 @@ describe("foldSceneViewStamp (SSE final's interior arrival stamp)", () => {
     expect(folded).toEqual({ ...prior, scale_tier: "room", place_form: "interior" });
     expect(folded?.place_form).toBe("interior");
     expect(folded?.focus_id).toBe("geo_e1"); // the frame the stamp anchors to
+  });
+});
+
+describe("the mark of a failed check", () => {
+  const failed = wire({ view_verdict: { accepted: false } as never, parent_id: "p" });
+
+  it("gives the same short message for every use as a source", () => {
+    expect(failedCheckChip(nodeToPage(failed))).toEqual({ text: FAILED_CHECK_MSG, revertTo: "p" });
+  });
+
+  it("is lifted when the owner chose to use the picture anyway", () => {
+    const page = nodeToPage({ ...failed, check_waived: true });
+    expect(isFailedCheckPage(page)).toBe(false);
+    expect(failedCheckChip(page)).toBeNull();
   });
 });

@@ -118,18 +118,59 @@ function buildOptionalNodeFields(body: CreateBody) {
   };
 }
 
+// The client sends these records, so only the known fields are kept, with limits.
+const MAX_RECORDS = 12;
+const text = (v: unknown): string | null => (typeof v === "string" ? v.slice(0, 200) : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+type Raw = Record<string, unknown>;
+
+function cleanRecords<T>(value: unknown, clean: (r: Raw) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((r: unknown) => (r && typeof r === "object" ? clean(r as Raw) : null))
+    .filter((r): r is T => r !== null)
+    .slice(0, MAX_RECORDS);
+}
+
+function cleanSentRef(r: Raw): SentRefRecord | null {
+  const role = text(r.role);
+  const sha256 = text(r.sha256);
+  const bytes = num(r.bytes);
+  return role === null || sha256 === null || bytes === null ? null : { role, sha256, bytes };
+}
+
+function cleanRejected(r: Raw): RejectedAttemptRecord | null {
+  const attempt = num(r.attempt);
+  const sha256 = text(r.sha256);
+  if (attempt === null || sha256 === null) return null;
+  return {
+    attempt,
+    sha256,
+    same_place: num(r.same_place),
+    conformance: num(r.conformance),
+    medium: num(r.medium),
+    detail: num(r.detail),
+    interior: num(r.interior),
+    rationale: text(r.rationale) ?? "",
+  };
+}
+
+function cleanProvenance(body: CreateBody) {
+  const sent_refs = cleanRecords(body.sent_refs, cleanSentRef);
+  const rejected_attempts = cleanRecords(body.rejected_attempts, cleanRejected);
+  return {
+    ...(sent_refs.length ? { sent_refs } : {}),
+    ...(rejected_attempts.length ? { rejected_attempts } : {}),
+  };
+}
+
 function buildSpatialNodeFields(body: CreateBody) {
   return {
     relation: body.relation ?? "descend",
     scale: body.scale ?? "peer",
     scale_tier: body.scale_tier ?? null,
     view_verdict: body.view_verdict ?? null,
-    ...(Array.isArray(body.sent_refs) && body.sent_refs.length
-      ? { sent_refs: body.sent_refs.slice(0, 8) }
-      : {}),
-    ...(Array.isArray(body.rejected_attempts) && body.rejected_attempts.length
-      ? { rejected_attempts: body.rejected_attempts.slice(0, 6) }
-      : {}),
+    ...cleanProvenance(body),
     grounding: cleanGrounding(body.grounding),
   };
 }
