@@ -84,8 +84,6 @@ _SCRUB = (
     # so a host kill-switch can't flip the routing tests).
     "INTERIOR_ENTERS",
     "INTERIOR_ACCEPT",
-    # View grammar (default ON — same hermeticity reasoning).
-    "VIEW_GRAMMAR",
     "FAL_ENTER_MODEL",
     "FAL_ENTER_MODEL_STEEP",
     # The render loop (default ON for deliberate-camera enters — scrub for

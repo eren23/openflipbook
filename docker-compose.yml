@@ -224,6 +224,7 @@ services:
       R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-/api/blobs}
       WORLD_MODE: ${WORLD_MODE:-true}
       WORLD_IDENTITY_STRICT: ${WORLD_IDENTITY_STRICT:-false}
+      RENDER_EVIDENCE: ${RENDER_EVIDENCE:-true}
     ports:
       - "3000:3000"
     depends_on:
