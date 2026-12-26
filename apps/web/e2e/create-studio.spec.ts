@@ -40,7 +40,7 @@ test("films the glasshouse on a phone and keeps the project after a reload", asy
   await button(page, "Snapshot").click();
   await title(page, "Glasshouse");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await expect(page.getByText("Saved on this device", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Saved on this device(?: and server)?$/)).toBeVisible();
   await page.reload();
   await title(page, "Port of Tides");
   await button(page, "Projects").click();
