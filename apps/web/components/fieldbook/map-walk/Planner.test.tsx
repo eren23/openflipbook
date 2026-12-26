@@ -172,3 +172,15 @@ it("draws the selected viewpoint and its predecessor cue on a local PNG guide", 
   click("Save guide for camera 2");
   await screen.findByText(/Check the map and save/);
 });
+
+it("updates the nearest map outlines when a camera changes and hides them without a path", () => {
+  render(<Editor value={{ ...book, points: [...points, { x: 0.75, y: 0.25 }] }} />);
+  const cue = () => screen.getByText(/Closest map outlines/).parentElement!.textContent;
+  expect(cue()).toContain("1 → 2 · Tower (20 px) · Arch (220 px)");
+  click("2");
+  expect(cue()).toContain("2 → 3 · Arch (0 px) · Tower (20 px)");
+  click("3");
+  expect(cue()).toContain("2 → 3 · Arch (0 px)");
+  click("Clear");
+  expect(screen.queryByText(/Closest map outlines/)).toBeNull();
+});

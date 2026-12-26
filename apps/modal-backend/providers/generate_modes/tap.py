@@ -17,7 +17,7 @@ import dataclasses
 import hashlib
 import os
 import time as _time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from providers.image import GeneratedImage
     from providers.judge import JudgeResult
     from providers.prompt_library.types import ViewSpec as ViewSpecDict
-    from providers.render_loop import Attempt
+    from providers.render_loop import Attempt, Rendered
 
 
 _ENTER_AS_TO_RENDER: dict[str, str] = {
@@ -143,13 +143,50 @@ def _verdict_from_attempt(a: Attempt, attempts: int, accepted: bool) -> ViewVerd
     return verdict if any(x is not None for x in axes) else None
 
 
-def _collect_sent_refs(refs: list[tuple[str, str | None]]) -> list[SentRefRecord]:
+@dataclass
+class _TapEvidence:
+    enabled: bool
+    refs: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    rejected: list[tuple[int, Rendered, str]] = dataclasses.field(default_factory=list)
+
+    def reference(self, role: str, url: str | None) -> None:
+        if self.enabled and url and url.startswith("data:image/"):
+            self.refs.append((role, url))
+
+    def candidate(
+        self, index: int, image: Rendered, accepted: bool = False, *, role: str = "rejected"
+    ) -> None:
+        if self.enabled and not accepted:
+            self.rejected.append((index + 1, image, role))
+
+    def finish_strict(self, accepted: bool) -> None:
+        # The strict loop stops at the first accepted image.
+        if accepted and self.rejected:
+            self.rejected.pop()
+
+    def frames(self, sse: Callable[..., bytes], trace_id: str) -> Iterator[bytes]:
+        for role, url in self.refs:
+            yield sse({"type": "private_evidence", "role": role, "data_url": url}, trace_id)
+        for attempt, image, role in self.rejected:
+            yield sse({
+                "type": "private_evidence",
+                "role": role,
+                "attempt": attempt,
+                "data_url": image_provider.encode_data_url(image.jpeg_bytes, getattr(image, "mime_type", "image/jpeg")),
+            }, trace_id)
+
+
+def _collect_sent_refs(
+    refs: list[tuple[str, str | None]], evidence: _TapEvidence | None = None,
+) -> list[SentRefRecord]:
     from providers.render_loop import data_url_bytes
 
     records: list[SentRefRecord] = []
     for role, url in refs:
         raw = data_url_bytes(url)
         if raw:
+            if evidence:
+                evidence.reference(role, url)
             records.append({"role": role, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
     return records
 
@@ -219,6 +256,7 @@ async def _race_preview(q: _asyncio.Queue[bytes], task: _asyncio.Future) -> byte
 
 @dataclass(frozen=True)
 class _TapHooks:
+    evidence: _TapEvidence
     started: float
     effective_web_search: bool
     ingress_timeout_s: float
@@ -909,6 +947,7 @@ async def _run_strict_tap(
             model=rendered.model,
             provider_request_id=rendered.provider_request_id,
         )
+        hooks.evidence.candidate(index, rendered)
         return rendered
 
     async def _strict_ground(img: GeneratedImage) -> dict[str, Any] | None:
@@ -934,6 +973,11 @@ async def _run_strict_tap(
         map_zoom=rp.use_continuation and rp.zoom_register == "map",
         grounding=_strict_ground if body.expected_layout else None,
     )
+    sent_refs = _collect_sent_refs([
+        ("region" if refs.context else "context", refs.source),
+        ("region", refs.identity), ("context", refs.context), ("layout", rp.enter_layout_ref),
+    ], hooks.evidence)
+    hooks.evidence.finish_strict(verified.verdict["accepted"])
     if not verified.verdict["accepted"]:
         return _RenderOutcome(
             error_event={
@@ -946,10 +990,7 @@ async def _run_strict_tap(
         view_verdict=verified.verdict,
         strict_grounding=verified.grounding,
         strict_final_prompt=strict_prompt,
-        refs=_collect_sent_refs([
-            ("region" if refs.context else "context", refs.source),
-            ("region", refs.identity), ("context", refs.context), ("layout", rp.enter_layout_ref),
-        ]),
+        refs=sent_refs,
     )
 
 
@@ -1020,6 +1061,21 @@ async def _decide_zoom(
     )
 
 
+def _zoom_limits(register: str) -> tuple[bool, float, float, int]:
+    is_map = register == "map"
+    accept = _env_float("TAP_ZOOM_MAP_ACCEPT", 5.0) if is_map else _env_float("TAP_ZOOM_ACCEPT", 6.0)
+    detail_accept = _env_float("TAP_ZOOM_DETAIL_ACCEPT", 6.0)
+    try:
+        samples = max(1, int(os.environ.get("TAP_ZOOM_MAP_SAMPLES", "3"))) if is_map else 1
+    except ValueError:
+        samples = 3 if is_map else 1
+    return is_map, accept, detail_accept, samples
+
+
+def _zoom_rank(v: JudgeResult, d: JudgeResult | None) -> float:
+    return v.score if d is None else min(v.score, d.score)
+
+
 async def _judged_zoom_task(
     body: GenerateBody,
     rp: _RenderPlan,
@@ -1040,33 +1096,27 @@ async def _judged_zoom_task(
     from providers import judge, render_loop
 
     region_bytes = render_loop.data_url_bytes(region_ref)
+    hooks.evidence.reference("region", region_ref if region_bytes else None)
     if body.verify is False or region_bytes is None:
         return _RenderOutcome(image=first)
 
-    is_map = rp.zoom_register == "map"
-    accept = _env_float("TAP_ZOOM_MAP_ACCEPT", 5.0) if is_map else _env_float("TAP_ZOOM_ACCEPT", 6.0)
-    detail_accept = _env_float("TAP_ZOOM_DETAIL_ACCEPT", 6.0)
-    try:
-        samples = max(1, int(os.environ.get("TAP_ZOOM_MAP_SAMPLES", "3"))) if is_map else 1
-    except ValueError:
-        samples = 3 if is_map else 1
+    is_map, accept, detail_accept, samples = _zoom_limits(rp.zoom_register)
     step_in = _same_place_judge_for(hooks, judge, _source_kind_for(body))
 
     def _ok(v: JudgeResult, d: JudgeResult | None) -> bool:
         return v.score >= accept and (d is None or d.score >= detail_accept)
-
-    def _rank(v: JudgeResult, d: JudgeResult | None) -> float:
-        return v.score if d is None else min(v.score, d.score)
 
     try:
         v1, d1 = await _score_zoom_pair(
             first.jpeg_bytes, region_bytes, step_in, samples=samples, detail_on=is_map, judge_mod=judge
         )
     except Exception as exc:
+        hooks.evidence.candidate(0, first, role="unjudged")
         log("warn", "tap.zoom_judge_failed", attempt=1, error=f"{type(exc).__name__}: {exc}")
         return _RenderOutcome(image=first)
 
     ok1 = _ok(v1, d1)
+    hooks.evidence.candidate(0, first, ok1)
     log("info", "tap.zoom_judge", attempt=1, score=v1.score, legibility=d1.score if d1 else None, accepted=ok1)
     remaining = hooks.ingress_timeout_s - 120.0 - (_time.perf_counter() - hooks.started)
     await _decide_zoom(body.session_id, rp.zoom_register, 1, v1, d1, ok1, not ok1 and remaining >= 45.0)
@@ -1074,19 +1124,23 @@ async def _judged_zoom_task(
         return _RenderOutcome(image=first, view_verdict=_zoom_receipt(v1, d1, 1, ok1))
 
     retry_instr = _zoom_retry_instruction(rp.zoom_instruction, v1, d1, accept, detail_accept)
+    second = None
     try:
         second = await _render_zoom(retry_instr)
         v2, d2 = await _score_zoom_pair(
             second.jpeg_bytes, region_bytes, step_in, samples=samples, detail_on=is_map, judge_mod=judge
         )
     except Exception as exc:
+        if second is not None:
+            hooks.evidence.candidate(1, second, role="unjudged")
         log("warn", "tap.zoom_retry_failed", attempt=2, error=f"{type(exc).__name__}: {exc}")
         return _RenderOutcome(image=first, view_verdict=_zoom_receipt(v1, d1, 2, False))
 
     ok2 = _ok(v2, d2)
+    hooks.evidence.candidate(1, second, ok2)
     log("info", "tap.zoom_judge", attempt=2, score=v2.score, legibility=d2.score if d2 else None, accepted=ok2)
     await _decide_zoom(body.session_id, rp.zoom_register, 2, v2, d2, ok2, False)
-    keep_second = _rank(v2, d2) >= _rank(v1, d1)
+    keep_second = _zoom_rank(v2, d2) >= _zoom_rank(v1, d1)
     chosen_img = second if keep_second else first
     chosen_verdict = _zoom_receipt(v2, d2, 2, ok2) if keep_second else _zoom_receipt(v1, d1, 2, False)
     return _RenderOutcome(image=chosen_img, view_verdict=chosen_verdict)
@@ -1174,7 +1228,7 @@ async def _stream_enter_edit(
     sent_refs = _collect_sent_refs([
         ("region", enter_source), ("identity", enter_identity_ref), ("city_crop", rp.enter_city_ref),
         ("style", enter_style_ref if rp.enter_family != "kontext" else None), ("layout", rp.enter_layout_ref),
-    ])
+    ], hooks.evidence)
     view_loop = rp.enter_view is not None and body.verify is not False
     log(
         "info",
@@ -1245,6 +1299,7 @@ async def _stream_enter_edit(
             yield await progress_frame(hooks.sse, att.image.jpeg_bytes, att.index, trace_id)
             continue
         attempts.append(att)
+        hooks.evidence.candidate(att.index, att.image, att.accepted)
         if (
             not att.accepted
             and att.conformance is not None
@@ -1465,6 +1520,7 @@ async def stream_tap(
     _run_grounding: Callable[..., Awaitable[tuple[Any, dict[str, Any] | None]]],
 ) -> AsyncIterator[bytes]:
     hooks = _TapHooks(
+        evidence=_TapEvidence(body.capture_evidence),
         started=started,
         effective_web_search=effective_web_search,
         ingress_timeout_s=ingress_timeout_s,
@@ -1515,6 +1571,8 @@ async def stream_tap(
     async for frame in _execute_render(body, ctx, rp, trace_id, hooks, outcomes):
         yield frame
     outcome = outcomes[0]
+    for private_frame in hooks.evidence.frames(_sse, trace_id):
+        yield private_frame
     if outcome.error_event is not None:
         yield _sse(outcome.error_event, trace_id)
         return

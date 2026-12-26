@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { direct, estimate, scan, subjects } from "./instructions";
+import { direct, estimate, nearestOutlines, scan, subjects } from "./instructions";
 import type { Book, Camera, Source } from "./route";
 
 type Props = {
@@ -51,6 +51,17 @@ function Budget({ count }: { count: number }) {
         quote and the available balance before you generate.
       </p>
     </details>
+  );
+}
+
+function MapGaps(props: Props) {
+  const leg = nearestOutlines(props);
+  if (!leg) return null;
+  return (
+    <p aria-live="polite">
+      <strong>Closest map outlines to path {leg.from} → {leg.to}</strong>
+      {" · " + leg.matches.map(({ label, gap }) => label + " (" + Math.round(gap) + " px)").join(" · ")}
+    </p>
   );
 }
 
@@ -126,6 +137,7 @@ export default function Director(props: Props) {
               </button>
             ))}
           </div>
+          <MapGaps {...props} />
           <p>Angles use the map and camera {active + 1}. A landmark can be out of sight at street level.</p>
         </>
       )}
