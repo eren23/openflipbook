@@ -7,6 +7,7 @@ is never invoked.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -1246,6 +1247,29 @@ async def test_extract_entities_returns_added(monkeypatch: pytest.MonkeyPatch) -
     res = await llm.extract_entities("data:image/jpeg;base64,abc", "The Lighthouse")
     assert len(res.added) == 1
     assert res.added[0].name == "Mira"
+
+
+async def test_a_place_is_saved_without_words_about_the_drawing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    look = "A square stone tower with a pointed roof, rendered in sepia ink on aged parchment."
+    parchment = "A treasure map drawn in sepia ink on aged parchment."
+    reply = {
+        "added": [
+            {"kind": "place", "name": "The Keep", "appearance": look},
+            {"kind": "item", "name": "The Map", "appearance": parchment},
+        ],
+        "updated": [{"match_name": "The Old Tower", "changes": {"appearance": look}, "confidence": 0.9}],
+    }
+    fake = _FakeClient([_fake_response(content=json.dumps(reply))])
+    monkeypatch.setattr(llm, "_client", lambda: fake)
+    res = await llm.extract_entities("data:image/jpeg;base64,abc", "The Castle")
+    clean = "A square stone tower with a pointed roof."
+    assert res.added[0].appearance == clean
+    assert res.added[1].appearance == parchment  # for a thing, ink and paper can be the thing itself
+    # An update names no kind, so it stays. The tap cleans it before use.
+    assert res.updated[0].changes["appearance"] == look
+    assert "never the drawing" in str(fake.chat.completions.calls[0]["messages"])
 
 
 async def test_plan_page_builds_plan(monkeypatch: pytest.MonkeyPatch) -> None:

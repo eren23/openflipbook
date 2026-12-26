@@ -10,6 +10,11 @@ from __future__ import annotations
 
 MEDIUM_GUARD = "NOT a photograph, no photorealism"
 LETTERING_GUARD = "Keep any lettering sparse and legible — no garbled text."
+# A view from the street has no map names. Without this, the painter copies the
+# names of the map into the picture (live 2026-12-26: three pages of three).
+SCENE_LETTERING = (
+    "Write no names, titles or captions into the picture. Only a sign that hangs on a building may have a word."
+)
 # DOM-labels mode (suppress_map_labels): the image carries NO baked text at
 # all — names live in a client overlay built from entity data. Fixes both the
 # garbled-lettering problem and clicks landing on text instead of places.

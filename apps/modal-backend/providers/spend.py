@@ -22,6 +22,8 @@ from collections import OrderedDict
 # longest prefix wins so "fal-ai/nano-banana-pro/edit" beats "fal-ai/nano-banana".
 _IMAGE_PRICES: tuple[tuple[str, float], ...] = (
     ("fal-ai/nano-banana-pro", 0.15),
+    # Billed by token: 43 real edits at 1K cost $0.050 to $0.089 (2026-12-26).
+    ("google/nano-banana-3", 0.08),
     ("fal-ai/nano-banana-2", 0.08),
     ("fal-ai/nano-banana", 0.039),
     # seedream v5 lives under BOTH owner prefixes on fal (fal-ai/... is an alias).

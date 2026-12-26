@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from providers import model_router
+from providers import model_router, spend
 
 
 def test_submap_with_region_zoom_continues() -> None:
@@ -97,12 +97,16 @@ def test_coarser_tier_steps_outward() -> None:
 
 
 def test_select_enter_model_routes_steep_to_nano(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Steep view transforms (aerial source -> eye_level/top_down): re-benched
-    # 2026-07-14 (ENTER_BENCH_MODELS arms) — nano-banana-pro/edit 9.0 vs gpt
-    # 8.33 same-place, no aerial-attractor drift, 4x faster. The judged
-    # VIEW_LOOP now guards every enter, which the old gpt pin predates.
-    assert model_router.select_enter_model("eye_level") == "fal-ai/nano-banana-pro/edit"
-    assert model_router.select_enter_model("top_down") == "fal-ai/nano-banana-pro/edit"
+    # Steep view transforms (aerial source -> eye_level/top_down) go to one
+    # painter that reads the image and has a known price.
+    for projection in ("eye_level", "top_down"):
+        assert model_router.select_enter_model(projection) == "google/nano-banana-3/edit"
+    caps = next(
+        r for r in model_router.registry() if r["slug"] == "google/nano-banana-3"
+    )
+    assert caps["supports_edit"] is True
+    # The picker and the spend cap must name the same price.
+    assert caps["est_cost"] == spend.estimate_image("google/nano-banana-3/edit")
     assert model_router.select_enter_model("oblique") == model_router.resolve_model("enter_scene")
     assert model_router.select_enter_model("isometric") == model_router.resolve_model("enter_scene")
     assert model_router.select_enter_model(None) == model_router.resolve_model("enter_scene")

@@ -19,14 +19,10 @@ from providers.prompt_library import camera
 from providers.prompt_library.style import (
     LETTERING_GUARD,
     NO_LETTERING,
+    SCENE_LETTERING,
     medium_lock,
 )
 from providers.prompt_library.types import ViewSpec
-
-# Gemini-family edits drift aspect without this (research/10 §4.6). Text guard
-# belongs on nano/gemini instructions only; gpt gets "Keep the aspect ratio."
-# inside its constraints block; Kontext gets neither (512-token frugality).
-ASPECT_GUARD = "Do not change the input aspect ratio."
 
 model_family = camera.model_family  # re-export: instructions is the public home
 
@@ -409,6 +405,8 @@ def _medium_sentence(proj: str, style_anchor: str | None, ref_name: str) -> str:
     text = medium_lock(style_anchor, ref_name=ref_name)
     if proj == "oblique":
         text += " No tilt-shift miniature effect, no 3D render."
+    if proj == "eye_level":
+        text = text.replace(LETTERING_GUARD, SCENE_LETTERING)
     return text
 
 
@@ -475,7 +473,6 @@ def _enter_nano(
         source_kind=source_kind,
     )
     text += " " + _medium_sentence(proj, style_anchor, ref_name)
-    text += f" {ASPECT_GUARD}"
     if layout_clause.strip():
         text += "\n\n" + layout_clause.strip()
     return text.strip()

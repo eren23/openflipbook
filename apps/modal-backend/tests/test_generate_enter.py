@@ -1656,6 +1656,44 @@ async def test_known_place_uses_stored_description_and_drops_invented_facts(
     assert "Do not invent new wings, towers, roof forms" in instruction
 
 
+async def test_painter_and_judge_get_the_place_without_the_drawing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Live 2026-12-26: a street view was asked to be "rendered in hand-inked
+    # architectural plan view", and the judge marked the missing plan as a
+    # changed feature.
+    import providers.judge as judge_mod
+
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    _mock_loop_judges(monkeypatch, [])
+    same = AsyncMock(return_value=judge_mod.JudgeResult(score=9.0, rationale="", raw=""))
+    monkeypatch.setattr(judge_mod, "score_step_in_structured", same)
+    body = _tap_body(
+        prefetched_subject="Great Keep",
+        prefetched_surroundings="to the north, River Leven (A wide brown river on aged parchment)",
+        condition_image_urls=[
+            "data:image/jpeg;base64," + _b64.b64encode(b"crop").decode(), "data:p", "data:s",
+        ],
+        world_context=[
+            {
+                "id": "e1",
+                "kind": "place",
+                "name": "Great Keep",
+                "appearance": "A square stone fortress with thick walls, rendered in hand-inked plan view.",
+            }
+        ],
+    )
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "A square stone fortress with thick walls" in instruction
+    assert "A wide brown river" in instruction
+    assert "plan view" not in instruction
+    assert "aged parchment" not in instruction
+    assert same.await_args.kwargs["expected_features"] == ["A square stone fortress", "thick walls"]
+
+
 async def test_ground_source_kind_flows_to_enter_instruction_and_judge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
