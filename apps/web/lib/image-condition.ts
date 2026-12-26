@@ -11,7 +11,7 @@ import { canvasSource } from "./image-click";
  * backend just uploads these data URLs and hands them to nano-banana.
  */
 
-export type ConditionRole = "region" | "parent" | "anchor" | "style";
+export type ConditionRole = "region" | "parent" | "identity" | "anchor" | "style";
 
 export interface ConditionRefs {
   urls: string[];
@@ -73,6 +73,7 @@ export function cropBox(
 export function orderedRefs(refs: {
   region?: string | null;
   parent?: string | null;
+  identity?: string | null;
   anchor?: string | null;
   style?: string | null;
 }): ConditionRefs {
@@ -86,6 +87,7 @@ export function orderedRefs(refs: {
   };
   push(refs.region, "region");
   push(refs.parent, "parent");
+  push(refs.identity, "identity");
   push(refs.anchor, "anchor");
   push(refs.style, "style");
   return { urls, roles };
@@ -149,6 +151,7 @@ export async function cropRegionRect(
  */
 export async function buildConditionRefs(opts: {
   parentDataUrl?: string | null;
+  identityDataUrl?: string | null;
   anchorDataUrl?: string | null;
   styleDataUrl?: string | null;
   click?: { xPct: number; yPct: number } | null;
@@ -169,6 +172,7 @@ export async function buildConditionRefs(opts: {
     return orderedRefs({
       region: opts.parentDataUrl,
       parent: null,
+      identity: opts.identityDataUrl ?? null,
       anchor: opts.anchorDataUrl ?? null,
       style: opts.styleDataUrl ?? null,
     });
@@ -193,6 +197,7 @@ export async function buildConditionRefs(opts: {
   return orderedRefs({
     region,
     parent: opts.parentDataUrl ?? null,
+    identity: opts.identityDataUrl ?? null,
     anchor: opts.anchorDataUrl ?? null,
     style: opts.styleDataUrl ?? null,
   });

@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
-import type { ScaleTier, SceneView, ViewVerdict } from "@openflipbook/config";
+import type {
+  RejectedAttemptRecord,
+  ScaleTier,
+  SceneView,
+  SentRefRecord,
+  ViewVerdict,
+} from "@openflipbook/config";
 import { getNode, insertNode, type NodeRow } from "@/lib/db";
 import { bindTransitionContext } from "@/lib/transition-context";
 import { decodeDataUrl, uploadJpeg } from "@/lib/r2";
@@ -30,6 +36,8 @@ interface CreateBody {
   scale_tier?: ScaleTier | null;
   scene_view?: SceneView | null;
   view_verdict?: ViewVerdict | null;
+  sent_refs?: SentRefRecord[] | null;
+  rejected_attempts?: RejectedAttemptRecord[] | null;
   grounding?: unknown;
 }
 
@@ -116,6 +124,12 @@ function buildSpatialNodeFields(body: CreateBody) {
     scale: body.scale ?? "peer",
     scale_tier: body.scale_tier ?? null,
     view_verdict: body.view_verdict ?? null,
+    ...(Array.isArray(body.sent_refs) && body.sent_refs.length
+      ? { sent_refs: body.sent_refs.slice(0, 8) }
+      : {}),
+    ...(Array.isArray(body.rejected_attempts) && body.rejected_attempts.length
+      ? { rejected_attempts: body.rejected_attempts.slice(0, 6) }
+      : {}),
     grounding: cleanGrounding(body.grounding),
   };
 }

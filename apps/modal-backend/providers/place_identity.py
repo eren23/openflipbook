@@ -173,7 +173,10 @@ def _build_verified_render(
     evaluation: _AttemptEvaluation,
     attempts: int,
 ) -> tuple[VerifiedRender, float]:
+    from obs import log
+
     scores = evaluation.scores
+    summary = "; ".join(evaluation.failures[:3]) if evaluation.failures else ""
     receipt: ViewVerdict = {
         "same_place": scores.get("same_place"),
         "conformance": scores.get("conformance"),
@@ -183,13 +186,27 @@ def _build_verified_render(
         "attempts": attempts,
         "accepted": not evaluation.failures,
     }
+    if summary:
+        receipt["rationale"] = summary[:280]
     if evaluation.arrival_result is not None:
         receipt["arrival"] = evaluation.arrival_result
+    log(
+        "info",
+        "place_identity.verify",
+        attempt=attempts,
+        accepted=receipt["accepted"],
+        same_place=receipt["same_place"],
+        conformance=receipt["conformance"],
+        medium=receipt["medium"],
+        detail=receipt["detail"],
+        interior=receipt["interior"],
+        reason=summary or None,
+    )
     candidate = VerifiedRender(
         image,
         receipt,
         evaluation.report,
-        "Quality checks did not pass." if evaluation.failures else "",
+        summary if evaluation.failures else "",
     )
     score = float(min((v if v is not None else -1.0) for v in scores.values()))
     return candidate, score

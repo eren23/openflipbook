@@ -27,7 +27,12 @@ from providers import decisions, llm, model_router, spend
 from providers import image as image_provider
 from providers import image_edit as image_edit_provider
 from providers.decisions.sites import click_incumbent, click_state
-from providers.generate_modes._events import GenerateFinalEvent, ViewVerdict
+from providers.generate_modes._events import (
+    GenerateFinalEvent,
+    RejectedAttemptRecord,
+    SentRefRecord,
+    ViewVerdict,
+)
 from providers.generate_modes._frames import progress_frame
 
 if TYPE_CHECKING:
@@ -66,6 +71,15 @@ def _score_or_none(j: JudgeResult | None) -> float | None:
     return round(float(j.score), 1) if j is not None else None
 
 
+def _attempt_rationale(a: Attempt) -> str:
+    parts = [
+        j.rationale.strip()
+        for j in (a.conformance, a.same_place, a.medium, a.detail, a.interior)
+        if j is not None and j.rationale.strip()
+    ]
+    return "; ".join(parts)[:280]
+
+
 def _verdict_from_attempt(a: Attempt, attempts: int, accepted: bool) -> ViewVerdict | None:
     verdict: ViewVerdict = {
         "same_place": _score_or_none(a.same_place),
@@ -76,8 +90,76 @@ def _verdict_from_attempt(a: Attempt, attempts: int, accepted: bool) -> ViewVerd
         "attempts": attempts,
         "accepted": accepted,
     }
+    if a.same_place is not None and a.same_place.feature_marks:
+        verdict["feature_marks"] = [
+            {"name": m["name"], "status": m["status"]} for m in a.same_place.feature_marks
+        ]
+    if a.same_place is not None and a.same_place.neighbor_marks:
+        verdict["neighbor_marks"] = [
+            {"name": m["name"], "status": m["status"]} for m in a.same_place.neighbor_marks
+        ]
+    if not accepted:
+        rationale = _attempt_rationale(a)
+        if rationale:
+            verdict["rationale"] = rationale
     axes = (a.same_place, a.conformance, a.medium, a.detail, a.interior)
     return verdict if any(x is not None for x in axes) else None
+
+
+def _collect_sent_refs(body: GenerateBody) -> list[SentRefRecord]:
+    urls = body.condition_image_urls or []
+    roles = body.condition_roles or []
+    records: list[SentRefRecord] = []
+    for idx, url in enumerate(urls[:8]):
+        if not url:
+            continue
+        role = roles[idx] if idx < len(roles) else "ref"
+        raw = url.encode("utf-8", errors="ignore")
+        records.append(
+            {
+                "role": str(role)[:32],
+                "sha256": hashlib.sha256(raw).hexdigest()[:16],
+                "bytes": len(raw),
+            }
+        )
+    return records
+
+
+def _collect_rejected_attempts(attempts: list[Attempt]) -> list[RejectedAttemptRecord]:
+    rejected: list[RejectedAttemptRecord] = []
+    for att in attempts:
+        if att.accepted:
+            continue
+        raw_bytes = getattr(att.image, "jpeg_bytes", b"") or b""
+        rejected.append(
+            {
+                "attempt": att.index + 1,
+                "sha256": hashlib.sha256(raw_bytes).hexdigest()[:16],
+                "same_place": _score_or_none(att.same_place),
+                "conformance": _score_or_none(att.conformance),
+                "medium": _score_or_none(att.medium),
+                "detail": _score_or_none(att.detail),
+                "interior": _score_or_none(att.interior),
+                "rationale": _attempt_rationale(att),
+            }
+        )
+    return rejected[:6]
+
+
+def _resolve_identity_ref(
+    body: GenerateBody, ctx: _TapContext, hooks: _TapHooks
+) -> str | None:
+    pinned = hooks.condition_url(body, "identity")
+    if pinned:
+        return pinned
+    matched = hooks.match_entity(
+        body.world_context or [], ctx.view_subject or body.prefetched_subject or ctx.query
+    )
+    if matched:
+        ref = matched.get("reference_image_url")
+        if isinstance(ref, str) and ref.strip():
+            return ref.strip()
+    return None
 
 
 def _zoom_receipt(v: JudgeResult, d: JudgeResult | None, attempts: int, ok: bool) -> ViewVerdict:
@@ -175,6 +257,7 @@ class _RenderOutcome:
     billed_images: int = 1
     render_unjudged: bool = False
     view_verdict: ViewVerdict | None = None
+    rejected_attempts: list[RejectedAttemptRecord] | None = None
     strict_grounding: dict[str, Any] | None = None
     strict_final_prompt: str | None = None
     error_event: dict[str, Any] | None = None
@@ -886,6 +969,50 @@ async def _judged_zoom_task(
     return _RenderOutcome(image=chosen_img, view_verdict=chosen_verdict)
 
 
+def _enter_edit_kwargs(
+    model: str | None,
+    style_ref: str | None,
+    layout_ref: str | None,
+    identity_ref: str | None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "model_override": model,
+        "style_ref_url": style_ref,
+        "layout_ref_url": layout_ref,
+    }
+    if identity_ref and model and image_edit_provider.supports_identity_reference(model):
+        kwargs["identity_ref_url"] = identity_ref
+    return kwargs
+
+
+def _make_same_place_judge(
+    judge_mod: Any,
+    ctx: _TapContext,
+    rp: _RenderPlan,
+    hooks: _TapHooks,
+) -> Callable[[bytes, bytes], Awaitable[JudgeResult]] | None:
+    if rp.interior_enter:
+        return None
+    base_judge = hooks.same_place_judge(judge_mod)
+    if base_judge is not judge_mod.score_step_in:
+        return base_judge
+    features = judge_mod.extract_expected_features(ctx.subject_context, rp.plan.facts)
+    neighbors = judge_mod.extract_expected_neighbors(ctx.surroundings)
+    if not features and not neighbors:
+        return cast("Callable[[bytes, bytes], Awaitable[JudgeResult]]", base_judge)
+
+    async def _structured(region: bytes, candidate: bytes) -> JudgeResult:
+        res: JudgeResult = await judge_mod.score_step_in_structured(
+            region,
+            candidate,
+            expected_features=features,
+            expected_neighbors=neighbors,
+        )
+        return res
+
+    return _structured
+
+
 async def _stream_enter_edit(
     body: GenerateBody,
     ctx: _TapContext,
@@ -897,6 +1024,7 @@ async def _stream_enter_edit(
     assert rp.enter_source is not None
     enter_source = rp.enter_source
     enter_style_ref = hooks.condition_url(body, "style")
+    enter_identity_ref = _resolve_identity_ref(body, ctx, hooks)
     view_loop = rp.enter_view is not None and body.verify is not False
     log(
         "info",
@@ -905,6 +1033,7 @@ async def _stream_enter_edit(
         retry_model=rp.enter_retry_model_slug if rp.enter_retry_model_slug != rp.enter_model_slug else None,
         source="region" if rp.region_ref else "parent_image",
         style_ref=bool(enter_style_ref),
+        identity_ref=bool(enter_identity_ref),
         projection=rp.enter_projection,
         loop=view_loop,
     )
@@ -912,9 +1041,9 @@ async def _stream_enter_edit(
         img = await image_edit_provider.edit_image(
             enter_source,
             rp.enter_instruction,
-            model_override=rp.enter_model_slug,
-            style_ref_url=enter_style_ref,
-            layout_ref_url=rp.enter_layout_ref,
+            **_enter_edit_kwargs(
+                rp.enter_model_slug, enter_style_ref, rp.enter_layout_ref, enter_identity_ref
+            ),
         )
         out.append(_RenderOutcome(image=img))
         return
@@ -927,9 +1056,7 @@ async def _stream_enter_edit(
         return await image_edit_provider.edit_image(
             enter_source,
             instr,
-            model_override=model,
-            style_ref_url=enter_style_ref,
-            layout_ref_url=rp.enter_layout_ref,
+            **_enter_edit_kwargs(model, enter_style_ref, rp.enter_layout_ref, enter_identity_ref),
         )
 
     async def _render_first(suffix: str) -> GeneratedImage:
@@ -953,7 +1080,7 @@ async def _stream_enter_edit(
         projection=rp.enter_projection or "",
         region_bytes=render_loop.data_url_bytes(enter_source),
         judge_conformance=judge.score_view_conformance,
-        judge_same_place=None if rp.interior_enter else hooks.same_place_judge(judge),
+        judge_same_place=_make_same_place_judge(judge, ctx, rp, hooks),
         config=loop_cfg,
         judge_detail=_judge_detail,
         judge_medium=judge.score_style_pair,
@@ -978,12 +1105,14 @@ async def _stream_enter_edit(
     loop_res = render_loop.conclude(attempts)
     unjudged = loop_res.best.conformance is None
     verdict = None if unjudged else _verdict_from_attempt(loop_res.best, len(attempts), loop_res.accepted)
+    rejected = _collect_rejected_attempts(attempts)
     out.append(
         _RenderOutcome(
             image=loop_res.image,
             billed_images=max(1, len(attempts)),
             render_unjudged=unjudged,
             view_verdict=verdict,
+            rejected_attempts=rejected or None,
         )
     )
 
@@ -1120,6 +1249,11 @@ async def _build_final_payload(
         payload["grounding"] = grounding_summary
     if outcome.view_verdict is not None:
         payload["view_verdict"] = outcome.view_verdict
+    sent_refs = _collect_sent_refs(body)
+    if sent_refs:
+        payload["sent_refs"] = sent_refs
+    if outcome.rejected_attempts:
+        payload["rejected_attempts"] = outcome.rejected_attempts
     if outcome.render_unjudged:
         payload["render_unjudged"] = True
     if rp.layout_suppressed:

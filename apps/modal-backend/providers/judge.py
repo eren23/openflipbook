@@ -32,6 +32,99 @@ class JudgeResult:
     score: float
     rationale: str
     raw: str
+    feature_marks: tuple[dict[str, str], ...] = ()
+    neighbor_marks: tuple[dict[str, str], ...] = ()
+
+
+_VALID_FEATURE_STATUS = frozenset({"kept", "changed", "missing", "occluded"})
+_VALID_NEIGHBOR_STATUS = frozenset({"correct", "moved", "missing", "occluded"})
+_STRUCTURED_FAIL_CAP = 4.5
+
+
+def extract_expected_features(
+    appearance: str | None, facts: list[str] | None = None, *, limit: int = 6
+) -> list[str]:
+    """Split a stored appearance description into short checkable visual features."""
+    items: list[str] = []
+    seen: set[str] = set()
+    sources = [appearance or "", *(facts or ())]
+    for src in sources:
+        for part in re.split(r"[;,.]+|\band\b|\bwith\b", src, flags=re.IGNORECASE):
+            cleaned = " ".join(part.strip().split())
+            if len(cleaned) < 4:
+                continue
+            key = cleaned.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(cleaned[:80])
+            if len(items) >= limit:
+                return items
+    return items
+
+
+def extract_expected_neighbors(surroundings: str | None, *, limit: int = 6) -> list[str]:
+    """Split a structured surroundings string into whole neighbor clauses."""
+    if not surroundings:
+        return []
+    out: list[str] = []
+    for part in re.split(r"[;\n]+", surroundings):
+        cleaned = " ".join(part.strip().split())
+        if len(cleaned) >= 3:
+            out.append(cleaned[:90])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _coerce_marks(raw_items: Any, valid: frozenset[str], fallback: str) -> tuple[dict[str, str], ...]:
+    if not isinstance(raw_items, list):
+        return ()
+    marks: list[dict[str, str]] = []
+    for item in raw_items[:12]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()[:90]
+        status = str(item.get("status", fallback)).strip().lower()
+        if name:
+            marks.append({"name": name, "status": status if status in valid else fallback})
+    return tuple(marks)
+
+
+def _apply_structured_marks(res: JudgeResult) -> JudgeResult:
+    """Parse per-feature and per-neighbor marks and cap score on visible failures."""
+    text = res.raw
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return res
+    try:
+        parsed = json.loads(text[start : end + 1])
+    except Exception:
+        return res
+    if not isinstance(parsed, dict):
+        return res
+    f_marks = _coerce_marks(parsed.get("features"), _VALID_FEATURE_STATUS, "missing")
+    n_marks = _coerce_marks(parsed.get("neighbors"), _VALID_NEIGHBOR_STATUS, "missing")
+    bad_f = [m["name"] for m in f_marks if m["status"] in ("changed", "missing")]
+    bad_n = [m["name"] for m in n_marks if m["status"] in ("moved", "missing")]
+    score = res.score
+    rationale = res.rationale
+    if bad_f or bad_n:
+        score = min(score, _STRUCTURED_FAIL_CAP)
+        notes = []
+        if bad_f:
+            notes.append("features failed: " + ", ".join(bad_f[:3]))
+        if bad_n:
+            notes.append("neighbors failed: " + ", ".join(bad_n[:3]))
+        detail = "; ".join(notes)
+        rationale = f"{rationale} ({detail})"[:300] if rationale else detail[:300]
+    return JudgeResult(
+        score=score,
+        rationale=rationale,
+        raw=res.raw,
+        feature_marks=f_marks,
+        neighbor_marks=n_marks,
+    )
 
 
 def _judge_model() -> str:
@@ -311,6 +404,45 @@ async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
     return await _ask_judge(
         system, user_text, [_image_block(region_crop), _image_block(candidate)]
     )
+
+
+async def score_step_in_structured(
+    region_crop: bytes,
+    candidate: bytes,
+    *,
+    expected_features: list[str] | None = None,
+    expected_neighbors: list[str] | None = None,
+) -> JudgeResult:
+    """Step-in continuity judge with explicit per-feature and per-neighbor marks.
+
+    A holistic score alone let redesigned gardens pass at 9/10. Requiring a
+    mark for every listed feature and neighbor makes silent architecture drift
+    fail deterministically below the acceptance floor.
+    """
+    features = [f.strip() for f in (expected_features or []) if f and f.strip()][:6]
+    neighbors = [n.strip() for n in (expected_neighbors or []) if n and n.strip()][:6]
+    if not features and not neighbors:
+        return await score_step_in(region_crop, candidate)
+    f_list = "; ".join(features) if features else "none listed"
+    n_list = "; ".join(neighbors) if neighbors else "none listed"
+    system = (
+        "You judge whether image 2 is a faithful closer view of the SAME specific "
+        "place shown in image 1. Mark each expected feature as kept, changed, "
+        "missing, or occluded. Mark each expected neighbor as correct, moved, "
+        "missing, or occluded. Zooming out or changing a visible feature fails. "
+        'Return JSON exactly: {"score": <0-10>, "rationale": "<one short sentence>", '
+        '"features": [{"name": "<feature>", "status": "kept|changed|missing|occluded"}], '
+        '"neighbors": [{"name": "<neighbor>", "status": "correct|moved|missing|occluded"}]}.'
+    )
+    user_text = (
+        "Image 1 is the reference place. Image 2 is the generated closer view. "
+        f"Expected features: {f_list}. Expected neighbors: {n_list}. "
+        "Score 0-10 and mark every listed feature and neighbor."
+    )
+    raw_res = await _ask_judge(
+        system, user_text, [_image_block(region_crop), _image_block(candidate)]
+    )
+    return _apply_structured_marks(raw_res)
 
 
 async def score_map_legibility(arrival: bytes) -> JudgeResult:

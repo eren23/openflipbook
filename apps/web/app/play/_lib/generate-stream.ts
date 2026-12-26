@@ -19,6 +19,13 @@ export function checkStrictFinal(
   );
 }
 
+function provenanceFields(evt: GenerateFinalEvent) {
+  return {
+    ...(evt.sent_refs?.length ? { sent_refs: evt.sent_refs } : {}),
+    ...(evt.rejected_attempts?.length ? { rejected_attempts: evt.rejected_attempts } : {}),
+  };
+}
+
 export function buildPersistPayload(
   evt: GenerateFinalEvent,
   body: ClientGenerateBody,
@@ -44,6 +51,7 @@ export function buildPersistPayload(
     scene_view: foldedSceneView,
     transition_context: body.transitionSeed,
     view_verdict: evt.view_verdict ?? null,
+    ...provenanceFields(evt),
     grounding: evt.grounding ?? null,
   };
 }

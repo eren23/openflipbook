@@ -225,66 +225,87 @@ const DEFAULT_HEIGHT = 4;
 const MAX_FOOTPRINT = 40;
 const clampFootprint = (v: number): number => clamp(v, 0.5, MAX_FOOTPRINT);
 
+export interface HeightEstimateMeta {
+  label?: string;
+  visual?: string;
+  kind?: string;
+}
+
+const HEIGHT_ARCHETYPES: ReadonlyArray<{ pattern: RegExp; ratio: number; min: number; max: number }> = [
+  { pattern: /\b(spire|lighthouse|obelisk|minaret|belfry|bell tower|watchtower|tower)\b/i, ratio: 2.2, min: 10, max: 36 },
+  { pattern: /\b(cathedral|citadel|castle|palace|glasshouse|conservatory|observatory|dome|temple|abbey|basilica)\b/i, ratio: 1.35, min: 8, max: 28 },
+  { pattern: /\b(bridge|aqueduct|wall|gate|gatehouse|bastion|arch)\b/i, ratio: 0.65, min: 5, max: 14 },
+  { pattern: /\b(hall|guild|university|library|academy|inn|tavern|mill|mansion|manor|house|workshop|theatre|theater)\b/i, ratio: 0.9, min: 5.5, max: 16 },
+  { pattern: /\b(garden|park|terrace|square|plaza|market|courtyard|harbor|harbour|quay|dock|field|meadow|river|canal|pond|lake)\b/i, ratio: 0.25, min: 1.5, max: 3.5 },
+];
+
+export function estimateArchitecturalHeight(
+  footprint: { w: number; d: number },
+  meta?: HeightEstimateMeta,
+): number {
+  const text = `${meta?.label ?? ""} ${meta?.visual ?? ""}`.trim();
+  const span = Math.max(footprint.w, footprint.d, 1);
+  if (!text) return DEFAULT_HEIGHT;
+  for (const rule of HEIGHT_ARCHETYPES) {
+    if (rule.pattern.test(text)) {
+      return Number(clamp(span * rule.ratio, rule.min, rule.max).toFixed(2));
+    }
+  }
+  return Number(clamp(span * 0.7, 3, 12).toFixed(2));
+}
+
+function resolvedHeight(footprint: { w: number; d: number }, meta?: HeightEstimateMeta): number {
+  return meta ? estimateArchitecturalHeight(footprint, meta) : DEFAULT_HEIGHT;
+}
+
+function estimateMapGeo(
+  bbox: EntityBBox,
+  crop: MapCrop,
+  projection: ViewProjection,
+  pitchDeg: number,
+  meta?: HeightEstimateMeta,
+): GeoEstimate {
+  const pos = {
+    x: crop.x + (bbox.x_pct + bbox.w_pct / 2) * crop.w,
+    y: crop.y + (bbox.y_pct + bbox.h_pct / 2) * crop.h,
+  };
+  if (projection !== "top_down") {
+    const foreshorten = Math.abs(Math.cos((pitchDeg * Math.PI) / 180));
+    const w = clampFootprint(bbox.w_pct * crop.w);
+    const d = clampFootprint(w * (0.5 + 0.5 * foreshorten));
+    return {
+      pos,
+      footprint: { w, d },
+      height: Math.max(bbox.h_pct * crop.h * foreshorten, resolvedHeight({ w, d }, meta)),
+    };
+  }
+  const footprint = {
+    w: Math.max(bbox.w_pct * crop.w, 0.5),
+    d: Math.max(bbox.h_pct * crop.h, 0.5),
+  };
+  return { pos, footprint, height: resolvedHeight(footprint, meta) };
+}
+
 export function estimateGeoFromBBox(
   bbox: EntityBBox,
   view: SceneView,
   _aspect: number,
   projection: ViewProjection = "top_down",
-  // Camera tilt from horizontal, degrees: 0 = horizon, -90 = straight down.
-  // Default -60° = the classic bird's-eye, where cos = 0.5.
   pitchDeg = -60,
+  meta?: HeightEstimateMeta,
 ): GeoEstimate {
+  if (view.level === "map" && view.map_crop) {
+    return estimateMapGeo(bbox, view.map_crop, projection, pitchDeg, meta);
+  }
   const cx = bbox.x_pct + bbox.w_pct / 2;
   const cy = bbox.y_pct + bbox.h_pct / 2;
-  if (view.level === "map" && view.map_crop) {
-    const crop: MapCrop = view.map_crop;
-    const pos = { x: crop.x + cx * crop.w, y: crop.y + cy * crop.h };
-    if (projection !== "top_down") {
-      // On a 2.5D / oblique map the box's vertical extent reads as apparent
-      // HEIGHT, not footprint depth — so derive a rough, varied height instead
-      // of a flat default. Relative, not metric: a detection box wraps a
-      // cluster, not one wall. Footprint falls back to a default.
-      // The extent reads as TRUE height only when the camera looks
-      // near-horizontal. Tilted toward nadir, the extent is mostly roof
-      // footprint, so damp it by cos(pitch): 1 at the horizon, 0.5 at the
-      // -60deg oblique, ~0 looking straight down (where height-from-extent is
-      // meaningless → the default floor kicks in).
-      const foreshorten = Math.abs(Math.cos((pitchDeg * Math.PI) / 180));
-      // The box WIDTH still reads as real ground width on an oblique map,
-      // so derive footprint.w from it instead of a flat default; depth (toward
-      // the camera) is foreshortened, so damp it off the width by cos(pitch).
-      // Still relative, not metric — but a wide building no longer seeds at 6×6,
-      // so its map footprint tracks the size it was rendered at.
-      const w = clampFootprint(bbox.w_pct * crop.w);
-      const d = clampFootprint(w * (0.5 + 0.5 * foreshorten));
-      return {
-        pos,
-        footprint: { w, d },
-        height: Math.max(bbox.h_pct * crop.h * foreshorten, DEFAULT_HEIGHT),
-      };
-    }
-    return {
-      pos,
-      footprint: {
-        w: Math.max(bbox.w_pct * crop.w, 0.5),
-        d: Math.max(bbox.h_pct * crop.h, 0.5),
-      },
-      height: DEFAULT_HEIGHT,
-    };
-  }
+  const footprint = { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT };
   const obs = view.observer;
   if (!obs) {
-    return {
-      pos: { x: cx, y: cy },
-      footprint: { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT },
-      height: DEFAULT_HEIGHT,
-    };
+    return { pos: { x: cx, y: cy }, footprint, height: resolvedHeight(footprint, meta) };
   }
-  // Inverse of project(): x_pct = 0.5 + tan(rel)/(2 tan(halfFov)).
   const halfFov = obs.fov / 2;
-  const rel = Math.atan((cx - 0.5) * 2 * Math.tan(halfFov));
-  const bearing = obs.gaze + rel;
-  // Distance is depth-ambiguous from one box → assume a default real footprint.
+  const bearing = obs.gaze + Math.atan((cx - 0.5) * 2 * Math.tan(halfFov));
   const dist = Math.max(
     DEFAULT_FOOTPRINT / (Math.max(bbox.w_pct, 1e-3) * 2 * Math.tan(halfFov)),
     1,
@@ -294,8 +315,8 @@ export function estimateGeoFromBBox(
       x: obs.pos.x + dist * Math.cos(bearing),
       y: obs.pos.y + dist * Math.sin(bearing),
     },
-    footprint: { w: DEFAULT_FOOTPRINT, d: DEFAULT_FOOTPRINT },
-    height: DEFAULT_HEIGHT,
+    footprint,
+    height: resolvedHeight(footprint, meta),
   };
 }
 

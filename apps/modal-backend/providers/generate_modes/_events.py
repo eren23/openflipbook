@@ -40,6 +40,33 @@ class DecisionReceipt(TypedDict):
     error: str | None
 
 
+class FeatureMark(TypedDict):
+    name: str
+    status: str
+
+
+class NeighborMark(TypedDict):
+    name: str
+    status: str
+
+
+class SentRefRecord(TypedDict):
+    role: str
+    sha256: str
+    bytes: int
+
+
+class RejectedAttemptRecord(TypedDict):
+    attempt: int
+    sha256: str
+    same_place: float | None
+    conformance: float | None
+    medium: float | None
+    detail: float | None
+    interior: float | None
+    rationale: str
+
+
 class ViewVerdict(TypedDict):
     """Mirror of TS ``ViewVerdict`` — what the render-loop / zoom critics saw
     on the KEPT attempt. Absent axes are None (that judge was not wired for
@@ -53,6 +80,9 @@ class ViewVerdict(TypedDict):
     attempts: int
     accepted: bool
     arrival: NotRequired[ArrivalResult]
+    feature_marks: NotRequired[list[FeatureMark]]
+    neighbor_marks: NotRequired[list[NeighborMark]]
+    rationale: NotRequired[str]
 
 
 class GenerateFinalEvent(TypedDict, total=False):
@@ -71,6 +101,8 @@ class GenerateFinalEvent(TypedDict, total=False):
     grounding: dict[str, Any]
     edit_verdict: EditVerdict
     view_verdict: ViewVerdict
+    sent_refs: list[SentRefRecord]
+    rejected_attempts: list[RejectedAttemptRecord]
     render_unjudged: bool
     layout_suppressed: bool
     scene_view: dict[str, Any]

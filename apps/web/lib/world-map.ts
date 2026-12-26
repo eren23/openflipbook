@@ -507,7 +507,11 @@ function buildDerivedGeo(
   bordersOn: boolean,
   nowIso: string,
 ): WorldEntityGeo {
-  const est = estimateGeoFromBBox(item.bbox, view, aspect, projection, pitchDeg);
+  const est = estimateGeoFromBBox(item.bbox, view, aspect, projection, pitchDeg, {
+    label: item.label,
+    visual: item.visual ?? "",
+    kind: item.kind,
+  });
   return {
     id: `geo_${item.entity_id}`,
     entity_id: item.entity_id,
