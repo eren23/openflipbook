@@ -105,6 +105,8 @@ class Attempt:
     # judging so the caller can paint attempt-0 immediately instead of holding it
     # behind the judge tail. All judge fields are None; not part of conclude().
     preview: bool = False
+    # A judge failed and no other rejected the picture: no verdict, no re-roll.
+    unjudged: bool = False
 
 
 @dataclass(frozen=True)
@@ -164,8 +166,6 @@ def _is_accepted(
     interior: JudgeResult | None,
     config: LoopConfig,
 ) -> bool:
-    if conformance is None:
-        return False  # no critic signal — never "accepted", but also no retry
     checks = (
         (conformance, config.accept_conformance),
         (same_place, config.accept_same_place),
@@ -373,14 +373,15 @@ async def iter_attempts[ImageT: Rendered](
                 attempt=index,
                 error=f"{type(failure).__name__}: {failure}",
             )
-            # No critic signal = the old blind coin-flip — don't spend more.
-            yield Attempt(
-                index, image, suffix, conformance, same_place, detail, medium,
-                False, latency, interior,
-            )
-            return
 
         raw_accepted = _is_accepted(conformance, same_place, detail, medium, interior, config)
+        if failure is not None and raw_accepted:
+            # An outage never rejects a picture, and pays for no further attempt.
+            yield Attempt(
+                index, image, suffix, conformance, same_place, detail, medium,
+                True, latency, interior, unjudged=True,
+            )
+            return
         accepted = await _decide_view_acceptance(
             projection=projection,
             index=index,

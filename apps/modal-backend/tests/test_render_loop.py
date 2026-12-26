@@ -160,7 +160,7 @@ async def test_no_region_skips_same_place_judge() -> None:
 async def test_judge_failure_degrades_to_single_attempt() -> None:
     render = AsyncMock(return_value=_Img(b"a"))
     conf = AsyncMock(side_effect=RuntimeError("no key"))
-    same = AsyncMock()
+    same = AsyncMock(return_value=_j(9.0))
     attempts = await _drain(
         render=render, projection="top_down", region_bytes=b"r",
         judge_conformance=conf, judge_same_place=same, config=_cfg(),
@@ -168,7 +168,9 @@ async def test_judge_failure_degrades_to_single_attempt() -> None:
     assert len(attempts) == 1 and attempts[0].conformance is None
     render.assert_awaited_once()  # no blind re-roll without a critic
     result = conclude(attempts)
-    assert result.image.jpeg_bytes == b"a" and result.accepted is False
+    # An outage is no verdict: the picture is unjudged, never rejected.
+    assert result.image.jpeg_bytes == b"a" and result.accepted is True
+    assert attempts[0].unjudged
 
 
 async def test_retry_render_failure_keeps_best() -> None:
@@ -366,20 +368,31 @@ async def test_judges_run_concurrently() -> None:
     assert len(attempts) == 1 and attempts[0].accepted
 
 
-async def test_sibling_judge_failure_still_degrades() -> None:
-    # A failure in ANY concurrent judge keeps the no-critic rule: one attempt,
-    # never accepted, the surviving verdicts retained.
+async def test_sibling_judge_failure_leaves_a_passing_picture_unjudged() -> None:
     render = AsyncMock(return_value=_Img(b"a"))
     conf = AsyncMock(return_value=_j(9.0))
-    same = AsyncMock(side_effect=RuntimeError("429"))
+    same = AsyncMock(side_effect=TimeoutError())
     attempts = await _drain(
         render=render, projection="top_down", region_bytes=b"r",
         judge_conformance=conf, judge_same_place=same, config=_cfg(),
     )
-    assert len(attempts) == 1 and not attempts[0].accepted
+    assert len(attempts) == 1 and attempts[0].accepted and attempts[0].unjudged
     assert attempts[0].conformance is not None  # the survivor kept
     assert attempts[0].same_place is None  # the failed slot degraded
     render.assert_awaited_once()
+
+
+async def test_outage_does_not_hide_a_failed_floor() -> None:
+    render = AsyncMock(side_effect=[_Img(b"a"), _Img(b"b")])
+    conf = AsyncMock(side_effect=RuntimeError("429"))
+    same = AsyncMock(side_effect=[_j(2.0, "other building"), _j(9.0)])
+    attempts = await _drain(
+        render=render, projection="top_down", region_bytes=b"r",
+        judge_conformance=conf, judge_same_place=same, config=_cfg(),
+    )
+    assert not attempts[0].accepted and not attempts[0].unjudged
+    assert "other building" in attempts[1].instruction_suffix
+    assert attempts[1].accepted and attempts[1].unjudged
 
 
 async def test_medium_judge_needs_region_bytes() -> None:

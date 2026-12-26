@@ -38,11 +38,12 @@ async def test_score_step_in_structured_caps_score_when_feature_or_neighbor_fail
             "score": 9.0,
             "rationale": "Looks lush and atmospheric",
             "features": [
-                {"name": "blue glass dome", "status": "kept"},
-                {"name": "floating crystal ring", "status": "missing"},
+                {"id": "F1", "status": "kept"},
+                {"id": "F2", "status": "missing"},
             ],
             "neighbors": [
-                {"name": "north: Bell Tower", "status": "moved"},
+                {"id": "N1", "status": "moved"},
+                {"id": "N2", "status": "missing"},
             ],
         }
     )
@@ -52,13 +53,13 @@ async def test_score_step_in_structured_caps_score_when_feature_or_neighbor_fail
             b"ref",
             b"cand",
             expected_features=["blue glass dome", "floating crystal ring"],
-            expected_neighbors=["north: Bell Tower"],
+            expected_neighbors=["north: Bell Tower", "west: Spice Market"],
         )
     assert verdict.score <= 4.5
     assert "features failed: floating crystal ring" in verdict.rationale
     assert "neighbors failed: north: Bell Tower" in verdict.rationale
     assert len(verdict.feature_marks) == 2
-    assert len(verdict.neighbor_marks) == 1
+    assert len(verdict.neighbor_marks) == 2
 
 
 @pytest.mark.asyncio
@@ -68,10 +69,10 @@ async def test_score_step_in_structured_preserves_high_score_when_all_kept_or_oc
             "score": 8.8,
             "rationale": "Same dome and courtyard from eye level",
             "features": [
-                {"name": "blue glass dome", "status": "kept"},
-                {"name": "rear garden", "status": "occluded"},
+                {"id": "F1", "status": "kept"},
+                {"id": "F2", "status": "occluded"},
             ],
-            "neighbors": [{"name": "east: Harbor Gate", "status": "correct"}],
+            "neighbors": [{"id": "N1", "status": "correct"}],
         }
     )
     fake_res = judge.JudgeResult(score=8.8, rationale="Same dome and courtyard from eye level", raw=raw_reply)
@@ -178,17 +179,9 @@ async def test_place_identity_rejection_preserves_specific_reason_and_logs():
     assert rej["candidate_image_data_url"].startswith("data:image/jpeg;base64,")
 
 
-@pytest.mark.parametrize("marks", [[], [{"name": "arch", "status": "kept"}] * 2,
-                                   [{"name": "arch", "status": "unknown"}]])
-def test_incomplete_checklist_cannot_pass(marks):
-    reply = json.dumps({"score": 10, "features": marks, "neighbors": []})
-    result = judge._apply_structured_marks(judge._parse_judgement(reply), ["arch"], [])
-    assert result.score <= 4.5
-
-
 def test_last_mark_after_500_characters_is_checked():
     features = ["tower" + "x" * 70 + str(i) for i in range(6)]
-    marks = [{"name": name, "status": "kept"} for name in features]
+    marks = [{"id": f"F{i}", "status": "kept", "note": "x" * 90} for i in range(1, 7)]
     marks[-1]["status"] = "changed"
     raw = json.dumps({"score": 10, "features": marks, "neighbors": []})
     verdict = judge._apply_structured_marks(judge._parse_judgement(raw), features, [])
@@ -201,7 +194,7 @@ def test_last_mark_after_500_characters_is_checked():
 def test_known_place_request_invariants(kind, label):
     from providers.prompt_library import instructions, policy
 
-    view = policy.default_view(world_mode=True, render_mode="place_scene", subject=label)
+    view = policy.default_view(world_mode=True, render_mode="place_scene")
     assert view and view["projection"] == "eye_level"
     text = instructions.build_enter_instruction(
         label, [], subject_context="three stepped arches", known_place=True,
@@ -211,3 +204,111 @@ def test_known_place_request_invariants(kind, label):
         assert "overhead map" not in text.lower()
     assert "three stepped arches" in text
     assert "cut off" not in tap._sanitize_whole_entries("stone bridge; cut off", 15)
+
+
+def _replies(monkeypatch: pytest.MonkeyPatch, *replies: dict) -> list[str]:
+    """Stub the model call under _ask_judge; returns the prompts it saw."""
+    from providers import llm
+
+    prompts: list[str] = []
+    queue = list(replies)
+
+    async def _create(_client, **kwargs):
+        prompts.append(kwargs["messages"][0]["content"] + kwargs["messages"][1]["content"][0]["text"])
+        reply = queue.pop(0) if len(queue) > 1 else queue[0]
+        message = SimpleNamespace(content=json.dumps(reply))
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setattr(llm, "_client", lambda: None)
+    monkeypatch.setattr(llm, "_create_with_retry", _create)
+    return prompts
+
+
+def _reply(features: str = "", neighbors: str = "") -> dict:
+    """"kept changed -" marks F1 and F2 and leaves F3 out."""
+    def _marks(prefix: str, statuses: str) -> list[dict[str, str]]:
+        return [
+            {"id": f"{prefix}{i}", "status": s}
+            for i, s in enumerate(statuses.split(), 1) if s != "-"
+        ]
+    return {"score": 9.0, "rationale": "fine",
+            "features": _marks("F", features), "neighbors": _marks("N", neighbors)}
+
+
+async def _judge(features: list[str], neighbors: list[str]) -> judge.JudgeResult:
+    return await judge.score_step_in_structured(
+        b"a", b"b", expected_features=features, expected_neighbors=neighbors
+    )
+
+
+async def test_marks_match_by_id_not_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = _replies(monkeypatch, _reply("kept", "correct"))
+    verdict = await _judge(["blue dome."], ["to the north, the tower."])
+    assert verdict.score == 9.0
+    assert verdict.feature_marks == ({"name": "blue dome", "status": "kept"},)
+    assert verdict.neighbor_marks == ({"name": "to the north, the tower", "status": "correct"},)
+    assert "F1: blue dome" in prompts[0] and "N1: to the north, the tower" in prompts[0]
+    assert "behind the camera or too close" in prompts[0]
+
+
+async def test_out_of_view_does_not_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replies(monkeypatch, _reply("out_of_view", "out_of_view out_of_view"))
+    verdict = await _judge(["dome"], ["tower", "gate"])
+    assert verdict.score == 9.0
+    assert verdict.neighbor_marks[0]["status"] == "occluded"
+
+
+@pytest.mark.parametrize(
+    ("neighbors", "score"),
+    [
+        ("moved correct correct", 9.0),  # one wrong neighbour is only named
+        ("moved missing correct", 4.5),  # two, and most of those in view
+        ("moved missing correct correct", 4.5),  # two, exactly half
+        ("moved missing correct correct correct", 9.0),  # two, under half
+        ("moved missing correct out_of_view out_of_view", 4.5),
+    ],
+)
+async def test_neighbor_cap(
+    monkeypatch: pytest.MonkeyPatch, neighbors: str, score: float
+) -> None:
+    _replies(monkeypatch, _reply("kept", neighbors))
+    names = [f"house {c}" for c in "abcde"][: len(neighbors.split())]
+    verdict = await _judge(["dome"], names)
+    assert verdict.score == score
+    assert "neighbors failed: house a" in verdict.rationale
+
+
+async def test_few_unmarked_features_are_unchecked(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = _replies(monkeypatch, _reply("kept -"))
+    verdict = await _judge(["dome", "gate"], ["tower"])
+    assert verdict.score == 9.0 and len(prompts) == 1
+    assert verdict.feature_marks == ({"name": "dome", "status": "kept"},)
+
+
+async def test_mostly_unmarked_reply_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = _replies(monkeypatch, _reply("kept - -"), _reply("kept kept kept"))
+    verdict = await _judge(["dome", "gate", "wall"], [])
+    assert verdict.score == 9.0 and len(prompts) == 2
+
+
+async def test_still_incomplete_judge_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = _replies(monkeypatch, _reply("kept - -"))
+    with pytest.raises(RuntimeError):
+        await _judge(["dome", "gate", "wall"], [])
+    assert len(prompts) == 3
+
+
+def test_neighbors_behind_the_camera_are_not_judged() -> None:
+    text = "to the north, the mill; to the south-east, the dock; to the west, the gate."
+    assert judge.extract_expected_neighbors(text, facing_deg=0.0) == [
+        "to the north, the mill", "to the west, the gate."
+    ]
+    assert len(judge.extract_expected_neighbors(text)) == 3
+
+
+async def test_judge_is_called_once_when_it_raises_type_error() -> None:
+    base = AsyncMock(side_effect=TypeError("real bug"))
+    hooks = SimpleNamespace(same_place_judge=lambda _m: base)
+    with pytest.raises(TypeError):
+        await tap._same_place_judge_for(hooks, judge, "ground")(b"a", b"b")  # type: ignore[arg-type]
+    base.assert_awaited_once()

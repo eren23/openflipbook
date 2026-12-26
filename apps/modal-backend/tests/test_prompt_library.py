@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from providers import image_edit
 from providers.prompt_library import camera, instructions, layout, policy
 
@@ -420,36 +422,9 @@ def test_policy_root_map_cells() -> None:
 
 def test_policy_scene_cascade() -> None:
     base: dict = {"render_mode": "place_scene", "world_mode": True}
-    castle = policy.default_view(**base, subject="The Stone Castle", subject_context="a castle on a hill")
-    assert castle is not None and castle["projection"] == "eye_level"
-    hall = policy.default_view(**base, subject="the castle's great hall")
-    assert hall is not None and hall["projection"] == "eye_level"
-    person = policy.default_view(**base, subject="The Harbormaster", focus_kind="person")
-    assert person is not None and person["projection"] == "eye_level"
-    eye_pill = policy.default_view(**base, level="eye", subject="castle")
-    assert eye_pill is not None and eye_pill["projection"] == "eye_level"
-    tr = policy.default_view(
-        **base,
-        place_form="interior",
-        subject="Karanlık Meyhane",  # noqa: RUF001 — deliberately Turkish (the locale case)
-    )
-    assert tr is not None and tr["projection"] == "eye_level"
-    tr2 = policy.default_view(**base, place_form="complex", subject="Büyük Kale")
-    assert tr2 is not None and tr2["projection"] == "eye_level"
-    unk = policy.default_view(**base, subject="Meyhane", scale_tier="place")
-    assert unk is not None and unk["projection"] == "eye_level"
-    big = policy.default_view(**base, subject="X", focus_footprint=(20.0, 15.0))
-    assert big is not None and big["projection"] == "eye_level"
-    fake = policy.default_view(**base, subject="X", focus_footprint=(6.0, 6.0))
-    assert fake is not None and fake["projection"] == "eye_level"
-    city = policy.default_view(**base, subject="X", scale_tier="city")
-    assert city is not None and city["projection"] == "eye_level"
-    uni = policy.default_view(
-        **base,
-        subject="Glass Arboretum",
-        subject_context="domed conservatory in the university garden",
-    )
-    assert uni is not None and uni["projection"] == "eye_level"
+    for extra in ({}, {"level": "eye"}, {"scale_tier": "place"}, {"scale_tier": "city"}):
+        view = policy.default_view(**base, **extra)
+        assert view is not None and view["projection"] == "eye_level"
 
 
 def test_policy_ascend_and_estimator() -> None:
@@ -535,11 +510,7 @@ def test_layout_ratio_words_and_budgets() -> None:
 
 def test_policy_remaining_cells() -> None:
     base: dict = {"render_mode": "place_scene", "world_mode": True}
-    land = policy.default_view(**base, place_form="landscape", subject="Vadi")
-    assert land is not None and land["projection"] == "eye_level"
-    tiny = policy.default_view(**base, subject="X", focus_footprint=(1.5, 1.0))
-    assert tiny is not None and tiny["projection"] == "eye_level"
-    astro = policy.default_view(**base, subject="X", scale_tier="galaxy")
+    astro = policy.default_view(**base, scale_tier="galaxy")
     assert astro is None  # no architectural register for starfields
     # estimator fallback on junk pitch
     est = policy.estimate_to_view_spec({"projection": "oblique", "pitch_deg": "junk"})
@@ -819,3 +790,16 @@ def test_city_ref_names_image_2_and_shifts_style_ref_to_image_3() -> None:
 
     # city_ref=False keeps frozen nano golden unchanged.
     assert _rich_enter(view=_NANO_VIEW, style_ref=True, city_ref=False) == GOLDEN_ENTER_NANO
+
+
+@pytest.mark.parametrize("family", ["nano", "gpt_image"])
+@pytest.mark.parametrize("kind", ["ground", "interior"])
+def test_neighbours_from_a_street_or_room_are_not_placed_by_a_map(family: str, kind: str) -> None:
+    from providers.prompt_library import instructions, policy
+
+    text = instructions.build_enter_instruction(
+        "Palace", [], surroundings="a bell tower to the left", family=family,
+        view=policy.eye_level_scene(), source_kind=kind,
+    )
+    assert "bell tower" in text
+    assert "map placed them" not in text

@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,8 +37,8 @@ class JudgeResult:
     neighbor_marks: tuple[dict[str, str], ...] = ()
 
 
-_VALID_FEATURE_STATUS = frozenset({"kept", "changed", "missing", "occluded"})
-_VALID_NEIGHBOR_STATUS = frozenset({"correct", "moved", "missing", "occluded"})
+_VALID_FEATURE_STATUS = frozenset({"kept", "changed", "missing", "occluded", "out_of_view"})
+_VALID_NEIGHBOR_STATUS = frozenset({"correct", "moved", "missing", "occluded", "out_of_view"})
 _STRUCTURED_FAIL_CAP = 4.5
 
 
@@ -63,61 +64,91 @@ def extract_expected_features(
     return items
 
 
-def extract_expected_neighbors(surroundings: str | None, *, limit: int = 6) -> list[str]:
+_BEARINGS = (
+    "north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west",
+)
+
+
+def _behind_camera(clause: str, facing_deg: float) -> bool:
+    """A map clause "to the <bearing>, ..." more than 90 degrees off the camera."""
+    match = re.match(r"to the ([a-z-]+),", clause)
+    if not match or match[1] not in _BEARINGS:
+        return False
+    off = (_BEARINGS.index(match[1]) * 45.0 - facing_deg + 180.0) % 360.0 - 180.0
+    return abs(off) > 90.0
+
+
+def extract_expected_neighbors(
+    surroundings: str | None, *, limit: int = 6, facing_deg: float | None = None
+) -> list[str]:
     """Split a structured surroundings string into whole neighbor clauses."""
     if not surroundings:
         return []
     out: list[str] = []
     for part in re.split(r"[;\n]+", surroundings):
         cleaned = " ".join(part.strip().split())
-        if len(cleaned) >= 3:
+        behind = facing_deg is not None and _behind_camera(cleaned, facing_deg)
+        if len(cleaned) >= 3 and not behind:
             out.append(cleaned[:90])
         if len(out) >= limit:
             break
     return out
 
 
-def _coerce_marks(raw_items: Any, valid: frozenset[str], fallback: str) -> tuple[dict[str, str], ...]:
-    if not isinstance(raw_items, list):
-        return ()
+def _reply_object(raw: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw[raw.find("{") : raw.rfind("}") + 1])
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _marks_by_id(
+    raw_items: Any, prefix: str, names: list[str], valid: frozenset[str]
+) -> tuple[dict[str, str], ...]:
+    """Marks for the items the reply names by id. Items without one are unchecked."""
+    items = raw_items if isinstance(raw_items, list) else []
+    statuses = {
+        str(item.get("id", "")).strip().upper(): str(item.get("status", "")).strip().lower()
+        for item in items
+        if isinstance(item, dict)
+    }
     marks: list[dict[str, str]] = []
-    for item in raw_items[:12]:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name", "")).strip()[:90]
-        status = str(item.get("status", fallback)).strip().lower()
-        if name:
-            marks.append({"name": name, "status": status if status in valid else fallback})
+    for i, name in enumerate(names, 1):
+        status = statuses.get(f"{prefix}{i}")
+        if status in valid:
+            # The web app knows "occluded"; "out_of_view" has the same effect.
+            marks.append({"name": name, "status": "occluded" if status == "out_of_view" else status})
     return tuple(marks)
+
+
+def _feature_check_complete(res: JudgeResult, features: list[str]) -> bool:
+    marks = _marks_by_id(
+        _reply_object(res.raw).get("features"), "F", features, _VALID_FEATURE_STATUS
+    )
+    return 2 * len(marks) >= len(features)
 
 
 def _apply_structured_marks(res: JudgeResult, features: list[str], neighbors: list[str]) -> JudgeResult:
     """Parse per-feature and per-neighbor marks and cap score on visible failures."""
-    text = res.raw
-    start, end = text.find("{"), text.rfind("}")
-    try:
-        parsed = json.loads(text[start : end + 1])
-    except ValueError:
-        parsed = {}
-    if not isinstance(parsed, dict):
-        parsed = {}
-    f_marks = _coerce_marks(parsed.get("features"), _VALID_FEATURE_STATUS, "missing")
-    n_marks = _coerce_marks(parsed.get("neighbors"), _VALID_NEIGHBOR_STATUS, "missing")
+    parsed = _reply_object(res.raw)
+    f_marks = _marks_by_id(parsed.get("features"), "F", features, _VALID_FEATURE_STATUS)
+    n_marks = _marks_by_id(parsed.get("neighbors"), "N", neighbors, _VALID_NEIGHBOR_STATUS)
     bad_f = [m["name"] for m in f_marks if m["status"] in ("changed", "missing")]
     bad_n = [m["name"] for m in n_marks if m["status"] in ("moved", "missing")]
+    in_view = sum(m["status"] != "occluded" for m in n_marks)
+    # One wrong neighbor is only named: it takes two, and half of those in view.
+    wrong_surroundings = len(bad_n) >= 2 and 2 * len(bad_n) >= in_view
     score = res.score
-    rationale = res.rationale
-    incomplete = (
-        sorted(features) != sorted(m["name"] for m in f_marks)
-        or sorted(neighbors) != sorted(m["name"] for m in n_marks)
-    )
-    if bad_f or bad_n or incomplete:
+    if bad_f or wrong_surroundings:
         score = min(score, _STRUCTURED_FAIL_CAP)
-        notes = ["Incomplete identity check"] if incomplete else []
-        if bad_f:
-            notes.append("features failed: " + ", ".join(bad_f[:3]))
-        if bad_n:
-            notes.append("neighbors failed: " + ", ".join(bad_n[:3]))
+    notes = []
+    if bad_f:
+        notes.append("features failed: " + ", ".join(bad_f[:3]))
+    if bad_n:
+        notes.append("neighbors failed: " + ", ".join(bad_n[:3]))
+    rationale = res.rationale
+    if notes:
         detail = "; ".join(notes)
         rationale = f"{detail}. {rationale}"[:300] if rationale else detail[:300]
     return JudgeResult(
@@ -221,7 +252,10 @@ def _parse_judgement(raw: str) -> JudgeResult:
 
 
 async def _ask_judge(
-    system: str, user_text: str, image_blocks: list[dict[str, object]]
+    system: str,
+    user_text: str,
+    image_blocks: list[dict[str, object]],
+    complete: Callable[[JudgeResult], bool] | None = None,
 ) -> JudgeResult:
     from providers import llm
 
@@ -260,7 +294,9 @@ async def _ask_judge(
         )
         raw = response.choices[0].message.content or ""
         result = _parse_judgement(raw)
-        if not result.rationale.startswith(_UNPARSEABLE_PREFIX):
+        if not result.rationale.startswith(_UNPARSEABLE_PREFIX) and (
+            complete is None or complete(result)
+        ):
             return result
     return result
 
@@ -437,30 +473,40 @@ async def score_step_in_structured(
     mark for every listed feature and neighbor makes silent architecture drift
     fail deterministically below the acceptance floor.
     """
-    features = [f.strip() for f in (expected_features or []) if f and f.strip()][:6]
-    neighbors = [n.strip() for n in (expected_neighbors or []) if n and n.strip()][:6]
+    features = [f.strip(" .") for f in (expected_features or []) if f and f.strip(" .")][:6]
+    neighbors = [n.strip(" .") for n in (expected_neighbors or []) if n and n.strip(" .")][:6]
     if not features and not neighbors:
         return await score_step_in(region_crop, candidate, source_kind=source_kind)
-    f_list = "; ".join(features) if features else "none listed"
-    n_list = "; ".join(neighbors) if neighbors else "none listed"
+    f_list = "; ".join(f"F{i}: {f}" for i, f in enumerate(features, 1)) or "none listed"
+    n_list = "; ".join(f"N{i}: {n}" for i, n in enumerate(neighbors, 1)) or "none listed"
     system = (
         "You judge whether image 2 is a faithful closer view of the SAME specific "
         "place shown in image 1. Mark each expected feature as kept, changed, "
-        "missing, or occluded. Mark each expected neighbor as correct, moved, "
-        "missing, or occluded. Zooming out or changing a visible feature fails. "
+        "missing, occluded, or out_of_view. Mark each expected neighbor as correct, "
+        "moved, missing, occluded, or out_of_view. Use out_of_view when the camera "
+        "of image 2 cannot see the item, for example because it is behind the camera "
+        "or too close. Zooming out or changing a visible feature fails. "
         'Return JSON exactly: {"score": <0-10>, "rationale": "<one short sentence>", '
-        '"features": [{"name": "<feature>", "status": "kept|changed|missing|occluded"}], '
-        '"neighbors": [{"name": "<neighbor>", "status": "correct|moved|missing|occluded"}]}.'
+        '"features": [{"id": "F1", "status": "kept|changed|missing|occluded|out_of_view"}], '
+        '"neighbors": [{"id": "N1", "status": "correct|moved|missing|occluded|out_of_view"}]}.'
     )
     user_text = (
         f"Image 1 is {_STEP_IN_DESC.get(source_kind, _STEP_IN_DESC['map'])[0]}. "
-        "Image 2 is the generated closer view. Copy each listed name exactly once. "
+        "Image 2 is the generated closer view. Answer with each id exactly once. "
         f"Expected features: {f_list}. Expected neighbors: {n_list}. "
         "Score 0-10 and mark every listed feature and neighbor."
     )
     raw_res = await _ask_judge(
-        system, user_text, [_image_block(region_crop), _image_block(candidate)]
+        system,
+        user_text,
+        [_image_block(region_crop), _image_block(candidate)],
+        complete=lambda res: _feature_check_complete(res, features),
     )
+    if raw_res.rationale.startswith(_UNPARSEABLE_PREFIX) or not _feature_check_complete(
+        raw_res, features
+    ):
+        # A failed judge, not a low score: the loop leaves the picture unjudged.
+        raise RuntimeError("Identity check is incomplete")
     return _apply_structured_marks(raw_res, features, neighbors)
 
 

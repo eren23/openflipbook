@@ -54,11 +54,6 @@ def top_down_map() -> ViewSpec:
     return _spec("top_down", -90.0, "aerial", azimuth=0.0)
 
 
-def oblique_establishing() -> ViewSpec:
-    """The aerial establishing register: 2.5D high-angle shot (user opt-in)."""
-    return _spec("oblique", -45.0, "aerial")
-
-
 def eye_level_scene() -> ViewSpec:
     """The eye-level scene register: ground level at 1.7 m."""
     return _spec("eye_level", 0.0, "eye")
@@ -72,25 +67,13 @@ def default_view(
     scale_tier: str | None = None,
     has_observer: bool = False,
     has_region: bool = False,
-    enter_as: str | None = None,
-    place_form: str | None = None,
-    from_closeup: bool = False,
-    subject: str | None = None,
-    subject_context: str | None = None,
-    focus_kind: str | None = None,
-    focus_footprint: tuple[float, float] | None = None,
     enter_index: int = 0,
 ) -> ViewSpec | None:
     """The deliberate camera for a render, or None (legacy bytes).
 
-    enter_as is accepted but no cell branches on it — render_mode already
-    encodes the same decision; a second switch for the same fact is how the
-    audit's dead gates were born.
-
     enter_index > 0 rotates a SCENE enter to another angle (the 'another angle'
     feature); 0 (the default) is byte-identical. Only place_scene consumes it —
     maps stay north-locked."""
-    del enter_as
     rmode = (render_mode or "").strip().lower()
     if rmode == "scale_parent":
         # OUTWARD fresh container: containers are maps (the ascend route mints
@@ -98,17 +81,7 @@ def default_view(
         tier = (scale_tier or "").strip().lower()
         return None if tier in _ASTRO_TIERS else top_down_map()
     if rmode == "place_scene":
-        return _scene_view(
-            level,
-            scale_tier,
-            place_form,
-            subject,
-            subject_context,
-            focus_kind,
-            focus_footprint,
-            from_closeup=from_closeup,
-            enter_index=enter_index,
-        )
+        return _scene_view(scale_tier, enter_index=enter_index)
     if rmode == "place_submap":
         # WITH a region crop this is a Kontext zoom-continue: projection is
         # dictated by the reference pixels (preserve-form rides the inherited
@@ -126,54 +99,16 @@ def default_view(
     return None
 
 
-def _scene_view(
-    level: str | None,
-    scale_tier: str | None,
-    place_form: str | None,
-    subject: str | None,
-    subject_context: str | None,
-    focus_kind: str | None,
-    focus_footprint: tuple[float, float] | None,
-    from_closeup: bool = False,
-    enter_index: int = 0,
-) -> ViewSpec | None:
-    """The scene camera, rotated to a new side on re-enter. The projection
-    cascade lives in _scene_base; this wrapper only stamps the 'another angle'
-    azimuth (eye_level + oblique scene specs carry none by default, so a first
-    enter is byte-identical)."""
-    base = _scene_base(
-        level,
-        scale_tier,
-        place_form,
-        subject,
-        subject_context,
-        focus_kind,
-        focus_footprint,
-        from_closeup=from_closeup,
-    )
-    if base is None:
+def _scene_view(scale_tier: str | None, *, enter_index: int = 0) -> ViewSpec | None:
+    """The scene camera: eye level except at astronomical scales, rotated to a
+    new side on re-enter. A first enter carries no azimuth (byte-identical)."""
+    if (scale_tier or "").strip().lower() in _ASTRO_TIERS:
         return None
+    base = eye_level_scene()
     az = azimuth_for_enter_index(enter_index)
     if az is not None:
         base["azimuth_deg"] = az  # fresh dict from _spec each call — safe to stamp
     return base
-
-
-def _scene_base(
-    level: str | None,
-    scale_tier: str | None,
-    place_form: str | None,
-    subject: str | None,
-    subject_context: str | None,
-    focus_kind: str | None,
-    focus_footprint: tuple[float, float] | None,
-    from_closeup: bool = False,
-) -> ViewSpec | None:
-    del level, place_form, subject, subject_context, focus_kind, focus_footprint, from_closeup
-    tier = (scale_tier or "").strip().lower()
-    if tier in _ASTRO_TIERS:
-        return None
-    return eye_level_scene()
 
 
 # --- The estimator bridge -----------------------------------------------------
