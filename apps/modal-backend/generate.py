@@ -298,6 +298,7 @@ class GenerateBody(BaseModel):
     target_geo_id: str | None = None
     place_reference: PlaceRenderReference | None = None
     strict_world: bool = False
+    capture_evidence: bool = False
     arrival_intent: Literal["exterior", "interior"] | None = None
     query: str
     aspect_ratio: str = "16:9"
