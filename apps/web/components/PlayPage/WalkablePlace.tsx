@@ -1,0 +1,158 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CityPlace, CityView } from "@/lib/city-build-types";
+import { walkUrl } from "@/lib/play-url";
+
+/** The 3D place that was built from a picture. */
+export interface BuiltPlace { nodeId: string; cityId: string }
+
+interface Props {
+  sessionId: string;
+  nodeId: string;
+  onBuilt: (place: BuiltPlace | null) => void;
+}
+
+const POLL_MS = 4000;
+const BUTTON = "rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5 disabled:opacity-40";
+
+async function request(url: string, init?: RequestInit) {
+  const response = await fetch(url, init);
+  const body = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(body.error ?? "Something went wrong. Please try again.");
+  return body;
+}
+
+/** The state of this picture's place. It asks again while a build runs and the tab is visible. */
+function useCity(sessionId: string, nodeId: string) {
+  const base = `/api/sessions/${encodeURIComponent(sessionId)}/city`;
+  const url = `${base}?node=${encodeURIComponent(nodeId)}`;
+  const [view, setView] = useState<CityView | null>(null);
+  const [tick, setTick] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setView(await request(url) as CityView); } catch { /* The next read tries again. */ }
+    setTick(n => n + 1);
+  }, [url]);
+  useEffect(() => { void load(); }, [load]);
+
+  const running = view?.place?.state === "running";
+  useEffect(() => {
+    if (!running) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const plan = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === "visible") timer = setTimeout(() => void load(), POLL_MS);
+    };
+    plan();
+    document.addEventListener("visibilitychange", plan);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", plan); };
+  }, [running, tick, load]);
+
+  const act = async (target: string, init: RequestInit) => {
+    setBusy(true); setError("");
+    try { await request(target, init); } catch (e) { setError((e as Error).message); }
+    await load();
+    setBusy(false);
+  };
+  const build = (max_usd: string) => act(base, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ node_id: nodeId, max_usd, confirmed: true }),
+  });
+  const stop = () => act(url, { method: "DELETE" });
+  return { view, error, busy, build, stop };
+}
+
+function Steps({ view, place }: { view: CityView; place: CityPlace }) {
+  return (
+    <ol className="flex flex-col gap-0.5">
+      {view.steps.map(step => {
+        const done = place.done.includes(step.id), current = !done && step.id === place.step;
+        return (
+          <li key={step.id} aria-current={current ? "step" : undefined} className={current ? "font-medium" : done ? "" : "opacity-50"}>
+            {step.label}{done && <span className="text-emerald-700"> (done)</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+type City = ReturnType<typeof useCity>;
+
+function Offer({ city, onClose }: { city: City; onClose: () => void }) {
+  const quote = city.view!.quote;
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => { first.current?.focus(); }, []);
+  if (!quote) return null;
+  return (
+    <>
+      <p>Builds this place in 3D from the picture. Works best when the picture shows a whole place from above, at an angle.</p>
+      <p>About ${quote.expected_usd}. At most ${quote.max_usd}.</p>
+      <div className="flex gap-2">
+        <button ref={first} type="button" className={BUTTON} disabled={city.busy} onClick={() => void city.build(quote.max_usd)}>Build it</button>
+        <button type="button" className={BUTTON} onClick={onClose}>Not now</button>
+      </div>
+    </>
+  );
+}
+
+function Progress({ city, place }: { city: City; place: CityPlace }) {
+  return (
+    <>
+      <p>Building. You can go on using Play or close this tab.</p>
+      <div aria-live="polite">
+        <Steps view={city.view!} place={place} />
+        {place.message && <p>{place.message}</p>}
+        <p>Spent so far: ${place.spent_usd} of at most ${place.max_usd}.</p>
+      </div>
+      <button type="button" className={`${BUTTON} self-start`} disabled={city.busy} onClick={() => void city.stop()}>Stop</button>
+    </>
+  );
+}
+
+function Halted({ city, place, onClose }: { city: City; place: CityPlace; onClose: () => void }) {
+  return (
+    <>
+      <p role="status">{place.message || "The build did not finish."}</p>
+      <p>Spent so far: ${place.spent_usd}. At most ${place.max_usd} in total.</p>
+      <div className="flex gap-2">
+        <button type="button" className={BUTTON} disabled={city.busy || !city.view!.enabled} onClick={() => void city.build(place.max_usd)}>Go on</button>
+        <button type="button" className={BUTTON} onClick={onClose}>Not now</button>
+      </div>
+    </>
+  );
+}
+
+function Panel({ city, onClose }: { city: City; onClose: () => void }) {
+  const place = city.view!.place;
+  if (!place) return <Offer city={city} onClose={onClose} />;
+  if (place.state === "running") return <Progress city={city} place={place} />;
+  if (place.state !== "ready") return <Halted city={city} place={place} onClose={onClose} />;
+  return <a href={walkUrl(place.id)} className={`${BUTTON} self-start font-medium`}>Walk in it</a>;
+}
+
+export function WalkablePlace({ sessionId, nodeId, onBuilt }: Props) {
+  const city = useCity(sessionId, nodeId);
+  // null: the person has not chosen. The panel then shows when a place exists.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const place = city.view?.place;
+  const cityId = place?.state === "ready" ? place.id : null;
+  useEffect(() => { onBuilt(cityId ? { nodeId, cityId } : null); }, [nodeId, cityId, onBuilt]);
+  if (!city.view || (!city.view.enabled && !place)) return null;
+  const shown = open ?? Boolean(place);
+  const close = () => { setOpen(false); trigger.current?.focus(); };
+  return (
+    <section aria-label="Walk in this place" className="flex flex-col items-center gap-2 text-xs">
+      <button ref={trigger} type="button" className={BUTTON} aria-expanded={shown} onClick={() => setOpen(!shown)}>Walk in this place</button>
+      {shown && (
+        <div className="flex w-full max-w-md flex-col gap-2 rounded-lg border border-[var(--color-edge)] p-3">
+          <Panel city={city} onClose={close} />
+          {city.error && <p role="alert" className="text-red-700">{city.error}</p>}
+        </div>
+      )}
+    </section>
+  );
+}

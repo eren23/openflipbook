@@ -1,8 +1,10 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { ContextMenuItem } from "@/components/PlayPage/ContextMenu";
+import type { BuiltPlace } from "@/components/PlayPage/WalkablePlace";
 import type { EditRegionBox } from "@/lib/edit-mask";
 import { padBox, type EntityHit } from "@/lib/entity-hit";
 import type { NormalizedClick } from "@/lib/image-click";
+import { walkUrl } from "@/lib/play-url";
 import { cropBox } from "@/lib/image-condition";
 import { EDIT_REGION_ENABLED, type Phase } from "@/app/play/_lib/play-helpers";
 import type { Page } from "@/lib/session-pages";
@@ -20,6 +22,7 @@ export interface BuildPlayContextMenuArgs {
   phase: Phase;
   page: Page | null;
   hasGeoEntities: boolean;
+  built: BuiltPlace | null;
   overrideEnabled: boolean;
   pinnedRenderModeRef: MutableRefObject<"place_submap" | "place_closeup" | null>;
   close: () => void;
@@ -31,6 +34,20 @@ export interface BuildPlayContextMenuArgs {
   setEditMode: Dispatch<SetStateAction<boolean>>;
   setEditRegion: Dispatch<SetStateAction<EditRegionBox | null>>;
   setEditInstruction: Dispatch<SetStateAction<string>>;
+}
+
+/** Flies to a place of the picture in its built 3D place. */
+function buildFlyItems({ contextMenu, built, page, close }: BuildPlayContextMenuArgs): ContextMenuItem[] {
+  const box = contextMenu?.hit?.bbox;
+  const at = box ? { x_pct: box.x_pct + box.w_pct / 2, y_pct: box.y_pct + box.h_pct / 2 } : contextMenu?.clickPct;
+  if (!built || !at || built.nodeId !== page?.nodeId) return [];
+  return [{
+    label: "Fly there",
+    onClick: () => {
+      close();
+      window.location.assign(walkUrl(built.cityId, at));
+    },
+  }];
 }
 
 function buildEntityMenuItems(
@@ -47,6 +64,7 @@ function buildEntityMenuItems(
         args.dispatchTapAt(bbox.x_pct + bbox.w_pct / 2, bbox.y_pct + bbox.h_pct / 2);
       },
     },
+    ...buildFlyItems(args),
   ];
   if (EDIT_REGION_ENABLED) {
     items.push(
@@ -88,7 +106,8 @@ function buildEmptyRegionMenuItems(
   clickPct: NormalizedClick,
   args: BuildPlayContextMenuArgs,
 ): ContextMenuItem[] {
-  if (!EDIT_REGION_ENABLED) return [];
+  const fly = buildFlyItems(args);
+  if (!EDIT_REGION_ENABLED) return fly;
   const region = cropBox(clickPct.x_pct, clickPct.y_pct, 0.18);
   const startEdit = (instruction: string) => () => {
     args.close();
@@ -97,6 +116,7 @@ function buildEmptyRegionMenuItems(
     args.setEditInstruction(instruction);
   };
   return [
+    ...fly,
     { label: "Add something here…", onClick: startEdit("add ") },
     { label: "Edit this area", onClick: startEdit("") },
   ];

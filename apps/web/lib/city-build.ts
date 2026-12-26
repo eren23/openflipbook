@@ -1,0 +1,252 @@
+import { createHash } from "node:crypto";
+import type { Db } from "mongodb";
+import sharp from "sharp";
+import { cityBackend, cityBackendJson } from "./city-build-backend";
+import { cityFileKey, cityFileType, copyCityFiles, DamagedFile } from "./city-build-files";
+import {
+  CITY_FILE, MAX_PLACES, parseBuild, parseCapabilities, parseQuote, usd,
+  type CityBuild, type CityCapabilities, type CityFile, type CityPlace, type CityQuote, type CityState, type CityView,
+} from "./city-build-types";
+import { CreatorError } from "./creator-error";
+import { getDb, getNode, withDbTransaction, type NodeRow } from "./db";
+import { reserveGenerationSpend } from "./generation-reservation";
+import { isSafeId } from "./ids";
+import { getStoredBytes } from "./r2";
+import { getWorldState } from "./world";
+import { requireWorldRead } from "./world-access";
+
+const COLLECTION = "city_builds";
+// While a start is on its way to the builder, a read does not ask the builder, and nobody can stop the place.
+const START_WINDOW_MS = 90_000;
+
+export interface CityDoc {
+  _id: string;
+  session_id: string;
+  node_id: string;
+  name: string;
+  state: CityState;
+  step: string;
+  done: string[];
+  spent_usd: number;
+  expected_usd: string;
+  max_usd: number;
+  /** The amount that the spend ledger holds for this place now. */
+  charged: number;
+  ledger_ids: string[];
+  /** Counts the starts. An answer about an old start changes nothing. */
+  attempt: number;
+  starting_until: Date | null;
+  message: string;
+  files: CityFile[];
+  created_at: Date;
+}
+
+const builds = (db: Db) => db.collection<CityDoc>(COLLECTION);
+const cents = (value: number) => Math.round(value * 100) / 100;
+// One picture has one place. The id comes from the picture.
+const cityId = (sessionId: string, nodeId: string) => `city_${createHash("sha256").update(`${sessionId}:${nodeId}`).digest("hex").slice(0, 32)}`;
+const findBuild = async (id: string) => builds(await getDb()).findOne({ _id: id });
+
+export const configured = () => Boolean(process.env.MONGODB_URI && process.env.MONGODB_DB);
+export const OFF: CityView = { enabled: false, reason: "Saving is not set up", steps: [], quote: null, place: null };
+
+async function picture(sessionId: string, nodeId: unknown): Promise<NodeRow> {
+  const node = isSafeId(nodeId) ? await getNode(nodeId) : null;
+  if (!node || node.session_id !== sessionId) throw new CreatorError("Picture not found", 404);
+  return node;
+}
+
+async function pictureBytes(node: NodeRow) {
+  const stored = await getStoredBytes(node.image_key);
+  if (!stored) throw new CreatorError("The saved picture is not available", 503);
+  return stored.bytes;
+}
+
+async function capabilities(): Promise<CityCapabilities> {
+  try { return parseCapabilities(await cityBackendJson("capabilities")); }
+  catch { return { enabled: false, reason: "The builder is not available", steps: [] }; }
+}
+
+async function quoteFor(node: NodeRow): Promise<CityQuote> {
+  const { width, height } = await sharp(await pictureBytes(node)).metadata();
+  const quote = parseQuote(await cityBackendJson("quote", { method: "POST", body: JSON.stringify({ width, height }) }));
+  if (!quote) throw new CreatorError("The builder gave no price", 503);
+  return quote;
+}
+
+// --- Money and state -------------------------------------------------------
+
+/** Writes a new state. A place that does not run gives back what it did not spend, once. */
+async function settle(id: string, attempt: number, patch: Partial<CityDoc>): Promise<CityDoc> {
+  return withDbTransaction(async (db, session) => {
+    const doc = (await builds(db).findOne({ _id: id }, { session }))!;
+    if (doc.state !== "running" || doc.attempt !== attempt) return doc;
+    const next = { ...doc, ...patch, starting_until: null };
+    const release = next.state === "running" ? 0 : cents(next.charged - next.spent_usd);
+    if (release > 0) {
+      const ledger = db.collection<{ _id: string; total: number }>("spend_ledger");
+      for (const ledgerId of next.ledger_ids) await ledger.updateOne({ _id: ledgerId }, { $inc: { total: -release } }, { session });
+      next.charged = cents(next.charged - release);
+    }
+    const { _id, ...fields } = next;
+    await builds(db).updateOne({ _id }, { $set: fields }, { session });
+    return next;
+  });
+}
+
+async function finish(doc: CityDoc, build: CityBuild): Promise<CityDoc> {
+  const progress = { step: build.step, done: build.done, spent_usd: build.spent_usd };
+  try {
+    if (!build.files) throw new DamagedFile("list");
+    await copyCityFiles(doc.session_id, doc._id, build.files);
+    return await settle(doc._id, doc.attempt, { ...progress, state: "ready", files: build.files, message: "" });
+  } catch (error) {
+    if (error instanceof DamagedFile) {
+      return settle(doc._id, doc.attempt, { ...progress, state: "failed", message: "A finished file did not arrive whole. Press Go on to fetch it again." });
+    }
+    // The connection or the store failed. The next read tries again.
+    return settle(doc._id, doc.attempt, { ...progress, message: "Saving the files. This can take a moment." });
+  }
+}
+
+function apply(doc: CityDoc, build: CityBuild): Promise<CityDoc> {
+  if (build.state === "ready") return finish(doc, build);
+  const { state, step, done, spent_usd, message } = build;
+  return settle(doc._id, doc.attempt, { state, step, done, spent_usd, message });
+}
+
+async function reconcile(doc: CityDoc): Promise<CityDoc> {
+  if (doc.state !== "running" || (doc.starting_until && doc.starting_until > new Date())) return doc;
+  try {
+    const response = await cityBackend(`builds/${doc._id}`);
+    if (response.status === 404) return await settle(doc._id, doc.attempt, { state: "stopped", message: "The build stopped. Press Go on." });
+    const build = response.ok ? parseBuild(await response.json()) : null;
+    return build ? await apply(doc, build) : doc;
+  } catch {
+    return doc;
+  }
+}
+
+const wire = (doc: CityDoc): CityPlace => ({
+  id: doc._id, state: doc.state, step: doc.step, done: doc.done, spent_usd: usd(doc.spent_usd),
+  max_usd: usd(doc.max_usd), message: doc.message,
+});
+
+export async function readCity(sessionId: string, nodeId: unknown): Promise<CityView> {
+  const node = await picture(sessionId, nodeId);
+  const found = await findBuild(cityId(sessionId, node.id));
+  const doc = found && await reconcile(found);
+  // A ready place needs no builder.
+  if (doc?.state === "ready") return { enabled: true, reason: null, steps: [], quote: null, place: wire(doc) };
+  const able = await capabilities();
+  if (doc) return { ...able, quote: { expected_usd: doc.expected_usd, max_usd: usd(doc.max_usd) }, place: wire(doc) };
+  return { ...able, quote: able.enabled ? await quoteFor(node) : null, place: null };
+}
+
+// --- Start and stop --------------------------------------------------------
+
+/** The saved places of this picture that have a real box, as shares of the picture. */
+async function savedPlaces(sessionId: string, nodeId: string) {
+  const { entities } = await getWorldState(sessionId);
+  const share = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 10_000) / 10_000;
+  return entities.flatMap(entity => {
+    const box = entity.kind === "place" ? entity.appearance_bboxes?.[nodeId] : undefined;
+    if (!box) return [];
+    const [left, top, right, bottom] = [share(box.x_pct), share(box.y_pct), share(box.x_pct + box.w_pct), share(box.y_pct + box.h_pct)];
+    return right > left && bottom > top ? [{ name: entity.name.slice(0, 160), box: [left, top, right, bottom] }] : [];
+  }).slice(0, MAX_PLACES);
+}
+
+function nextDoc(node: NodeRow, quote: CityQuote, old: CityDoc | null, ledgerIds: string[]): CityDoc {
+  const max = old?.max_usd ?? Number(quote.max_usd);
+  return {
+    _id: cityId(node.session_id, node.id), session_id: node.session_id, node_id: node.id, name: node.page_title.slice(0, 120),
+    step: "", done: [], spent_usd: 0, expected_usd: quote.expected_usd, files: [], created_at: new Date(),
+    ...old,
+    state: "running", message: "", max_usd: max, charged: max, ledger_ids: ledgerIds,
+    attempt: (old?.attempt ?? 0) + 1, starting_until: new Date(Date.now() + START_WINDOW_MS),
+  };
+}
+
+/** Reserves the money and marks the place as running. `go` is false when it already runs. */
+async function reserve(node: NodeRow, quote: CityQuote): Promise<{ doc: CityDoc; go: boolean }> {
+  const id = cityId(node.session_id, node.id);
+  return withDbTransaction(async (db, session) => {
+    const old = await builds(db).findOne({ _id: id }, { session });
+    if (old && (old.state === "ready" || old.state === "running")) return { doc: old, go: false };
+    const need = cents((old?.max_usd ?? Number(quote.max_usd)) - (old?.charged ?? 0));
+    const ledgerIds = need > 0
+      ? await reserveGenerationSpend(db, session, node.session_id, "city", need, "CITY_DAILY_CAP_USD")
+      : old!.ledger_ids;
+    const doc = nextDoc(node, quote, old, ledgerIds);
+    const { _id, ...fields } = doc;
+    await builds(db).updateOne({ _id }, { $set: fields }, { session, upsert: true });
+    return { doc, go: true };
+  });
+}
+
+async function order(node: NodeRow) {
+  const stored = await pictureBytes(node);
+  const image = sharp(stored);
+  const bytes = (await image.metadata()).format === "jpeg" ? stored : await image.jpeg({ quality: 95, chromaSubsampling: "4:4:4" }).toBuffer();
+  return { image: `data:image/jpeg;base64,${bytes.toString("base64")}`, places: await savedPlaces(node.session_id, node.id) };
+}
+
+async function send(doc: CityDoc, body: object): Promise<CityDoc> {
+  let response: Response;
+  try {
+    response = await cityBackend(`builds/${doc._id}`, { method: "PUT", body: JSON.stringify({ ...body, name: doc.name, max_usd: usd(doc.max_usd) }) });
+  } catch {
+    // The answer is lost. The builder may work. A later read finds out.
+    return doc;
+  }
+  if (response.status >= 400 && response.status < 500) {
+    const detail = (await response.json().catch(() => null) as { detail?: unknown } | null)?.detail;
+    return settle(doc._id, doc.attempt, { state: "failed", message: typeof detail === "string" ? detail : "The builder refused this picture." });
+  }
+  const build = response.ok ? parseBuild(await response.json().catch(() => null)) : null;
+  return build ? apply(doc, build) : doc;
+}
+
+export async function startCity(sessionId: string, input: Record<string, unknown>) {
+  if (input.confirmed !== true) throw new CreatorError("Say yes to the price first", 400);
+  const node = await picture(sessionId, input.node_id);
+  if (!(await capabilities()).enabled) throw new CreatorError("Building is not available now", 503);
+  const old = await findBuild(cityId(sessionId, node.id));
+  const quote = old ? { expected_usd: old.expected_usd, max_usd: usd(old.max_usd) } : await quoteFor(node);
+  if (Number(input.max_usd) !== Number(quote.max_usd)) throw new CreatorError("The price changed. Look at it again.", 409);
+  // Read the picture before the reservation, so that a failure here costs nothing.
+  const body = await order(node);
+  const { doc, go } = await reserve(node, quote);
+  return { place: wire(go ? await send(doc, body) : doc) };
+}
+
+export async function stopCity(sessionId: string, nodeId: unknown) {
+  const node = await picture(sessionId, nodeId);
+  const doc = await findBuild(cityId(sessionId, node.id));
+  if (!doc) throw new CreatorError("Nothing to stop", 404);
+  if (doc.state !== "running") return { place: wire(doc) };
+  // The builder does not know the place yet, so it would start after the money went back.
+  if (doc.starting_until && doc.starting_until > new Date()) throw new CreatorError("The build is just starting. Try again in a moment.", 409);
+  const response = await cityBackend(`builds/${doc._id}`, { method: "DELETE" });
+  if (!response.ok && response.status !== 404) throw new CreatorError("Could not stop. Try again.", 503);
+  const build = response.ok ? parseBuild(await response.json().catch(() => null)) : null;
+  return { place: wire(await settle(doc._id, doc.attempt, { state: "stopped", message: "Stopped.", spent_usd: build?.spent_usd ?? doc.spent_usd })) };
+}
+
+// --- Finished places -------------------------------------------------------
+
+/** A place that this browser may see, or null. */
+export async function viewCity(id: string): Promise<CityDoc | null> {
+  if (!isSafeId(id) || !configured()) return null;
+  const doc = await findBuild(id);
+  if (doc) await requireWorldRead(doc.session_id);
+  return doc;
+}
+
+export async function cityFile(id: string, name: string) {
+  const doc = CITY_FILE.test(name) ? await viewCity(id) : null;
+  if (doc?.state !== "ready" || !doc.files.some(f => f.name === name)) return null;
+  const stored = await getStoredBytes(cityFileKey(doc.session_id, id, name), AbortSignal.timeout(30_000));
+  return stored && { bytes: stored.bytes, type: cityFileType(name) };
+}

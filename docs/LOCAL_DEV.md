@@ -143,7 +143,8 @@ Do not accidentally point tests at a real world's database.
 For a new environment, install workspace dependencies with
 `pnpm install --frozen-lockfile`. In `apps/modal-backend`, create a Python 3.12
 virtual environment with `uv venv --python 3.12 --seed`, then install
-`requirements.txt` into it. Configure its `.env` with the intended provider or
+`requirements.txt` into it. The button [Walk in this place](WALKABLE_PLACES.md)
+also needs `requirements-city.txt`. Configure its `.env` with the intended provider or
 mock settings and matching shared token.
 
 Set `apps/web/.env.local` for host networking, using the actual chosen ports:

@@ -69,6 +69,7 @@ import { EntityHoverOverlay } from "@/components/PlayPage/EntityHoverOverlay";
 import { EnterableMarkers } from "@/components/PlayPage/EnterableMarkers";
 import { RouteDrawLayer } from "@/components/PlayPage/RouteDrawLayer";
 import StreetWalkPlayer, { STREET_WALK_ENABLED } from "@/components/PlayPage/StreetWalkPlayer";
+import { WalkablePlace, type BuiltPlace } from "@/components/PlayPage/WalkablePlace";
 import { MapLabelOverlay } from "@/components/PlayPage/MapLabelOverlay";
 import { ContextMenu, type ContextMenuItem } from "@/components/PlayPage/ContextMenu";
 import { rasterToPngBlob } from "@/lib/image-export";
@@ -405,6 +406,8 @@ export default function PlayPage() {
     clickPct: NormalizedClick | null;
     hit: EntityHit | null;
   } | null>(null);
+  // The 3D place that was built from the open picture.
+  const [builtPlace, setBuiltPlace] = useState<BuiltPlace | null>(null);
   // Seeds the codex's geo editor ("move/resize this…" routes there).
   const [geoEditPrefill, setGeoEditPrefill] = useState<{
     text: string;
@@ -830,6 +833,7 @@ export default function PlayPage() {
         phase,
         page,
         hasGeoEntities: geoMap.entities.length > 0,
+        built: builtPlace,
         overrideEnabled: worldState.overrideEnabled,
         pinnedRenderModeRef,
         close: () => setContextMenu(null),
@@ -851,6 +855,7 @@ export default function PlayPage() {
       geoMap.entities.length,
       mutateGeometry,
       worldState.overrideEnabled,
+      builtPlace,
     ],
   );
 
@@ -2046,6 +2051,10 @@ export default function PlayPage() {
 
       {STREET_WALK_ENABLED && page?.nodeId && page.imageDataUrl && page.sceneView?.level === "street" && (
         <StreetWalkPlayer key={page.nodeId} nodeId={page.nodeId} imageUrl={page.imageDataUrl} title={page.title} disabled={phase === "generating" || spatialPending || isFailedCheckPage(page)}/>
+      )}
+
+      {page?.nodeId && page.imageDataUrl && !isFailedCheckPage(page) && (!page.sceneView || page.sceneView.level === "map") && (
+        <WalkablePlace key={page.nodeId} sessionId={page.sessionId ?? sessionId} nodeId={page.nodeId} onBuilt={setBuiltPlace} />
       )}
 
       {page?.nodeId && (
