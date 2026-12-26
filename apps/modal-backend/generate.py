@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from _env import env_flag
 from providers.camera_motion import router as motion_router
+from providers.city_build import router as city_router
 from providers.illustration_generation import router as illustration_router
 from providers.image_led_walk import router as image_led_walk_router
 from providers.material_generation import router as material_router
@@ -62,6 +63,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install_from_requirements("requirements.txt")
     .add_local_python_source("providers")
+    .add_local_python_source("city")
     .add_local_python_source("obs")
     .add_local_python_source("_env")
 )
@@ -75,6 +77,7 @@ secrets = [
 
 app = modal.App(APP_NAME, image=image)
 fastapi_app = FastAPI(title="Endless Canvas — generate")
+fastapi_app.include_router(city_router)
 fastapi_app.include_router(mesh_router)
 fastapi_app.include_router(material_router)
 fastapi_app.include_router(illustration_router)

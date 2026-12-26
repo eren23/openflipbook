@@ -12,12 +12,14 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
-COPY apps/modal-backend/requirements.txt .
-RUN pip install -r requirements.txt
+COPY apps/modal-backend/requirements.txt apps/modal-backend/requirements-city.txt ./
+RUN pip install -r requirements.txt -r requirements-city.txt
 
 COPY apps/modal-backend/ ./
 
+# .city-builds is a volume in compose. A volume takes its owner from the image.
 RUN useradd --system --uid 1001 backend \
+ && mkdir -p .city-builds \
  && chown -R backend /app
 USER backend
 

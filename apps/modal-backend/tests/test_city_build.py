@@ -1,0 +1,189 @@
+"""The routes that build a walkable place. A small stand-in takes the part of the real builder."""
+
+import base64
+import hashlib
+import io
+import json
+import sys
+import time
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from providers import city_build
+
+STAND_IN = """
+import json, pathlib, sys, time
+folder = pathlib.Path(sys.argv[1]); job = json.loads((folder / "job.json").read_text())
+(folder / "runs").open("a").write("x")
+def state(name, **more): (folder / "state.json").write_text(json.dumps({"state": name, "step": "shape", "done": ["read"], "spent_usd": "0.43", "message": "", **more}))
+if job["name"] == "Slow": state("running"); time.sleep(60)
+if job["name"] == "Dead": state("running"); sys.exit(3)
+if job["name"] == "No money" and len((folder / "runs").read_text()) == 1: state("failed", message="The service has no money left."); sys.exit(1)
+out = folder / "out"; out.mkdir(exist_ok=True); (out / "m0.glb").write_bytes(b"glb"); (out / "notes.txt").write_text("private")
+(out / "city.json").write_text(json.dumps({"models": []}))
+state("ready", done=["read", "shape"])
+"""
+
+
+def picture(color="green", size=(800, 600), kind="JPEG"):
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, format=kind)
+    return f"data:image/{kind.lower()};base64," + base64.b64encode(out.getvalue()).decode()
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    stand_in = tmp_path / "stand_in.py"
+    stand_in.write_text(STAND_IN)
+    monkeypatch.setattr(city_build, "COMMAND", [sys.executable, str(stand_in)])
+    monkeypatch.setattr(city_build, "missing_packages", list)
+    monkeypatch.setenv("CITY_BUILDS_DIR", str(tmp_path / "builds"))
+    for key in ("FAL_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.setenv(key, "test")
+    for key in ("CITY_BUILDER", "MOCK_PROVIDERS"):
+        monkeypatch.delenv(key, raising=False)
+    app = FastAPI()
+    app.include_router(city_build.router)
+    with TestClient(app) as c:
+        yield c
+        for folder in (tmp_path / "builds").glob("*"):
+            c.delete(f"/city/builds/{folder.name}")
+
+
+def put(client, build_id="one", **more):
+    body = {"image": picture(), "name": "Crescent Bay", "max_usd": "2.00", **more}
+    return client.put(f"/city/builds/{build_id}", json=body)
+
+
+def until(client, state, build_id="one"):
+    for _ in range(200):
+        got = client.get(f"/city/builds/{build_id}").json()
+        if got["state"] == state:
+            return got
+        time.sleep(0.05)
+    raise AssertionError(got)
+
+
+def test_a_build_runs_and_gives_its_files(client):
+    first = put(client)
+    assert first.status_code == 202 and first.json()["state"] == "running"
+    got = until(client, "ready")
+    assert got["done"] == ["read", "shape"] and got["spent_usd"] == "0.43" and got["max_usd"] == "2.00"
+    files = {f["name"]: f for f in got["files"]}
+    assert set(files) == {"city.json", "m0.glb"}
+    assert files["m0.glb"]["bytes"] == 3 and files["m0.glb"]["sha256"] == hashlib.sha256(b"glb").hexdigest()
+    assert client.get("/city/builds/one/files/m0.glb").content == b"glb"
+    for name in ("notes.txt", "..%2fjob.json", "m1.glb"):
+        assert client.get(f"/city/builds/one/files/{name}").status_code == 404
+
+
+def test_the_builder_gets_the_picture_and_the_places(client, tmp_path):
+    places = [{"name": "Tower", "box": [0.1, 0.1, 0.4, 0.6]}]
+    put(client, image=picture(size=(3000, 1500)), places=places)
+    until(client, "ready")
+    folder = tmp_path / "builds" / "one"
+    job = json.loads((folder / "job.json").read_text())
+    assert job == {"id": "one", "name": "Crescent Bay", "max_usd": "2.00", "places": places}
+    with Image.open(folder / "city.png") as image:
+        assert image.mode == "RGB" and image.size == (2048, 1024)  # larger pictures cost more and show no more
+
+
+def test_the_same_call_again_changes_nothing_while_it_runs_or_when_it_is_ready(client, tmp_path):
+    put(client, name="Slow")
+    assert put(client, name="Slow").json()["state"] == "running"
+    time.sleep(0.5)
+    assert (tmp_path / "builds/one/runs").read_text() == "x"
+    client.delete("/city/builds/one")
+    put(client, "two")
+    until(client, "ready", "two")
+    assert put(client, "two").json()["state"] == "ready"
+    assert (tmp_path / "builds/two/runs").read_text() == "x"
+
+
+def test_a_failed_build_says_why_and_goes_on(client):
+    put(client, name="No money")
+    assert until(client, "failed")["message"] == "The service has no money left."
+    put(client, name="No money")
+    until(client, "ready")
+
+
+def test_a_process_that_is_gone_counts_as_stopped(client):
+    put(client, name="Dead")
+    got = until(client, "stopped")
+    assert got["spent_usd"] == "0.43"
+
+
+def test_a_process_that_is_gone_tells_what_it_really_spent(client, tmp_path):
+    """It writes the sum only between two steps. The records of its orders know more."""
+    put(client, name="Dead")
+    until(client, "stopped")
+    orders = tmp_path / "builds" / "one" / "orders"
+    orders.mkdir()
+    for name, usd in (("areas", "0.09"), ("3d-tripo-0", "0.61")):
+        (orders / f"{name}.reserve").write_text(json.dumps({"usd": usd}))
+    assert client.get("/city/builds/one").json()["spent_usd"] == "0.70"
+
+
+def test_stop_ends_the_process(client):
+    put(client, name="Slow")
+    until(client, "running")
+    assert client.delete("/city/builds/one").json()["state"] == "stopped"
+    assert client.get("/city/builds/one").json()["state"] == "stopped"
+    assert client.delete("/city/builds/unknown").status_code == 404
+
+
+def test_another_picture_or_a_lower_limit_is_refused(client):
+    put(client)
+    until(client, "ready")
+    assert put(client, image=picture("red")).status_code == 409
+    assert put(client, max_usd="1.00").status_code == 409
+
+
+def test_only_one_place_is_built_at_a_time(client):
+    put(client, name="Slow")
+    second = put(client, "two")
+    assert second.status_code == 409 and "Another place" in second.json()["detail"]
+    assert client.get("/city/builds/two").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"image": "https://example.com/a.jpg"},
+        {"image": "data:image/jpeg;base64,AAAA"},
+        {"image": picture(size=(100, 100))},
+        {"image": picture(size=(3000, 400))},
+        {"max_usd": "0"},
+        {"max_usd": "2.01"},
+        {"max_usd": "NaN"},
+        {"places": [{"name": "x", "box": [0, 0, 2, 1]}]},
+        {"places": [{"name": "x", "box": [0.5, 0, 0.5, 1]}]},
+    ],
+)
+def test_bad_input_is_refused_before_anything_starts(client, tmp_path, more):
+    assert put(client, **more).status_code in (400, 422)
+    assert not (tmp_path / "builds" / "one").exists()
+
+
+def test_the_price_is_a_limit(client):
+    got = client.post("/city/quote", json={"width": 1376, "height": 768}).json()
+    assert 0.5 < float(got["expected_usd"]) < float(got["max_usd"]) <= 3
+    assert client.post("/city/quote", json={"width": 0, "height": 768}).status_code == 422
+
+
+def test_capabilities_say_what_is_missing(client, monkeypatch):
+    got = client.get("/city/capabilities").json()
+    assert got["enabled"] and got["reason"] is None and {"id": "read", "label": "Reading the picture"} in got["steps"]
+    monkeypatch.setattr(city_build, "missing_packages", lambda: ["scipy"])
+    assert "scipy" in client.get("/city/capabilities").json()["reason"]
+    assert put(client).status_code == 503
+    monkeypatch.setattr(city_build, "missing_packages", list)
+    monkeypatch.delenv("FAL_KEY")
+    assert "FAL_KEY" in client.get("/city/capabilities").json()["reason"]
+    monkeypatch.setenv("MOCK_PROVIDERS", "1")
+    assert client.get("/city/capabilities").json()["enabled"]
+    monkeypatch.setenv("CITY_BUILDER", "0")
+    assert not client.get("/city/capabilities").json()["enabled"]

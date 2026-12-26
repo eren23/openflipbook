@@ -1,4 +1,5 @@
 -r requirements.txt
+-r requirements-city.txt
 ruff>=0.7
 mypy>=1.13
 pytest>=8.3

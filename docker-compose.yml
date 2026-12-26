@@ -123,6 +123,10 @@ services:
       #   WORLD_MODE=false docker compose up -d
       WORLD_MODE: ${WORLD_MODE:-true}
       WORLD_IDENTITY_STRICT: ${WORLD_IDENTITY_STRICT:-false}
+    # The work folders of the city builder. They keep every paid answer, so a
+    # build that stopped goes on without paying twice.
+    volumes:
+      - city-builds:/app/.city-builds
     # Force public resolvers — Docker's default 127.0.0.11 link-local resolver
     # has been flaking on the fal.ai / r2.cloudflarestorage.com hosts during
     # E2E runs (sporadic ESERVFAIL / EAI_AGAIN), which manifests as
@@ -240,3 +244,4 @@ services:
 volumes:
   mongo-data:
   s3-data:
+  city-builds:
