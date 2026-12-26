@@ -1,5 +1,15 @@
 import { MongoClient, type ClientSession, type Collection, type Db, type Document, type TransactionOptions } from "mongodb";
-import type { GroundingSummary, ScaleTier, SceneView, StoredWalk, ViewSpec, ViewVerdict, TransitionContextV1 } from "@openflipbook/config";
+import type {
+  GroundingSummary,
+  RejectedAttemptRecord,
+  ScaleTier,
+  SceneView,
+  SentRefRecord,
+  StoredWalk,
+  ViewSpec,
+  ViewVerdict,
+  TransitionContextV1,
+} from "@openflipbook/config";
 import { readServerEnv, requireMongo } from "./env";
 import { descentVideoPath, type StoredDescentVideo } from "./descent-clip";
 
@@ -180,6 +190,8 @@ export interface NodeDoc extends Document {
   // The render receipt: the judges' scores on the kept attempt (judged
   // enter/zoom paths only). Optional + null for unjudged / legacy nodes.
   view_verdict?: ViewVerdict | null;
+  sent_refs?: SentRefRecord[] | null;
+  rejected_attempts?: RejectedAttemptRecord[] | null;
   // Layout grounding (VLM_GROUNDING): the detector's score of the kept image
   // against the expected layout. Stored for offline gates; not on the wire.
   grounding?: GroundingSummary | null;
@@ -222,6 +234,8 @@ export interface NodeInsert {
   scale_tier?: ScaleTier | null;
   scene_view?: SceneView | null;
   view_verdict?: ViewVerdict | null;
+  sent_refs?: SentRefRecord[] | null;
+  rejected_attempts?: RejectedAttemptRecord[] | null;
   grounding?: GroundingSummary | null;
 }
 
@@ -250,6 +264,8 @@ export interface NodeRow {
   // The render receipt shown on the share surfaces. Null on unjudged paths
   // and every pre-receipts node.
   view_verdict: ViewVerdict | null;
+  sent_refs?: SentRefRecord[] | null;
+  rejected_attempts?: RejectedAttemptRecord[] | null;
   // Fork lineage (root nodes of forked sessions only).
   forked_from: { session_id: string; node_id: string | null } | null;
   // Whether entity extraction has already run for this node. Read back on
@@ -265,6 +281,16 @@ export interface NodeRow {
   created_at: string;
 }
 
+function nodeProvenanceFields(src: {
+  sent_refs?: SentRefRecord[] | null;
+  rejected_attempts?: RejectedAttemptRecord[] | null;
+}) {
+  return {
+    ...(src.sent_refs?.length ? { sent_refs: src.sent_refs } : {}),
+    ...(src.rejected_attempts?.length ? { rejected_attempts: src.rejected_attempts } : {}),
+  };
+}
+
 function nodeRowLayoutFields(doc: NodeDoc) {
   return {
     click_in_parent: doc.click_in_parent ?? null,
@@ -274,6 +300,7 @@ function nodeRowLayoutFields(doc: NodeDoc) {
     scale_tier: doc.scale_tier ?? null,
     scene_view: doc.scene_view ?? null,
     view_verdict: doc.view_verdict ?? null,
+    ...nodeProvenanceFields(doc),
   };
 }
 
@@ -298,6 +325,8 @@ export function toRow(doc: NodeDoc): NodeRow {
     scale_tier: _scaleTier,
     scene_view: _sceneView,
     view_verdict: _viewVerdict,
+    sent_refs: _sentRefs,
+    rejected_attempts: _rejectedAttempts,
     grounding: _grounding,
     forked_from: _forkedFrom,
     geo_extracted_at: _geoExtractedAt,
@@ -325,6 +354,7 @@ function nodeInsertOptionalFields(n: NodeInsert) {
     scale_tier: n.scale_tier ?? null,
     scene_view: n.scene_view ?? null,
     view_verdict: n.view_verdict ?? null,
+    ...nodeProvenanceFields(n),
     ...(n.grounding ? { grounding: n.grounding } : {}),
   };
 }

@@ -92,6 +92,8 @@ def _build_judge_calls(
     zoom: bool,
     map_zoom: bool,
     outward: bool,
+    surroundings: str | None = None,
+    source_kind: str | None = None,
     grounding: Callable[[GeneratedImage], Awaitable[dict[str, Any] | None]] | None,
 ) -> dict[str, Awaitable[Any]]:
     calls: dict[str, Awaitable[Any]] = {
@@ -102,6 +104,13 @@ def _build_judge_calls(
         calls["same_place"] = judge.score_outward_place(reference, image.jpeg_bytes)
     elif interior:
         calls["interior"] = judge.score_interior(reference, image.jpeg_bytes)
+    elif source_kind and visual and not zoom:
+        calls["same_place"] = judge.score_step_in_structured(
+            reference, image.jpeg_bytes,
+            source_kind=source_kind,
+            expected_features=judge.extract_expected_features(visual),
+            expected_neighbors=judge.extract_expected_neighbors(surroundings),
+        )
     else:
         calls["same_place"] = judge.score_entity_consistency(label, visual, reference, image.jpeg_bytes)
     if not outward:
@@ -173,7 +182,10 @@ def _build_verified_render(
     evaluation: _AttemptEvaluation,
     attempts: int,
 ) -> tuple[VerifiedRender, float]:
+    from obs import log
+
     scores = evaluation.scores
+    summary = "; ".join(evaluation.failures[:3]) if evaluation.failures else ""
     receipt: ViewVerdict = {
         "same_place": scores.get("same_place"),
         "conformance": scores.get("conformance"),
@@ -183,16 +195,39 @@ def _build_verified_render(
         "attempts": attempts,
         "accepted": not evaluation.failures,
     }
+    if summary:
+        receipt["rationale"] = summary[:280]
     if evaluation.arrival_result is not None:
         receipt["arrival"] = evaluation.arrival_result
+    log(
+        "info",
+        "place_identity.verify",
+        attempt=attempts,
+        accepted=receipt["accepted"],
+        same_place=receipt["same_place"],
+        conformance=receipt["conformance"],
+        medium=receipt["medium"],
+        detail=receipt["detail"],
+        interior=receipt["interior"],
+        reason=summary or None,
+    )
     candidate = VerifiedRender(
         image,
         receipt,
         evaluation.report,
-        "Quality checks did not pass." if evaluation.failures else "",
+        summary if evaluation.failures else "",
     )
     score = float(min((v if v is not None else -1.0) for v in scores.values()))
     return candidate, score
+
+
+def _add_marks(candidate: VerifiedRender, result: Any) -> None:
+    if not isinstance(result, judge.JudgeResult):
+        return
+    if result.feature_marks:
+        candidate.verdict["feature_marks"] = [{"name": m["name"], "status": m["status"]} for m in result.feature_marks]
+    if result.neighbor_marks:
+        candidate.verdict["neighbor_marks"] = [{"name": m["name"], "status": m["status"]} for m in result.neighbor_marks]
 
 
 async def verify_and_render(
@@ -210,6 +245,8 @@ async def verify_and_render(
     zoom: bool = False,
     map_zoom: bool = False,
     outward: bool = False,
+    surroundings: str | None = None,
+    source_kind: str | None = None,
     grounding: Callable[[GeneratedImage], Awaitable[dict[str, Any] | None]] | None = None,
 ) -> VerifiedRender:
     limits = _identity_limits(map_zoom=map_zoom)
@@ -239,6 +276,8 @@ async def verify_and_render(
             zoom=zoom,
             map_zoom=map_zoom,
             outward=outward,
+            surroundings=surroundings,
+            source_kind=source_kind,
             grounding=grounding,
         )
         # All judges review these exact final bytes. No corrective edit runs
@@ -252,6 +291,7 @@ async def verify_and_render(
         )
         evaluation = _evaluate_judge_results(list(calls), list(results), limits, zoom=zoom)
         candidate, score = _build_verified_render(image, evaluation, max(index + 1, budget.attempts))
+        _add_marks(candidate, dict(zip(calls, results, strict=True)).get("same_place"))
         if not evaluation.failures:
             return candidate
         if best is None or score > best_score:

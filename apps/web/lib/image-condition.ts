@@ -11,7 +11,7 @@ import { canvasSource } from "./image-click";
  * backend just uploads these data URLs and hands them to nano-banana.
  */
 
-export type ConditionRole = "region" | "city_crop" | "parent" | "anchor" | "style";
+export type ConditionRole = "region" | "city_crop" | "identity" | "parent" | "anchor" | "style";
 
 export interface ConditionRefs {
   urls: string[];
@@ -74,6 +74,7 @@ export function orderedRefs(refs: {
   region?: string | null;
   cityCrop?: string | null;
   parent?: string | null;
+  identity?: string | null;
   anchor?: string | null;
   style?: string | null;
 }): ConditionRefs {
@@ -90,7 +91,8 @@ export function orderedRefs(refs: {
   // When both a region crop and a city_crop ride along, drop the whole parent
   // so the stack stays within the 4-ref wire cap (leaving room for style + layout).
   if (!refs.cityCrop) push(refs.parent, "parent");
-  push(refs.anchor, "anchor");
+  push(refs.identity, "identity");
+  if (!refs.style || roles.length < 3) push(refs.anchor, "anchor");
   push(refs.style, "style");
   return { urls, roles };
 }
@@ -153,6 +155,7 @@ export async function cropRegionRect(
  */
 export async function buildConditionRefs(opts: {
   parentDataUrl?: string | null;
+  identityDataUrl?: string | null;
   anchorDataUrl?: string | null;
   styleDataUrl?: string | null;
   click?: { xPct: number; yPct: number } | null;
@@ -193,6 +196,7 @@ export async function buildConditionRefs(opts: {
       region: opts.parentDataUrl,
       cityCrop: cityCropUrl,
       parent: null,
+      identity: opts.identityDataUrl ?? null,
       anchor: opts.anchorDataUrl ?? null,
       style: opts.styleDataUrl ?? null,
     });
@@ -218,6 +222,7 @@ export async function buildConditionRefs(opts: {
     region,
     cityCrop: cityCropUrl,
     parent: opts.parentDataUrl ?? null,
+    identity: opts.identityDataUrl ?? null,
     anchor: opts.anchorDataUrl ?? null,
     style: opts.styleDataUrl ?? null,
   });

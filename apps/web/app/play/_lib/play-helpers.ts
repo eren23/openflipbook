@@ -1,8 +1,10 @@
 import type {
   GenerateRequestBody,
   GroundingSummary,
+  RejectedAttemptRecord,
   ScaleTier,
   SceneView,
+  SentRefRecord,
   TransitionContextV1,
   TransitionSeed,
   ViewVerdict,
@@ -97,6 +99,8 @@ export interface PersistBody {
   scale_tier?: ScaleTier;
   scene_view?: SceneView | null;
   view_verdict?: ViewVerdict | null;
+  sent_refs?: SentRefRecord[] | null;
+  rejected_attempts?: RejectedAttemptRecord[] | null;
   grounding?: GroundingSummary | null;
 }
 

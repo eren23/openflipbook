@@ -847,6 +847,22 @@ function resolveCityCropSpec(
   return { imageDataUrl: rootPage.imageDataUrl, nodeId: rootPage.nodeId, box };
 }
 
+function resolvePinnedIdentityRef(
+  worldTap: GeoTap | null,
+  opts: UsePlayImageInteractionsOptions,
+): string | null {
+  if (!worldTap) return null;
+  const geo = opts.geoEntities.find((g) => g.id === worldTap.focus_id);
+  const label = (worldTap.focus_label ?? geo?.label ?? "").trim().toLowerCase();
+  const match = opts.worldEntities.find(
+    (e) =>
+      (geo?.entity_id && e.id === geo.entity_id) ||
+      (label && (e.name.trim().toLowerCase() === label || e.aliases.some((a) => a.trim().toLowerCase() === label))),
+  );
+  const url = match?.reference_image_url?.trim();
+  return url ? url : null;
+}
+
 async function buildTapConditionRefsSafe(args: {
   currentImage: string;
   page: Page;
@@ -858,12 +874,14 @@ async function buildTapConditionRefsSafe(args: {
 }): Promise<{ urls: string[]; roles: string[] }> {
   const { currentImage, page, click, sceneCloseup, worldTap, geoEntities, opts } = args;
   const styleRefUrl = resolveStyleRefUrl(opts.styleAnchor, opts.history);
+  const identityRefUrl = resolvePinnedIdentityRef(worldTap, opts);
   try {
     const regionSpec = resolveTapRegionSpec(sceneCloseup, worldTap, page.sceneView, geoEntities);
     const cityCrop = resolveCityCropSpec(page, worldTap, geoEntities, opts.history);
     return await buildConditionRefs({
       parentDataUrl: currentImage,
       parentNodeId: page.nodeId,
+      identityDataUrl: identityRefUrl !== currentImage ? identityRefUrl : null,
       styleDataUrl: styleRefUrl !== currentImage ? styleRefUrl : null,
       click: { xPct: click.x_pct, yPct: click.y_pct },
       ...(regionSpec && "box" in regionSpec ? { regionBox: regionSpec.box } : {}),

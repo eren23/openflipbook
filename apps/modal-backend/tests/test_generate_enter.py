@@ -1734,3 +1734,21 @@ async def test_enter_attaches_city_crop_ref_when_supported(
     assert edit.await_args.kwargs["identity_ref_url"] == "data:city"
     assert edit.await_args.kwargs["style_ref_url"] == "data:s"
     assert "cropped from the city map" in edit.await_args.args[1]
+
+
+async def test_enter_keeps_pinned_identity_city_and_style_in_order(monkeypatch):
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        condition_image_urls=["data:r", "data:city", "data:pin", "data:s"],
+        condition_roles=["region", "city_crop", "identity", "style"],
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    call = edit.await_args
+    assert call.kwargs["identity_ref_url"] == "data:pin"
+    assert call.kwargs["context_ref_url"] == "data:city"
+    assert call.kwargs["style_ref_url"] == "data:s"
+    assert "Image 2 is the pinned identity" in call.args[1]
+    assert "Image 3 is the same place cropped" in call.args[1]
