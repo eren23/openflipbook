@@ -61,6 +61,9 @@ export interface GenerateRequestBody {
   autonomy?: Autonomy;
   render_mode?: RenderMode;
   suppress_map_labels?: boolean;
+  /** A typed prompt on a later page. Its level is not known, and the places of
+   *  the page before are not part of it. */
+  unframed?: boolean;
   outward_depth?: number;
   outward_context?: string;
   from_closeup?: boolean;

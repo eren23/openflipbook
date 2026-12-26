@@ -28,6 +28,7 @@ interface StudioProjectDoc extends Document {
 
 const COLLECTION = "studio_projects";
 const MAX_PROJECTS_PER_OWNER = 50;
+export const STUDIO_PROJECT_BYTES = 150 * 1024 * 1024;
 
 export function studioPersistenceConfigured(): boolean {
   return Boolean(process.env.MONGODB_URI && process.env.MONGODB_DB);
@@ -41,7 +42,7 @@ export function isValidStudioProject(value: unknown): value is StudioProjectPayl
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   if (!isSafeId(v.id) || !Array.isArray(v.pages) || v.pages.length < 1 || v.pages.length > 60) return false;
-  return validPages(v.pages, v.active) && Buffer.byteLength(JSON.stringify(value)) <= 150 * 1024 * 1024;
+  return validPages(v.pages, v.active) && Buffer.byteLength(JSON.stringify(value)) <= STUDIO_PROJECT_BYTES;
 }
 
 function validPages(pages: Record<string, unknown>[], active: unknown) {
@@ -55,8 +56,22 @@ function validPages(pages: Record<string, unknown>[], active: unknown) {
 
 const chunkSize = 4 * 1024 * 1024;
 
+async function imagesCol() {
+  return (await getDb()).collection<{ _id: string; owner: string; data: string }>("studio_images");
+}
+
+// Projects of one owner can share parts, so remove only the parts that no project names.
+// ponytail: a save of the same owner that runs at the same time is not locked out.
+async function dropUnusedImages(owner: string, parts: (string[] | null)[]) {
+  if (!parts.some(Boolean)) return;
+  const docs = await (await projectsCol()).find({ owner_token: owner }, { projection: { images: 1 } }).toArray();
+  const used = new Set(docs.flatMap((doc) => (doc.images ?? []).flatMap((ids) => ids ?? [])));
+  const unused = parts.flatMap((ids) => ids ?? []).filter((id) => !used.has(id));
+  if (unused.length) await (await imagesCol()).deleteMany({ _id: { $in: unused }, owner });
+}
+
 async function storeImages(owner: string, pages: StudioProjectPayload["pages"]) {
-  const col = (await getDb()).collection<{ _id: string; owner: string; data: string }>("studio_images");
+  const col = await imagesCol();
   const images: (string[] | null)[] = [];
   for (const { image } of pages) {
     if (typeof image !== "string") {
@@ -76,7 +91,7 @@ async function storeImages(owner: string, pages: StudioProjectPayload["pages"]) 
 }
 
 async function restoreImages(owner: string, doc: StudioProjectDoc) {
-  const col = (await getDb()).collection<{ _id: string; owner: string; data: string }>("studio_images");
+  const col = await imagesCol();
   for (const [index, ids] of (doc.images ?? []).entries()) {
     if (!ids) continue;
     const chunks: string[] = [];
@@ -98,8 +113,23 @@ function projectName(book: StudioProjectPayload) {
 function mergePages(book: StudioProjectPayload, previous: StudioProjectPayload | null) {
   const missing = previous?.pages.filter(p => !book.pages.some(page => page.id === p.id)) ?? [];
   const pages = [...book.pages, ...missing];
-  if (!isValidStudioProject({ ...book, pages })) throw new Error("conflict");
+  if (!isValidStudioProject({ ...book, pages })) throw new Error("full");
   return pages;
+}
+
+async function assertMayWrite(owner: string, existing: StudioProjectDoc | null) {
+  if (existing) {
+    if (existing.owner_token !== owner) throw new Error("forbidden");
+    return;
+  }
+  const count = await (await projectsCol()).countDocuments({ owner_token: owner });
+  if (count >= MAX_PROJECTS_PER_OWNER) throw new Error("limit");
+}
+
+async function dropReplacedImages(owner: string, before: StudioProjectDoc["images"], now: (string[] | null)[]) {
+  const kept = new Set(now.flatMap((ids) => ids ?? []));
+  const replaced = (before ?? []).flatMap((ids) => ids ?? []).filter((id) => !kept.has(id));
+  if (replaced.length) await dropUnusedImages(owner, [replaced]);
 }
 
 export async function saveStudioProject(
@@ -110,9 +140,7 @@ export async function saveStudioProject(
   const now = Date.now();
   const col = await projectsCol();
   const existing = await col.findOne({ _id: book.id });
-  if (existing && existing.owner_token !== ownerToken) {
-    throw new Error("forbidden");
-  }
+  await assertMayWrite(ownerToken, existing);
   const previous = existing ? await restoreImages(ownerToken, existing) : null;
   const pages = mergePages(book, previous);
   const images = await storeImages(ownerToken, pages);
@@ -132,6 +160,7 @@ export async function saveStudioProject(
     { upsert: !existing },
   );
   if (existing && !result.matchedCount) throw new Error("conflict");
+  await dropReplacedImages(ownerToken, existing?.images, images);
   return { id: book.id, name, count: pages.length, time: now };
 }
 
@@ -157,4 +186,12 @@ export async function loadStudioProject(
   const col = await projectsCol();
   const doc = await col.findOne({ _id: id, owner_token: ownerToken });
   return doc ? restoreImages(ownerToken, doc) : null;
+}
+
+export async function deleteStudioProject(ownerToken: string, id: string): Promise<boolean> {
+  const col = await projectsCol();
+  const doc = await col.findOneAndDelete({ _id: id, owner_token: ownerToken });
+  if (!doc) return false;
+  await dropUnusedImages(ownerToken, doc.images ?? []);
+  return true;
 }

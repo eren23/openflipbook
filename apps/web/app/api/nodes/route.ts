@@ -39,6 +39,7 @@ interface CreateBody {
   sent_refs?: SentRefRecord[] | null;
   rejected_attempts?: RejectedAttemptRecord[] | null;
   grounding?: unknown;
+  unframed?: unknown;
 }
 
 type ParentResult =
@@ -115,6 +116,7 @@ function buildOptionalNodeFields(body: CreateBody) {
     final_prompt: body.final_prompt ?? null,
     click_in_parent: body.click_in_parent ?? null,
     sources: Array.isArray(body.sources) ? body.sources.slice(0, 3) : null,
+    ...(body.unframed === true ? { unframed: true } : {}),
   };
 }
 

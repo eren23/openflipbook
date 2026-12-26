@@ -23,7 +23,7 @@ import { districtBook } from "./district";
 import { estimateDepth } from "./depth";
 import { examplePage, lesson, subjects } from "./examples";
 import { cropImage, importArt } from "./images";
-import { restore, saveBook } from "./library";
+import { onSync, restore, resumeSync, saveBook } from "./library";
 import {
   localPage,
   message,
@@ -45,6 +45,14 @@ const unavailable = "Storage unavailable · Download a copy";
 function useStorage(book: Book, initial: Book) {
   const checkpoint = useRef(Promise.resolve(true));
   const [last, set] = useState<{ book: Book; status: string }>({ book: initial, status: "Local project" });
+  // The server copy follows in the background. It tells its state for one project.
+  useEffect(() => {
+    const stop = onSync((id, status) =>
+      set((now) => (now.book.id === id && now.status !== unavailable ? { ...now, status } : now)),
+    );
+    void resumeSync().catch(() => undefined);
+    return stop;
+  }, []);
   useEffect(() => {
     if (book === initial) return;
     let live = true;
@@ -52,8 +60,8 @@ function useStorage(book: Book, initial: Book) {
       if (live) set({ book, status });
     };
     checkpoint.current = saveBook(book)
-      .then((synced) => {
-        mark(synced ? "Saved on this device and server" : "Saved on this device");
+      .then(() => {
+        mark("Saved on this device");
         return true;
       })
       .catch(() => {

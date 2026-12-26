@@ -23,3 +23,9 @@ export async function loadCreatorSession(sessionId: string, selected: string | n
   const trail = buildBreadcrumb(page.nodeId, items).map(c => c.nodeId);
   return { page, history: { items, trail, trailIdx: trail.length - 1 } };
 }
+
+/** The pages that the server calls outdated, after a change of the geometry. */
+export async function loadOutdatedIds(sessionId: string, request: typeof fetch = fetch): Promise<ReadonlySet<string>> {
+  const { history } = await loadCreatorSession(sessionId, null, new AbortController().signal, request);
+  return new Set(history.items.flatMap((p) => (p.sceneOutdated && p.nodeId ? [p.nodeId] : [])));
+}

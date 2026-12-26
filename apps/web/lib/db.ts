@@ -161,6 +161,8 @@ export interface NodeSource {
 }
 
 export interface NodeDoc extends Document {
+  /** A typed prompt on a later page: its level and frame come from the estimator. */
+  unframed?: boolean;
   scene_outdated?: boolean;
   transition_context?: TransitionContextV1 | null;
   _id: string;
@@ -215,6 +217,7 @@ export interface NodeDoc extends Document {
 }
 
 export interface NodeInsert {
+  unframed?: boolean;
   transition_context?: TransitionContextV1 | null;
   // Optional caller-supplied id (default: a fresh UUID). Lets the OUTWARD reparent
   // build the new parent's self-referential scene_view.node_id before inserting.
@@ -241,6 +244,7 @@ export interface NodeInsert {
 }
 
 export interface NodeRow {
+  unframed?: boolean;
   scene_outdated?: boolean;
   transition_context?: TransitionContextV1 | null;
   id: string;
@@ -357,6 +361,7 @@ function nodeInsertOptionalFields(n: NodeInsert) {
     view_verdict: n.view_verdict ?? null,
     ...nodeProvenanceFields(n),
     ...(n.grounding ? { grounding: n.grounding } : {}),
+    unframed: n.unframed === true,
   };
 }
 
@@ -401,6 +406,16 @@ export async function updateNodeParent(id: string, parentId: string | null): Pro
     { $set: { parent_id: parentId } },
   );
   return res.matchedCount === 1;
+}
+
+/** Geometry changed: the saved views of this session no longer show the world.
+ *  The same pages as before: every child page and every view of one place. */
+export async function markSessionScenesOutdated(sessionId: string): Promise<void> {
+  const collection = await nodes();
+  await collection.updateMany(
+    { session_id: sessionId, $or: [{ parent_id: { $ne: null } }, { "scene_view.focus_id": { $type: "string" } }] },
+    { $set: { scene_outdated: true } },
+  );
 }
 
 /** Delete a node by id — used only to roll back an orphaned parent P when an
@@ -565,7 +580,8 @@ export function buildUploadedRootSceneView(
     : { node_id: id, level: "street", observer: null, map_crop: null, view };
 }
 
-/** Classify an uploaded root image once view estimation finishes. */
+/** Classify an uploaded root image, or an unframed query page, once view
+ *  estimation finishes. */
 export async function stampUploadedRootSceneView(
   id: string,
   view: ViewSpec,
@@ -576,9 +592,8 @@ export async function stampUploadedRootSceneView(
   const res = await collection.updateOne(
     {
       _id: id,
-      parent_id: null,
-      image_model: "user-upload",
-      $or: [{ scene_view: null }, { scene_view: { $exists: false } }],
+      scene_view: null,
+      $or: [{ parent_id: null, image_model: "user-upload" }, { unframed: true }],
     },
     { $set: { scene_view: stamped } },
   );

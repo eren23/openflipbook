@@ -55,6 +55,8 @@ export function studioBrowser(pixels: Pixels = slope) {
     return (kind === "2d" ? brush(this, pixels) : {}) as never;
   });
   vi.stubGlobal("indexedDB", memoryDatabase());
+  // No server. Not a stub: an upload that runs after a test must not reach a real server either.
+  globalThis.fetch = () => Promise.reject(new TypeError("offline"));
 }
 
 function brush(canvas: HTMLCanvasElement, pixels: Pixels) {

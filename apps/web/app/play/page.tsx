@@ -87,7 +87,7 @@ import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
 import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
-import { isFailedCheckPage, markHistorySceneOutdated, type Page } from "@/lib/session-pages";
+import { isFailedCheckPage, withOutdated, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
@@ -95,7 +95,7 @@ import { SpatialTransitionLayer } from "@/components/SpatialTransitionLayer";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import CreatorNotebook from "@/components/creator-notebook";
-import { loadCreatorSession } from "@/lib/creator-resume";
+import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
 
 import {
@@ -428,6 +428,21 @@ export default function PlayPage() {
   // codex grows (same trigger) — otherwise a tap right after a render routes
   // against a stale/empty world and the geometric path never fires.
   const geoRefetch = geoMap.refetch;
+  // The server marks the saved pages that a change of the geometry made old.
+  const refreshOutdated = useCallback(async () => {
+    const ids = await loadOutdatedIds(sessionId).catch(() => null);
+    if (!ids) return;
+    setHistory((prev) => ({ ...prev, items: prev.items.map((item) => withOutdated(item, ids)) }));
+    setPage((prev) => prev && withOutdated(prev, ids));
+  }, [sessionId]);
+  const mutateGeometry = useCallback<typeof mutateWorldEntity>(async (mutation) => {
+    const result = await mutateWorldEntity(mutation);
+    if (result.ok) {
+      await geoRefetch();
+      await refreshOutdated();
+    }
+    return result;
+  }, [mutateWorldEntity, geoRefetch, refreshOutdated]);
   const codexCount = worldState.entities.length;
   useEffect(() => {
     void geoRefetch();
@@ -820,7 +835,7 @@ export default function PlayPage() {
         close: () => setContextMenu(null),
         dispatchTapAt,
         runEdit,
-        mutateWorldEntity,
+        mutateWorldEntity: mutateGeometry,
         setGeoEditPrefill,
         setCodexOpen,
         setEditMode,
@@ -834,7 +849,7 @@ export default function PlayPage() {
       dispatchTapAt,
       runEdit,
       geoMap.entities.length,
-      mutateWorldEntity,
+      mutateGeometry,
       worldState.overrideEnabled,
     ],
   );
@@ -2055,15 +2070,8 @@ export default function PlayPage() {
         chipsEnabled={entityChipsEnabled}
         onToggleChips={() => setEntityChipsEnabled((v) => !v)}
         overrideEnabled={worldState.overrideEnabled}
-        onMutate={async mutation => {
-          const result = await mutateWorldEntity(mutation);
-          if (result.ok) {
-            await geoRefetch();
-            setHistory((prev) => ({ ...prev, items: markHistorySceneOutdated(prev.items) }));
-            setPage((prev) => (prev && (prev.parentId != null || prev.sceneView?.focus_id) ? { ...prev, sceneOutdated: true } : prev));
-          }
-          return result;
-        }}
+        onMutate={mutateGeometry}
+        onGeoChanged={refreshOutdated}
         geoEditSessionId={sessionId}
         geoEditPrefill={geoEditPrefill}
         onGeoApplyToImage={geoApplyToImage}
@@ -2205,7 +2213,7 @@ export default function PlayPage() {
       )}
 
       <DebugHud />
-      {inspectorOpen && <PlaceInspector sessionId={sessionId} places={geoMap.entities.filter(e => e.kind === "place" && !(e.scene_id && e.parent_id))} pages={history.items} selectedId={selectedPlaceId} onSelect={setSelectedPlaceId} onClose={closeInspector} onOpen={id => { if (closeInspector()) selectFromMap(id); }} onEnter={(place, fresh) => { void enterInspectedPlace(place, fresh); }} onSaved={async () => { await geoRefetch(); await refreshWorldState(); }} busy={phase === "generating"} notesEnabled={creatorOwned} onNoteDirtyChange={setNoteDirty} />}
+      {inspectorOpen && <PlaceInspector sessionId={sessionId} places={geoMap.entities.filter(e => e.kind === "place" && !(e.scene_id && e.parent_id))} pages={history.items} selectedId={selectedPlaceId} onSelect={setSelectedPlaceId} onClose={closeInspector} onOpen={id => { if (closeInspector()) selectFromMap(id); }} onEnter={(place, fresh) => { void enterInspectedPlace(place, fresh); }} onSaved={async () => { await geoRefetch(); await refreshWorldState(); await refreshOutdated(); }} busy={phase === "generating"} notesEnabled={creatorOwned} onNoteDirtyChange={setNoteDirty} />}
       {placeChoice && <div role="dialog" aria-label="Choose a place" className="fixed bottom-4 left-1/2 z-[65] w-[min(340px,92vw)] -translate-x-1/2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 shadow-xl">
         <h2 className="mb-2 text-sm font-medium">Choose a place</h2>
         {placeChoice.places.map(p => <button key={p.id} className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-emerald-600/15" onClick={() => { placeIntentRef.current = { id: p.id, newView: false }; const point = placeChoice.click; setPlaceChoice(null); dispatchTapAt(point.x_pct, point.y_pct); }}>{p.label}</button>)}

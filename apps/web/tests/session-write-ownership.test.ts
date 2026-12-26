@@ -14,6 +14,11 @@ const mocks = vi.hoisted(() => ({
   getWorldMap: vi.fn(),
   getWorldState: vi.fn(),
   inlineStoredImage: vi.fn(),
+  markSessionScenesOutdated: vi.fn(),
+  removeEntityGeos: vi.fn(),
+  deleteEntity: vi.fn(),
+  renameEntity: vi.fn(),
+  geosTouchedByRemoval: vi.fn(),
 }));
 
 vi.mock("@/lib/session-owner", () => mocks);
@@ -22,7 +27,7 @@ vi.mock("@/lib/r2", () => mocks);
 vi.mock("@/lib/world", () => mocks);
 vi.mock("@/lib/world-map", () => ({
   ...mocks,
-  blastRadius: () => ({}),
+  blastRadius: () => [],
   buildGeoReferences: () => [],
 }));
 vi.mock("@/lib/env", () => ({
@@ -45,6 +50,7 @@ vi.mock("@/lib/motion-execution", () => ({ download: video.download }));
 vi.mock("@/lib/motion-video", async (importOriginal) => ({ ...(await importOriginal<object>()), legMotion: video.legMotion }));
 
 import { POST as editEntities } from "@/app/api/world/[sessionId]/edit-entities/route";
+import { POST as entity } from "@/app/api/world/[sessionId]/entity/route";
 import { POST as walk } from "@/app/api/world/[sessionId]/walk/route";
 
 const forbidden = () => ({
@@ -101,6 +107,33 @@ describe("editing a world's map", () => {
     upstream.mockResolvedValue(new Response(JSON.stringify({ edits: [] }), { status: 200 }));
     await editEntities(post({ instruction: "move the inn north" }), inSession("s1"));
     expect(upstream).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the outdated mark of saved pages", () => {
+  const inn = { id: "geo_inn", entity_id: "inn", label: "Inn", pos: { x: 0, y: 0 }, height: 6, footprint: { w: 8, d: 6 }, visual: "" };
+
+  it.each([
+    [{ op: "move", target: "geo_inn", dx: 0, dy: -4 }, 1],
+    [{ op: "set_height", target: "geo_inn", height: 9 }, 1],
+    [{ op: "remove", target: "geo_inn" }, 1],
+    [{ op: "add", label: "Well", pos: { x: 1, y: 1 } }, 1],
+    [{ op: "set_appearance", target: "geo_inn", visual: "red door" }, 0],
+  ])("is set by the server after a geometry edit only: %o", async (edit, times) => {
+    mocks.getWorldMap.mockResolvedValue({ entities: [inn], bounds: { x: 0, y: 0, w: 8, h: 6 } });
+    upstream.mockResolvedValue(new Response(JSON.stringify({ plan: { edits: [edit], blast_radius: [] } }), { status: 200 }));
+    await editEntities(post({ instruction: "change the inn" }), inSession("s1"));
+    expect(mocks.applyEntityEdits).toHaveBeenCalledTimes(1);
+    expect(mocks.markSessionScenesOutdated).toHaveBeenCalledTimes(times);
+  });
+
+  it("is set by a delete in the codex, not by a rename", async () => {
+    await entity(post({ op: "rename", id: "inn", name: "Old Inn" }), inSession("s1"));
+    expect(mocks.markSessionScenesOutdated).not.toHaveBeenCalled();
+    mocks.removeEntityGeos.mockResolvedValue({});
+    mocks.geosTouchedByRemoval.mockReturnValue([inn]);
+    await entity(post({ op: "delete", id: "inn" }), inSession("s1"));
+    expect(mocks.markSessionScenesOutdated).toHaveBeenCalledWith("s1");
   });
 });
 

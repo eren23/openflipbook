@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildTapGenerateBody } from "@/app/play/_lib/play-tap-body";
 import { formatRejectionReason, VerificationRejectedError } from "@/app/play/_lib/explore-actions";
 import { generateBody } from "@/app/create/client";
-import { markHistorySceneOutdated, type Page } from "./session-pages";
+import { withOutdated, type Page } from "./session-pages";
 import { isValidStudioProject } from "./studio-projects-server";
 
 describe("Group C product fixes (#15, #16, #18, #19, #20, #21, #22)", () => {
@@ -87,7 +87,7 @@ describe("Group C product fixes (#15, #16, #18, #19, #20, #21, #22)", () => {
     expect(err.candidateImageUrl).toBe("data:image/jpeg;base64,CAND");
   });
 
-  it("#20 marks derived pages in open Play history outdated after geometry edits", () => {
+  it("#20 marks only the pages that the server calls outdated", () => {
     const root: Page = {
       nodeId: "n1",
       parentId: null,
@@ -104,9 +104,9 @@ describe("Group C product fixes (#15, #16, #18, #19, #20, #21, #22)", () => {
       title: "Tower",
       imageDataUrl: "b.png",
     };
-    const updated = markHistorySceneOutdated([root, child]);
-    expect(updated[0]?.sceneOutdated).toBeUndefined();
-    expect(updated[1]?.sceneOutdated).toBe(true);
+    const outdated = new Set(["n2"]);
+    expect(withOutdated(root, outdated).sceneOutdated).toBeUndefined();
+    expect(withOutdated(child, outdated).sceneOutdated).toBe(true);
   });
 
   it("#21 Create studio sets skip_draft=true and validates studio project payloads", () => {

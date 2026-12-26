@@ -20,6 +20,7 @@ vi.mock("./db", () => ({
       findOne: mockFindOne,
       updateOne: mockUpdateOne,
       find: mockFind,
+      countDocuments: async () => 0,
     }),
   })),
 }));

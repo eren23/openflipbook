@@ -13,7 +13,7 @@ import { SPATIAL_TRANSITIONS_ENABLED, spatialPage } from "@/lib/spatial-mode";
 import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, fetchGenerateStream } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
-import { foldSceneViewStamp, type Page } from "@/lib/session-pages";
+import { foldSceneViewStamp, withEstimatedView, type Page } from "@/lib/session-pages";
 import { sseData } from "@/lib/sse";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
@@ -218,6 +218,11 @@ function applyCommittedPage(
     if (!res || (res.added === 0 && res.updated === 0)) {
       opts.setLocalizeStatus({ nodeId: savedId, status: "failed" });
     }
+    // An unframed query gets its level and frame from the estimator.
+    const stamped = res?.estimatedSceneView;
+    if (!stamped) return;
+    opts.setPage((prev) => prev && withEstimatedView(prev, savedId, stamped));
+    opts.setHistory((prev) => ({ ...prev, items: prev.items.map((p) => withEstimatedView(p, savedId, stamped)) }));
   });
 }
 

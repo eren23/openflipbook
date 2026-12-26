@@ -367,13 +367,14 @@ function AtlasTileThumb({
   kindColor: string;
   tint: ReturnType<typeof depthTint>;
   lodFactor: number;
-  onClick: (shiftKey: boolean) => void;
+  onClick: (shiftKey: boolean, byKeyboard: boolean) => void;
 }) {
   const glowClass = isFocused && !reduced ? " ofb-tile-glow" : "";
   return (
     <button
       type="button"
-      onClick={(e) => onClick(e.shiftKey)}
+      data-pan="1"
+      onClick={(e) => onClick(e.shiftKey, e.detail === 0)}
       className={`block h-full w-full cursor-pointer overflow-hidden rounded-md border bg-white shadow-sm transition-shadow hover:shadow-2xl${glowClass}`}
       style={{
         borderColor: isFocused ? "rgba(239, 68, 68, 0.95)" : kindColor,
@@ -437,7 +438,7 @@ function AtlasTileCard({
   geoById: Map<string, string>;
   sceneLevel: SceneView["level"] | null;
   onHover: (hovered: boolean) => void;
-  onClick: (shiftKey: boolean) => void;
+  onClick: (shiftKey: boolean, byKeyboard: boolean) => void;
   onToggleHeatmap: () => void;
 }) {
   const delay = reduced ? 0 : depth * STAGGER_MS;
@@ -682,7 +683,10 @@ export default function AtlasView({
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const tgt = e.target as HTMLElement;
-      if (tgt.closest("button, a, input")) return;
+      recentDragMovedRef.current = false;
+      // A picture is a button too, but a drag that starts on it moves the wall.
+      const control = tgt.closest("button, a, input");
+      if (control && !control.hasAttribute("data-pan")) return;
       setAnimateCamera(false);
       dragRef.current = {
         startX: e.clientX,
@@ -716,10 +720,12 @@ export default function AtlasView({
   const onPointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const drag = dragRef.current;
-      if (drag?.moved) {
+      // Touch sends pointerleave after pointerup. It must not clear the flag.
+      if (!drag) return;
+      if (drag.moved) {
         (e.currentTarget as HTMLDivElement).releasePointerCapture?.(e.pointerId);
       }
-      recentDragMovedRef.current = drag?.moved ?? false;
+      recentDragMovedRef.current = drag.moved;
       dragRef.current = null;
     },
     []
@@ -820,7 +826,7 @@ export default function AtlasView({
 
       <div
         ref={containerRef}
-        className="relative flex-1 overflow-hidden"
+        className="relative flex-1 touch-none overflow-hidden"
         style={{
           backgroundImage:
             "radial-gradient(rgba(15,15,15,0.10) 1px, transparent 1px)",
@@ -831,6 +837,7 @@ export default function AtlasView({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerUp}
+        onPointerCancel={onPointerUp}
       >
         <div
           className="absolute left-1/2 top-1/2 origin-center"
@@ -932,8 +939,8 @@ export default function AtlasView({
                 onHover={(hovered) =>
                   setHoveredId(hovered ? p.nodeId : (cur) => (cur === p.nodeId ? null : cur))
                 }
-                onClick={(shiftKey) => {
-                  if (recentDragMovedRef.current) {
+                onClick={(shiftKey, byKeyboard) => {
+                  if (recentDragMovedRef.current && !byKeyboard) {
                     recentDragMovedRef.current = false;
                     return;
                   }

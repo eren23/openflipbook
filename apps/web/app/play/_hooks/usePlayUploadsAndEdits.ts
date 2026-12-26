@@ -30,7 +30,7 @@ import {
   type Phase,
 } from "@/app/play/_lib/play-helpers";
 import { playNodeUrl } from "@/lib/play-url";
-import type { Page } from "@/lib/session-pages";
+import { withEstimatedView, type Page } from "@/lib/session-pages";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import { newTraceId } from "@/lib/trace";
 import { projectTopDown } from "@/lib/world-geometry";
@@ -288,17 +288,8 @@ async function persistUploadedSeed(
   }).then((res) => {
     if (signal.aborted || !res?.estimatedSceneView) return;
     const stamped = res.estimatedSceneView;
-    setPage((prev) =>
-      prev && prev.nodeId === saved.id && !prev.sceneView
-        ? { ...prev, sceneView: stamped }
-        : prev,
-    );
-    setHistory((prev) => ({
-      ...prev,
-      items: prev.items.map((p) =>
-        p.nodeId === saved.id && !p.sceneView ? { ...p, sceneView: stamped } : p,
-      ),
-    }));
+    setPage((prev) => prev && withEstimatedView(prev, saved.id, stamped));
+    setHistory((prev) => ({ ...prev, items: prev.items.map((p) => withEstimatedView(p, saved.id, stamped)) }));
   });
 }
 
@@ -383,6 +374,11 @@ async function stageUploadedImage(
     setHistory,
   );
   if (SPATIAL_TRANSITIONS_ENABLED) await persistence;
+}
+
+// A typed prompt on a later page can show anything. It gets no level here.
+export function unframedQuery(page: Page | null): { unframed?: true } {
+  return page?.nodeId ? { unframed: true } : {};
 }
 
 export function usePlayUploadsAndEdits(opts: UsePlayUploadsAndEditsOptions) {
@@ -544,12 +540,6 @@ export function usePlayUploadsAndEdits(opts: UsePlayUploadsAndEditsOptions) {
     [acceptUploadedImage, acceptImportJson, setIsDraggingFile],
   );
 
-function isolatedQuerySceneView(page: Page | null) {
-  return page?.nodeId
-    ? { scene_view: { node_id: "", level: "eye" as const, observer: null, map_crop: null } }
-    : {};
-}
-
   const submitQuery = useCallback(
     (e: FormEvent<HTMLFormElement>) => {
       e.preventDefault();
@@ -568,7 +558,7 @@ function isolatedQuerySceneView(page: Page | null) {
         output_locale: resolveOutputLocale(outputLocale),
         ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
         ...(worldEnabled && worldDomLabels ? { suppress_map_labels: true } : {}),
-        ...isolatedQuerySceneView(page),
+        ...unframedQuery(page),
       });
     },
     [
