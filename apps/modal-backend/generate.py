@@ -398,6 +398,10 @@ class GenerateBody(BaseModel):
     # so the enter descends to ground level instead of another aerial.
     from_closeup: bool = False
     source_kind: Literal["map", "ground", "interior"] | None = None
+    # A typed prompt on a later page: the web server reads this field, to keep
+    # the page out of the frame of the page before. Declared here for the parity
+    # test of the two request types.
+    unframed: bool = False
     autonomy: str = "auto"
     render_mode: str | None = None
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client
