@@ -1,0 +1,49 @@
+// Floors above the ground and places that are closed, read from a picture: red is the height in steps (green up to 127 is its high part), green above 127 says closed, blue says that it is a hill and no landmark. No drawing here.
+const TALL = 0.9,
+  STEEP = 1.35; // you climb stairs of 0.6 m on each 0.5 m, and no wall
+export function floors(info, data, wide) {
+  // info: { x, z, cell, step }, data: three numbers for each point
+  const H = Float32Array.from({ length: data.length / 3 }, (_, k) => data[k * 3] + (data[k * 3 + 1] > 127 ? 0 : data[k * 3 + 1] * 256)),
+    at = (i, j) => H[j * wide + i];
+  const high = data.length / 3 / wide,
+    put = (i, j) => (j * wide + i) * 3,
+    on = (i, j) => i >= 0 && j >= 0 && i < wide && j < high;
+  const up = (x, z) => {
+    const a = (x - info.x) / info.cell - 0.5,
+      b = (z - info.z) / info.cell - 0.5,
+      i = Math.floor(a),
+      j = Math.floor(b),
+      u = a - i,
+      v = b - j;
+    if (!on(i, j) || !on(i + 1, j + 1)) return 0;
+    const p = at(i, j),
+      q = at(i + 1, j),
+      r = at(i, j + 1),
+      s = at(i + 1, j + 1);
+    return ((p * (1 - u) + q * u) * (1 - v) + (r * (1 - u) + s * u) * v) * info.step;
+  };
+  const shut = (x, z) => {
+    const i = Math.floor((x - info.x) / info.cell),
+      j = Math.floor((z - info.z) / info.cell);
+    return on(i, j) && data[put(i, j) + 1] > 127;
+  };
+  const made = (x, z) => {
+    const i = Math.floor((x - info.x) / info.cell),
+      j = Math.floor((z - info.z) / info.cell);
+    return on(i, j) && data[put(i, j) + 2] > 127;
+  }; // a garden, a hill or a stair, and no floor of a landmark
+  const wall = (x, z) => {
+    const y = up(x, z);
+    let m = 0;
+    for (let k = 0; k < 8; k++) m = Math.max(m, up(x + 0.42 * Math.cos(k * 0.7854), z + 0.42 * Math.sin(k * 0.7854)) - y);
+    return m;
+  }; // how high the ground rises at your shoulders
+  const step = (x0, z0, x1, z1) => {
+    const a = up(x0, z0),
+      b = up(x1, z1),
+      w = wall(x1, z1);
+    return (a + b < 0.05 || Math.abs(a - b) <= 0.03 + STEEP * Math.hypot(x1 - x0, z1 - z0)) && (w < TALL || w <= wall(x0, z0));
+  };
+  return { up, shut, made, step, tight: (x, z) => wall(x, z) >= TALL };
+}
+export const FLAT = { up: () => 0, shut: () => false, made: () => false, step: () => true, tight: () => false };

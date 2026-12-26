@@ -1,0 +1,155 @@
+// Gives each material the color that the painter used for it. The page draws the city from the painter's place, compares it with the painting material by material, and corrects its colors until both look the same.
+// Only numbers here, no drawing. want: the usual color of each material in the painting. seen: which material each point of the 3D city shows from there. Both come from the builder.
+import { MEAN } from "./rules.mjs";
+
+export const NAMES = ["", "walls", "roofs", "paving", "green", "sand", "water"],
+  MEADOW = 92,
+  FLAGS = 93,
+  DARK = 250,
+  BRIGHT = 251,
+  FIRST = 7; // numbers in the picture "seen". 7 and more: the 3D bodies. DARK and BRIGHT: roofs in the shade and in the sun
+const GROUND = ["walls", "roofs", "paving", "green", "sand", "water", "meadow", "flags"],
+  clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
+  gmean = (a) => Math.exp(a.reduce((s, v) => s + Math.log(v), 0) / a.length),
+  each = (f) => [0, 1, 2].map(f),
+  median = (a) => {
+    const s = [...a].sort((x, y) => x - y),
+      n = s.length >> 1;
+    return s.length % 2 ? s[n] : (s[n - 1] + s[n]) / 2;
+  };
+export const linear = (c) => c.map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+export const undo = (c) =>
+  linear(c).map((v) => {
+    const y = clamp(v, 0.002, 0.97),
+      p = 1 - y * 0.983729,
+      q = 0.0245786 - y * 0.432951,
+      r = -0.000090537 - y * 0.238081;
+    return (-q + Math.sqrt(Math.max(q * q - 4 * p * r, 0))) / (2 * p);
+  }); // the light before the tone curve of the page, about right for colors in the middle
+
+export function groups(seen) {
+  // the points of each material: {name or number of the body: [points]}
+  const out = {},
+    put = (n, i) => (out[n] ??= []).push(i);
+  seen.forEach((k, i) => {
+    if (!k) return;
+    if (k === DARK || k === BRIGHT) {
+      put(k === DARK ? "dark" : "bright", i);
+      put("roofs", i);
+    } else put(k === MEADOW ? "meadow" : k === FLAGS ? "flags" : (NAMES[k] ?? k - FIRST), i);
+  });
+  return out;
+}
+export function usual(rgba, points, part = 0.4) {
+  // the usual color of some points. Takes the brighter part: shadows and lines are not the material
+  const sums = new Uint32Array(766),
+    of = (i) => rgba[i * 4] + rgba[i * 4 + 1] + rgba[i * 4 + 2];
+  for (const i of points) sums[of(i)]++;
+  let from = 0,
+    n = 0;
+  while (n + sums[from] <= points.length * part) n += sums[from++];
+  const h = each(() => new Uint32Array(256));
+  let all = 0;
+  for (const i of points)
+    if (of(i) >= from) {
+      all++;
+      for (let k = 0; k < 3; k++) h[k][rgba[i * 4 + k]]++;
+    }
+  return h.map((c) => {
+    let v = 0,
+      s = c[0];
+    while (s < all / 2) s += c[++v];
+    return v;
+  });
+}
+export function first(city) {
+  return {
+    ...Object.fromEntries(GROUND.map((n) => [n, [1, 1, 1]])),
+    plaster: [0.62, 0.62, 0.62],
+    leaves: [1, 1, 1],
+    bodies: (city.models ?? []).map(() => [0.5, 0.5, 0.5]),
+    light: 1,
+    soft: [city.scene.soft ?? 1].flat(),
+  };
+}
+
+export function better(m, want, got, city) {
+  // one step: m with corrected colors. The other light of the shade is measured on the roofs
+  const ratio = Object.fromEntries(
+      Object.keys(want)
+        .filter((n) => got[n])
+        .map((n) => {
+          const a = undo(want[n]),
+            b = undo(got[n]);
+          return [n, each((i) => clamp(a[i] / b[i], 0.25, 4) ** 0.85)];
+        }),
+    ),
+    out = structuredClone(m);
+  let { soft } = m;
+  if (soft.length < 3) soft = each(() => soft[0]);
+  if (want.dark && got.dark && got.bright) {
+    const part = (d, b) => {
+        const x = undo(d),
+          y = undo(b);
+        return each((i) => x[i] / Math.max(y[i] - x[i], 1e-3));
+      },
+      a = part(want.dark, want.bright),
+      b = part(got.dark, got.bright),
+      next = each((i) => soft[i] * (a[i] / b[i]) ** 0.8),
+      one = clamp(gmean(next), 0.6, 2.4);
+    out.soft = next.map((v) => one * clamp(v / one, 0.85, 1.18));
+  }
+  const known = Object.keys(ratio).filter((n) => /^\d+$/.test(n) && m.bodies[n]); // each 3D body came with its own colors. So only its brightness is open, and one color of the light for all
+  if (known.length) {
+    const common = each((i) => Math.exp(known.reduce((s, n) => s + Math.log(ratio[n][i] / gmean(ratio[n])), 0) / known.length));
+    out.bodies = m.bodies.map((old, n) =>
+      old.map((v, i) =>
+        clamp(v * (known.includes(String(n)) ? gmean(ratio[n]) : gmean(known.map((k) => gmean(ratio[k])))) * common[i], 0.01, 3),
+      ),
+    );
+  }
+  const measured = GROUND.filter((n) => ratio[n]);
+  for (const n of measured) out[n] = m[n].map((v, i) => clamp(v * ratio[n][i], 0.02, 40));
+  return daylight(out, want, city, measured);
+}
+export function painted(city) {
+  // the usual painted color of the roofs, of the house walls and of the city wall
+  const of = (k, other) => {
+    const l = city.houses.map((h) => h[k]).filter(Boolean);
+    return l.length ? each((i) => median(l.map((c) => c[i]))) : other;
+  };
+  return {
+    roofs: of(11, [150, 100, 70]),
+    house: of(12, [200, 185, 155]),
+    wall: each((i) => parseInt((city.colors?.walls ?? "#968a78").slice(1 + i * 2, 3 + i * 2), 16)),
+  };
+}
+function daylight(m, want, city, measured) {
+  // a painted roof gets the color of a real roof, and the rest of the difference is the light. So all that nobody measured (wood, cloth, trees, people) looks right too
+  const p = painted(city),
+    on = measured.includes("walls") ? "walls" : "roofs";
+  if (!measured.includes(on)) return m;
+  {
+    const own = linear(on === "walls" ? p.wall : p.roofs),
+      house = linear(p.house),
+      share = on === "walls" ? 0.8 : 1.35,
+      a = undo(want[on]),
+      b = undo(p.house);
+    m.plaster = each(() => clamp(median(each((i) => (b[i] * own[i] * share * m[on][i]) / (house[i] * a[i]))), 0.05, 9));
+  } // house walls are too small to measure from far away. The light on them is the light on the city wall, or a bit less than on the roofs
+  const most = (color, mean, gain) => Math.max(...linear(color).map((v, i) => (v / mean[i]) * gain[i])),
+    one = Math.max(
+      gmean(m.roofs) / 0.9,
+      Math.max(most(p.roofs, MEAN.tiles, m.roofs), measured.includes("walls") ? 0.8 * most(p.wall, MEAN.stone, m.walls) : 0) / 1.6,
+    ); // pale roofs and walls, as on paper, need more light
+  for (const n of [...measured, "plaster"]) m[n] = m[n].map((v) => v / one);
+  m.bodies = m.bodies.map((b) => b.map((v) => v / one));
+  m.light *= one;
+  return m;
+}
+export const apart = (want, got) => {
+  const l = Object.keys(want)
+    .filter((n) => got[n])
+    .map((n) => each((i) => Math.abs(want[n][i] - got[n][i])).reduce((a, b) => a + b) / 3);
+  return l.reduce((a, b) => a + b, 0) / Math.max(1, l.length);
+}; // how far away both still are, in steps of 255

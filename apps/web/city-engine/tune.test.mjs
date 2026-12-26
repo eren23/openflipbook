@@ -1,0 +1,89 @@
+// The color match against a small model of the page: light, material, tone curve. usage: node --test tune.test.mjs
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MEAN } from "./rules.mjs";
+import { apart, better, BRIGHT, DARK, first, groups, linear, painted, undo, usual } from "./tune.mjs";
+
+const curve = (v) => {
+  const y = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081),
+    s = Math.max(0, Math.min(1, y));
+  return 255 * (s <= 0.0031308 ? s * 12.92 : 1.055 * s ** (1 / 2.4) - 0.055);
+};
+const CITY = {
+  scene: {},
+  models: [{}, {}, {}],
+  colors: { walls: "#968a78" },
+  houses: Array.from({ length: 9 }, (_, i) => [...Array(11).fill(0), [150 + i, 90, 60], [205, 190, 160]]),
+};
+const SUN = [1.9, 1.7, 1.3],
+  SHADE = [0.7, 0.8, 1];
+const page = (m, city = CITY) => {
+  // what the page would show with these numbers
+  const p = painted(city),
+    at = (albedo, gain, sun) =>
+      albedo.map((a, i) => Math.round(curve(a * gain[i] * m.light * (SHADE[i] * m.soft[i % m.soft.length] + sun * SUN[i])))),
+    stone = linear(p.wall),
+    tiles = linear(p.roofs);
+  return {
+    walls: at(stone, m.walls, 0.7),
+    roofs: at(tiles, m.roofs, 0.8),
+    bright: at(tiles, m.roofs, 1),
+    dark: at(tiles, m.roofs, 0),
+    paving: at([0.12, 0.11, 0.1], m.paving, 0.8),
+    0: at([0.3, 0.25, 0.2], m.bodies[0], 0.7),
+    1: at([0.2, 0.2, 0.2], m.bodies[1], 0.7),
+  };
+};
+const run = (want, city = CITY, rounds = 6) => {
+  let m = first(city);
+  for (let r = 0; r < rounds; r++) m = better(m, want, page(m, city), city);
+  return m;
+};
+
+test("the tone curve and its way back belong together", () => {
+  for (const c of [
+    [40, 120, 200],
+    [90, 90, 90],
+    [230, 210, 170],
+  ])
+    undo(c).forEach((v, i) => assert.ok(Math.abs(curve(v) - c[i]) < 0.6));
+});
+test("the city gets the colors of the painting", () => {
+  const want = {
+      walls: [178, 160, 130],
+      roofs: [170, 105, 70],
+      bright: [190, 120, 78],
+      dark: [120, 78, 60],
+      paving: [160, 145, 120],
+      0: [150, 130, 105],
+      1: [120, 118, 112],
+    },
+    m = run(want);
+  assert.ok(apart(want, page(m)) < 6, "still " + apart(want, page(m)));
+});
+test("what nobody measured keeps its usual color, and a body that nobody saw gets the brightness of the others", () => {
+  const m = run({ walls: [178, 160, 130], roofs: [170, 105, 70], 0: [150, 130, 105], 1: [120, 118, 112] });
+  for (const n of ["sand", "meadow", "green", "flags", "water"]) assert.deepEqual(m[n], [1, 1, 1], n);
+  const mid = (b) => Math.exp(b.reduce((s, v) => s + Math.log(v), 0) / 3),
+    [a, b, c] = m.bodies.map(mid);
+  assert.ok(c > 0.5 * Math.min(a, b) && c < 2 * Math.max(a, b), [a, b, c].join(" "));
+  assert.ok(m.light > 0.05 && m.light < 3, "light " + m.light);
+});
+test("pale roofs on paper are not brighter than their picture can be", () => {
+  const city = { ...CITY, houses: CITY.houses.map((h) => [...h.slice(0, 11), [230, 210, 170], [235, 220, 185]]) },
+    m = run({ roofs: [228, 208, 168] }, city);
+  assert.ok(Math.max(...linear([230, 210, 170]).map((v, i) => (v / MEAN.tiles[i]) * m.roofs[i])) < 1.61);
+});
+test("points belong to their material, and the usual color is the one of the brighter part", () => {
+  const seen = Uint8Array.from([0, 1, 1, 1, 1, 2, DARK, BRIGHT, 7, 9]),
+    g = groups(seen);
+  assert.deepEqual(g, { walls: [1, 2, 3, 4], roofs: [5, 6, 7], dark: [6], bright: [7], 0: [8], 2: [9] });
+  const rgba = new Uint8Array(40);
+  [
+    [9, 9, 9],
+    [200, 100, 50],
+    [202, 102, 52],
+    [10, 5, 0],
+  ].forEach((c, k) => rgba.set(c, (k + 1) * 4));
+  assert.deepEqual(usual(rgba, g.walls), [200, 100, 50]);
+});

@@ -15,8 +15,8 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3000",
-    "build": "next build",
+    "dev": "node city-engine/build.mjs && next dev --port 3000",
+    "build": "node city-engine/build.mjs && next build",
     "start": "next start --port 3000",
     "fieldbook:setup": "node scripts/fieldbook-depth.mjs",
     "fieldbook:export": "node scripts/export-fieldbook.mjs",
@@ -27,6 +27,7 @@
     "check:circular": "madge --circular --extensions ts,tsx --ts-config tsconfig.json app components hooks lib instrumentation.ts instrumentation-client.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:city": "node --test city-engine/*.test.mjs",
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test"
   },
