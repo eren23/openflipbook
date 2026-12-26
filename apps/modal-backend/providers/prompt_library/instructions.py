@@ -393,11 +393,27 @@ def _enter_nano(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    city_ref: bool = False,
 ) -> str:
     anchor = f'"{title}"'
     if subject_context and subject_context.strip():
         anchor += f" ({subject_context.strip()})"
-    if style_ref:
+    if city_ref and style_ref:
+        text = (
+            f"Image 1 is the overhead map of {anchor}; Image 2 is the same "
+            "place cropped from the city map — keep its architecture, roof "
+            "form, and signature features; Image 3 is only a style reference "
+            "— take no content from it. "
+        )
+        ref_name = "Image 3"
+    elif city_ref:
+        text = (
+            f"Image 1 is the overhead map of {anchor}; Image 2 is the same "
+            "place cropped from the city map — keep its architecture, roof "
+            "form, and signature features. "
+        )
+        ref_name = "Image 2"
+    elif style_ref:
         text = (
             f"Image 1 is the overhead map of {anchor}; Image 2 is only a "
             "style reference — take no content from it. "
@@ -528,6 +544,7 @@ def _enter_gpt(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    city_ref: bool = False,
 ) -> str:
     proj = str(view.get("projection") or "")
     ctx = (
@@ -538,9 +555,16 @@ def _enter_gpt(
     change = _gpt_change_sentence(title, ctx, proj, view, interior=interior)
     refs = "Image 1 is the map — the place itself."
     ref_name = "the reference"
-    if style_ref:
-        refs += " Image 2 is a style reference only — take no content from it."
+    if city_ref:
+        refs += (
+            " Image 2 is the same place cropped from the city map — preserve "
+            "its architecture, roof form, and signature features."
+        )
         ref_name = "Image 2"
+    if style_ref:
+        idx = "Image 3" if city_ref else "Image 2"
+        refs += f" {idx} is a style reference only — take no content from it."
+        ref_name = idx
     preserve = _gpt_preserve_sentence(
         named, view, interior=interior, exterior_appearance=exterior_appearance
     )
@@ -888,6 +912,7 @@ def build_enter_instruction(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    city_ref: bool = False,
 ) -> str:
     """Enter: a view CHANGE that keeps the place. view=None -> today's exact
     string. All four projections are honored — top_down renders the place as
@@ -929,6 +954,7 @@ def build_enter_instruction(
             surroundings_behind=surroundings_behind,
             style_ref=style_ref,
             interior=interior, exterior_appearance=exterior_appearance,
+            city_ref=city_ref,
         )
     return _enter_nano(
         title, named,
@@ -938,6 +964,7 @@ def build_enter_instruction(
         surroundings_behind=surroundings_behind,
         style_ref=style_ref,
         interior=interior, exterior_appearance=exterior_appearance,
+        city_ref=city_ref,
     )
 
 
