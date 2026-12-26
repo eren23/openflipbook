@@ -61,6 +61,19 @@ describe("place-aware navigation", () => {
     const child = { ...geo("tower"), parent_id: "region", pos: { x: 0, y: 0 } };
     expect(placeCandidates([parent, child], [], "root", null, { x_pct: .5, y_pct: .5 }).map(e => e.id)).toEqual(["tower"]);
   });
+  it("the innermost place wins when saved places lie inside each other", () => {
+    // A saved castle: keep, bailey and walls share one point and have no parent.
+    const boxes = { walls: [.26, .206, .492, .552], bailey: [.32, .25, .37, .45], keep: [.429, .37, .144, .25] };
+    const places = Object.keys(boxes).map(id => ({ ...geo(id), entity_id: id }));
+    const entities = Object.entries(boxes).map(([id, [x_pct, y_pct, w_pct, h_pct]]) => ({ id, appearance_bboxes: { root: { x_pct, y_pct, w_pct, h_pct } } })) as never;
+    const at = (x_pct: number, y_pct: number) => placeCandidates(places, entities, "root", null, { x_pct, y_pct }).map(e => e.id);
+    expect(at(.5, .49)).toEqual(["keep"]);
+    expect(at(.35, .3)).toEqual(["bailey"]);
+    expect(at(.27, .22)).toEqual(["walls"]);
+  });
+  it("still asks when two places share one box", () => {
+    expect(placeCandidates([geo("a"), geo("b")], [], "root", null, { x_pct: .5, y_pct: .5 }).map(e => e.id)).toEqual(["a", "b"]);
+  });
   it("a zoomed-out painted place still hits, and the 3D editor's scene copy never does", () => {
     const quarter = { ...geo("quarter"), footprint: { w: 100, d: 60 }, scale: 0.005 };
     const inn = { ...geo("inn"), parent_id: "quarter", pos: { x: -2600, y: -180 }, footprint: { w: 3240, d: 2661 } };
