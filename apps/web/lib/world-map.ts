@@ -17,6 +17,7 @@ import { tierStep } from "@openflipbook/config";
 
 import { getDb, recordError } from "./db";
 import { envFlag } from "./env-flag";
+import { MAP_IMAGE_FRAME } from "./geo-tap";
 import { optimisticReplace } from "./optimistic-update";
 import { preservePlaceIdentity } from "./place-identity";
 import {
@@ -341,7 +342,52 @@ function emptySnapshot(sessionId: string): WorldMapSnapshot {
 export async function getWorldMap(sessionId: string): Promise<WorldMapSnapshot> {
   const col = await collection();
   const doc = await col.findOne({ _id: sessionId });
-  return doc ? snapshotFromDoc(doc) : emptySnapshot(sessionId);
+  if (!doc) return emptySnapshot(sessionId);
+  const snap = snapshotFromDoc(doc);
+  const entities = await withPlacesOfTheCityPage(sessionId, snap.entities);
+  return entities === snap.entities ? snap : { ...snap, entities, bounds: recomputeBounds(entities) };
+}
+
+/** Until 2026-12-26 a closer page could write its own picture position into the
+ *  city map. In a saved set of 68 worlds, 42 of 304 places stood wrong, and a tap
+ *  there named the wrong neighbours. The city page still holds the right box, so
+ *  such a place goes back to it. The proof is exact: the wrong position is the
+ *  middle of the place's box on a later page. Pure. */
+export function restoreMovedPlaces(
+  geos: WorldEntityGeo[],
+  entities: Pick<Entity, "id" | "appearance_bboxes">[],
+  root: { _id: string; scene_view?: SceneView | null },
+): WorldEntityGeo[] {
+  const boxes = new Map(entities.map((e) => [e.id, e.appearance_bboxes ?? {}]));
+  const view: SceneView = { node_id: root._id, level: "map", observer: null, map_crop: root.scene_view?.map_crop ?? MAP_IMAGE_FRAME };
+  const camera = root.scene_view?.view;
+  const place = (box: EntityBBox, g: WorldEntityGeo) =>
+    estimateGeoFromBBox(box, view, 16 / 9, !camera || camera.projection === "top_down" ? "top_down" : "oblique", camera?.pitch_deg ?? -60, g);
+  const standsAt = (box: EntityBBox, g: WorldEntityGeo) => {
+    const { pos } = place(box, g);
+    return Math.hypot(pos.x - g.pos.x, pos.y - g.pos.y) < 0.5;
+  };
+  return geos.map((g) => {
+    if (g.source !== "derived" || g.scene_id || g.parent_id || !g.entity_id) return g;
+    const { [root._id]: home, ...later } = boxes.get(g.entity_id) ?? {};
+    if (!home || standsAt(home, g) || !Object.values(later).some((b) => standsAt(b, g))) return g;
+    const { pos, footprint, height } = place(home, g);
+    return { ...g, pos, footprint, height };
+  });
+}
+
+async function withPlacesOfTheCityPage(sessionId: string, geos: WorldEntityGeo[]): Promise<WorldEntityGeo[]> {
+  if (!geos.some((g) => g.source === "derived" && !g.parent_id)) return geos;
+  const db = await getDb();
+  const [state, root] = await Promise.all([
+    db.collection<{ _id: string; entities?: Entity[] }>("world_state")
+      .findOne({ _id: sessionId }, { projection: { "entities.id": 1, "entities.appearance_bboxes": 1 } }),
+    db.collection<{ _id: string; session_id: string; parent_id: string | null; created_at: Date; scene_view?: SceneView | null }>("nodes")
+      .findOne({ session_id: sessionId, parent_id: null }, { projection: { scene_view: 1 }, sort: { created_at: 1 } }),
+  ]);
+  if (!state?.entities || !root) return geos;
+  const restored = restoreMovedPlaces(geos, state.entities, root);
+  return restored.some((g, i) => g !== geos[i]) ? restored : geos;
 }
 
 function isDuplicateKeyError(err: unknown): boolean {
@@ -517,6 +563,8 @@ export function extractionSeedTarget(
       ? { frame: "child", parentId: sceneView.focus_id }
       : null;
   }
+  // A closer page without its cut-out does not say which part of the city it shows.
+  if (sceneView?.closeup && !sceneView.map_crop) return null;
   return estimatedLevel === "map" ? { frame: "map" } : null;
 }
 
@@ -638,8 +686,14 @@ export async function deriveGeoFromExtraction(
     const scaledParent = await learnParentFrameScale(sessionId, parentId, existing, geos, scaleTier);
     if (scaledParent) geos.push(scaledParent);
   }
-  const fresh = unmappedSeeds(existing, geos);
+  const fresh = unmappedSeeds(existing, parentId || showsTheWholeCity(view) ? geos : geos.filter((g) => !existing.some((e) => e.id === g.id)));
   return fresh.length ? upsertEntityGeos(sessionId, fresh) : getWorldMap(sessionId);
+}
+
+/** A closer page is a new drawing of a part. It adds places, but the city page
+ *  decides where a known place stands. */
+function showsTheWholeCity(view: SceneView): boolean {
+  return !view.map_crop || view.map_crop.w * view.map_crop.h >= MAP_IMAGE_FRAME.w * MAP_IMAGE_FRAME.h;
 }
 
 /** Drop seeds for places the map already holds under another codex id.
