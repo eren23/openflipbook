@@ -52,8 +52,8 @@ function useStorage(book: Book, initial: Book) {
       if (live) set({ book, status });
     };
     checkpoint.current = saveBook(book)
-      .then(() => {
-        mark("Saved on this device");
+      .then((synced) => {
+        mark(synced ? "Saved on this device and server" : "Saved on this device");
         return true;
       })
       .catch(() => {

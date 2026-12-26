@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { EntityBBox, WorldEntityGeo } from "@openflipbook/config";
+import type { EntityBBox, ViewVerdict, WorldEntityGeo } from "@openflipbook/config";
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Compass, MapPinned, Search, X } from "lucide-react";
 import { buildBreadcrumb } from "@/lib/breadcrumb";
 import { projectCost } from "@/lib/cost-estimate";
@@ -10,6 +10,51 @@ import type { Page } from "@/lib/session-pages";
 import { exploreUrl, playNodeUrl } from "@/lib/play-url";
 import ExploreCanvas from "./ExploreCanvas";
 import "./explore.css";
+
+interface RejectedCandidate {
+  reason: string;
+  verdict?: ViewVerdict | undefined;
+  candidateImageUrl?: string | undefined;
+}
+
+function readRejectedCandidate(err: unknown): RejectedCandidate | null {
+  if (!err || typeof err !== "object") return null;
+  const e = err as { message?: string; verdict?: ViewVerdict; candidateImageUrl?: string };
+  if (!e.verdict && !e.candidateImageUrl) return null;
+  return {
+    reason: e.message || "The view failed verification.",
+    verdict: e.verdict,
+    candidateImageUrl: e.candidateImageUrl,
+  };
+}
+
+function RejectedCandidateCard({
+  rejected,
+  onDismiss,
+}: {
+  rejected: RejectedCandidate;
+  onDismiss: () => void;
+}) {
+  return (
+    <section className="city-feature" aria-label="Rejected candidate">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <strong>Rejected candidate (world unchanged)</strong>
+        <button aria-label="Dismiss rejected candidate" onClick={onDismiss}>
+          <X size={14} />
+        </button>
+      </div>
+      <p>{rejected.reason}</p>
+      {rejected.candidateImageUrl && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={rejected.candidateImageUrl}
+          alt="Rejected candidate view"
+          style={{ width: "100%", borderRadius: 6, marginTop: 6 }}
+        />
+      )}
+    </section>
+  );
+}
 
 export interface ExploreActions {
   resume: (page: Page) => Promise<void>;
@@ -148,6 +193,7 @@ const currentNode = () => new URLSearchParams(location.search).get("node");
 function useExploreNavigation(initial: City, actions: ExploreActions) {
   const [city, setCity] = useState(initial);
   const [error, setError] = useState("");
+  const [rejected, setRejected] = useState<RejectedCandidate | null>(null);
   const [busy, setBusy] = useState("");
   const pending = useRef<AbortController | null>(null);
   const resume = useRef(Promise.resolve());
@@ -172,6 +218,7 @@ function useExploreNavigation(initial: City, actions: ExploreActions) {
   }, [busy]);
   function open(id: string) {
     setError("");
+    setRejected(null);
     history.pushState(null, "", exploreUrl(page.sessionId, id));
     setCity(prev => ({ ...prev, selected: id }));
   }
@@ -179,12 +226,15 @@ function useExploreNavigation(initial: City, actions: ExploreActions) {
     if (pending.current) return null;
     const controller = new AbortController();
     pending.current = controller;
-    setBusy(message); setError("");
+    setBusy(message); setError(""); setRejected(null);
     try {
       const result = await task(controller.signal);
       return controller.signal.aborted ? null : result;
     } catch (e) {
-      if (!controller.signal.aborted) setError((e as Error).message);
+      if (!controller.signal.aborted) {
+        setError((e as Error).message);
+        setRejected(readRejectedCandidate(e));
+      }
       return null;
     } finally {
       if (pending.current === controller) { pending.current = null; setBusy(""); }
@@ -205,11 +255,11 @@ function useExploreNavigation(initial: City, actions: ExploreActions) {
     setCity(prev => ({ ...prev, places: result.places }));
     return result.id;
   }
-  return { city, page, open, create, mark, error, setError, busy };
+  return { city, page, open, create, mark, error, setError, rejected, setRejected, busy };
 }
 
 export default function ExploreWorld({ initial, actions }: { initial: City; actions: ExploreActions }) {
-  const { city, page, open, create, mark, error, setError, busy } = useExploreNavigation(initial, actions);
+  const { city, page, open, create, mark, error, setError, rejected, setRejected, busy } = useExploreNavigation(initial, actions);
   const crumbs = buildBreadcrumb(city.selected, city.pages);
   return <main className="city" aria-busy={!!busy}>
     <header>
@@ -221,6 +271,7 @@ export default function ExploreWorld({ initial, actions }: { initial: City; acti
       <a href={playNodeUrl(page.sessionId, city.selected)}>Editor <ArrowUpRight size={15} /></a>
     </header>
     {error && <div className="city-alert" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}><X size={15} /></button></div>}
+    {rejected && <RejectedCandidateCard rejected={rejected} onDismiss={() => setRejected(null)} />}
     <ExploreView key={city.selected} {...{ city, page, open, create, mark }} />
     {busy && <div className="city-busy" role="status">{busy}</div>}
   </main>;

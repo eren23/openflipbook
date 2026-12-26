@@ -113,6 +113,15 @@ export function foldSceneViewStamp(
   return { ...prior, ...stamp };
 }
 
+/** Mark existing derived views in an open Play tab as outdated after a geometry edit. */
+export function markHistorySceneOutdated(items: Page[]): Page[] {
+  return items.map((item) =>
+    item.parentId != null || item.sceneView?.focus_id
+      ? { ...item, sceneOutdated: true }
+      : item,
+  );
+}
+
 /** Server node row → in-session Page, for ?continue= hydration. */
 export function nodeToPage(n: SessionNodeWire): Page {
   return {

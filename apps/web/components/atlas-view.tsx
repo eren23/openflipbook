@@ -682,8 +682,7 @@ export default function AtlasView({
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const tgt = e.target as HTMLElement;
-      if (tgt.closest('[data-tile="1"]')) return;
-      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      if (tgt.closest("button, a, input")) return;
       setAnimateCamera(false);
       dragRef.current = {
         startX: e.clientX,
@@ -704,7 +703,9 @@ export default function AtlasView({
       Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4
     ) {
       drag.moved = true;
+      (e.currentTarget as HTMLDivElement).setPointerCapture?.(e.pointerId);
     }
+    if (!drag.moved) return;
     setCamera((cam) => ({
       cx: drag.cx - (e.clientX - drag.startX) / cam.zoom,
       cy: drag.cy - (e.clientY - drag.startY) / cam.zoom,
@@ -714,8 +715,11 @@ export default function AtlasView({
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      (e.currentTarget as HTMLDivElement).releasePointerCapture?.(e.pointerId);
-      recentDragMovedRef.current = dragRef.current?.moved ?? false;
+      const drag = dragRef.current;
+      if (drag?.moved) {
+        (e.currentTarget as HTMLDivElement).releasePointerCapture?.(e.pointerId);
+      }
+      recentDragMovedRef.current = drag?.moved ?? false;
       dragRef.current = null;
     },
     []
