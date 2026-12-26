@@ -1717,3 +1717,20 @@ async def test_prefetched_surroundings_never_cuts_mid_word(
     after = instruction.split(marker, 1)[1].split(". They stay", 1)[0]
     for entry in after.split("; "):
         assert entry.endswith(")"), f"truncated neighbour entry: {entry!r}"
+
+
+async def test_enter_attaches_city_crop_ref_when_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        condition_image_urls=["data:r", "data:city", "data:s"],
+        condition_roles=["region", "city_crop", "style"],
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    assert edit.await_args.kwargs["identity_ref_url"] == "data:city"
+    assert edit.await_args.kwargs["style_ref_url"] == "data:s"
+    assert "cropped from the city map" in edit.await_args.args[1]

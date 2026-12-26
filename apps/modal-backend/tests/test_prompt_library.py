@@ -796,3 +796,26 @@ def test_source_kind_names_ground_and_interior_sources_honestly() -> None:
     # Default source_kind="map" stays byte-identical to both frozen goldens.
     assert _rich_enter(source_kind="map") == GOLDEN_ENTER_RICH
     assert _rich_enter(view=_NANO_VIEW, style_ref=True, source_kind="map") == GOLDEN_ENTER_NANO
+
+
+def test_city_ref_names_image_2_and_shifts_style_ref_to_image_3() -> None:
+    both = _rich_enter(view=_NANO_VIEW, style_ref=True, city_ref=True)
+    assert "Image 2 is the same place cropped from the city map" in both
+    assert "Image 3 is only a style reference" in both
+    assert "Keep the exact art medium of Image 3" in both
+
+    city_only = _rich_enter(view=_NANO_VIEW, style_ref=False, city_ref=True)
+    assert "Image 2 is the same place cropped from the city map" in city_only
+    assert "Image 3" not in city_only
+
+    gpt = _rich_enter(
+        view={"projection": "eye_level"},
+        family="gpt_image",
+        style_ref=True,
+        city_ref=True,
+    )
+    assert "Image 2 is the same place cropped from the city map" in gpt
+    assert "Image 3 is a style reference only" in gpt
+
+    # city_ref=False keeps frozen nano golden unchanged.
+    assert _rich_enter(view=_NANO_VIEW, style_ref=True, city_ref=False) == GOLDEN_ENTER_NANO

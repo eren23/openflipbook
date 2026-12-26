@@ -12,6 +12,7 @@ import {
   geoTapRequest,
   isMapFrame,
   regionBoxFor,
+  storedPlaceBox,
   wideRegionCut,
 } from "./geo-tap";
 
@@ -760,8 +761,34 @@ describe("conditioning crop alignment (the reference IS the promise)", () => {
     expect(regionBoxFor(tap, closeupView)).toEqual({ whole: true });
     // entering some OTHER place from this closeup keeps the classic crop
     expect(regionBoxFor({ ...tap, focus_id: "other" }, closeupView)).toBeNull();
-    // entering without a closeup context keeps the classic crop
+    // entering without a closeup context and no entities keeps the classic crop
     expect(regionBoxFor(tap, null)).toBeNull();
+  });
+
+  it("regionBoxFor: direct map scene enter uses the stored place box with margin", () => {
+    const dome = geo("dome", "Glass Dome", 50, 30, { footprint: { w: 20, d: 18 } });
+    const tap = {
+      kind: "scene" as const,
+      focus_id: "dome",
+      scene_view: { node_id: "n", level: "building" as const, observer: null, map_crop: null },
+    };
+    const spec = regionBoxFor(tap, null, [dome]);
+    expect(spec).not.toBeNull();
+    expect(spec && "box" in spec).toBe(true);
+    if (spec && "box" in spec) {
+      // 20/100 * 1.5 = 0.30 wide; 18/60 * 1.5 = 0.45 tall, centered at (0.5, 0.5).
+      expect(spec.box.w).toBeCloseTo(0.3, 5);
+      expect(spec.box.h).toBeCloseTo(0.45, 5);
+      expect(spec.box.x + spec.box.w / 2).toBeCloseTo(0.5, 5);
+      expect(spec.box.y + spec.box.h / 2).toBeCloseTo(0.5, 5);
+    }
+    // Small buildings clamp up to minFrac (0.22) so immediate context stays visible.
+    const tiny = geo("tiny", "Shrine", 10, 10, { footprint: { w: 4, d: 4 } });
+    const tinyBox = storedPlaceBox("tiny", [tiny], { x: 0, y: 0, w: 100, h: 60 });
+    expect(tinyBox?.w).toBeCloseTo(0.22, 5);
+    expect(tinyBox?.h).toBeCloseTo(0.22, 5);
+    expect(tinyBox?.x).toBeGreaterThanOrEqual(0);
+    expect(tinyBox?.y).toBeGreaterThanOrEqual(0);
   });
 });
 

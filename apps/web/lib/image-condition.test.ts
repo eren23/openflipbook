@@ -71,6 +71,17 @@ describe("orderedRefs", () => {
     expect(orderedRefs({}).urls).toEqual([]);
     expect(orderedRefs({ region: null, parent: null, anchor: null }).roles).toEqual([]);
   });
+
+  it("places city_crop right after region and drops whole parent to keep <= 4 refs", () => {
+    const out = orderedRefs({
+      region: "r",
+      cityCrop: "c",
+      parent: "p",
+      style: "s",
+    });
+    expect(out.roles).toEqual(["region", "city_crop", "style"]);
+    expect(out.urls).toEqual(["r", "c", "s"]);
+  });
 });
 
 describe("buildConditionRefs regionWhole (transition tap)", () => {

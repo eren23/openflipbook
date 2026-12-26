@@ -205,6 +205,7 @@ class _RenderPlan:
     enter_instruction: str
     enter_layout_ref: str | None
     enter_facts: tuple[str, ...] = ()
+    enter_city_ref: str | None = None
 
 
 @dataclass
@@ -484,6 +485,22 @@ def _pick_region_ref(body: GenerateBody, canonical_bytes: bytes | None) -> str |
     return body.condition_image_urls[0] if not roles else None
 
 
+def _resolve_enter_city_ref(
+    body: GenerateBody,
+    use_enter_edit: bool,
+    interior_enter: bool,
+    model_slugs: tuple[str | None, str | None],
+    hooks: _TapHooks,
+) -> str | None:
+    ref = hooks.condition_url(body, "city_crop") if use_enter_edit else None
+    if not ref or interior_enter:
+        return None
+    supported = all(
+        image_edit_provider.supports_identity_reference(m) for m in model_slugs if m
+    )
+    return ref if supported else None
+
+
 def _resolve_enter_layout_ref(
     body: GenerateBody,
     use_enter_edit: bool,
@@ -669,6 +686,9 @@ def _prepare_render_plan(
         body, ctx, interior_enter, hooks
     )
     enter_facts = [] if known_place else plan.facts
+    enter_city_ref = _resolve_enter_city_ref(
+        body, use_enter_edit, interior_enter, (enter_model_slug, enter_retry_slug), hooks
+    )
     enter_instruction = image_edit_provider.build_enter_instruction(
         plan.page_title,
         enter_facts,
@@ -685,6 +705,7 @@ def _prepare_render_plan(
         exterior_appearance=_exterior_appearance(body, ctx, interior_enter, hooks),
         known_place=known_place,
         source_kind=_source_kind_for(body),
+        city_ref=bool(enter_city_ref),
     )
     enter_layout_ref = _resolve_enter_layout_ref(
         body, use_enter_edit, enter_view, interior_enter, (enter_model_slug, enter_retry_slug), hooks
@@ -718,6 +739,7 @@ def _prepare_render_plan(
         enter_instruction=enter_instruction,
         enter_layout_ref=enter_layout_ref,
         enter_facts=tuple(enter_facts),
+        enter_city_ref=enter_city_ref,
     )
 
 
@@ -1014,6 +1036,7 @@ async def _stream_enter_edit(
             rp.enter_instruction,
             model_override=rp.enter_model_slug,
             style_ref_url=enter_style_ref,
+            identity_ref_url=rp.enter_city_ref,
             layout_ref_url=rp.enter_layout_ref,
         )
         out.append(_RenderOutcome(image=img))
@@ -1029,6 +1052,7 @@ async def _stream_enter_edit(
             instr,
             model_override=model,
             style_ref_url=enter_style_ref,
+            identity_ref_url=rp.enter_city_ref,
             layout_ref_url=rp.enter_layout_ref,
         )
 

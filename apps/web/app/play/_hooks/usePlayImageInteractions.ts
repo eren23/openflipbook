@@ -23,7 +23,9 @@ import { dragToRegion, type EditRegionBox } from "@/lib/edit-mask";
 import { entityAtPoint } from "@/lib/entity-hit";
 import {
   geoTapRequest,
+  MAP_IMAGE_FRAME,
   regionBoxFor,
+  storedPlaceBox,
   wideRegionCut,
   type GeoTap,
   type GeoTapOverride,
@@ -783,13 +785,32 @@ function resolveTapRegionSpec(
   sceneCloseup: SceneCloseupSpec | null,
   worldTap: GeoTap | null,
   sceneView: Page["sceneView"],
+  geoEntities: WorldEntityGeo[],
 ) {
   if (sceneCloseup) {
     return sceneCloseup.kind === "closeup"
       ? { box: sceneCloseup.regionBox }
       : ({ whole: true } as const);
   }
-  return worldTap ? regionBoxFor(worldTap, sceneView ?? null) : null;
+  return worldTap ? regionBoxFor(worldTap, sceneView ?? null, geoEntities) : null;
+}
+
+function resolveCityCropSpec(
+  page: Page,
+  worldTap: GeoTap | null,
+  geoEntities: WorldEntityGeo[],
+  history: HistoryState,
+) {
+  if (page.parentId == null || worldTap?.kind !== "scene" || !worldTap.focus_id) {
+    return null;
+  }
+  const rootPage =
+    history.items.find((p) => p.parentId === null && p.imageDataUrl) ??
+    history.items[0];
+  if (!rootPage?.imageDataUrl || rootPage.nodeId === page.nodeId) return null;
+  const box = storedPlaceBox(worldTap.focus_id, geoEntities, MAP_IMAGE_FRAME);
+  if (!box) return null;
+  return { imageDataUrl: rootPage.imageDataUrl, nodeId: rootPage.nodeId, box };
 }
 
 async function buildTapConditionRefsSafe(args: {
@@ -798,12 +819,14 @@ async function buildTapConditionRefsSafe(args: {
   click: NormalizedClick;
   sceneCloseup: SceneCloseupSpec | null;
   worldTap: GeoTap | null;
+  geoEntities: WorldEntityGeo[];
   opts: UsePlayImageInteractionsOptions;
 }): Promise<{ urls: string[]; roles: string[] }> {
-  const { currentImage, page, click, sceneCloseup, worldTap, opts } = args;
+  const { currentImage, page, click, sceneCloseup, worldTap, geoEntities, opts } = args;
   const styleRefUrl = resolveStyleRefUrl(opts.styleAnchor, opts.history);
   try {
-    const regionSpec = resolveTapRegionSpec(sceneCloseup, worldTap, page.sceneView);
+    const regionSpec = resolveTapRegionSpec(sceneCloseup, worldTap, page.sceneView, geoEntities);
+    const cityCrop = resolveCityCropSpec(page, worldTap, geoEntities, opts.history);
     return await buildConditionRefs({
       parentDataUrl: currentImage,
       parentNodeId: page.nodeId,
@@ -811,6 +834,7 @@ async function buildTapConditionRefsSafe(args: {
       click: { xPct: click.x_pct, yPct: click.y_pct },
       ...(regionSpec && "box" in regionSpec ? { regionBox: regionSpec.box } : {}),
       ...(regionSpec && "whole" in regionSpec ? { regionWhole: true } : {}),
+      ...(cityCrop ? { cityCrop } : {}),
     });
   } catch {
     return { urls: [], roles: [] };
@@ -928,6 +952,7 @@ async function dispatchTapGeneration(args: {
     click,
     sceneCloseup,
     worldTap,
+    geoEntities: mapData.entities,
     opts,
   });
   const layoutAttached = maybeAttachLayoutControl(condition, worldTap, mapData.entities);
