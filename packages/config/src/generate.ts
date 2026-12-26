@@ -19,6 +19,8 @@ export type GenerateMode = "query" | "tap" | "edit" | "expand" | "ascend";
 export type SourceKind = "map" | "ground" | "interior";
 
 export interface GenerateRequestBody {
+  /** Only the web proxy can enable private evidence for the owner. */
+  capture_evidence?: boolean;
   target_geo_id?: string;
   place_reference?: PlaceRenderReference;
   strict_world?: boolean;
@@ -66,7 +68,6 @@ export interface GenerateRequestBody {
   unframed?: boolean;
   outward_depth?: number;
   outward_context?: string;
-  from_closeup?: boolean;
   source_kind?: SourceKind;
   known_neighbors?: string[];
   around_tier?: ScaleTier;

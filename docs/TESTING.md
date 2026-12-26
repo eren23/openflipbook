@@ -21,7 +21,7 @@ locks:
   sample values, three-legged: fixture / TS witness / Pydantic mirror), plus
   `GenerateRequestBody` ↔ `GenerateBody` full field-set equality.
 - **Prompt byte-identity**: frozen goldens pin the legacy (`view=None`,
-  `VIEW_GRAMMAR=false`, `ENTER_EDIT_REF=false`) strings byte-for-byte through
+  `ENTER_EDIT_REF=false`) strings byte-for-byte through
   both import paths (`tests/test_prompt_library.py`). If a refactor drifts a
   single character of the shipped prompts, this fails.
 - **Routing**: which op/model/endpoint each render mode hits

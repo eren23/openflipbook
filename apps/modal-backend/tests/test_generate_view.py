@@ -1,10 +1,9 @@
-"""Integration tests for the VIEW_GRAMMAR wiring in generate.py.
+"""Integration tests for the view grammar wiring in generate.py.
 
 The deliberate camera resolves user-pin > policy > None and reaches:
 the enter instruction (replacing the hardcoded "ground level"), the
 composed prompt of fresh map renders (the camera clause, subsuming the
-WORLD_TOPDOWN_MAPS lever), and never the classic path. VIEW_GRAMMAR=false is
-a STRICT kill-switch: byte-identical to the pre-grammar render.
+WORLD_TOPDOWN_MAPS lever), and never the classic path.
 
 Uses the test_generate_enter.py harness (stubbed modal + AsyncMock providers).
 """

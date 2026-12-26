@@ -1,3 +1,4 @@
+import { prepareEvidence, filterEvidence } from "@/lib/render-evidence";
 import { NextResponse } from "next/server";
 import type { GenerateRequestBody } from "@openflipbook/config";
 import { locationPhrase } from "@/lib/location-phrase";
@@ -223,6 +224,7 @@ async function streamFromModal(
   traceId: string,
   signal: AbortSignal,
 ): Promise<{ ok: true; res: Response } | { ok: false; res: NextResponse }> {
+  const capture = await prepareEvidence(upstreamBody, traceId);
   const upstream = await fetch(joinModalUrl(modalUrl, "/sse/generate"), {
     method: "POST",
     headers: {
@@ -230,7 +232,7 @@ async function streamFromModal(
       [TRACE_HEADER]: traceId,
       ...modalAuthHeaders(),
     },
-    body: upstreamBody,
+    body: capture.raw,
     signal,
   });
 
@@ -246,7 +248,7 @@ async function streamFromModal(
 
   return {
     ok: true,
-    res: new Response(upstream.body, {
+    res: new Response(filterEvidence(upstream.body, capture.writer), {
       status: 200,
       headers: {
         "Content-Type": "text/event-stream",

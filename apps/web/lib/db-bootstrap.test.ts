@@ -23,3 +23,7 @@ it("shares one successful bootstrap across concurrent callers", async () => {
   const [a, b] = await Promise.all([getDb(), getDb()]);
   expect(a).toBe(b); expect(MongoClient).toHaveBeenCalledTimes(1); expect(mocks.connect).toHaveBeenCalledTimes(1); expect(mocks.close).not.toHaveBeenCalled();
 });
+it("removes render evidence after 14 days", async () => {
+  await getDb();
+  expect(mocks.createIndex).toHaveBeenCalledWith({ created_at: 1 }, { name: "private_evidence_ttl_idx", expireAfterSeconds: 14 * 24 * 60 * 60 });
+});

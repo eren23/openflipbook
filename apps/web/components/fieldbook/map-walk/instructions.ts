@@ -64,6 +64,40 @@ export function subjects(d: Draft) {
     return { ...target, relative: step ? relative : "", point };
   });
 }
+// Measure the gap to the full rectangle in the original map pixels.
+function outlineGap(source: Source, a: Point, b: Point, rect: Targets[number]["source_rectangle"]) {
+  const left = rect.left - a.x * source.width;
+  const top = rect.top - a.y * source.height;
+  const right = left + rect.width;
+  const bottom = top + rect.height;
+  const dx = (b.x - a.x) * source.width;
+  const dy = (b.y - a.y) * source.height;
+  const lengthSquared = dx * dx + dy * dy;
+
+  // A minimum occurs at an endpoint, an edge crossing or the projection of a corner.
+  const times = [0, 1];
+  if (dx) times.push(left / dx, right / dx);
+  if (dy) times.push(top / dy, bottom / dy);
+  for (const x of [left, right]) {
+    for (const y of [top, bottom]) times.push((x * dx + y * dy) / lengthSquared);
+  }
+  const gap = (t: number) =>
+    Math.hypot(Math.max(0, left - t * dx, t * dx - right), Math.max(0, top - t * dy, t * dy - bottom));
+  return Math.min(...times.filter((t) => t >= 0 && t <= 1).map(gap));
+}
+
+export function nearestOutlines({ source, cameras, active, targets }: Draft) {
+  const index = Math.min(active, cameras.length - 2);
+  const a = cameras[index]?.point;
+  const b = cameras[index + 1]?.point;
+  if (!a || !b || !targets.length || (a.x === b.x && a.y === b.y)) return null;
+  const matches = targets
+    .map(({ label, source_rectangle }) => ({ label, gap: outlineGap(source, a, b, source_rectangle) }))
+    .sort((x, y) => x.gap - y.gap)
+    .slice(0, 3);
+  return { from: index + 1, to: index + 2, matches };
+}
+
 function along(a: Point, b: Point, t: number) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
