@@ -218,6 +218,18 @@ export interface GeoTapOverride {
   view?: ViewSpec;
 }
 
+/** Whether a page's frame may be routed against the city map.
+ *  A page without sceneView only counts as the map when the caller explicitly
+ *  marks it as the root page; child pages without view data never fall back to
+ *  the city map. Pure. */
+export function isMapFrame(
+  currentView: SceneView | null | undefined,
+  opts?: { isRoot?: boolean },
+): boolean {
+  if (currentView) return currentView.level === "map";
+  return opts?.isRoot === true;
+}
+
 export function geoTapRequest(
   map: { entities: WorldEntityGeo[]; bounds: MapCrop },
   nodeId: string,
@@ -232,9 +244,13 @@ export function geoTapRequest(
   currentView?: SceneView | null,
   // Threaded to routeClick: tap = enter (skip the closeup rung). See
   // routeClick's enterDirect note; absent = the historical ladder.
-  opts?: { enterDirect?: boolean },
+  opts?: { enterDirect?: boolean; isRoot?: boolean },
 ): GeoTap | null {
   if (map.entities.length === 0) return null;
+  // A page without sceneView may only route against the city map when it is
+  // explicitly the root map page (prevents tapping an inside/uncalibrated page
+  // from opening an unrelated part of the city).
+  if (!currentView && !opts?.isRoot) return null;
   // Imported perspective images have no calibrated camera. Defer to image
   // classification rather than treating local world coordinates as map pixels.
   if (currentView && currentView.level !== "map" && !currentView.observer) return null;
@@ -496,11 +512,12 @@ export function degradedSubmapTap(
   click: ClickPoint,
   aspect: number,
   currentView?: SceneView | null,
+  opts?: { isRoot?: boolean },
 ): GeoTap | null {
   if (map.entities.length === 0) return null;
-  // Map frames only — inside an entered place the classic tap stands (its
-  // frame isn't the map the cut would continue).
-  if (currentView && currentView.level !== "map") return null;
+  // Map frames only — inside an entered place or a viewless child page, the
+  // classic tap stands (its frame isn't the map the cut would continue).
+  if (!isMapFrame(currentView, opts)) return null;
   // Same displayed-frame routing as geoTapRequest: a submap node's click
   // coords live in its crop window, not the seeded frame.
   const mapView: SceneView = {
@@ -587,11 +604,12 @@ export function wideRegionCut(
   aspect: number,
   currentView?: SceneView | null,
   minFrameFrac = 0.5,
+  opts?: { isRoot?: boolean },
 ): WideRegionCut | null {
-  // Only at the top-level map frame — inside an entered place the classic
-  // tap stands (its frame isn't the city map the cut would continue).
-  if (currentView && currentView.level !== "map") return null;
-  const tap = geoTapRequest(map, nodeId, click, aspect, undefined, currentView ?? null);
+  // Only at the top-level map frame — inside an entered place or a viewless
+  // child page, the classic tap stands.
+  if (!isMapFrame(currentView, opts)) return null;
+  const tap = geoTapRequest(map, nodeId, click, aspect, undefined, currentView ?? null, opts);
   if (!tap?.focus_id || !tap.focus_label) return null;
   const focus = map.entities.find((e) => e.id === tap.focus_id);
   if (!focus || (focus.parent_id ?? null) !== null) return null;

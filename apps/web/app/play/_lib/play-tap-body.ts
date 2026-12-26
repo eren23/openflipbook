@@ -14,6 +14,7 @@ import {
   degradedSubmapTap,
   geoTapForEntity,
   geoTapRequest,
+  isMapFrame,
   MAP_IMAGE_FRAME,
   type GeoTap,
   type GeoTapOverride,
@@ -52,6 +53,15 @@ export interface PlaceIntent {
   note?: string;
 }
 
+/** Whether a page without stored sceneView may still count as the root city map.
+ *  Child pages (parentId !== null), edits, and unclassified uploaded images
+ *  never default to the city map. Pure. */
+export function isRootMapPage(page: Page | null | undefined): boolean {
+  if (!page || page.parentId !== null || page.relation === "edit") return false;
+  if (page.query === "Uploaded image" && page.title === "Uploaded image") return false;
+  return true;
+}
+
 export function isHoverPointEnterable(
   worldEnabled: boolean,
   geoEntities: WorldEntityGeo[],
@@ -59,7 +69,7 @@ export function isHoverPointEnterable(
   pointer: NormalizedClick | null,
 ): boolean {
   if (!worldEnabled || geoEntities.length === 0 || !pointer) return false;
-  if (page?.sceneView && page.sceneView.level !== "map") return false;
+  if (!isMapFrame(page?.sceneView, { isRoot: isRootMapPage(page) })) return false;
   const frame = page?.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
   const places = geoEntities.filter((e) => e.kind === "place");
   return focusOnMap(toAbsoluteEntities(places, geoEntities), frame, pointer) != null;
@@ -95,7 +105,7 @@ function resolveDirectGeoTap(args: {
     16 / 9,
     args.geoOverride,
     args.page.sceneView,
-    { enterDirect: TAP_ENTER_DIRECT_ENABLED },
+    { enterDirect: TAP_ENTER_DIRECT_ENABLED, isRoot: isRootMapPage(args.page) },
   );
 }
 
@@ -105,7 +115,7 @@ function canFallbackMapTap(
   page: Page,
 ): boolean {
   if (!worldEnabled || geoEntities.length === 0) return false;
-  return !page.sceneView || page.sceneView.level === "map";
+  return isMapFrame(page.sceneView, { isRoot: isRootMapPage(page) });
 }
 
 export function resolveWorldTapRouting(args: {
@@ -139,6 +149,7 @@ export function resolveWorldTapRouting(args: {
     { x_pct: args.click.x_pct, y_pct: args.click.y_pct },
     16 / 9,
     args.page.sceneView,
+    { isRoot: isRootMapPage(args.page) },
   );
 }
 
@@ -287,7 +298,7 @@ function buildStrictFields(
   const isMapScene =
     strict &&
     worldTap?.kind === "scene" &&
-    (!page.sceneView || page.sceneView.level === "map");
+    isMapFrame(page.sceneView, { isRoot: isRootMapPage(page) });
   return {
     ...(strict ? { strict_world: true } : {}),
     ...(isMapScene ? { arrival_intent: "exterior" as const } : {}),

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SceneView } from "@openflipbook/config";
 
-import { type NodeDoc, toRow } from "./db";
+import { buildUploadedRootSceneView, type NodeDoc, toRow } from "./db";
 
 function doc(overrides: Partial<NodeDoc> = {}): NodeDoc {
   return {
@@ -93,5 +93,35 @@ describe("toRow view_verdict + forked_from round-trip", () => {
     const row = toRow(doc());
     expect(row.view_verdict).toBeNull();
     expect(row.forked_from).toBeNull();
+  });
+});
+
+describe("buildUploadedRootSceneView", () => {
+  const frame = { x: 0, y: 0, w: 100, h: 60 };
+
+  it("classifies top_down and oblique uploads as map frames", () => {
+    const td = buildUploadedRootSceneView(
+      "n1",
+      { projection: "top_down", pitch_deg: -90, source: "estimated" },
+      frame,
+    );
+    expect(td.level).toBe("map");
+    expect(td.map_crop).toEqual(frame);
+    const ob = buildUploadedRootSceneView(
+      "n2",
+      { projection: "oblique", pitch_deg: -45, source: "estimated" },
+      frame,
+    );
+    expect(ob.level).toBe("map");
+  });
+
+  it("classifies eye_level uploads as street frames without map_crop", () => {
+    const eye = buildUploadedRootSceneView(
+      "n3",
+      { projection: "eye_level", pitch_deg: 0, source: "estimated" },
+      frame,
+    );
+    expect(eye.level).toBe("street");
+    expect(eye.map_crop).toBeNull();
   });
 });

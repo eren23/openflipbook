@@ -163,6 +163,12 @@ export interface TriggerExtractionArgs {
   traceId: string | null;
 }
 
+export interface ExtractionSummary {
+  added: number;
+  updated: number;
+  estimatedSceneView?: SceneView | null;
+}
+
 function emitExtractedPayload(
   args: TriggerExtractionArgs,
   payload: {
@@ -170,9 +176,10 @@ function emitExtractedPayload(
     updated_ids?: string[];
     added_entities?: { id: string; name: string; kind: string }[];
     updated_entities?: { id: string; name: string; kind: string }[];
+    estimated_scene_view?: SceneView | null;
   },
   startedMs: number,
-): { added: number; updated: number } {
+): ExtractionSummary {
   const added = payload.added_ids?.length ?? 0;
   const updated = payload.updated_ids?.length ?? 0;
   hudEmit("world:extracted", {
@@ -186,13 +193,19 @@ function emitExtractedPayload(
     trace_id: args.traceId,
     t: nowMs(),
   });
-  return { added, updated };
+  return {
+    added,
+    updated,
+    ...(payload.estimated_scene_view
+      ? { estimatedSceneView: payload.estimated_scene_view }
+      : {}),
+  };
 }
 
 async function runExtractionAttempt(
   args: TriggerExtractionArgs,
   headers: Record<string, string>,
-): Promise<{ added: number; updated: number } | null> {
+): Promise<ExtractionSummary | null> {
   const t0 = nowMs();
   try {
     const res = await fetch(
@@ -225,7 +238,7 @@ async function runExtractionAttempt(
 
 export async function triggerExtraction(
   args: TriggerExtractionArgs,
-): Promise<{ added: number; updated: number } | null> {
+): Promise<ExtractionSummary | null> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
