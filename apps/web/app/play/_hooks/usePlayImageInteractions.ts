@@ -857,7 +857,7 @@ function resolvePinnedIdentityRef(
   const match = opts.worldEntities.find(
     (e) =>
       (geo?.entity_id && e.id === geo.entity_id) ||
-      (label && (e.name.trim().toLowerCase() === label || e.aliases.some((a) => a.trim().toLowerCase() === label))),
+      (label && (e.name?.trim().toLowerCase() === label || e.aliases?.some((a) => a.trim().toLowerCase() === label))),
   );
   const url = match?.reference_image_url?.trim();
   return url ? url : null;

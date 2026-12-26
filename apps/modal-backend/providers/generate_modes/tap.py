@@ -143,26 +143,14 @@ def _verdict_from_attempt(a: Attempt, attempts: int, accepted: bool) -> ViewVerd
     return verdict if any(x is not None for x in axes) else None
 
 
-def _collect_sent_refs(body: GenerateBody) -> list[SentRefRecord]:
-    urls = body.condition_image_urls or []
-    roles = body.condition_roles or []
-    records: list[SentRefRecord] = []
-    for idx, url in enumerate(urls[:8]):
-        if not url:
-            continue
-        role = roles[idx] if idx < len(roles) else "ref"
-        from providers.render_loop import data_url_bytes
+def _collect_sent_refs(refs: list[tuple[str, str | None]]) -> list[SentRefRecord]:
+    from providers.render_loop import data_url_bytes
 
+    records: list[SentRefRecord] = []
+    for role, url in refs:
         raw = data_url_bytes(url)
-        if not raw:
-            continue
-        records.append(
-            {
-                "role": str(role)[:32],
-                "sha256": hashlib.sha256(raw).hexdigest(),
-                "bytes": len(raw),
-            }
-        )
+        if raw:
+            records.append({"role": role, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
     return records
 
 
@@ -302,6 +290,7 @@ class _RenderOutcome:
     render_unjudged: bool = False
     view_verdict: ViewVerdict | None = None
     rejected_attempts: list[RejectedAttemptRecord] | None = None
+    refs: list[SentRefRecord] | None = None
     strict_grounding: dict[str, Any] | None = None
     strict_final_prompt: str | None = None
     error_event: dict[str, Any] | None = None
@@ -957,6 +946,10 @@ async def _run_strict_tap(
         view_verdict=verified.verdict,
         strict_grounding=verified.grounding,
         strict_final_prompt=strict_prompt,
+        refs=_collect_sent_refs([
+            ("region" if refs.context else "context", refs.source),
+            ("region", refs.identity), ("context", refs.context), ("layout", rp.enter_layout_ref),
+        ]),
     )
 
 
@@ -1178,6 +1171,10 @@ async def _stream_enter_edit(
     enter_source = rp.enter_source
     enter_style_ref = hooks.condition_url(body, "style")
     rp, enter_identity_ref = _with_pinned_identity(body, ctx, rp, hooks)
+    sent_refs = _collect_sent_refs([
+        ("region", enter_source), ("identity", enter_identity_ref), ("city_crop", rp.enter_city_ref),
+        ("style", enter_style_ref if rp.enter_family != "kontext" else None), ("layout", rp.enter_layout_ref),
+    ])
     view_loop = rp.enter_view is not None and body.verify is not False
     log(
         "info",
@@ -1198,7 +1195,7 @@ async def _stream_enter_edit(
                 rp.enter_model_slug, enter_style_ref, rp.enter_layout_ref, enter_identity_ref, rp.enter_city_ref
             ),
         )
-        out.append(_RenderOutcome(image=img))
+        out.append(_RenderOutcome(image=img, refs=sent_refs, strict_final_prompt=rp.enter_instruction))
         return
 
     from providers import judge, render_loop
@@ -1266,6 +1263,8 @@ async def _stream_enter_edit(
             render_unjudged=unjudged,
             view_verdict=verdict,
             rejected_attempts=rejected or None,
+            refs=sent_refs,
+            strict_final_prompt=rp.enter_instruction,
         )
     )
 
@@ -1402,9 +1401,8 @@ async def _build_final_payload(
         payload["grounding"] = grounding_summary
     if outcome.view_verdict is not None:
         payload["view_verdict"] = outcome.view_verdict
-    sent_refs = _collect_sent_refs(body)
-    if sent_refs:
-        payload["sent_refs"] = sent_refs
+    if outcome.refs:
+        payload["sent_refs"] = outcome.refs
     if outcome.rejected_attempts:
         payload["rejected_attempts"] = outcome.rejected_attempts
     if outcome.render_unjudged:

@@ -356,6 +356,7 @@ def _mock_judges(
     # Production's same-place axis defaults to the zoom-aware step-in judge
     # (ENTER_STEP_IN_JUDGE) — same mock, same axis.
     monkeypatch.setattr(judge_mod, "score_step_in", same)
+    monkeypatch.setattr(judge_mod, "score_step_in_structured", same)
     monkeypatch.setattr(judge_mod, "score_feature_articulation", detail)
     monkeypatch.setattr(judge_mod, "score_style_pair", medium)
     return conf, same
@@ -524,7 +525,7 @@ async def test_view_loop_medium_drift_retries(
     )
     monkeypatch.setattr(
         judge_mod,
-        "score_step_in",
+        "score_step_in_structured",
         AsyncMock(return_value=JudgeResult(score=9.0, rationale="", raw="")),
     )
     monkeypatch.setattr(

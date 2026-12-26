@@ -88,11 +88,9 @@ async def test_score_step_in_structured_preserves_high_score_when_all_kept_or_oc
 
 
 def test_collect_sent_refs_and_rejected_attempts_and_verdict_marks():
-    body = SimpleNamespace(
-        condition_image_urls=["data:image/jpeg;base64,AAAA", "https://example.com/pin.png"],
-        condition_roles=["region", "identity"],
-    )
-    sent = tap._collect_sent_refs(body)  # type: ignore[arg-type]
+    sent = tap._collect_sent_refs([
+        ("region", "data:image/jpeg;base64,AAAA"), ("identity", "https://example.com/pin.png")
+    ])
     assert len(sent) == 1
     assert sent[0]["role"] == "region"
     assert sent[0]["bytes"] == 3
@@ -196,3 +194,20 @@ def test_last_mark_after_500_characters_is_checked():
     verdict = judge._apply_structured_marks(judge._parse_judgement(raw), features, [])
     assert verdict.feature_marks[-1]["status"] == "changed"
     assert verdict.score <= 4.5
+
+
+@pytest.mark.parametrize("kind", ["map", "ground", "interior"])
+@pytest.mark.parametrize("label", ["University gate", "Palace", "Civic terrace"])
+def test_known_place_request_invariants(kind, label):
+    from providers.prompt_library import instructions, policy
+
+    view = policy.default_view(world_mode=True, render_mode="place_scene", subject=label)
+    assert view and view["projection"] == "eye_level"
+    text = instructions.build_enter_instruction(
+        label, [], subject_context="three stepped arches", known_place=True,
+        view=view, source_kind=kind, city_ref=kind == "ground",
+    )
+    if kind != "map":
+        assert "overhead map" not in text.lower()
+    assert "three stepped arches" in text
+    assert "cut off" not in tap._sanitize_whole_entries("stone bridge; cut off", 15)

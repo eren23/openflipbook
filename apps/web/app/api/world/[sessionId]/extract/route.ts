@@ -472,6 +472,10 @@ function resolveExtractionContext(
   return { sceneView, isInterior, focusEntityId };
 }
 
+function failedView(node: Awaited<ReturnType<typeof getNode>>) {
+  return node?.view_verdict?.accepted === false;
+}
+
 export async function POST(req: Request, { params }: Params) {
   const { sessionId } = await params;
   const traceId = req.headers.get(TRACE_HEADER) || newTraceId();
@@ -479,17 +483,15 @@ export async function POST(req: Request, { params }: Params) {
   if (!validated.ok) return validated.res;
 
   const { modalApiUrl, body } = validated;
+  return extractNode(sessionId, traceId, body, modalApiUrl);
+}
+
+async function extractNode(sessionId: string, traceId: string, body: ValidatedExtractBody, modalApiUrl: string) {
   const node = await getNode(body.node_id).catch(() => null);
-  if (node?.view_verdict?.accepted === false) {
-    // A view that failed its consistency check must not add fake places or
-    // overwrite existing entity records.
+  if (failedView(node)) {
     await markNodeGeoExtracted(body.node_id).catch(() => {});
     const snapshot = await getWorldState(sessionId);
-    return buildExtractionResponse(
-      { snapshot, added_ids: [], updated_ids: [] },
-      null,
-      traceId,
-    );
+    return buildExtractionResponse({ snapshot, added_ids: [], updated_ids: [] }, null, null, traceId);
   }
 
   const ctx = resolveExtractionContext(body.scene_view, node?.scene_view);

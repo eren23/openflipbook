@@ -82,3 +82,8 @@ describe("Group B improvements: architectural height, pinned identity refs, and 
     expect(payload.rejected_attempts?.[0]?.same_place).toBe(4.5);
   });
 });
+
+it("reserves four slots for the region, city, pin and style on later steps", () => {
+  const refs = orderedRefs({ region: "r", parent: "p", cityCrop: "c", identity: "i", anchor: "a", style: "s" });
+  expect(refs).toEqual({ urls: ["r", "c", "i", "s"], roles: ["region", "city_crop", "identity", "style"] });
+});

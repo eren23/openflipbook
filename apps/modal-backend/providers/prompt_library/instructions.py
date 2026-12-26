@@ -430,7 +430,7 @@ def _enter_nano(
         anchor += f" ({subject_context.strip()})"
     if city_ref and style_ref:
         text = (
-            f"Image 1 is the overhead map of {anchor}; Image 2 is the same "
+            f"Image 1 is {source_phrase} of {anchor}; Image 2 is the same "
             "place cropped from the city map — keep its architecture, roof "
             "form, and signature features; Image 3 is only a style reference "
             "— take no content from it. "
@@ -438,7 +438,7 @@ def _enter_nano(
         ref_name = "Image 3"
     elif city_ref:
         text = (
-            f"Image 1 is the overhead map of {anchor}; Image 2 is the same "
+            f"Image 1 is {source_phrase} of {anchor}; Image 2 is the same "
             "place cropped from the city map — keep its architecture, roof "
             "form, and signature features. "
         )
