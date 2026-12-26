@@ -119,8 +119,8 @@ async def test_enter_routes_through_edit_with_region_source(
     assert "engraving" in instruction  # the medium lock reaches the edit text
     assert "lighthouse" in instruction  # neighbours stay where the map put them
     assert edit.await_args.kwargs["style_ref_url"] == "data:s"
-    assert edit.await_args.kwargs["model_override"] == model_router.resolve_model(
-        "enter_scene"
+    assert edit.await_args.kwargs["model_override"] == model_router.select_enter_model(
+        "eye_level"
     )
     assert any(e["type"] == "final" for e in events)
 
@@ -1546,6 +1546,18 @@ async def test_oblique_enter_drops_the_eye_level_layout(
         condition_image_urls=["data:r", "data:p", "data:s", "data:l"],
         condition_roles=["region", "parent", "style", "layout"],
         layout_legend=[{"color": "red", "label": "The Stone Castle"}],
+        scene_view={
+            "node_id": "n1",
+            "level": "building",
+            "observer": None,
+            "map_crop": None,
+            "view": {
+                "projection": "oblique",
+                "pitch_deg": -45.0,
+                "camera_height": "aerial",
+                "source": "user",
+            },
+        },
     )
     await _collect(_event_stream(body, "t1"))
     assert "oblique aerial" in edit.await_args.args[1]
@@ -1599,3 +1611,198 @@ async def test_enter_without_layout_role_sends_no_layout(
     await _collect(_event_stream(_tap_body(), "t1"))
     assert edit.await_args.kwargs["layout_ref_url"] is None
     assert "block layout" not in edit.await_args.args[1]
+
+
+async def test_known_place_uses_stored_description_and_drops_invented_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A known world_context place must keep its stored appearance and must NOT
+    # inject freshly invented planner facts under "exactly these landmarks".
+    monkeypatch.setattr(
+        llm_mod,
+        "plan_page",
+        AsyncMock(
+            return_value=PagePlan(
+                "The Glass Conservatory",
+                "a scene",
+                [
+                    "Floating shards orbit the highest point of the glass ceiling",
+                    "Twin side glass wings with gothic turrets",
+                ],
+                [],
+            )
+        ),
+    )
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        prefetched_subject="The Glass Conservatory",
+        prefetched_subject_context="generic click guess",
+        world_context=[
+            {
+                "id": "e1",
+                "kind": "place",
+                "name": "The Glass Conservatory",
+                "appearance": "A single ribbed glass dome ringed by floating blue crystals",
+            }
+        ],
+    )
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "A single ribbed glass dome ringed by floating blue crystals" in instruction
+    assert "generic click guess" not in instruction
+    assert "highest point of the glass ceiling" not in instruction
+    assert "Twin side glass wings" not in instruction
+    assert "Do not invent new wings, towers, roof forms" in instruction
+
+
+async def test_ground_source_kind_flows_to_enter_instruction_and_judge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import providers.judge as judge_mod
+
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    seen_prompts: list[str] = []
+
+    async def _fake_ask(system: str, user_text: str, images: list[Any]) -> Any:
+        seen_prompts.append(system + "\n" + user_text)
+        return judge_mod.JudgeResult(score=9.0, rationale="ok", raw="")
+
+    monkeypatch.setattr(judge_mod, "_ask_judge", _fake_ask)
+    res = await judge_mod.score_step_in(b"a", b"b", source_kind="ground")
+    assert res.score == 9.0
+    assert "ground-level view" in seen_prompts[0]
+    assert "top-down map" not in seen_prompts[0]
+
+    body = _tap_body(source_kind="ground", verify=False)
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "a ground-level view of" in instruction
+    assert "overhead map" not in instruction
+
+
+async def test_prefetched_surroundings_never_cuts_mid_word(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression: a 240-char slice previously cut neighbour entries mid-word.
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    long_list = "; ".join(
+        [
+            "at the far left of frame close by, Alchemists' Trade Row (timber buildings with terracotta roofs)",
+            "ahead to the left in the middle distance, Obsidian Towers (three tall dark spires wrapped in glowing blue rings)",
+            "straight ahead close by, Central Glass Dome (ribbed glass conservatory ringed by floating blue shards)",
+            "ahead to the right in the middle distance, Winding Blue River (curved stone bridge over blue canal water)",
+            "at the far right of frame far off, White Stone Wall (octagonal fortress rampart with square bastions)",
+            "at the far right of frame far off, Riverside Market (colorful awnings along the sandy bank)",
+            "at the far right of frame far off, Seventh Overflow Place (should be capped cleanly)",
+        ]
+    ) + "."
+    body = _tap_body(
+        prefetched_surroundings=long_list,
+        surroundings_pov=True,
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    instruction = edit.await_args.args[1]
+    assert "Alchemists' Trade Row" in instruction
+    assert "Obsidian Towers" in instruction
+    assert "Central Glass Dome" in instruction
+    assert "Seventh Overflow Place" not in instruction
+    # Every included neighbour entry must end cleanly with a closing parenthesis.
+    marker = "only mapped landmarks in sight are: "
+    after = instruction.split(marker, 1)[1].split(". They stay", 1)[0]
+    for entry in after.split("; "):
+        assert entry.endswith(")"), f"truncated neighbour entry: {entry!r}"
+
+
+async def test_enter_attaches_city_crop_ref_when_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        condition_image_urls=["data:r", "data:city", "data:s"],
+        condition_roles=["region", "city_crop", "style"],
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    assert edit.await_args.kwargs["identity_ref_url"] == "data:city"
+    assert edit.await_args.kwargs["style_ref_url"] == "data:s"
+    assert "cropped from the city map" in edit.await_args.args[1]
+
+
+async def test_enter_keeps_pinned_identity_city_and_style_in_order(monkeypatch):
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    body = _tap_body(
+        condition_image_urls=["data:r", "data:city", "data:pin", "data:s"],
+        condition_roles=["region", "city_crop", "identity", "style"],
+        verify=False,
+    )
+    await _collect(_event_stream(body, "t1"))
+    call = edit.await_args
+    assert call.kwargs["identity_ref_url"] == "data:pin"
+    assert call.kwargs["context_ref_url"] == "data:city"
+    assert call.kwargs["style_ref_url"] == "data:s"
+    assert "Image 2 is the pinned identity" in call.args[1]
+    assert "Image 3 is the same place cropped" in call.args[1]
+
+
+@pytest.mark.parametrize("model", [None, "fal-ai/flux-pro/kontext", "openai/gpt-image-2/edit"])
+async def test_interior_reenter_reuses_the_saved_room_look(
+    monkeypatch: pytest.MonkeyPatch, model: str | None
+) -> None:
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+    _interior_resolution(monkeypatch, "interior")
+    body = _interior_body(
+        verify=False,
+        image_model=model,
+        world_context=[{
+            "id": "c", "kind": "place", "name": "The Tower of Art",
+            "appearance": "grey granite keep",
+            "interior_appearance": "vaulted hall with a green tile stove.",
+        }],
+    )
+
+    await _collect(_event_stream(body, "t1"))
+
+    instruction = edit.await_args.args[1]
+    assert "vaulted hall with a green tile stove" in instruction
+    assert "The Inner Bailey" not in instruction  # planner guesses must not override it
+
+
+async def test_zoom_judge_outage_does_not_hide_a_failed_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from providers import judge as judge_mod
+
+    _mock_plan(monkeypatch)
+    _mock_edit(monkeypatch)
+    cont = _mock_continue(monkeypatch)
+    _mock_fresh(monkeypatch)
+    monkeypatch.setattr(
+        judge_mod, "score_step_in", AsyncMock(side_effect=RuntimeError("judge down"))
+    )
+    _mock_legibility(monkeypatch, [1.0])
+
+    events = await _collect(
+        _event_stream(
+            _classic_body(
+                condition_image_urls=[_region_data_url(), "data:p"],
+                condition_roles=["region", "parent"],
+            ),
+            "t1",
+        )
+    )
+
+    cont.assert_awaited_once()
+    final = next(e for e in events if e["type"] == "final")
+    assert final["view_verdict"]["accepted"] is False

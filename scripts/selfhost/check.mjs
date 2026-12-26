@@ -30,9 +30,9 @@ export function isolateCompose(input, { project, tag, storagePort, webPort, mong
     mongo: {}, "mongo-init": {},
     minio: { RUSTFS_ACCESS_KEY: "selfhost-check", RUSTFS_SECRET_KEY: password },
     "minio-setup": { AWS_ACCESS_KEY_ID: "selfhost-check", AWS_SECRET_ACCESS_KEY: password, AWS_DEFAULT_REGION: "us-east-1", R2_BUCKET: "openflipbook" },
-    backend: { MOCK_PROVIDERS: "1", SKETCH_ENABLED: "1", SHARED_TOKEN: token, PORT: "8787", WORLD_MODE: "true", GEOMETRIC_WORLD: "true", SCALE_LADDER_NAV: "true",
+    backend: { MOCK_PROVIDERS: "1", SKETCH_ENABLED: "1", SHARED_TOKEN: token, PORT: "8787", WORLD_MODE: "true",
       PLACE_BUILD_ENABLED: "0", MESH_GENERATION_ENABLED: "0", MATERIAL_GENERATION_ENABLED: "0", ILLUSTRATION_GENERATION_ENABLED: "0" },
-    web: { ...common, NODE_ENV: "production", HOSTNAME: "0.0.0.0", PORT: "3000", WORLD_MODE: "true", GEOMETRIC_WORLD: "true", NEXT_PUBLIC_WORLD_SCENES: "1", NEXT_PUBLIC_SKETCH_ENABLED: "1" },
+    web: { ...common, NODE_ENV: "production", HOSTNAME: "0.0.0.0", PORT: "3000", WORLD_MODE: "true", NEXT_PUBLIC_WORLD_SCENES: "1", NEXT_PUBLIC_SKETCH_ENABLED: "1" },
     "place-worker": common,
   };
   if (Object.keys(config.services).sort().join() !== Object.keys(environment).sort().join()) throw new Error("Review changed Compose services before isolated testing");

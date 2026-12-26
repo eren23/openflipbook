@@ -5,6 +5,7 @@ import type {
   GenerateRequestBody,
   ImageTier,
   MapCrop,
+  SourceKind,
   WorldEntityGeo,
 } from "@openflipbook/config";
 import { viewNeutralAppearance } from "@/lib/appearance";
@@ -14,6 +15,7 @@ import {
   degradedSubmapTap,
   geoTapForEntity,
   geoTapRequest,
+  isMapFrame,
   MAP_IMAGE_FRAME,
   type GeoTap,
   type GeoTapOverride,
@@ -52,6 +54,19 @@ export interface PlaceIntent {
   note?: string;
 }
 
+/** Whether a page without stored sceneView may still count as the root city map.
+ *  Child pages (parentId !== null), edits, and unclassified uploaded images
+ *  never default to the city map. Pure. */
+export function isRootMapPage(
+  page: Page | null | undefined,
+  geoEntities: WorldEntityGeo[] = [],
+): boolean {
+  if (!page || page.parentId !== null || page.relation === "edit") return false;
+  if (page.query !== "Uploaded image" || page.title !== "Uploaded image") return true;
+  // Old sessions saved no view for an uploaded map, but its places are mapped.
+  return geoEntities.some((e) => e.kind === "place" && !e.parent_id);
+}
+
 export function isHoverPointEnterable(
   worldEnabled: boolean,
   geoEntities: WorldEntityGeo[],
@@ -59,7 +74,7 @@ export function isHoverPointEnterable(
   pointer: NormalizedClick | null,
 ): boolean {
   if (!worldEnabled || geoEntities.length === 0 || !pointer) return false;
-  if (page?.sceneView && page.sceneView.level !== "map") return false;
+  if (!isMapFrame(page?.sceneView, { isRoot: isRootMapPage(page, geoEntities) })) return false;
   const frame = page?.sceneView?.map_crop ?? MAP_IMAGE_FRAME;
   const places = geoEntities.filter((e) => e.kind === "place");
   return focusOnMap(toAbsoluteEntities(places, geoEntities), frame, pointer) != null;
@@ -95,7 +110,7 @@ function resolveDirectGeoTap(args: {
     16 / 9,
     args.geoOverride,
     args.page.sceneView,
-    { enterDirect: TAP_ENTER_DIRECT_ENABLED },
+    { enterDirect: TAP_ENTER_DIRECT_ENABLED, isRoot: isRootMapPage(args.page, args.geoEntities) },
   );
 }
 
@@ -105,7 +120,7 @@ function canFallbackMapTap(
   page: Page,
 ): boolean {
   if (!worldEnabled || geoEntities.length === 0) return false;
-  return !page.sceneView || page.sceneView.level === "map";
+  return isMapFrame(page.sceneView, { isRoot: isRootMapPage(page, geoEntities) });
 }
 
 export function resolveWorldTapRouting(args: {
@@ -139,6 +154,7 @@ export function resolveWorldTapRouting(args: {
     { x_pct: args.click.x_pct, y_pct: args.click.y_pct },
     16 / 9,
     args.page.sceneView,
+    { isRoot: isRootMapPage(args.page, args.geoEntities) },
   );
 }
 
@@ -282,17 +298,27 @@ function buildStrictFields(
   worldEnabled: boolean,
   worldTap: GeoTap | null,
   page: Page,
+  geoEntities: WorldEntityGeo[],
 ): Partial<GenerateRequestBody> {
   const strict = worldEnabled && STRICT_WORLD_ENABLED;
   const isMapScene =
     strict &&
     worldTap?.kind === "scene" &&
-    (!page.sceneView || page.sceneView.level === "map");
+    isMapFrame(page.sceneView, { isRoot: isRootMapPage(page, geoEntities) });
   return {
     ...(strict ? { strict_world: true } : {}),
     ...(isMapScene ? { arrival_intent: "exterior" as const } : {}),
     ...(worldTap?.focus_id ? { target_geo_id: worldTap.focus_id } : {}),
   };
+}
+
+/** Describe what kind of image the tap started from so prompts and judges
+ *  never call a ground-level view or indoor room "the overhead map". Pure. */
+export function sourceKindForPage(page: Page): SourceKind {
+  if (page.sceneView?.place_form === "interior") return "interior";
+  if (page.sceneView?.level === "map") return "map";
+  if (!page.sceneView && page.parentId === null) return "map";
+  return "ground";
 }
 
 export function buildTapGenerateBody(args: {
@@ -335,10 +361,11 @@ export function buildTapGenerateBody(args: {
       args.worldEntities,
       args.geoEntities,
     ),
-    ...buildStrictFields(args.worldEnabled, worldTap, page),
+    ...buildStrictFields(args.worldEnabled, worldTap, page, args.geoEntities),
     image: args.annotated,
     parent_query: page.query,
     parent_title: page.title,
+    source_kind: sourceKindForPage(page),
     click,
     image_tier: args.imageTier,
     ...args.loopWire,

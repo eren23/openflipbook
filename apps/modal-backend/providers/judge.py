@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,6 +33,131 @@ class JudgeResult:
     score: float
     rationale: str
     raw: str
+    feature_marks: tuple[dict[str, str], ...] = ()
+    neighbor_marks: tuple[dict[str, str], ...] = ()
+
+
+_VALID_FEATURE_STATUS = frozenset({"kept", "changed", "missing", "occluded", "out_of_view"})
+_VALID_NEIGHBOR_STATUS = frozenset({"correct", "moved", "missing", "occluded", "out_of_view"})
+_STRUCTURED_FAIL_CAP = 4.5
+
+
+def extract_expected_features(
+    appearance: str | None, facts: list[str] | None = None, *, limit: int = 6
+) -> list[str]:
+    """Split a stored appearance description into short checkable visual features."""
+    items: list[str] = []
+    seen: set[str] = set()
+    sources = [appearance or "", *(facts or ())]
+    for src in sources:
+        for part in re.split(r"[;,.]+|\band\b|\bwith\b", src, flags=re.IGNORECASE):
+            cleaned = " ".join(part.strip().split())
+            if len(cleaned) < 4:
+                continue
+            key = cleaned.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(cleaned[:80])
+            if len(items) >= limit:
+                return items
+    return items
+
+
+_BEARINGS = (
+    "north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west",
+)
+
+
+def _behind_camera(clause: str, facing_deg: float) -> bool:
+    """A map clause "to the <bearing>, ..." more than 90 degrees off the camera."""
+    match = re.match(r"to the ([a-z-]+),", clause)
+    if not match or match[1] not in _BEARINGS:
+        return False
+    off = (_BEARINGS.index(match[1]) * 45.0 - facing_deg + 180.0) % 360.0 - 180.0
+    return abs(off) > 90.0
+
+
+def extract_expected_neighbors(
+    surroundings: str | None, *, limit: int = 6, facing_deg: float | None = None
+) -> list[str]:
+    """Split a structured surroundings string into whole neighbor clauses."""
+    if not surroundings:
+        return []
+    out: list[str] = []
+    for part in re.split(r"[;\n]+", surroundings):
+        cleaned = " ".join(part.strip().split())
+        behind = facing_deg is not None and _behind_camera(cleaned, facing_deg)
+        if len(cleaned) >= 3 and not behind:
+            out.append(cleaned[:90])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _reply_object(raw: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw[raw.find("{") : raw.rfind("}") + 1])
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _marks_by_id(
+    raw_items: Any, prefix: str, names: list[str], valid: frozenset[str]
+) -> tuple[dict[str, str], ...]:
+    """Marks for the items the reply names by id. Items without one are unchecked."""
+    items = raw_items if isinstance(raw_items, list) else []
+    statuses = {
+        str(item.get("id", "")).strip().upper(): str(item.get("status", "")).strip().lower()
+        for item in items
+        if isinstance(item, dict)
+    }
+    marks: list[dict[str, str]] = []
+    for i, name in enumerate(names, 1):
+        status = statuses.get(f"{prefix}{i}")
+        if status in valid:
+            # The web app knows "occluded"; "out_of_view" has the same effect.
+            marks.append({"name": name, "status": "occluded" if status == "out_of_view" else status})
+    return tuple(marks)
+
+
+def _feature_check_complete(res: JudgeResult, features: list[str]) -> bool:
+    marks = _marks_by_id(
+        _reply_object(res.raw).get("features"), "F", features, _VALID_FEATURE_STATUS
+    )
+    return 2 * len(marks) >= len(features)
+
+
+def _apply_structured_marks(res: JudgeResult, features: list[str], neighbors: list[str]) -> JudgeResult:
+    """Parse per-feature and per-neighbor marks and cap score on visible failures."""
+    parsed = _reply_object(res.raw)
+    f_marks = _marks_by_id(parsed.get("features"), "F", features, _VALID_FEATURE_STATUS)
+    n_marks = _marks_by_id(parsed.get("neighbors"), "N", neighbors, _VALID_NEIGHBOR_STATUS)
+    bad_f = [m["name"] for m in f_marks if m["status"] in ("changed", "missing")]
+    bad_n = [m["name"] for m in n_marks if m["status"] in ("moved", "missing")]
+    in_view = sum(m["status"] != "occluded" for m in n_marks)
+    # One wrong neighbor is only named: it takes two, and half of those in view.
+    wrong_surroundings = len(bad_n) >= 2 and 2 * len(bad_n) >= in_view
+    score = res.score
+    if bad_f or wrong_surroundings:
+        score = min(score, _STRUCTURED_FAIL_CAP)
+    notes = []
+    if bad_f:
+        notes.append("features failed: " + ", ".join(bad_f[:3]))
+    if bad_n:
+        notes.append("neighbors failed: " + ", ".join(bad_n[:3]))
+    rationale = res.rationale
+    if notes:
+        detail = "; ".join(notes)
+        rationale = f"{detail}. {rationale}"[:300] if rationale else detail[:300]
+    return JudgeResult(
+        score=score,
+        rationale=rationale,
+        raw=res.raw,
+        feature_marks=f_marks,
+        neighbor_marks=n_marks,
+    )
 
 
 def _judge_model() -> str:
@@ -122,11 +248,14 @@ def _parse_judgement(raw: str) -> JudgeResult:
             model=_judge_model(),
         )
         return JudgeResult(score=0.0, rationale=f"{_UNPARSEABLE_PREFIX}{cleaned[:200]}", raw=cleaned[:500])
-    return JudgeResult(score=score, rationale=rationale, raw=cleaned[:500])
+    return JudgeResult(score=score, rationale=rationale, raw=cleaned)
 
 
 async def _ask_judge(
-    system: str, user_text: str, image_blocks: list[dict[str, object]]
+    system: str,
+    user_text: str,
+    image_blocks: list[dict[str, object]],
+    complete: Callable[[JudgeResult], bool] | None = None,
 ) -> JudgeResult:
     from providers import llm
 
@@ -161,11 +290,13 @@ async def _ask_judge(
             model=_judge_model(),
             messages=messages,
             temperature=0.0,
-            max_tokens=llm.REASONING_HEADROOM + 400,
+            max_tokens=llm.REASONING_HEADROOM + (1400 if '"neighbors"' in system else 400),
         )
         raw = response.choices[0].message.content or ""
         result = _parse_judgement(raw)
-        if not result.rationale.startswith(_UNPARSEABLE_PREFIX):
+        if not result.rationale.startswith(_UNPARSEABLE_PREFIX) and (
+            complete is None or complete(result)
+        ):
             return result
     return result
 
@@ -257,15 +388,27 @@ async def score_outward_place(source: bytes, candidate: bytes) -> JudgeResult:
     )
 
 
-async def score_continuation(region_crop: bytes, candidate: bytes) -> JudgeResult:
-    """B3 — visual coherence of an ENTERED place vs the map region it came from.
+_SOURCE_DESC = {
+    "map": ("a map", "a cropped region of a top-down map showing a specific place", "the map region you entered"),
+    "ground": ("a ground-level view", "a cropped region of a ground-level view showing a specific place", "the ground-level view region you entered"),
+    "interior": ("an indoor view", "a cropped region of an indoor view showing a specific room or opening", "the indoor view region you entered"),
+}
 
-    Image 1 is a crop of the top-down map (the spot you tapped); image 2 is the
-    generated closer/entered view that should be THAT SAME place, just nearer.
-    """
+_STEP_IN_DESC = {
+    "map": ("a cropped region of a map showing a specific place", "the tapped map region (the reference)"),
+    "ground": ("a cropped region of a ground-level view showing a specific place", "the tapped ground-level view region (the reference)"),
+    "interior": ("a cropped region of an indoor view showing a specific room or opening", "the tapped indoor view region (the reference)"),
+}
+
+
+async def score_continuation(
+    region_crop: bytes, candidate: bytes, *, source_kind: str = "map"
+) -> JudgeResult:
+    """B3 — visual coherence of an ENTERED place vs the source region it came from."""
+    kind_noun, image1_desc, user_image1 = _SOURCE_DESC.get(source_kind, _SOURCE_DESC["map"])
     system = (
-        "You judge VISUAL CONTINUITY between a map and a closer view. Image 1 is a "
-        "cropped region of a top-down map showing a specific place. Image 2 is a "
+        f"You judge VISUAL CONTINUITY between {kind_noun} and a closer view. Image 1 is "
+        f"{image1_desc}. Image 2 is a "
         "generated closer / entered view that is SUPPOSED to be that same place, "
         "just nearer. Score 0-10 how faithfully image 2 continues image 1: the same "
         "structures, colours, landmarks and layout — recognisably the SAME place, "
@@ -274,7 +417,7 @@ async def score_continuation(region_crop: bytes, candidate: bytes) -> JudgeResul
         ' Return JSON exactly: {"score": <0-10 number>, "rationale": "<one short sentence>"}.'
     )
     user_text = (
-        "Image 1 = the map region you entered. Image 2 = the rendered closer view. "
+        f"Image 1 = {user_image1}. Image 2 = the rendered closer view. "
         "Score how faithfully image 2 is a continuation of the SAME place (0-10)."
     )
     return await _ask_judge(
@@ -282,7 +425,9 @@ async def score_continuation(region_crop: bytes, candidate: bytes) -> JudgeResul
     )
 
 
-async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
+async def score_step_in(
+    region_crop: bytes, candidate: bytes, *, source_kind: str = "map"
+) -> JudgeResult:
     """Production twin of score_continuation with the ZOOM DIRECTION made
     explicit. The live failure it exists for: an "enter" edit that redraws
     the WHOLE CITY around the tapped courtyard scores 10/10 on plain
@@ -290,9 +435,10 @@ async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
     the render loop. A step IN must be closer/tighter than its reference —
     wider is a failure even when the place is right. The enter bench keeps
     score_continuation so its committed baseline stays comparable."""
+    image1_desc, user_image1 = _STEP_IN_DESC.get(source_kind, _STEP_IN_DESC["map"])
     system = (
         "You judge whether image 2 is a faithful STEP INTO image 1. Image 1 is "
-        "a cropped region of a map showing a specific place. Image 2 is a "
+        f"{image1_desc}. Image 2 is a "
         "generated view that is SUPPOSED to be that same place seen CLOSER or "
         "from within — a tighter framing covering LESS area than image 1. "
         "Score 0-10: 10 = unmistakably the same place, clearly closer or "
@@ -303,7 +449,7 @@ async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
         ' Return JSON exactly: {"score": <0-10 number>, "rationale": "<one short sentence>"}.'
     )
     user_text = (
-        "Image 1: the tapped map region (the reference). Image 2: the entered "
+        f"Image 1: {user_image1}. Image 2: the entered "
         "view. Is image 2 that same place seen CLOSER (high) — or the same "
         "framing (5), a wider/zoomed-out view (low), or a different place "
         "(low)? Score 0-10."
@@ -311,6 +457,57 @@ async def score_step_in(region_crop: bytes, candidate: bytes) -> JudgeResult:
     return await _ask_judge(
         system, user_text, [_image_block(region_crop), _image_block(candidate)]
     )
+
+
+async def score_step_in_structured(
+    region_crop: bytes,
+    candidate: bytes,
+    *,
+    source_kind: str = "map",
+    expected_features: list[str] | None = None,
+    expected_neighbors: list[str] | None = None,
+) -> JudgeResult:
+    """Step-in continuity judge with explicit per-feature and per-neighbor marks.
+
+    A holistic score alone let redesigned gardens pass at 9/10. Requiring a
+    mark for every listed feature and neighbor makes silent architecture drift
+    fail deterministically below the acceptance floor.
+    """
+    features = [f.strip(" .") for f in (expected_features or []) if f and f.strip(" .")][:6]
+    neighbors = [n.strip(" .") for n in (expected_neighbors or []) if n and n.strip(" .")][:6]
+    if not features and not neighbors:
+        return await score_step_in(region_crop, candidate, source_kind=source_kind)
+    f_list = "; ".join(f"F{i}: {f}" for i, f in enumerate(features, 1)) or "none listed"
+    n_list = "; ".join(f"N{i}: {n}" for i, n in enumerate(neighbors, 1)) or "none listed"
+    system = (
+        "You judge whether image 2 is a faithful closer view of the SAME specific "
+        "place shown in image 1. Mark each expected feature as kept, changed, "
+        "missing, occluded, or out_of_view. Mark each expected neighbor as correct, "
+        "moved, missing, occluded, or out_of_view. Use out_of_view when the camera "
+        "of image 2 cannot see the item, for example because it is behind the camera "
+        "or too close. Zooming out or changing a visible feature fails. "
+        'Return JSON exactly: {"score": <0-10>, "rationale": "<one short sentence>", '
+        '"features": [{"id": "F1", "status": "kept|changed|missing|occluded|out_of_view"}], '
+        '"neighbors": [{"id": "N1", "status": "correct|moved|missing|occluded|out_of_view"}]}.'
+    )
+    user_text = (
+        f"Image 1 is {_STEP_IN_DESC.get(source_kind, _STEP_IN_DESC['map'])[0]}. "
+        "Image 2 is the generated closer view. Answer with each id exactly once. "
+        f"Expected features: {f_list}. Expected neighbors: {n_list}. "
+        "Score 0-10 and mark every listed feature and neighbor."
+    )
+    raw_res = await _ask_judge(
+        system,
+        user_text,
+        [_image_block(region_crop), _image_block(candidate)],
+        complete=lambda res: _feature_check_complete(res, features),
+    )
+    if raw_res.rationale.startswith(_UNPARSEABLE_PREFIX) or not _feature_check_complete(
+        raw_res, features
+    ):
+        # A failed judge, not a low score: the loop leaves the picture unjudged.
+        raise RuntimeError("Identity check is incomplete")
+    return _apply_structured_marks(raw_res, features, neighbors)
 
 
 async def score_map_legibility(arrival: bytes) -> JudgeResult:

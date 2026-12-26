@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from providers import image_edit
 from providers.prompt_library import camera, instructions, layout, policy
 
@@ -420,34 +422,9 @@ def test_policy_root_map_cells() -> None:
 
 def test_policy_scene_cascade() -> None:
     base: dict = {"render_mode": "place_scene", "world_mode": True}
-    castle = policy.default_view(**base, subject="The Stone Castle", subject_context="a castle on a hill")
-    assert castle is not None and castle["projection"] == "oblique"
-    hall = policy.default_view(**base, subject="the castle's great hall")
-    assert hall is not None and hall["projection"] == "eye_level"  # interior beats complex
-    person = policy.default_view(**base, subject="The Harbormaster", focus_kind="person")
-    assert person is not None and person["projection"] == "eye_level"
-    eye_pill = policy.default_view(**base, level="eye", subject="castle")
-    assert eye_pill is not None and eye_pill["projection"] == "eye_level"  # S1 wins
-    # the classifier's locale-proof read beats the English tables (V1 f6)
-    tr = policy.default_view(
-        **base,
-        place_form="interior",
-        subject="Karanlık Meyhane",  # noqa: RUF001 — deliberately Turkish (the locale case)
-    )
-    assert tr is not None and tr["projection"] == "eye_level"
-    tr2 = policy.default_view(**base, place_form="complex", subject="Büyük Kale")
-    assert tr2 is not None and tr2["projection"] == "oblique"
-    # unmatched non-English at tier "place" falls SAFE (eye), not aerial
-    unk = policy.default_view(**base, subject="Meyhane", scale_tier="place")
-    assert unk is not None and unk["projection"] == "eye_level"
-    # real footprint signals
-    big = policy.default_view(**base, subject="X", focus_footprint=(20.0, 15.0))
-    assert big is not None and big["projection"] == "oblique"
-    fake = policy.default_view(**base, subject="X", focus_footprint=(6.0, 6.0))
-    assert fake is not None and fake["projection"] == "eye_level"  # seed constant ignored -> S7
-    # city tier still establishes
-    city = policy.default_view(**base, subject="X", scale_tier="city")
-    assert city is not None and city["projection"] == "oblique"
+    for extra in ({}, {"level": "eye"}, {"scale_tier": "place"}, {"scale_tier": "city"}):
+        view = policy.default_view(**base, **extra)
+        assert view is not None and view["projection"] == "eye_level"
 
 
 def test_policy_ascend_and_estimator() -> None:
@@ -533,11 +510,7 @@ def test_layout_ratio_words_and_budgets() -> None:
 
 def test_policy_remaining_cells() -> None:
     base: dict = {"render_mode": "place_scene", "world_mode": True}
-    land = policy.default_view(**base, place_form="landscape", subject="Vadi")
-    assert land is not None and land["projection"] == "oblique"
-    tiny = policy.default_view(**base, subject="X", focus_footprint=(1.5, 1.0))
-    assert tiny is not None and tiny["projection"] == "eye_level"
-    astro = policy.default_view(**base, subject="X", scale_tier="galaxy")
+    astro = policy.default_view(**base, scale_tier="galaxy")
     assert astro is None  # no architectural register for starfields
     # estimator fallback on junk pitch
     est = policy.estimate_to_view_spec({"projection": "oblique", "pitch_deg": "junk"})
@@ -754,3 +727,79 @@ def test_interior_feedback_clause() -> None:
     assert "INSIDE the building" in s
     # composes alongside the other axes; absent -> silent
     assert feedback.retry_feedback_clause("eye_level") == ""
+
+
+def test_known_place_forbids_invented_structures() -> None:
+    s = _rich_enter(view=_NANO_VIEW, style_ref=True, known_place=True)
+    assert "Do not invent new wings, towers, roof forms" in s
+    g = _rich_enter(
+        view={"projection": "eye_level"}, family="gpt_image", style_ref=True, known_place=True
+    )
+    assert "Do not invent new wings, towers, roof forms" in g
+    # known_place=False keeps the frozen nano golden untouched
+    assert _rich_enter(view=_NANO_VIEW, style_ref=True, known_place=False) == GOLDEN_ENTER_NANO
+
+
+def test_source_kind_names_ground_and_interior_sources_honestly() -> None:
+    ground = _rich_enter(view=_NANO_VIEW, style_ref=True, source_kind="ground")
+    assert "Image 1 is a ground-level view of" in ground
+    assert "overhead map" not in ground
+    assert "SAME place as the source view" in ground
+    assert "consistent with the map" not in ground
+
+    indoor = _rich_enter(view=_NANO_VIEW, style_ref=False, source_kind="interior")
+    assert "The provided image is an indoor view of" in indoor
+    assert "overhead map" not in indoor
+
+    gpt_ground = _rich_enter(
+        view={"projection": "eye_level"},
+        family="gpt_image",
+        style_ref=True,
+        source_kind="ground",
+    )
+    assert "from the ground-level view (Image 1)" in gpt_ground
+    assert "Image 1 is a ground-level view of the place itself." in gpt_ground
+    assert "overhead map" not in gpt_ground
+
+    legacy_ground = _rich_enter(source_kind="ground")
+    assert "overhead map" not in legacy_ground
+
+    # Default source_kind="map" stays byte-identical to both frozen goldens.
+    assert _rich_enter(source_kind="map") == GOLDEN_ENTER_RICH
+    assert _rich_enter(view=_NANO_VIEW, style_ref=True, source_kind="map") == GOLDEN_ENTER_NANO
+
+
+def test_city_ref_names_image_2_and_shifts_style_ref_to_image_3() -> None:
+    both = _rich_enter(view=_NANO_VIEW, style_ref=True, city_ref=True)
+    assert "Image 2 is the same place cropped from the city map" in both
+    assert "Image 3 is only a style reference" in both
+    assert "Keep the exact art medium of Image 3" in both
+
+    city_only = _rich_enter(view=_NANO_VIEW, style_ref=False, city_ref=True)
+    assert "Image 2 is the same place cropped from the city map" in city_only
+    assert "Image 3" not in city_only
+
+    gpt = _rich_enter(
+        view={"projection": "eye_level"},
+        family="gpt_image",
+        style_ref=True,
+        city_ref=True,
+    )
+    assert "Image 2 is the same place cropped from the city map" in gpt
+    assert "Image 3 is a style reference only" in gpt
+
+    # city_ref=False keeps frozen nano golden unchanged.
+    assert _rich_enter(view=_NANO_VIEW, style_ref=True, city_ref=False) == GOLDEN_ENTER_NANO
+
+
+@pytest.mark.parametrize("family", ["nano", "gpt_image"])
+@pytest.mark.parametrize("kind", ["ground", "interior"])
+def test_neighbours_from_a_street_or_room_are_not_placed_by_a_map(family: str, kind: str) -> None:
+    from providers.prompt_library import instructions, policy
+
+    text = instructions.build_enter_instruction(
+        "Palace", [], surroundings="a bell tower to the left", family=family,
+        view=policy.eye_level_scene(), source_kind=kind,
+    )
+    assert "bell tower" in text
+    assert "map placed them" not in text

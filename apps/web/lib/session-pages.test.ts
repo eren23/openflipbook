@@ -2,7 +2,10 @@ import type { SceneView } from "@openflipbook/config";
 import { describe, expect, it } from "vitest";
 
 import {
+  FAILED_CHECK_MSG,
+  failedCheckChip,
   foldSceneViewStamp,
+  isFailedCheckPage,
   nodeToPage,
   type SessionNodeWire,
 } from "./session-pages";
@@ -51,6 +54,41 @@ describe("nodeToPage (?continue= hydration)", () => {
   it("leaves relation absent when a pre-relation server omits it (descend semantics)", () => {
     expect("relation" in nodeToPage(wire())).toBe(false);
   });
+
+  it("hydrates view_verdict onto Page and marks rejected views as failed", () => {
+    const failed = nodeToPage(
+      wire({
+        view_verdict: {
+          same_place: 0.3,
+          conformance: 0.4,
+          medium: 0.9,
+          detail: 0.5,
+          interior: null,
+          attempts: 2,
+          accepted: false,
+        },
+      }),
+    );
+    expect(failed.viewVerdict?.accepted).toBe(false);
+    expect(isFailedCheckPage(failed)).toBe(true);
+
+    const passed = nodeToPage(
+      wire({
+        view_verdict: {
+          same_place: 0.9,
+          conformance: 0.9,
+          medium: 0.9,
+          detail: 0.9,
+          interior: null,
+          attempts: 1,
+          accepted: true,
+        },
+      }),
+    );
+    expect(isFailedCheckPage(passed)).toBe(false);
+    expect(isFailedCheckPage(nodeToPage(wire()))).toBe(false);
+    expect(isFailedCheckPage(null)).toBe(false);
+  });
 });
 
 describe("foldSceneViewStamp (SSE final's interior arrival stamp)", () => {
@@ -95,5 +133,19 @@ describe("foldSceneViewStamp (SSE final's interior arrival stamp)", () => {
     expect(folded).toEqual({ ...prior, scale_tier: "room", place_form: "interior" });
     expect(folded?.place_form).toBe("interior");
     expect(folded?.focus_id).toBe("geo_e1"); // the frame the stamp anchors to
+  });
+});
+
+describe("the mark of a failed check", () => {
+  const failed = wire({ view_verdict: { accepted: false } as never, parent_id: "p" });
+
+  it("gives the same short message for every use as a source", () => {
+    expect(failedCheckChip(nodeToPage(failed))).toEqual({ text: FAILED_CHECK_MSG, revertTo: "p" });
+  });
+
+  it("is lifted when the owner chose to use the picture anyway", () => {
+    const page = nodeToPage({ ...failed, check_waived: true });
+    expect(isFailedCheckPage(page)).toBe(false);
+    expect(failedCheckChip(page)).toBeNull();
   });
 });

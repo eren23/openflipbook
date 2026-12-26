@@ -108,10 +108,6 @@ services:
       - path: apps/modal-backend/.env
         required: false
     environment:
-      # Weighted multi-reference image conditioning (default on). Set to false
-      # to A/B against the old text-only generation:
-      #   IMAGE_CONDITIONING=false docker compose up -d backend
-      IMAGE_CONDITIONING: ${IMAGE_CONDITIONING:-true}
       # Zero-key demo mode: deterministic mock providers (no fal/OpenRouter
       # calls, no keys needed). MOCK_PROVIDERS=1 docker compose up -d
       MOCK_PROVIDERS: ${MOCK_PROVIDERS:-}
@@ -125,17 +121,8 @@ services:
       # sub-map) instead of explaining a topic, and places persist + reopen.
       # GRADUATED to default ON (2026-08-21). One knob kills the whole set:
       #   WORLD_MODE=false docker compose up -d
-      # The geometry + scale-ladder flags follow it unless individually set.
       WORLD_MODE: ${WORLD_MODE:-true}
       WORLD_IDENTITY_STRICT: ${WORLD_IDENTITY_STRICT:-false}
-      GEOMETRIC_WORLD: ${GEOMETRIC_WORLD:-${WORLD_MODE:-true}}
-      SCALE_LADDER_NAV: ${SCALE_LADDER_NAV:-${WORLD_MODE:-true}}
-      SCALE_OUTWARD: ${SCALE_OUTWARD:-${WORLD_MODE:-true}}
-      SCALE_AROUND_LOGICAL: ${SCALE_AROUND_LOGICAL:-${WORLD_MODE:-true}}
-      # Map-pan: "expand" (Around) outpaints the world outward in 4 directions
-      # instead of blooming neighbour subjects. Default off:
-      #   EXPAND_MAP_PAN=true docker compose up -d backend
-      EXPAND_MAP_PAN: ${EXPAND_MAP_PAN:-false}
     # Force public resolvers — Docker's default 127.0.0.11 link-local resolver
     # has been flaking on the fal.ai / r2.cloudflarestorage.com hosts during
     # E2E runs (sporadic ESERVFAIL / EAI_AGAIN), which manifests as
@@ -210,10 +197,6 @@ services:
         NEXT_PUBLIC_CREATE_STUDIO: ${NEXT_PUBLIC_CREATE_STUDIO:-}
     container_name: openflipbook-web
     restart: unless-stopped
-    # Same posture as the backend: the root .env (single-file demo) carries
-    # the world/geo feature flags — the web's server routes gate geometry
-    # seeding (GEOMETRIC_WORLD) and scale-nav on them, so without this the
-    # docker stack silently ran with seeding off while local dev had it on.
     # apps/web/.env.local overrides; the compose-network values below win last.
     env_file:
       - path: .env
@@ -239,14 +222,8 @@ services:
       R2_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-openflipbook}
       R2_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-openflipbook-local}
       R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-/api/blobs}
-      # The web server routes gate geometry seeding + scale-nav on these —
-      # same graduated single-knob coupling as the backend block above.
       WORLD_MODE: ${WORLD_MODE:-true}
       WORLD_IDENTITY_STRICT: ${WORLD_IDENTITY_STRICT:-false}
-      GEOMETRIC_WORLD: ${GEOMETRIC_WORLD:-${WORLD_MODE:-true}}
-      SCALE_LADDER_NAV: ${SCALE_LADDER_NAV:-${WORLD_MODE:-true}}
-      SCALE_OUTWARD: ${SCALE_OUTWARD:-${WORLD_MODE:-true}}
-      SCALE_AROUND_LOGICAL: ${SCALE_AROUND_LOGICAL:-${WORLD_MODE:-true}}
     ports:
       - "3000:3000"
     depends_on:

@@ -142,3 +142,14 @@ def test_nano_text_to_image_does_not_support_refs() -> None:
     for slug in ("fal-ai/nano-banana", "fal-ai/nano-banana-2", "fal-ai/nano-banana-pro"):
         assert caps[slug]["supports_refs"] is False, slug
         assert caps[slug]["supports_edit"] is True, slug  # /edit variant unaffected
+
+
+@pytest.mark.parametrize("projection", ["eye_level", "top_down"])
+def test_steep_enter_honors_the_general_enter_pin(
+    monkeypatch: pytest.MonkeyPatch, projection: str
+) -> None:
+    monkeypatch.delenv("FAL_ENTER_MODEL_STEEP", raising=False)
+    monkeypatch.setenv("FAL_ENTER_MODEL", "fal-ai/custom/enter")
+    assert model_router.select_enter_model(projection) == "fal-ai/custom/enter"
+    monkeypatch.setenv("FAL_ENTER_MODEL_STEEP", "fal-ai/custom/steep")
+    assert model_router.select_enter_model(projection) == "fal-ai/custom/steep"

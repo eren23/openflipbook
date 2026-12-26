@@ -16,6 +16,7 @@ import type {
 } from "./world";
 
 export type GenerateMode = "query" | "tap" | "edit" | "expand" | "ascend";
+export type SourceKind = "map" | "ground" | "interior";
 
 export interface GenerateRequestBody {
   target_geo_id?: string;
@@ -62,6 +63,7 @@ export interface GenerateRequestBody {
   outward_depth?: number;
   outward_context?: string;
   from_closeup?: boolean;
+  source_kind?: SourceKind;
   known_neighbors?: string[];
   around_tier?: ScaleTier;
   scene_view?: SceneView;
@@ -84,6 +86,8 @@ export interface WorldContextEntity {
   name: string;
   aliases: string[];
   appearance: string;
+  /** The saved look of the inside, for the next entry. */
+  interior_appearance?: string;
   reference_image_url?: string | null;
   state?: EntityState;
   footprint?: { w: number; d: number };
@@ -174,6 +178,33 @@ export interface DecisionReceipt {
   error: string | null;
 }
 
+export interface FeatureMark {
+  name: string;
+  status: "kept" | "changed" | "missing" | "occluded";
+}
+
+export interface NeighborMark {
+  name: string;
+  status: "correct" | "moved" | "missing" | "occluded";
+}
+
+export interface SentRefRecord {
+  role: string;
+  sha256: string;
+  bytes: number;
+}
+
+export interface RejectedAttemptRecord {
+  attempt: number;
+  sha256: string;
+  same_place: number | null;
+  conformance: number | null;
+  medium: number | null;
+  detail: number | null;
+  interior: number | null;
+  rationale: string;
+}
+
 export interface ViewVerdict {
   arrival?: {
     status: "pass" | "fail" | "unknown";
@@ -190,6 +221,9 @@ export interface ViewVerdict {
   interior: number | null;
   attempts: number;
   accepted: boolean;
+  feature_marks?: FeatureMark[];
+  neighbor_marks?: NeighborMark[];
+  rationale?: string;
 }
 
 export interface GenerateFinalEvent {
@@ -205,6 +239,8 @@ export interface GenerateFinalEvent {
   grounding?: GroundingSummary;
   edit_verdict?: EditVerdict;
   view_verdict?: ViewVerdict;
+  sent_refs?: SentRefRecord[];
+  rejected_attempts?: RejectedAttemptRecord[];
   render_unjudged?: boolean;
   layout_suppressed?: boolean;
   scene_view?: Partial<SceneView>;

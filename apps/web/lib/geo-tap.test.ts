@@ -3,13 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { MapCrop, SceneView, WorldEntityGeo } from "@openflipbook/config";
 
 import {
+  compactNeighborFeature,
   degradedSubmapTap,
   describeSurroundings,
   describeVisibleSurroundings,
   frameCropToImageBox,
   geoTapForEntity,
   geoTapRequest,
+  isMapFrame,
   regionBoxFor,
+  storedPlaceBox,
   wideRegionCut,
 } from "./geo-tap";
 
@@ -59,6 +62,17 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
   it("defers an uncalibrated street image to image classification", () => {
     expect(geoTapRequest({ entities: [geo("drum", "Drum", 50, 30)], bounds: CROP }, "street", { x_pct: .5, y_pct: .5 }, 16 / 9, undefined, { node_id: "street", level: "street", observer: null, map_crop: null })).toBeNull();
   });
+
+  it("rejects a viewless non-root page instead of routing against the city map", () => {
+    const map = { entities: [geo("dome", "Glass Dome", 50, 30)], bounds: CROP };
+    expect(isMapFrame(null)).toBe(false);
+    expect(isMapFrame(undefined, { isRoot: false })).toBe(false);
+    expect(isMapFrame(undefined, { isRoot: true })).toBe(true);
+    expect(geoTapRequest(map, "n-inside", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9)).toBeNull();
+    expect(geoTapRequest(map, "n-inside", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9, undefined, null, { isRoot: false })).toBeNull();
+    expect(degradedSubmapTap(map, "n-inside", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9, null)).toBeNull();
+    expect(wideRegionCut(map, "n-inside", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9, null)).toBeNull();
+  });
   it("tapping a place → scene_view (observer); a FIRST enter steers by nothing", () => {
     const map = {
       entities: [
@@ -97,7 +111,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       entities: [geo("clock", "clock tower", 60, 30, { height: 18 })],
       bounds: CROP,
     };
-    const t = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9);
+    const t = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9, undefined, null, { isRoot: true });
     expect(t!.scene_view.focus_id).toBe("clock");
   });
 
@@ -110,6 +124,25 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
     const s = describeSurroundings("sq", entities);
     expect(s).toMatch(/north-east, The Citadel \(square-towered keep\)/);
     expect(s).toMatch(/south, The Docks \(masted ships\)/);
+  });
+
+  it("describeSurroundings keeps up to six whole concise entries without mid-word cuts", () => {
+    const longVisual =
+      "A dense block of timber-framed buildings with orange terracotta roofs, distinguished by glowing purple and green magical signs and oversized glass vials mounted on the facades.";
+    expect(compactNeighborFeature(longVisual).length).toBeLessThanOrEqual(64);
+    expect(compactNeighborFeature(longVisual)).not.toMatch(/[,:;-]$/);
+    const entities = [
+      geo("center", "Center", 50, 30),
+      ...Array.from({ length: 8 }, (_, i) =>
+        geo(`n${i}`, `Place ${i}`, 50 + (i + 1) * 5, 30, { visual: longVisual }),
+      ),
+    ];
+    const s = describeSurroundings("center", entities);
+    const entries = s.slice(0, -1).split("; ");
+    expect(entries).toHaveLength(6);
+    for (const entry of entries) {
+      expect(entry).toMatch(/\([^)]+\)$/);
+    }
   });
 
   it("describeSurroundings is empty for a lone focus (cold start)", () => {
@@ -125,7 +158,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       ],
       bounds: CROP,
     };
-    const t = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9);
+    const t = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9, undefined, null, { isRoot: true });
     expect(t!.surroundings).toContain("lighthouse");
   });
 
@@ -157,7 +190,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       entities: [geo("clock", "clock tower", 60, 30, { height: 18 })],
       bounds: CROP,
     };
-    const t = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9);
+    const t = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9, undefined, null, { isRoot: true });
     expect(t!.scene_view.scale_tier).toBeUndefined();
   });
 
@@ -230,7 +263,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       bounds: { x: 0, y: 0, w: 100, h: 80 },
     };
     // (51,42) is empty (between the two) but the 40% window holds both → submap
-    const t = geoTapRequest(map, "n1", { x_pct: 51 / 100, y_pct: 42 / 60 }, 16 / 9);
+    const t = geoTapRequest(map, "n1", { x_pct: 51 / 100, y_pct: 42 / 60 }, 16 / 9, undefined, null, { isRoot: true });
     expect(t).not.toBeNull();
     expect(t!.kind).toBe("submap");
     expect(t!.scene_view.level).toBe("map");
@@ -245,7 +278,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       entities: [geo("clock", "clock tower", 60, 30, { height: 18 })],
       bounds: CROP,
     };
-    const first = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9);
+    const first = geoTapRequest(map, "n1", { x_pct: 60 / 100, y_pct: 30 / 60 }, 16 / 9, undefined, null, { isRoot: true });
     expect(first!.kind).toBe("closeup");
     expect(first!.scene_view.closeup).toBe(true);
     expect(first!.focus_id).toBe("clock");
@@ -272,7 +305,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       16 / 9,
       undefined,
       undefined,
-      { enterDirect: true },
+      { enterDirect: true, isRoot: true },
     );
     expect(t!.kind).toBe("scene");
     expect(t!.focus_id).toBe("clock");
@@ -305,7 +338,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       16 / 9,
       undefined,
       undefined,
-      { enterDirect: true },
+      { enterDirect: true, isRoot: true },
     );
     expect(t!.kind).toBe("scene");
     expect(t!.focus_id).toBe("geo_plan_well");
@@ -326,7 +359,7 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
       bounds: { x: 54, y: 14, w: 21, h: 30 }, // the TIGHT bbox, deliberately != frame
     };
     // tap the University's image position: 54.5% across, 21.5/60 down
-    const t = geoTapRequest(map, "n1", { x_pct: 0.545, y_pct: 21.5 / 60 }, 16 / 9);
+    const t = geoTapRequest(map, "n1", { x_pct: 0.545, y_pct: 21.5 / 60 }, 16 / 9, undefined, null, { isRoot: true });
     expect(t).not.toBeNull();
     expect(t!.kind).toBe("closeup"); // the ladder's first rung
     expect(t!.focus_id).toBe("uni"); // would miss if routed via bounds
@@ -414,10 +447,10 @@ describe("geoTapRequest (close the geometric tap loop)", () => {
     } as const;
     const t = geoTapRequest(map, "n1", { x_pct: 0.6, y_pct: 0.5 }, 16 / 9, {
       view: pinned,
-    })!;
+    }, null, { isRoot: true })!;
     expect(t.scene_view.view).toMatchObject({ projection: "top_down", source: "user" });
     // no pill pressed -> no view key at all (auto: the backend policy decides)
-    const auto = geoTapRequest(map, "n1", { x_pct: 0.6, y_pct: 0.5 }, 16 / 9)!;
+    const auto = geoTapRequest(map, "n1", { x_pct: 0.6, y_pct: 0.5 }, 16 / 9, undefined, null, { isRoot: true })!;
     expect(auto.scene_view.view).toBeUndefined();
   });
 
@@ -434,7 +467,7 @@ describe("wideRegionCut (world-off coherence net)", () => {
   const map = { entities: [river, palace], bounds: CROP };
 
   it("a tap on a frame-spanning region answers with the zoom-cut subject", () => {
-    const cut = wideRegionCut(map, "n1", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9);
+    const cut = wideRegionCut(map, "n1", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9, null, 0.5, { isRoot: true });
     expect(cut).not.toBeNull();
     expect(cut!.focus_label).toBe("The River Ankh");
     expect(cut!.focus_visual).toBe("a wide silty brown river");
@@ -446,6 +479,9 @@ describe("wideRegionCut (world-off coherence net)", () => {
       "n1",
       { x_pct: 20 / 100, y_pct: 10 / 60 },
       16 / 9,
+      null,
+      0.5,
+      { isRoot: true },
     );
     expect(cut).toBeNull();
   });
@@ -499,8 +535,8 @@ describe("degradedSubmapTap (W1: anchor the un-routable tap)", () => {
 
   it("the fell-through tap becomes a faithful submap of the clicked region", () => {
     const click = { x_pct: 0.2, y_pct: 0.3 };
-    expect(geoTapRequest(map, "n1", click, 16 / 9)).toBeNull(); // the bug path
-    const t = degradedSubmapTap(map, "n1", click, 16 / 9);
+    expect(geoTapRequest(map, "n1", click, 16 / 9, undefined, null, { isRoot: true })).toBeNull(); // the bug path
+    const t = degradedSubmapTap(map, "n1", click, 16 / 9, null, { isRoot: true });
     expect(t).not.toBeNull();
     expect(t!.kind).toBe("submap");
     expect(t!.scene_view.level).toBe("map");
@@ -663,7 +699,7 @@ describe("submap click register (the displayed frame, not the seeded frame)", ()
       footprint: { w: 30, d: 30 },
     });
     const map = { entities: [topLevel, child, geo("palace", "Palace", 80, 50)], bounds: CROP };
-    const t = geoTapRequest(map, "n1", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9);
+    const t = geoTapRequest(map, "n1", { x_pct: 0.5, y_pct: 0.5 }, 16 / 9, undefined, null, { isRoot: true });
     expect(t!.focus_id).toBe("plaza");
   });
 });
@@ -725,8 +761,34 @@ describe("conditioning crop alignment (the reference IS the promise)", () => {
     expect(regionBoxFor(tap, closeupView)).toEqual({ whole: true });
     // entering some OTHER place from this closeup keeps the classic crop
     expect(regionBoxFor({ ...tap, focus_id: "other" }, closeupView)).toBeNull();
-    // entering without a closeup context keeps the classic crop
+    // entering without a closeup context and no entities keeps the classic crop
     expect(regionBoxFor(tap, null)).toBeNull();
+  });
+
+  it("regionBoxFor: direct map scene enter uses the stored place box with margin", () => {
+    const dome = geo("dome", "Glass Dome", 50, 30, { footprint: { w: 20, d: 18 } });
+    const tap = {
+      kind: "scene" as const,
+      focus_id: "dome",
+      scene_view: { node_id: "n", level: "building" as const, observer: null, map_crop: null },
+    };
+    const spec = regionBoxFor(tap, null, [dome]);
+    expect(spec).not.toBeNull();
+    expect(spec && "box" in spec).toBe(true);
+    if (spec && "box" in spec) {
+      // 20/100 * 1.5 = 0.30 wide; 18/60 * 1.5 = 0.45 tall, centered at (0.5, 0.5).
+      expect(spec.box.w).toBeCloseTo(0.3, 5);
+      expect(spec.box.h).toBeCloseTo(0.45, 5);
+      expect(spec.box.x + spec.box.w / 2).toBeCloseTo(0.5, 5);
+      expect(spec.box.y + spec.box.h / 2).toBeCloseTo(0.5, 5);
+    }
+    // Small buildings clamp up to minFrac (0.22) so immediate context stays visible.
+    const tiny = geo("tiny", "Shrine", 10, 10, { footprint: { w: 4, d: 4 } });
+    const tinyBox = storedPlaceBox("tiny", [tiny], { x: 0, y: 0, w: 100, h: 60 });
+    expect(tinyBox?.w).toBeCloseTo(0.22, 5);
+    expect(tinyBox?.h).toBeCloseTo(0.22, 5);
+    expect(tinyBox?.x).toBeGreaterThanOrEqual(0);
+    expect(tinyBox?.y).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -840,7 +902,7 @@ describe("describeVisibleSurroundings (the sightline cull)", () => {
     const taps = [
       geoTapForEntity(map, "n", apothecary, 16 / 9, null, { observer: pose }),
       // The receipt's click, on the apothecary's absolute footprint.
-      geoTapRequest(map, "n", { x_pct: 0.4494949494949495, y_pct: 0.3367003367003367 }, 16 / 9, { observer: pose }, null, { enterDirect: true }),
+      geoTapRequest(map, "n", { x_pct: 0.4494949494949495, y_pct: 0.3367003367003367 }, 16 / 9, { observer: pose }, null, { enterDirect: true, isRoot: true }),
     ];
     for (const tap of taps) {
       expect(tap?.kind).toBe("scene");
@@ -851,5 +913,36 @@ describe("describeVisibleSurroundings (the sightline cull)", () => {
       // Its whole footprint is out of the frustum.
       expect(tap?.surroundings_behind).toBe("Blue Shutter Bakery");
     }
+  });
+});
+
+describe("surroundings within the size limit of the request", () => {
+  const long = "weathered granite walls with narrow green shutters and a slate roof";
+  const focus = geo("f", "Focus", 0, 0, { footprint: { w: 8, d: 8 } });
+  // Listed far first; the far ones are on the left of the view.
+  const mates = Array.from({ length: 6 }, (_, i) =>
+    geo(`m${i}`, `Landmark number ${i} of the long harbour quarter`, 60 - i * 8, (i - 3) * 6, { visual: long }),
+  );
+
+  it.each([
+    ["by compass", () => describeSurroundings("f", [focus, ...mates])],
+    ["by view", () => describeVisibleSurroundings("f", [focus, ...mates], { pos: { x: -20, y: 0 }, gaze: 0, fov: 1.6, eye_height: 2, pitch: 0 }).visible],
+  ])("keeps the nearest whole entries, %s", (_name, run) => {
+    const text = run();
+    expect(text.length).toBeLessThanOrEqual(640);
+    expect(text).toContain("Landmark number 5");
+    expect(text).not.toContain("Landmark number 0");
+    for (const entry of text.slice(0, -1).split("; ")) expect(entry.endsWith(")")).toBe(true);
+  });
+});
+
+describe("the crop of a tall place", () => {
+  const tower = geo("t", "Tower", 50, 40, { footprint: { w: 10, d: 6 } });
+  const seen = { x_pct: 0.45, y_pct: 0.1, w_pct: 0.1, h_pct: 0.62 };
+
+  it("covers the footprint and the detected box of the same page", () => {
+    const box = storedPlaceBox("t", [tower], { x: 0, y: 0, w: 100, h: 60 }, 0.25, 0.22, seen)!;
+    expect(box.y).toBeLessThanOrEqual(0.1);
+    expect(box.y + box.h).toBeGreaterThanOrEqual(0.72);
   });
 });
