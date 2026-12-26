@@ -282,7 +282,7 @@ def test_enter_eye_level_nano_template() -> None:
     assert "do NOT widen or pull back the framing" in s
     assert "striped lighthouse" in s
     assert "Keep the exact art medium of Image 2" in s
-    assert "Do not change the input aspect ratio." in s
+    assert "aspect ratio" not in s  # an enter is a new page, not a retouched crop
     assert s.endswith("Place the Inner Bailey at the centre.")
     assert "ground level within it" not in s  # the hardcode is dead here
 
@@ -651,9 +651,9 @@ GOLDEN_ENTER_NANO = (
     "lighthouse on the cliffs. The neighbours stay distant glimpses at the "
     "edges of frame — do NOT widen or pull back the framing to include them. "
     "Keep the exact art medium of Image 2 — hand-drawn engraving, sepia ink — "
-    "same palette and line work; NOT a photograph, no photorealism. Keep any "
-    "lettering sparse and legible — no garbled text. Do not change the input "
-    "aspect ratio."
+    "same palette and line work; NOT a photograph, no photorealism. Write no "
+    "names, titles or captions into the picture. Only a sign that hangs on a "
+    "building may have a word."
     "\n\nPlace the Inner Bailey at the centre."
 )
 
@@ -803,3 +803,14 @@ def test_neighbours_from_a_street_or_room_are_not_placed_by_a_map(family: str, k
     )
     assert "bell tower" in text
     assert "map placed them" not in text
+
+
+@pytest.mark.parametrize("family", ["nano_banana", "gpt_image"])
+def test_a_street_view_gets_no_captions_from_the_map(family: str) -> None:
+    # Live 2026-12-26: three of three street views had names and captions of
+    # the map written into them.
+    street = _rich_enter(view={"projection": "eye_level"}, family=family)
+    assert "no names, titles or captions" in street
+    assert "Keep any lettering" not in street
+    aerial = _rich_enter(view={"projection": "oblique"}, family=family)
+    assert "Keep any lettering" in aerial

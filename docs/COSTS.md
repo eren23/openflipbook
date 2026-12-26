@@ -1,7 +1,9 @@
 # What a tap costs — model prices, per-operation cost, and where the time goes
 
-Prices verified June 2026 (fal model pages + OpenRouter). Token counts are
-real, pulled from this repo's own `prompt_tokens` logs. Two headline facts up
+Prices verified June 2026 (fal model pages + OpenRouter). The two street view
+rows and the Gemini 3.7 Flash price are from 26 December 2026: 18 real pictures
+cost $0.047 to $0.138 (average $0.078), and 123 real text calls cost $0.002
+each. Token counts are real, pulled from this repo's own `prompt_tokens` logs. Two headline facts up
 front:
 
 1. **Image generation is ~99% of the dollars.** Every Gemini call (judge,
@@ -22,6 +24,7 @@ front:
 | fresh `balanced` (default) | `bytedance/seedream/v5/pro/text-to-image` | **$0.0675**/img (to 1536²; 2048² $0.135) | `fal-ai/nano-banana-pro` (old pin) | $0.15/img |
 | fresh `pro` | `openrouter:sourceful/riverflow-v2.5-pro` | **~$0.24**/img (+152s) | `nano-banana-pro` | $0.15 |
 | enter (`enter_scene`) | `fal-ai/bytedance/seedream/v5/lite/edit` | **$0.035**/img (10 refs, 9MP) | `fal-ai/nano-banana-pro/edit` (old pin, retry default) | $0.15 |
+| street view (enter at eye level) and closer plan | `google/nano-banana-3/edit` | **~$0.08**/img (billed by token) | `fal-ai/bytedance/seedream/v5/lite/edit` | $0.035 |
 | inpaint (`inpaint`) | `fal-ai/flux-pro/v1/fill` | **$0.05/MP** → ~$0.10/edit at 16:9 | none — it's the only true compositor (the mask smoke proved gpt/nano don't honor masks); lower the resolution to drop the MP | scales with px |
 | zoom (`zoom_continue`) | `fal-ai/flux-pro/kontext` | **$0.04**/img | — | — |
 | outpaint (`outpaint`) | `fal-ai/bria/expand` | **~$0.04**/img | — | — |
@@ -34,7 +37,7 @@ alternative" column is just a documented value for those.
 
 | Role | Default | Price | Budget alternative | Budget price |
 |---|---|---|---|---|
-| planner / instruction polish | `google/gemini-3.7-flash` | **$0.375/M in · $1.875/M out** (25-37% under the old 3-flash-preview pin) | `google/gemini-3.1-flash-lite-preview` | **$0.25 / $1.50** |
+| planner / instruction polish | `google/gemini-3.7-flash` | **$0.75/M in · $3.75/M out** (live price, 26 December 2026) | `google/gemini-3.1-flash-lite-preview` | **$0.25 / $1.50** |
 | VLM (click resolve, extract, detect, view) | same | same | flash-lite | ½ |
 | judges (conformance / same-place / detail / medium / alignment) | same (`CONTINUITY_BENCH_JUDGE_MODEL` override) | same | flash-lite | ½ |
 
@@ -56,6 +59,8 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 | **Fresh map** | 1 × $0.0675 | 4 | **$0.08** | plan + extract + detect + view |
 | **Enter (1 attempt)** | 1 × $0.035 | 9 | **$0.05** | click + plan + **4 judges** + 3 extraction |
 | **Enter (2 attempts)** | 2 × $0.035 | 13 | **$0.09** | + 1 edit + **4 more judges** |
+| **Street view (1 attempt)** | 1 × ~$0.08 | 9 | **$0.10** | the same calls as an enter, with the street model |
+| **Street view (2 attempts)** | 2 × ~$0.08 | 13 | **$0.19** | + 1 edit + **4 more judges** |
 | **Mask edit (1 attempt)** | 1 × ~$0.10 | 5 | **$0.11** | polish + **2 judges** + 2 extraction |
 | **Mask edit (2 attempts)** | 2 × ~$0.10 | 7 | **$0.21** | + 1 inpaint + **2 more judges** |
 | **Judged whole-image edit** | 1 × $0.15 | 5 | **$0.16** | polish + 2 judges + 2 extraction |

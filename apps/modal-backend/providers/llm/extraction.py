@@ -13,6 +13,7 @@ from typing import Any
 
 from providers import llm as _llm
 from providers.coordinate_scale import coerce_unit
+from providers.prompt_library.place_text import place_only
 
 from .client import ENTITY_KINDS, _safe_json, _system_message, _vlm_model
 
@@ -132,7 +133,9 @@ async def extract_entities(
         "- `appearance`: ONE sentence (<=35 words) describing what the "
         "entity LOOKS LIKE — clothing, build, materials, colours, posture. "
         "This sentence will be injected verbatim into future image-gen "
-        "prompts to keep continuity, so be concrete and visual.\n"
+        "prompts to keep continuity, so be concrete and visual. Describe "
+        "the thing itself as a visitor sees it, never the drawing: no words "
+        "about ink, paper, parchment, map, plan view or art style.\n"
         "- `aliases`: list of alternate names mentioned in the caption "
         "(empty list if none).\n"
         "- `facts`: up to 3 short factual statements about the entity "
@@ -299,7 +302,10 @@ def _coerce_extracted_entity(entry: Any) -> ExtractedEntity | None:
     # `appearance` is the descriptor injected into image-gen prompts. Cap it
     # so a runaway VLM doesn't blow up the planner's ~120-word prompt budget
     # when multiple entities are stacked into the same composed_prompt.
-    appearance = str(entry.get("appearance", "")).strip()[:280]
+    appearance = str(entry.get("appearance", "")).strip()
+    if kind == "place":
+        appearance = place_only(appearance)
+    appearance = appearance[:280]
     if kind not in ENTITY_KINDS or not name or not appearance:
         return None
     return ExtractedEntity(

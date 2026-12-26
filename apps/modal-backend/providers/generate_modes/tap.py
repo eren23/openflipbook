@@ -36,6 +36,7 @@ from providers.generate_modes._events import (
     ViewVerdict,
 )
 from providers.generate_modes._frames import progress_frame
+from providers.prompt_library.place_text import place_only
 
 if TYPE_CHECKING:
     from generate import GenerateBody, WorldContextEntity
@@ -498,6 +499,10 @@ async def _resolve_tap_context(
             ctx.query = f"{ctx.query} — {cleaned_user_hint}"
     if session_lock:
         ctx.style_anchor = session_lock
+    if ctx.render_mode == "place_scene":
+        ctx.subject_context = place_only(ctx.subject_context or "") or None
+        ctx.surroundings = place_only(ctx.surroundings or "") or None
+        ctx.surroundings_behind = place_only(ctx.surroundings_behind or "") or None
     ctx.arrival_intent = (
         body.arrival_intent if body.strict_world and ctx.render_mode == "place_scene" else None
     )
@@ -717,7 +722,7 @@ def _known_place_context(
         return False, ctx.subject_context
     matched = _match_stored_entity(body, ctx, hooks)
     if matched:
-        stored = str(matched.get("appearance") or "").strip()
+        stored = place_only(str(matched.get("appearance") or ""))
         return True, stored or ctx.subject_context
     has_geo_target = bool(
         body.target_geo_id or (body.scene_view and body.scene_view.focus_id)
@@ -752,7 +757,7 @@ def _stored_interior_looks(
     if not interior_enter:
         return None, None
     matched = hooks.match_entity(body.world_context, ctx.view_subject or ctx.query) or {}
-    outside = str(matched.get("appearance") or "").strip() or None
+    outside = place_only(str(matched.get("appearance") or "")) or None
     inside = str(matched.get("interior_appearance") or "").strip().rstrip(".") or None
     log(
         "info",
@@ -1015,8 +1020,8 @@ async def _run_strict_tap(
         extra: dict[str, Any] = {}
         if refs.context:
             extra["context_ref_url"] = refs.context
-        if ctx.arrival_intent == "exterior" and image_edit_provider.supports_aspect_ratio(model):
-            extra["aspect_ratio"] = body.aspect_ratio
+        if not rp.use_continuation:
+            extra |= image_edit_provider.page_shape(model, body.aspect_ratio)
         rendered = await image_edit_provider.edit_image(
             refs.source,
             strict_prompt,
@@ -1249,17 +1254,13 @@ async def _judged_zoom_task(
     return _RenderOutcome(image=chosen_img, view_verdict=chosen_verdict)
 
 
-def _enter_edit_kwargs(
-    model: str | None,
-    style_ref: str | None,
-    layout_ref: str | None,
-    identity_ref: str | None,
-    city: str | None = None,
-) -> dict[str, Any]:
+def _enter_edit_kwargs(model: str | None, rp: _RenderPlan, aspect_ratio: str) -> dict[str, Any]:
+    identity_ref, city = rp.enter_identity_ref, rp.enter_city_ref
     kwargs: dict[str, Any] = {
         "model_override": model,
-        "style_ref_url": style_ref,
-        "layout_ref_url": layout_ref,
+        "style_ref_url": rp.enter_style_ref,
+        "layout_ref_url": rp.enter_layout_ref,
+        **(image_edit_provider.page_shape(model, aspect_ratio)),
     }
     if (identity_ref or city) and model and image_edit_provider.supports_identity_reference(model):
         kwargs["identity_ref_url"] = identity_ref or city
@@ -1335,9 +1336,7 @@ async def _stream_enter_edit(
         img = await image_edit_provider.edit_image(
             enter_source,
             rp.enter_instruction,
-            **_enter_edit_kwargs(
-                rp.enter_model_slug, enter_style_ref, rp.enter_layout_ref, enter_identity_ref, rp.enter_city_ref
-            ),
+            **_enter_edit_kwargs(rp.enter_model_slug, rp, body.aspect_ratio),
         )
         out.append(_RenderOutcome(image=img, refs=sent_refs, strict_final_prompt=rp.enter_instruction))
         return
@@ -1350,7 +1349,7 @@ async def _stream_enter_edit(
         return await image_edit_provider.edit_image(
             enter_source,
             instr,
-            **_enter_edit_kwargs(model, enter_style_ref, rp.enter_layout_ref, enter_identity_ref, rp.enter_city_ref),
+            **_enter_edit_kwargs(model, rp, body.aspect_ratio),
         )
 
     async def _render_first(suffix: str) -> GeneratedImage:

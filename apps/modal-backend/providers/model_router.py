@@ -130,10 +130,13 @@ def select_outward_op(from_tier: str, to_tier: str) -> str:
 # rationale, at ~30s/attempt vs ~2min (4x). Two things changed since June:
 # enter instructions gained the view-grammar transform sentences, and every
 # enter now runs the judged VIEW_LOOP (a drifted arrival fails conformance
-# and retries) — the seatbelt the old pin predates. Flipped to nano for
-# speed; FAL_ENTER_MODEL_STEEP restores gpt in one env if rings resurface.
+# and retries) — the seatbelt the old pin predates.
+# 2026-12-26: nano-banana-3/edit replaced pro ($0.08 against $0.15). Test: one
+# tap on each of six places in saved worlds, old and new pages mixed, two
+# markers who did not know which page was new. Both saw the same place in 3 of
+# 6 old pages and in 4 of 6 new pages. FAL_ENTER_MODEL_STEEP sets another model.
 STEEP_ENTER_PROJECTIONS = frozenset({"eye_level", "top_down"})
-STEEP_ENTER_DEFAULT = "fal-ai/nano-banana-pro/edit"
+STEEP_ENTER_DEFAULT = "google/nano-banana-3/edit"
 # With the cheap seedream first attempt, retry-swap now means ESCALATE: a
 # failed judged attempt re-rolls on the proven (4x pricier) nano pin.
 ENTER_RETRY_DEFAULT = "fal-ai/nano-banana-pro/edit"
@@ -187,6 +190,7 @@ CAPABILITIES: tuple[tuple[str, ModelCaps], ...] = (
     # (verified no-op; PR #109 removed the inert ref-upload) -> supports_refs=False.
     # Real reference conditioning lives only on the /edit + continue endpoints.
     ("fal-ai/nano-banana-pro", ModelCaps("nano-banana-pro", True, False, True, 0.15, 25)),
+    ("google/nano-banana-3", ModelCaps("nano-banana-3", True, False, True, 0.08, 30)),
     # seedream v5 (fal, 2026-07-08): lite/edit tied nano-banana-pro/edit on the
     # judged enter bench at 1/4 the price (up to 10 refs, 9MP out); pro t2i tied
     # the map composite (0.740 vs 0.737) 43% faster with native map lettering.

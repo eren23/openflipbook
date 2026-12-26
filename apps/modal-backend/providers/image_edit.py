@@ -47,7 +47,9 @@ EDIT_TIER_ENV_KEYS: dict[str, str] = {
 DEFAULT_EDIT_TIER = "balanced"
 
 # Explicitly verified schema; other edit families retain their native behavior.
-ASPECT_EDIT_MODELS = {"fal-ai/nano-banana/edit", "fal-ai/nano-banana-pro/edit"}
+ASPECT_EDIT_MODELS = {
+    "fal-ai/nano-banana/edit", "fal-ai/nano-banana-2/edit", "fal-ai/nano-banana-pro/edit", "google/nano-banana-3/edit",
+}
 EDIT_ASPECT_RATIOS = {"auto", "21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16"}
 
 
@@ -59,6 +61,14 @@ def _reference_endpoint(model: str) -> str:
 
 def supports_aspect_ratio(model: str) -> bool:
     return _reference_endpoint(model) in ASPECT_EDIT_MODELS
+
+
+def page_shape(model: str | None, aspect_ratio: str) -> dict[str, str]:
+    """The aspect argument of a new page. Without it these models copy the
+    shape of the source crop, and a tower gives an almost square page."""
+    if model and supports_aspect_ratio(model) and aspect_ratio in EDIT_ASPECT_RATIOS:
+        return {"aspect_ratio": aspect_ratio}
+    return {}
 
 
 def _resolve_edit_tier(tier: str | None) -> str:

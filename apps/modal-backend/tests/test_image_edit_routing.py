@@ -31,7 +31,7 @@ async def test_actual_submission_retains_references_and_reports_effective_model(
     assert result.model == "fal-ai/nano-banana-pro/edit"
 
 
-@pytest.mark.parametrize("model", ["fal-ai/nano-banana-pro", "fal-ai/nano-banana-pro/edit", "fal-ai/nano-banana/edit"])
+@pytest.mark.parametrize("model", ["fal-ai/nano-banana-pro", "fal-ai/nano-banana-pro/edit", "fal-ai/nano-banana/edit", "fal-ai/nano-banana-2/edit", "google/nano-banana-3/edit"])
 async def test_edit_forwards_explicit_aspect_without_changing_reference_order(monkeypatch, model):
     from providers import mock
     monkeypatch.setattr(mock, "on", lambda: False)
@@ -43,6 +43,16 @@ async def test_edit_forwards_explicit_aspect_without_changing_reference_order(mo
     assert edit.supports_aspect_ratio(model)
     await edit.edit_image("world", "arrive", model_override=model, identity_ref_url="crop", aspect_ratio="16:9")
     assert submit.await_args.args[1] == {"prompt": "arrive", "image_urls": ["world", "crop"], "aspect_ratio": "16:9"}
+
+
+@pytest.mark.parametrize(("model", "aspect", "sent"), [
+    ("google/nano-banana-3/edit", "16:9", {"aspect_ratio": "16:9"}),
+    ("google/nano-banana-3/edit", "typo", {}),
+    ("fal-ai/flux-pro/kontext", "16:9", {}),
+    (None, "16:9", {}),
+])
+def test_page_shape_is_sent_only_where_it_is_understood(model, aspect, sent):
+    assert edit.page_shape(model, aspect) == sent
 
 
 @pytest.mark.parametrize("model,aspect", [("fal-ai/nano-banana-pro/edit", "typo"), ("fal-ai/flux-pro/kontext", "16:9")])

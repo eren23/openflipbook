@@ -289,8 +289,6 @@ async def test_steep_enter_routes_to_steep_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # An interior (eye_level policy) enter must dispatch on the STEEP default
-    # (nano-banana-pro/edit since the 2026-07-14 re-bench: 9.0 vs gpt 8.33
-    # same-place, no aerial drift, 4x faster; VIEW_LOOP guards every enter)
     # AND speak that family's grammar; an establishing (oblique) enter keeps
     # the enter_scene slot.
     _mock_plan(monkeypatch)
@@ -306,10 +304,12 @@ async def test_steep_enter_routes_to_steep_default(
             "t1",
         )
     )
-    assert edit.await_args.kwargs["model_override"] == "fal-ai/nano-banana-pro/edit"
+    assert edit.await_args.kwargs["model_override"] == "google/nano-banana-3/edit"
     # The instruction family follows the model: nano grammar anchors on the
     # reference map, not gpt's change-first sentence.
     assert "the overhead map of" in edit.await_args.args[1]
+    # The cut-out of a place can be square. The page keeps its own shape.
+    assert edit.await_args.kwargs["aspect_ratio"] == "16:9"
 
     edit.reset_mock()
     oblique_body = _tap_body(
@@ -420,7 +420,7 @@ async def test_enter_retry_model_swap_only_changes_retries(
     await _collect(_event_stream(_steep_body(), "t1"))
 
     assert [c.kwargs["model_override"] for c in edit.await_args_list] == [
-        "fal-ai/nano-banana-pro/edit",
+        "google/nano-banana-3/edit",
         "fal-ai/custom-retry/edit",
     ]
 

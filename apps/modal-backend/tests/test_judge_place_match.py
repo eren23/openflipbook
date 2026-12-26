@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import io
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -223,3 +224,16 @@ async def test_ask_judge_does_not_retry_a_legit_score(monkeypatch: pytest.Monkey
 
     assert calls["n"] == 1
     assert r.score == 0.0 and "UNPARSEABLE" not in r.rationale
+
+
+async def test_richness_fits_a_single_building(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Live 2026-12-26: a very good lighthouse got 4 and then 2 points, because
+    # the question asked every place for courtyards and inner buildings.
+    asked = AsyncMock(return_value=judge.JudgeResult(9.0, "", ""))
+    monkeypatch.setattr(judge, "_ask_judge", asked)
+    await judge.score_feature_articulation(b"img", "The Lighthouse", [])
+    system = asked.await_args.args[0]
+    assert "one building is complete by itself" in system
+    assert "hidden from this viewpoint is not missing" in system
+    # The failure that this judge exists for still gets no points.
+    assert "sealed" in system and "single invented roof" in system

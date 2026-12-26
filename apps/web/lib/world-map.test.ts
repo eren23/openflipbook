@@ -32,11 +32,13 @@ const mongo = vi.hoisted(() => {
       return { matchedCount: 1 };
     },
   };
-  return { docs, errors, col };
+  // Pages and codex entries that a test needs beside the map.
+  const others = new Map<string, unknown>();
+  return { docs, errors, col, others };
 });
 
 vi.mock("./db", () => ({
-  getDb: async () => ({ collection: () => mongo.col }),
+  getDb: async () => ({ collection: (name: string) => mongo.others.has(name) ? { findOne: async () => mongo.others.get(name) } : mongo.col }),
   recordError: async (input: Record<string, unknown>) => {
     mongo.errors.push(input);
   },
@@ -55,6 +57,7 @@ import {
   upsertEntityGeos,
   registerFrames,
   repointGeos,
+  restoreMovedPlaces,
   sizeHint,
 } from "./world-map";
 
@@ -683,6 +686,21 @@ describe("deriveGeoFromExtraction (extraction → derived map geometry)", () => 
     expect(String(mongo.errors[0]!.message)).toMatch(/OUTWARD/);
   });
 
+  it("a closer page adds places, but never moves one that the city page placed", async () => {
+    await deriveGeoFromExtraction("s13", mapView(), 16 / 9, [item("keep")]);
+    const closer = { ...mapView(), map_crop: { x: 30, y: 20, w: 30, h: 18 } };
+    const snap = await deriveGeoFromExtraction("s13", closer, 16 / 9, [
+      item("keep", { bbox: { x_pct: 0, y_pct: 0, w_pct: 1, h_pct: 1 } }), item("well"),
+    ]);
+    const of = (id: string) => snap.entities.find((e) => e.id === `geo_${id}`)!;
+    expect(of("keep").pos).toEqual({ x: 50, y: 30 });
+    expect(of("keep").footprint).toEqual({ w: 20, d: 12 });
+    expect(of("well").pos).toEqual({ x: 45, y: 29 });
+    // The same frame again (an edited city picture) may move it.
+    const edited = await deriveGeoFromExtraction("s13", mapView(), 16 / 9, [item("keep", { bbox: { x_pct: 0.1, y_pct: 0.4, w_pct: 0.2, h_pct: 0.2 } })]);
+    expect(edited.entities.find((e) => e.id === "geo_keep")!.pos).toEqual({ x: 20, y: 30 });
+  });
+
   it("does not seed a place that already stands there under another codex id", async () => {
     // Live, 2026-09-20: a scene editor minted a second codex entry per building,
     // a re-extraction of the town map matched those, and every building got a
@@ -754,6 +772,40 @@ describe("deriveGeoFromExtraction (extraction → derived map geometry)", () => 
   });
 });
 
+describe("restoreMovedPlaces (worlds saved before closer pages stopped moving places)", () => {
+  const city = { x_pct: 0.12, y_pct: 0.15, w_pct: 0.06, h_pct: 0.3 };
+  const closer = { x_pct: 0.3, y_pct: 0.1, w_pct: 0.4, h_pct: 0.5 };
+  const codex = (id: string, boxes: object) => ({ id, appearance_bboxes: boxes }) as never;
+  const moved = (over: Partial<WorldEntityGeo> = {}) => ({ ...geo("tower", "derived", 50, 21), ...over });
+  const root = { _id: "root" };
+
+  it("puts a place back where the city page shows it", () => {
+    const [g] = restoreMovedPlaces([moved()], [codex("tower", { root: city, close: closer })], root);
+    expect(g!.pos.x).toBeCloseTo(15); expect(g!.pos.y).toBeCloseTo(18);
+    expect(g!.footprint.w).toBeCloseTo(6); expect(g!.footprint.d).toBeCloseTo(18);
+  });
+
+  it.each([
+    ["a person placed it", { source: "user" as const }],
+    ["it stands inside another place", { parent_id: "geo_city" }],
+    ["its position comes from no other page", { pos: { x: 70, y: 40 } }],
+  ])("leaves a place alone when %s", (_why, over) => {
+    const g = moved(over);
+    expect(restoreMovedPlaces([g], [codex("tower", { root: city, close: closer })], root)[0]).toBe(g);
+  });
+
+  it("answers every reader of the map with the restored place", async () => {
+    mongo.docs.clear();
+    await upsertEntityGeos("old", [moved({ id: "geo_tower" })]);
+    mongo.others.set("world_state", { entities: [codex("tower", { root: city, close: closer })] });
+    mongo.others.set("nodes", root);
+    const snap = await getWorldMap("old");
+    mongo.others.clear();
+    expect(snap.entities[0]!.pos.x).toBeCloseTo(15);
+    expect(snap.bounds.x).toBeCloseTo(12);
+  });
+});
+
 describe("extractionSeedTarget (where a page's detections seed geometry)", () => {
   const view = (over: Partial<SceneView>): SceneView =>
     ({ node_id: "n", level: "street", observer: null, map_crop: null, focus_id: "geo_kettle", ...over }) as SceneView;
@@ -761,6 +813,12 @@ describe("extractionSeedTarget (where a page's detections seed geometry)", () =>
   it("seeds a map page into the city map", () => {
     expect(extractionSeedTarget(null, "map")).toEqual({ frame: "map" });
     expect(extractionSeedTarget(view({ level: "map", focus_id: null }), "map")).toEqual({ frame: "map" });
+  });
+
+  it("seeds nothing from a closer page that does not say which part of the city it shows", () => {
+    expect(extractionSeedTarget(view({ level: "map", closeup: true }), "map")).toBeNull();
+    const map_crop = { x: 30, y: 20, w: 30, h: 18 };
+    expect(extractionSeedTarget(view({ level: "map", closeup: true, map_crop }), "map")).toEqual({ frame: "map" });
   });
 
   it("seeds an entered interior into the place's child frame", () => {
