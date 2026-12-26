@@ -119,8 +119,8 @@ async def test_enter_routes_through_edit_with_region_source(
     assert "engraving" in instruction  # the medium lock reaches the edit text
     assert "lighthouse" in instruction  # neighbours stay where the map put them
     assert edit.await_args.kwargs["style_ref_url"] == "data:s"
-    assert edit.await_args.kwargs["model_override"] == model_router.resolve_model(
-        "enter_scene"
+    assert edit.await_args.kwargs["model_override"] == model_router.select_enter_model(
+        "eye_level"
     )
     assert any(e["type"] == "final" for e in events)
 
@@ -1546,6 +1546,18 @@ async def test_oblique_enter_drops_the_eye_level_layout(
         condition_image_urls=["data:r", "data:p", "data:s", "data:l"],
         condition_roles=["region", "parent", "style", "layout"],
         layout_legend=[{"color": "red", "label": "The Stone Castle"}],
+        scene_view={
+            "node_id": "n1",
+            "level": "building",
+            "observer": None,
+            "map_crop": None,
+            "view": {
+                "projection": "oblique",
+                "pitch_deg": -45.0,
+                "camera_height": "aerial",
+                "source": "user",
+            },
+        },
     )
     await _collect(_event_stream(body, "t1"))
     assert "oblique aerial" in edit.await_args.args[1]

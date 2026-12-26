@@ -1,9 +1,8 @@
 
 
-def test_enter_from_closeup_descends_to_ground_level() -> None:
-    """F3: the closeup WAS the establishing shot — entering from it goes to
-    ground level even for complex/landscape places (the live failure: every
-    loop attempt was another aerial, step_in=2.0, best-of-wide served)."""
+def test_enter_from_closeup_and_complex_both_land_at_eye_level() -> None:
+    """Every place enter lands at eye level by default, including complex places
+    and descents from a closeup."""
     from providers.prompt_library import policy
 
     spec = policy.default_view(
@@ -13,13 +12,20 @@ def test_enter_from_closeup_descends_to_ground_level() -> None:
         from_closeup=True,
     )
     assert spec is not None and spec["projection"] == "eye_level"
-    # without the signal, a complex place keeps the establishing oblique
     base = policy.default_view(
         render_mode="place_scene",
         world_mode=True,
         place_form="complex",
     )
-    assert base is not None and base["projection"] == "oblique"
+    assert base is not None and base["projection"] == "eye_level"
+    arboretum = policy.default_view(
+        render_mode="place_scene",
+        world_mode=True,
+        subject="The Great Glass Arboretum",
+        subject_context="A massive domed conservatory within the wizard university compound",
+        focus_footprint=(20.0, 15.0),
+    )
+    assert arboretum is not None and arboretum["projection"] == "eye_level"
 
 
 def test_azimuth_for_enter_index_rotates_only_on_revisit() -> None:
@@ -54,15 +60,14 @@ def test_scene_enter_first_view_has_no_azimuth_then_rotates() -> None:
     assert second["azimuth_deg"] == 90.0  # same place, now facing east
 
 
-def test_oblique_establishing_also_rotates_on_revisit() -> None:
-    """Rotation applies to the establishing (aerial) register too — another
-    compass side of the complex, not just interiors."""
+def test_complex_place_rotates_at_eye_level_on_revisit() -> None:
+    """Rotation applies to complex places at eye level too."""
     from providers.prompt_library import policy
 
     rot = policy.default_view(
         render_mode="place_scene", world_mode=True, place_form="complex", enter_index=2
     )
-    assert rot is not None and rot["projection"] == "oblique"
+    assert rot is not None and rot["projection"] == "eye_level"
     assert rot["azimuth_deg"] == 180.0
 
 
@@ -114,15 +119,13 @@ def test_enter_from_closeup_also_rotates_on_revisit() -> None:
 
 
 def test_rotated_oblique_enter_states_the_corner_it_is_viewed_from() -> None:
-    """Establishing (oblique) renders azimuth as the COMPLEMENTARY 'from the
+    """Explicit oblique (aerial) renders azimuth as the complementary 'from the
     <corner>' (az+180), not 'facing' — the projection-correct wording."""
     from providers import image_edit
     from providers.prompt_library import policy
 
-    view = policy.default_view(
-        render_mode="place_scene", world_mode=True, place_form="complex", enter_index=1
-    )
-    assert view is not None and view["projection"] == "oblique"
+    view = {**policy.oblique_establishing(), "azimuth_deg": 90.0}
+    assert view["projection"] == "oblique"
     text = image_edit.build_enter_instruction("The Keep", ["a gatehouse"], view=view).lower()
     assert "from the west" in text  # azimuth 90 (east) → viewed from the west
     assert "facing" not in text

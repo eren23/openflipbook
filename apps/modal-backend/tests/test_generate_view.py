@@ -85,11 +85,10 @@ def _mock_fresh(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     return gen
 
 
-async def test_policy_castle_enters_oblique_establishing(
+async def test_policy_castle_enters_eye_level(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # "a castle would go in 2.5" — the word table fires, the instruction names
-    # the oblique register and the hardcoded "ground level" is gone.
+    # Large places (castle, university, garden) default to eye level on enter.
     _mock_plan(monkeypatch)
     edit = _mock_edit(monkeypatch)
     _mock_fresh(monkeypatch)
@@ -97,10 +96,39 @@ async def test_policy_castle_enters_oblique_establishing(
     await _collect(_event_stream(_tap_body(), "t1"))
 
     instruction = edit.await_args.args[1]
+    assert "eye level" in instruction
+    assert "high-angle oblique aerial view" not in instruction
+    assert "(map bearings, not view directions)" in instruction
+
+
+async def test_user_pinned_oblique_enters_aerial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Users can still request an oblique aerial view via the Aerial pill.
+    _mock_plan(monkeypatch)
+    edit = _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+
+    body = _tap_body(
+        scene_view={
+            "node_id": "n1",
+            "level": "building",
+            "observer": None,
+            "map_crop": None,
+            "view": {
+                "projection": "oblique",
+                "pitch_deg": -45.0,
+                "camera_height": "aerial",
+                "source": "user",
+            },
+        }
+    )
+    await _collect(_event_stream(body, "t1"))
+
+    instruction = edit.await_args.args[1]
     assert "high-angle oblique aerial view" in instruction
     assert "rooftops AND the front faces" in instruction
     assert "ground level within it" not in instruction
-    assert "(map bearings, not view directions)" in instruction
 
 
 async def test_user_pinned_view_beats_policy(
@@ -196,6 +224,12 @@ async def test_register_mismatch_suppresses_layout_clause(
                 "fov": 1.2,
             },
             "map_crop": None,
+            "view": {
+                "projection": "oblique",
+                "pitch_deg": -45.0,
+                "camera_height": "aerial",
+                "source": "user",
+            },
         },
         expected_layout=[
             {
@@ -208,7 +242,7 @@ async def test_register_mismatch_suppresses_layout_clause(
     await _collect(_event_stream(body, "t1"))
 
     instruction = edit.await_args.args[1]
-    assert "high-angle oblique" in instruction  # castle policy still fires
+    assert "high-angle oblique" in instruction  # user-pinned oblique fires
     assert "SCENE LAYOUT" not in instruction  # wrong-camera bins suppressed
 
 
@@ -279,7 +313,21 @@ async def test_steep_enter_routes_to_steep_default(
     assert "the overhead map of" in edit.await_args.args[1]
 
     edit.reset_mock()
-    await _collect(_event_stream(_tap_body(), "t1"))  # the castle -> oblique
+    oblique_body = _tap_body(
+        scene_view={
+            "node_id": "n1",
+            "level": "building",
+            "observer": None,
+            "map_crop": None,
+            "view": {
+                "projection": "oblique",
+                "pitch_deg": -45.0,
+                "camera_height": "aerial",
+                "source": "user",
+            },
+        }
+    )
+    await _collect(_event_stream(oblique_body, "t1"))  # explicit aerial -> enter_scene slot
     from providers import model_router
 
     assert edit.await_args.kwargs["model_override"] == model_router.resolve_model(
@@ -429,7 +477,21 @@ async def test_view_loop_judges_aerial_enters_too(
     _mock_fresh(monkeypatch)
     conf, _same = _mock_judges(monkeypatch, [(9.0, "a clean oblique")])
 
-    events = await _collect(_event_stream(_tap_body(), "t1"))
+    oblique_body = _tap_body(
+        scene_view={
+            "node_id": "n1",
+            "level": "building",
+            "observer": None,
+            "map_crop": None,
+            "view": {
+                "projection": "oblique",
+                "pitch_deg": -45.0,
+                "camera_height": "aerial",
+                "source": "user",
+            },
+        }
+    )
+    events = await _collect(_event_stream(oblique_body, "t1"))
 
     edit.assert_awaited_once()
     assert conf.await_count == 1

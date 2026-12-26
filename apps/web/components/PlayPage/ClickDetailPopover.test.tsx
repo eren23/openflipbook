@@ -135,6 +135,19 @@ describe("ClickDetailPopover", () => {
     });
   });
 
+  it("the Aerial pill pins an oblique aerial view", () => {
+    const { onConfirm } = setup();
+    fireEvent.click(screen.getByText("Aerial"));
+    fireEvent.click(screen.getByTestId("detail-confirm"));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0]![0].view).toMatchObject({
+      projection: "oblique",
+      pitch_deg: -45,
+      camera_height: "aerial",
+      source: "user",
+    });
+  });
+
   it("the auto pill (default) emits no view key — the backend policy decides", () => {
     const { onConfirm } = setup();
     fireEvent.click(screen.getByTestId("detail-confirm"));
