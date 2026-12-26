@@ -1,0 +1,7 @@
+numpy>=2.0
+scipy>=1.13
+shapely>=2.0
+scikit-image>=0.24
+opencv-python-headless>=4.10
+httpx>=0.27
+Pillow>=10.3

@@ -1,0 +1,128 @@
+// the same person is at the same place at the same hour, and nobody walks through walls or water
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { house, inside, land, near } from "./rules.mjs";
+import { ACTS, HOUR, JOBS, life } from "./life.mjs";
+import { GEAR } from "./figures.mjs";
+import { MOVES } from "./body.mjs";
+
+test("each act, job and thing names only movements and things that exist", () => {
+  for (const [k, a] of Object.entries(ACTS)) {
+    for (const m of [a.legs, a.right, a.left, a.head]) assert.ok(!m || MOVES[m], k + " " + m);
+    for (const g of a.gear ?? []) assert.ok(GEAR[g], k + " " + g);
+  }
+  for (const [k, j] of Object.entries(JOBS)) {
+    for (const g of [...(j.gear ?? []), ...(j.load ?? [])].flatMap((g) => g.split("|"))) assert.ok(GEAR[g], k + " " + g);
+    for (const [, , act] of j.day) assert.ok(ACTS[act], k + " " + act);
+  }
+});
+// Any built place can be tested: CITY=<folder> node --test life.test.mjs
+// The usual one costs nothing: cd apps/modal-backend && python -m city.mock .city-builds/small
+const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));
+const city = JSON.parse(readFileSync(FOLDER + "/city.json", "utf8")),
+  L = land(city),
+  homes = city.houses.map((q) => house(q, L)),
+  start = () => life(city, homes, { table: city.life, hit: (x, z) => !!within(x, z, -0.25) || wet(x, z) });
+const C = 12,
+  grid = new Map();
+for (const h of homes) {
+  const R = Math.hypot(h.f, h.d) / 2;
+  for (let i = Math.floor((h.x - R) / C); i <= (h.x + R) / C; i++)
+    for (let j = Math.floor((h.z - R) / C); j <= (h.z + R) / C; j++)
+      (grid.get(i + ":" + j) ?? grid.set(i + ":" + j, []).get(i + ":" + j)).push(h);
+}
+const within = (x, z, by) =>
+  (grid.get(Math.floor(x / C) + ":" + Math.floor(z / C)) ?? []).find((h) => {
+    const c = Math.cos(h.a),
+      s = Math.sin(h.a),
+      dx = x - h.x,
+      dz = z - h.z;
+    return Math.abs(dx * c + dz * s) < h.d / 2 - by && Math.abs(dx * s - dz * c) < h.f / 2 - by;
+  });
+const wet = (x, z) => city.water.reduce((on, q) => on !== inside(q, x, z), false),
+  bridges = city.edges.filter(
+    ([, , , l]) =>
+      l.some((p) => wet(...p)) ||
+      l.some(
+        (p, i) => i && [0.25, 0.5, 0.75].some((t) => wet(l[i - 1][0] + (p[0] - l[i - 1][0]) * t, l[i - 1][1] + (p[1] - l[i - 1][1]) * t)),
+      ),
+  );
+const onBridge = (x, z) => bridges.some(([, , wide, l]) => l.some((p, i) => i && near(x, z, ...l[i - 1], ...p)[0] < wide / 2 + 0.3));
+
+test("the same person is at the same place at the same hour", () => {
+  const a = start(),
+    b = start(),
+    look = (l, i, T) => {
+      const s = l.state(l.people[i], T);
+      return [s.x, s.z, s.yaw, s.act, s.on].join();
+    },
+    n = a.people.length,
+    ask = Array.from({ length: 4000 }, (_, k) => [(k * 7919) % n, (k * 3.7) % 24]);
+  const first = ask.map(([i, T]) => look(a, i, T));
+  for (let k = ask.length - 1; k >= 0; k--) assert.equal(look(b, ...ask[k]), first[k]);
+  for (let k = 0; k < 400; k++) assert.equal(look(a, ask[k][0], ask[k][1] + 24).split(",")[4], first[k].split(",")[4]);
+});
+test("whoever arrives somewhere stays there for a while", () => {
+  const l = start(),
+    short = [];
+  let n = 0;
+  for (const p of l.people) {
+    if (p.home.ring || p.body === "bird") continue;
+    l.state(p, 12);
+    const d = p.day;
+    if (d.length < 2) continue;
+    d.forEach((e, i) => {
+      if (e.loop || e.q === d[(i + 1) % d.length].q) return;
+      const next = d[(i + 1) % d.length],
+        here = e.go + e.long / (p.speed * HOUR),
+        stay = (((next.go - here) % 24) + 24) % 24;
+      n++;
+      if (stay < 0.3 || stay > 23.9) short.push(p.job + " at " + e.q.name + " " + stay.toFixed(1));
+    });
+  }
+  if (process.env.SHOW) console.log(name, n, short.length, short.slice(0, 6));
+  assert.ok(short.length < n * 0.01, `${short.length} of ${n} turn round at once, as ${short[0]}`);
+});
+test("nobody walks through walls or water, and nobody jumps", () => {
+  const l = start(),
+    bad = {},
+    n = l.people.length,
+    step = Math.max(1, Math.floor(n / 1500));
+  let asked = 0;
+  const note = (k, p, s) => {
+    bad[k] = (bad[k] ?? 0) + 1;
+    if (process.env.SHOW && bad[k] < 5) console.log(k, p.job, s.act, s.on, s.x.toFixed(1), s.z.toFixed(1), s.e.q.name);
+  };
+  for (let i = 0; i < n; i += step) {
+    const p = l.people[i];
+    for (let T = 0.3; T < 24; T += 2.9) {
+      const s = l.state(p, T);
+      if (!Number.isFinite(s.x + s.z + s.yaw + s.high + s.stride + s.way)) note("nowhere", p, s);
+    }
+    if (p.body === "bird") continue;
+    if (p.body === "boat") {
+      for (let T = 0; T < 24; T += 0.37) {
+        const s = l.state(p, T);
+        asked++;
+        if (!wet(s.x, s.z)) note("boat on land", p, s);
+      }
+      continue;
+    }
+    for (let T = (i % 17) / 17; T < 24; T += 1.37) {
+      const s = l.state(p, T),
+        x = s.x,
+        z = s.z;
+      if (s.inside) continue;
+      asked++;
+      if (within(x, z, 0.25)) note("house", p, s);
+      if (wet(x, z) && !onBridge(x, z)) note("water", p, s);
+      const t = l.state(p, T + 0.1 / 120);
+      if (!t.inside && Math.hypot(t.x - x, t.z - z) > 0.5) note("jump", p, t);
+    }
+  }
+  if (process.env.SHOW) console.log(city.name, asked, bad);
+  // a small place has few people, and one of them may touch the corner of a house
+  for (const k of Object.keys(bad)) assert.ok(bad[k] <= Math.max(2, asked * 0.001), `${k}: ${bad[k]} of ${asked}`);
+});

@@ -1,0 +1,173 @@
+// the same place gives the same thing, in each order, and every door can be reached
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { clear, country, global, house, inBox, land, inside } from "./rules.mjs";
+import { places } from "./places.mjs";
+
+// Any built place can be tested: CITY=<folder> node --test rules.test.mjs
+// The usual one costs nothing: cd apps/modal-backend && python -m city.mock .city-builds/small
+const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));
+const city = JSON.parse(readFileSync(FOLDER + "/city.json", "utf8")),
+  L = land(city),
+  wet = (x, z) => city.water.reduce((on, q) => on !== inside(q, x, z), false);
+
+test("each house is the same in any order", () => {
+  const one = city.houses.map((q) => JSON.stringify(house(q, L)));
+  for (let i = city.houses.length - 1; i >= 0; i -= 7) assert.equal(JSON.stringify(house(city.houses[i], L)), one[i]);
+  assert.ok(new Set(one).size === one.length, "no two houses are equal");
+});
+test("every house has one door, and its windows do not touch each other", () => {
+  for (const q of city.houses) {
+    const h = house(q, L);
+    assert.equal(h.holes.filter((o) => o.kind === "door").length, 1);
+    for (const l of h.levels.keys()) {
+      const row = h.holes.filter((o) => o.level === l).sort((a, b) => a.m - b.m);
+      for (let i = 1; i < row.length; i++) assert.ok(row[i].m - row[i].w / 2 > row[i - 1].m + row[i - 1].w / 2 + 0.1, String(h.part));
+      for (const o of row) assert.ok(Math.abs(o.m) + o.w / 2 < h.f / 2 - 0.08 && o.y1 < h.levels[l].y1 - h.levels[l].y0 - 0.2);
+    }
+  }
+});
+test("no house stands in the river, and every street part can be reached", () => {
+  for (const q of city.houses) assert.ok(!wet(q[0] / 10, q[1] / 10));
+  const to = city.nodes.map(() => []);
+  city.edges.forEach(([a, b]) => {
+    to[a].push(b);
+    to[b].push(a);
+  });
+  const seen = new Set([0]),
+    todo = [0];
+  while (todo.length)
+    for (const n of to[todo.pop()])
+      if (!seen.has(n)) {
+        seen.add(n);
+        todo.push(n);
+      }
+  assert.equal(seen.size, city.nodes.length);
+});
+test("the ground has no steps, and streets are easy to climb", () => {
+  let steep = 0;
+  for (const [, , , line] of city.edges)
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]],
+        l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (l > 3)
+        steep = Math.max(
+          steep,
+          (Math.abs(L.height(...a) - L.height(...b)) / l) * (Math.min(L.river(...a), L.river(...b)) < 10 && city.scene.beach ? 0.45 : 1),
+        );
+    }
+  /* a beach goes down to the water */ assert.ok(steep < 0.16, "steepest street " + steep.toFixed(3));
+  for (let x = -3000; x < 3000; x += 37)
+    for (let z = -2500; z < 2500; z += 41) assert.ok(Math.abs(L.height(x, z) - L.height(x + 1, z)) < 0.75, `${x} ${z}`);
+});
+test("the country is the same from every side, has roads from each gate and dry houses", () => {
+  const a = country(city, L),
+    b = country(city, L),
+    S = 128,
+    cells = [];
+  for (let i = -30; i < 30; i += 3) for (let j = -26; j < 26; j += 3) cells.push([i, j]);
+  const first = new Map(cells.map(([i, j]) => [i + ":" + j, JSON.stringify(a.cell(i, j, S))]));
+  for (const [i, j] of [...cells].reverse()) assert.equal(JSON.stringify(b.cell(i, j, S)), first.get(i + ":" + j));
+  const sea = L.outside(9e3, 0) > 0 && L.river(9e3, 0) < 0;
+  /* an island has no land outside, so no roads and no villages */ assert.equal(a.gates.length, sea || city.edge ? 0 : city.gates.length);
+  /* city.edge: the gates stand inside the painted land */ for (const g of a.gates) assert.ok(g.line.length > 5, "a road leaves each gate");
+  let homes = 0;
+  for (let i = -6; i < 6; i++)
+    for (let j = -5; j < 5; j++)
+      for (const q of a.village(i, j)) {
+        homes++;
+        assert.ok(L.river(q[0] / 10, q[1] / 10) > 10 && L.outside(q[0] / 10, q[1] / 10) > 30);
+      }
+  assert.ok(sea || homes > 100, homes + " homes");
+});
+test("each gate of a walled place and each public building stands at a street or a square, with no house in between", () => {
+  const list = places(city, L),
+    ways = [
+      ...city.edges.flatMap((e) => e[3].slice(1).map((p, i) => [...e[3][i], ...p, e[2] / 2])),
+      ...city.squares.flatMap((q) => q.line.map((p, i) => [...p, ...q.line[(i + 1) % q.line.length], 0.5])),
+    ],
+    bad = [];
+  const nearest = (x, z) =>
+    ways
+      .map(([a, b, c, d, w]) => {
+        const l = Math.hypot(c - a, d - b) || 1,
+          t = Math.max(0, Math.min(1, ((x - a) * (c - a) + (z - b) * (d - b)) / (l * l))),
+          p = [a + (c - a) * t, b + (d - b) * t];
+        return [Math.hypot(x - p[0], z - p[1]) - w, p];
+      })
+      .sort((a, b) => a[0] - b[0])[0];
+  const inHouse = (x, z) =>
+    city.houses.some(([hx, hz, a, f, d]) => {
+      const c = Math.cos(a / 1000),
+        n = Math.sin(a / 1000),
+        dx = x - hx / 10,
+        dz = z - hz / 10;
+      return Math.abs(dx * n - dz * c) < f / 200 && Math.abs(dx * c + dz * n) < d / 200;
+    });
+  const look = (name, x, z) => {
+    const [d, p] = nearest(x, z),
+      l = Math.hypot(p[0] - x, p[1] - z) || 1;
+    if (d > 7) bad.push(`${name} is ${d.toFixed(0)} m from a street`);
+    for (let s = 0; s < Math.min(d, 9); s += 0.5)
+      if (inHouse(x + ((p[0] - x) / l) * s, z + ((p[1] - z) / l) * s)) {
+        bad.push(name + " looks at a house");
+        break;
+      }
+  };
+  for (const p of list) if (p.entry) look(p.name, ...p.entry);
+  for (const p of city.places)
+    if (p.a !== undefined) {
+      const h = list.find((q) => q.name === p.name)?.home,
+        deep = (h ? h.d : p.size[1]) / 2;
+      look(p.name, p.at[0] + Math.cos(p.a) * deep, p.at[1] + Math.sin(p.a) * deep);
+    }
+  assert.deepEqual(bad, []);
+});
+test("each hall stands inside its own building, and no two halls have the same name", () => {
+  const bad = [],
+    names = new Set();
+  for (const e of places(city, L))
+    for (const h of e.halls ?? []) {
+      if (names.has(h.name)) bad.push("two halls: " + h.name);
+      names.add(h.name);
+      const D = h.holes[0],
+        sill = h.ground - L.height(...global(h, D.m, h.d / 2 + h.flat + 1));
+      if (sill < -0.25) bad.push(`${h.name}: the door lies ${-sill.toFixed(1)} m too deep`);
+      for (const o of e.solids)
+        if (!h.solid.includes(o))
+          for (let v = 0.5; v < h.flat + 3; v += 0.25)
+            if (inBox(o, ...global(h, D.m, h.d / 2 + v), 0.2)) {
+              bad.push(h.name + ": something stands in front of the door");
+              break;
+            }
+      for (const u of [-1, 1])
+        for (const v of [-h.d / 2, h.d / 2 - h.thick]) {
+          const [x, z] = global(h, (u * h.f) / 2, v);
+          if (!e.solids.some((s) => inBox(s, x, z, 0.1))) bad.push(`${h.name}: a corner is outside`);
+        }
+    }
+  assert.deepEqual([...new Set(bad)], []);
+});
+test("the steps of each hall are free up to its closed door", () => {
+  const bad = [],
+    list = places(city, L),
+    all = list.flatMap((e) => e.solids ?? []);
+  for (const e of list)
+    for (const h of e.halls ?? []) {
+      const m = h.holes[0].m,
+        far = Math.hypot(h.steps.a[0] - h.steps.b[0], h.steps.a[1] - h.steps.b[1]) - h.thick - 0.3,
+        stop = (v) => {
+          const p = global(h, m, h.d / 2 + v);
+          return clear(...p, all, [h.steps]).some((s) => inBox(s, ...p, 0.3));
+        };
+      for (let v = far + 0.5; v > 0.35; v -= 0.1)
+        if (stop(v)) {
+          bad.push(`${h.name}: blocked ${v.toFixed(1)} m before the door`);
+          break;
+        }
+      if (!stop(0.1)) bad.push(h.name + ": you walk through the closed door");
+    }
+  assert.deepEqual(bad, []);
+});

@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { floors } from "./floors.mjs";
+test("stairs can be climbed, a wall and a closed place cannot", () => {
+  const wide = 40,
+    d = new Uint8Array(wide * 40 * 3),
+    put = (i, j, r, g = 0) => d.set([r, g, 0], (j * wide + i) * 3);
+  for (let j = 0; j < 40; j++) for (let i = 10; i < 20; i++) put(i, j, Math.min(30, (i - 9) * 6)); // stairs of 0.6 m, then a floor 3 m high, then a drop
+  for (let j = 0; j < 40; j++) put(30, j, 0, 255);
+  const f = floors({ x: 0, z: 0, cell: 0.5, step: 0.1 }, d, wide),
+    walk = (x, to) => {
+      for (const s = Math.sign(to - x) * 0.12; Math.abs(to - x) > 0.12; x += s) if (!f.step(x, 5, x + s, 5) || f.shut(x + s, 5)) return x;
+      return to;
+    };
+  assert.equal(walk(2, 9), 9);
+  assert.ok(Math.abs(f.up(8.5, 5) - 3) < 0.01);
+  assert.ok(walk(9, 14) < 10, "no step over the edge");
+  assert.ok(walk(12, 18) < 15.1, "a closed place stops you");
+  assert.equal(f.up(-50, 5), 0);
+});
+test("you keep a little distance from a wall that is too high for a step", () => {
+  const wide = 40,
+    d = new Uint8Array(wide * 40 * 3);
+  for (let j = 0; j < 40; j++) for (let i = 20; i < 40; i++) d[(j * wide + i) * 3] = 20; // a terrace 2 m high from x = 10
+  const f = floors({ x: 0, z: 0, cell: 0.5, step: 0.1 }, d, wide),
+    walk = (x, z, dx, dz) => {
+      for (let k = 0; k < 60; k++) {
+        if (!f.step(x, z, x + dx, z + dz)) break;
+        x += dx;
+        z += dz;
+      }
+      return [x, z];
+    };
+  const [x] = walk(6, 9, 0.1, 0);
+  assert.ok(x > 8 && f.up(x + 0.4, 9) - f.up(x, 9) < 0.9, "stops in front of it: " + x);
+  assert.ok(walk(x, 9, 0, 0.1)[1] > 14.9, "you can walk along it");
+  assert.ok(walk(x, 9, -0.1, 0)[0] < x - 5, "and away from it");
+  assert.ok(f.tight(9.7, 9) && !f.tight(6, 9));
+});

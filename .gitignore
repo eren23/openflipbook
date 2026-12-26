@@ -40,6 +40,11 @@ ec-*.png
 scripts/record-demo/artifacts*/
 scripts/record-demo/node_modules/
 
+# The walk page is built from apps/web/city-engine by `next dev` and `next build`.
+apps/web/public/city-engine/
+# Work folders of the city builder: pictures, paid answers and 3D models.
+apps/modal-backend/.city-builds/
+
 # Playwright artifacts (committing reports = noisy + binary churn).
 apps/web/test-results/
 apps/web/playwright-report/

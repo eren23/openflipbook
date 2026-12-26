@@ -31,9 +31,10 @@ export async function clickAtImageFraction(
   page: Page,
   xFrac: number,
   yFrac: number,
+  button: "left" | "right" = "left",
 ): Promise<void> {
   const img = page.locator('img[alt^="Generated illustration"]').first();
   const box = await img.boundingBox();
   expect(box, "image must have a bounding box before clicking").not.toBeNull();
-  await page.mouse.click(box!.x + box!.width * xFrac, box!.y + box!.height * yFrac);
+  await page.mouse.click(box!.x + box!.width * xFrac, box!.y + box!.height * yFrac, { button });
 }

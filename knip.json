@@ -21,6 +21,8 @@
         "app/**/{page,layout,loading,error,not-found,route,global-error}.{ts,tsx}",
         "instrumentation*.ts",
         "scripts/*.{ts,mjs}",
+        "city-engine/{build,*.test}.mjs",
+        "city-engine/city.js",
         "e2e/**/*.spec.ts"
       ]
     },

@@ -64,6 +64,7 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 | **Mask edit (1 attempt)** | 1 × ~$0.10 | 5 | **$0.11** | polish + **2 judges** + 2 extraction |
 | **Mask edit (2 attempts)** | 2 × ~$0.10 | 7 | **$0.21** | + 1 inpaint + **2 more judges** |
 | **Judged whole-image edit** | 1 × $0.15 | 5 | **$0.16** | polish + 2 judges + 2 extraction |
+| **Walk in this place (one build)** | 30 to 50 | 2 | **$0.90 to $1.50**, at most $2.00 | reading, areas, letters, outlines, 3D models. See [WALKABLE_PLACES.md](WALKABLE_PLACES.md) |
 | **Extraction (after EVERY final)** | 0 | 1–3 | **~$0.006** | extract (+ detect + view if geo) |
 
 **A full demo run** (map + 1 mask edit + 2 enters, ~1.5 attempts each) ≈

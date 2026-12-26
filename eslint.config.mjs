@@ -88,6 +88,16 @@ export default tseslint.config(
     },
   },
   {
+    // The walk page: a 3D program without a framework. It uses short expression
+    // statements (`a ? b() : c()`), and functions of one kind share one list of arguments.
+    files: ["apps/web/city-engine/**/*.{js,mjs}"],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
+    rules: {
+      "@typescript-eslint/no-unused-expressions": "off",
+      "@typescript-eslint/no-unused-vars": ["error", { args: "none" }],
+    },
+  },
+  {
     files: LEGACY_COMPLEXITY_FILES,
     rules: {
       complexity: "off",
