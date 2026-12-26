@@ -520,6 +520,40 @@ export async function updateNodeEstimatedView(
   return res.matchedCount === 1;
 }
 
+/** Build the SceneView stamped onto an uploaded root image once view estimation
+ *  finishes. Overhead/oblique uploads become map frames; eye-level uploads stay
+ *  non-map street frames. Pure. */
+export function buildUploadedRootSceneView(
+  id: string,
+  view: ViewSpec,
+  mapCrop: { x: number; y: number; w: number; h: number },
+): SceneView {
+  const isMap = view.projection === "top_down" || view.projection === "oblique";
+  return isMap
+    ? { node_id: id, level: "map", observer: null, map_crop: mapCrop, view }
+    : { node_id: id, level: "street", observer: null, map_crop: null, view };
+}
+
+/** Classify an uploaded root image once view estimation finishes. */
+export async function stampUploadedRootSceneView(
+  id: string,
+  view: ViewSpec,
+  mapCrop: { x: number; y: number; w: number; h: number },
+): Promise<SceneView | null> {
+  const collection = await nodes();
+  const stamped = buildUploadedRootSceneView(id, view, mapCrop);
+  const res = await collection.updateOne(
+    {
+      _id: id,
+      parent_id: null,
+      image_model: "user-upload",
+      $or: [{ scene_view: null }, { scene_view: { $exists: false } }],
+    },
+    { $set: { scene_view: stamped } },
+  );
+  return res.matchedCount === 1 ? stamped : null;
+}
+
 /** Pin the first arrival clip's exact bytes. A retry may migrate the same
  *  historical URL, but cannot replace an existing URL or immutable receipt. */
 export async function setNodeDescentClip(id: string, url: string, video: StoredDescentVideo): Promise<boolean> {
