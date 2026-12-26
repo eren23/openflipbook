@@ -17,6 +17,7 @@ export interface Entity {
   name: string;
   aliases: string[];
   appearance: string;
+  interior_appearance?: string;
   reference_image_url: string | null;
   facts: string[];
   state: EntityState;

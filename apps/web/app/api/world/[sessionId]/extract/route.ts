@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import {
-  markNodeGeoExtracted,
+  getNode, markNodeGeoExtracted,
   recordError,
   stampUploadedRootSceneView,
   updateNodeEstimatedView,
 } from "@/lib/db";
-import { listPriorEntitiesForExtraction, mergeExtraction } from "@/lib/world";
+import { getWorldState, listPriorEntitiesForExtraction, mergeExtraction } from "@/lib/world";
 import {
   deriveGeoFromExtraction,
   getWorldMap,
@@ -461,6 +461,17 @@ function buildExtractionResponse(
 //
 // Off the critical path of the next click — the client fires this fire-and-
 // forget. Failures return a non-2xx but never block UX.
+function resolveExtractionContext(
+  bodySceneView: SceneView | null | undefined,
+  nodeSceneView: SceneView | null | undefined,
+): { sceneView: SceneView | null; isInterior: boolean; focusEntityId: string | null } {
+  const sceneView = bodySceneView ?? nodeSceneView ?? null;
+  const isInterior =
+    sceneView?.place_form === "interior" || sceneView?.scale_tier === "room";
+  const focusEntityId = sceneView?.focus_id ?? null;
+  return { sceneView, isInterior, focusEntityId };
+}
+
 export async function POST(req: Request, { params }: Params) {
   const { sessionId } = await params;
   const traceId = req.headers.get(TRACE_HEADER) || newTraceId();
@@ -468,6 +479,20 @@ export async function POST(req: Request, { params }: Params) {
   if (!validated.ok) return validated.res;
 
   const { modalApiUrl, body } = validated;
+  const node = await getNode(body.node_id).catch(() => null);
+  if (node?.view_verdict?.accepted === false) {
+    // A view that failed its consistency check must not add fake places or
+    // overwrite existing entity records.
+    await markNodeGeoExtracted(body.node_id).catch(() => {});
+    const snapshot = await getWorldState(sessionId);
+    return buildExtractionResponse(
+      { snapshot, added_ids: [], updated_ids: [] },
+      null,
+      traceId,
+    );
+  }
+
+  const ctx = resolveExtractionContext(body.scene_view, node?.scene_view);
   body.image_data_url = await inlineExtractImage(body.image_data_url);
   const priorEntities = await loadPriorEntities(sessionId, body);
   const extracted = await callExtractUpstream(modalApiUrl, sessionId, body, priorEntities, traceId);
@@ -478,6 +503,11 @@ export async function POST(req: Request, { params }: Params) {
       session_id: sessionId,
       node_id: body.node_id,
       result: extracted.result,
+      options: {
+        isInterior: ctx.isInterior,
+        checkFailed: false,
+        focusEntityId: ctx.focusEntityId,
+      },
     });
     const estimatedSceneView = await updateEstimatedViewBestEffort(
       body.node_id,
@@ -490,7 +520,7 @@ export async function POST(req: Request, { params }: Params) {
       sessionId,
       body.node_id,
       merged.snapshot.entities,
-      body.scene_view ?? estimatedSceneView,
+      ctx.sceneView ?? estimatedSceneView,
       extracted.view,
       traceId,
     );
