@@ -64,7 +64,7 @@ import {
   type WorldResolvedClick,
 } from "@/app/play/_lib/play-tap-body";
 import { sceneCloseupSpec, type SceneCloseupSpec } from "@/lib/scene-closeup";
-import type { Page } from "@/lib/session-pages";
+import { isFailedCheckPage, type Page } from "@/lib/session-pages";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import { emit as hudEmit, nowMs } from "@/lib/trace";
 import { toAbsoluteEntities } from "@/lib/world-geometry";
@@ -159,6 +159,9 @@ export interface UsePlayImageInteractionsOptions {
     SetStateAction<{ left: number; top: number; width: number; height: number } | null>
   >;
   setEditRegion: Dispatch<SetStateAction<EditRegionBox | null>>;
+  setEditVerdictChip: Dispatch<
+    SetStateAction<{ text: string; revertTo: string | null } | null>
+  >;
   setStrokeState: Dispatch<
     SetStateAction<{ points: NormalizedClick[]; pxPoints: { x: number; y: number }[] } | null>
   >;
@@ -534,38 +537,34 @@ async function annotateStrokeSafely(
   }
 }
 
-async function commitStrokeTap(
-  img: HTMLImageElement,
+const FAILED_CHECK_TAP_MSG =
+  "This view failed the consistency check. Return to the previous view to try again.";
+
+function warnIfFailedCheckPage(
   page: Page,
+  opts: UsePlayImageInteractionsOptions,
+): boolean {
+  if (!isFailedCheckPage(page)) return false;
+  opts.setEditVerdictChip({
+    text: FAILED_CHECK_TAP_MSG,
+    revertTo: page.parentId ?? null,
+  });
+  return true;
+}
+
+function buildStrokeTapBody(
+  page: Page,
+  annotated: string,
+  click: NormalizedClick,
   currentImage: string,
   opts: UsePlayImageInteractionsOptions,
-): Promise<void> {
-  const snapPoints = opts.strokePointsRef.current;
-  const release = () => {
-    opts.strokePointsRef.current = [];
-    opts.setStrokeState(null);
-  };
-  const summary = snapPoints.length >= 4 ? summarizeStroke(snapPoints) : null;
-  if (!summary || opts.clickInFlightRef.current || opts.spatialPendingRef.current) {
-    opts.strokeActiveRef.current = false;
-    release();
-    return;
-  }
-  const click = summary.centroid;
-  opts.clickInFlightRef.current = true;
-  const rect = img.getBoundingClientRect();
-  const px = click.x_pct * rect.width;
-  const py = click.y_pct * rect.height;
-  opts.setClickRipple({ xPx: px, yPx: py, key: Date.now() });
-  beginTapMorphFx(opts, { x: px, y: py }, currentImage);
-  const annotated = await annotateStrokeSafely(currentImage, summary, page.nodeId);
-  release();
+): ClientGenerateBody {
   const styleRefUrl = resolveStyleRefUrl(opts.styleAnchor, opts.history);
   const strokeCondition = orderedRefs({
     parent: currentImage,
     style: styleRefUrl !== currentImage ? styleRefUrl : null,
   });
-  void opts.generate({
+  return {
     query: page.query,
     aspect_ratio: "16:9",
     web_search: true,
@@ -589,7 +588,41 @@ async function commitStrokeTap(
         }
       : {}),
     ...(opts.styleAnchor ? { session_style_anchor: opts.styleAnchor.style } : {}),
-  });
+  };
+}
+
+async function commitStrokeTap(
+  img: HTMLImageElement,
+  page: Page,
+  currentImage: string,
+  opts: UsePlayImageInteractionsOptions,
+): Promise<void> {
+  const snapPoints = opts.strokePointsRef.current;
+  const release = () => {
+    opts.strokePointsRef.current = [];
+    opts.setStrokeState(null);
+  };
+  const summary = snapPoints.length >= 4 ? summarizeStroke(snapPoints) : null;
+  const blocked =
+    !summary ||
+    opts.clickInFlightRef.current ||
+    opts.spatialPendingRef.current ||
+    warnIfFailedCheckPage(page, opts);
+  if (blocked) {
+    opts.strokeActiveRef.current = false;
+    release();
+    return;
+  }
+  const click = summary.centroid;
+  opts.clickInFlightRef.current = true;
+  const rect = img.getBoundingClientRect();
+  const px = click.x_pct * rect.width;
+  const py = click.y_pct * rect.height;
+  opts.setClickRipple({ xPx: px, yPx: py, key: Date.now() });
+  beginTapMorphFx(opts, { x: px, y: py }, currentImage);
+  const annotated = await annotateStrokeSafely(currentImage, summary, page.nodeId);
+  release();
+  void opts.generate(buildStrokeTapBody(page, annotated, click, currentImage, opts));
 }
 
 async function handleLifeModeClick(args: {
@@ -727,6 +760,7 @@ async function handleImageClick(
   if (isClickBlocked(opts)) return;
   const click = normalizeClickOnImage(evt, img);
   if (!click) return;
+  if (!opts.inspectMode && warnIfFailedCheckPage(page, opts)) return;
   if (opts.lifeModeRef.current) {
     await handleLifeModeClick({ evt, img, click, page, currentImage, opts, resolveClickRemote });
     return;
@@ -1128,7 +1162,9 @@ export function usePlayImageInteractions(opts: UsePlayImageInteractionsOptions):
       cur.setHoverPos({
         xPx: evt.clientX - rect.left,
         yPx: evt.clientY - rect.top,
-        enterable: isHoverPointEnterable(cur.worldEnabled, cur.geoEntities, activePage, pointer),
+        enterable:
+          !isFailedCheckPage(activePage) &&
+          isHoverPointEnterable(cur.worldEnabled, cur.geoEntities, activePage, pointer),
       });
       if (updateEditDragOverlay(cur, evt, rect) || !pointer || !canHoverPrefetch(cur)) {
         return;

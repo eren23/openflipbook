@@ -433,6 +433,23 @@ async def iter_attempts[ImageT: Rendered](
         )
 
 
+def _attempt_rank(a: Attempt) -> tuple[float, float, float, float, float, float]:
+    """Rank unaccepted attempts by their bottleneck across camera conformance
+    and building identity so a wrong building at eye level cannot beat a
+    faithful attempt."""
+    conf = _score(a.conformance)
+    same = _score(a.same_place)
+    primary = min(conf, same) if a.same_place is not None else conf
+    return (
+        primary,
+        same,
+        conf,
+        _score(a.medium),
+        _score(a.detail),
+        _score(a.interior),
+    )
+
+
 def conclude(attempts: list[Attempt]) -> LoopResult:
     """Keep-best: the first accepted attempt wins; otherwise the best-scoring
     one, with STRICT improvement required to displace an earlier attempt (a
@@ -444,19 +461,7 @@ def conclude(attempts: list[Attempt]) -> LoopResult:
             return LoopResult(image=a.image, best=a, attempts=attempts, accepted=True)
     best = attempts[0]
     for a in attempts[1:]:
-        if (
-            _score(a.conformance),
-            _score(a.same_place),
-            _score(a.medium),
-            _score(a.detail),
-            _score(a.interior),
-        ) > (
-            _score(best.conformance),
-            _score(best.same_place),
-            _score(best.medium),
-            _score(best.detail),
-            _score(best.interior),
-        ):
+        if _attempt_rank(a) > _attempt_rank(best):
             best = a
     return LoopResult(image=best.image, best=best, attempts=attempts, accepted=False)
 
