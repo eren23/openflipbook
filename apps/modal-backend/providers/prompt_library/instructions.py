@@ -77,6 +77,17 @@ def _legacy_zoom_instruction(
     return text.strip()
 
 
+_SOURCE_LABEL = {
+    "map": ("the overhead map", "the overhead map view", "the map", "the map — the place itself."),
+    "ground": ("a ground-level view", "the ground-level view", "the source view", "a ground-level view of the place itself."),
+    "interior": ("an indoor view", "the indoor view", "the current room", "an indoor view of the place itself."),
+}
+
+
+def _source_labels(source_kind: str) -> tuple[str, str, str, str]:
+    return _SOURCE_LABEL.get(source_kind, _SOURCE_LABEL["map"])
+
+
 def _legacy_enter_instruction(
     page_title: str,
     facts: list[str],
@@ -89,6 +100,7 @@ def _legacy_enter_instruction(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    source_kind: str = "map",
 ) -> str:
     title = page_title.strip() or "this place"
     anchor = f'"{title}"'
@@ -114,10 +126,13 @@ def _legacy_enter_instruction(
             "galleries or upper floors)"
         )
     else:
+        not_source = (
+            " and not the overhead map view" if source_kind == "map" else ""
+        )
         text = (
             f"Step INSIDE {anchor} — the place this image shows — and draw the view "
             "from ground level within it. This is the SAME place seen from the "
-            "inside, not a new one and not the overhead map view: keep the exact "
+            f"inside, not a new one{not_source}: keep the exact "
             "architecture, walls, towers, materials, colours and landmarks the "
             "image shows, and reveal what they enclose"
         )
@@ -128,6 +143,7 @@ def _legacy_enter_instruction(
     if surroundings_pov:
         text += _pov_surroundings_text(surroundings, surroundings_behind)
     elif surroundings and surroundings.strip():
+        placed = "the map placed them" if source_kind == "map" else "the parent image had them"
         text += (
             (
                 " Through windows and doorways, keep the neighbours where "
@@ -136,7 +152,7 @@ def _legacy_enter_instruction(
             if interior
             else (
                 " Through openings and beyond the walls, keep the neighbours where "
-                f"the map placed them: {surroundings.strip()}"
+                f"{placed}: {surroundings.strip()}"
             )
         )
         if not text.endswith("."):
@@ -272,14 +288,17 @@ def _lr_consistent_with_map(view: ViewSpec) -> bool:
     return delta <= 45.0
 
 
-def _invariants_sentence(named: list[str], view: ViewSpec) -> str:
+def _invariants_sentence(
+    named: list[str], view: ViewSpec, *, source_kind: str = "map"
+) -> str:
+    _, _, short_noun, _ = _source_labels(source_kind)
     text = (
-        "This is the SAME place as the map, not a new one: keep its "
+        f"This is the SAME place as {short_noun}, not a new one: keep its "
         "architecture and structure shapes, materials, colour palette"
     )
     if named:
         text += ", and exactly these landmarks: " + "; ".join(named[:8])
-    if _lr_consistent_with_map(view):
+    if source_kind == "map" and _lr_consistent_with_map(view):
         return text + ". Keep left/right relations consistent with the map."
     return text + ". Keep their relative positions as seen from this viewpoint."
 
@@ -393,18 +412,20 @@ def _enter_nano(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    source_kind: str = "map",
 ) -> str:
+    source_phrase, _, _, _ = _source_labels(source_kind)
     anchor = f'"{title}"'
     if subject_context and subject_context.strip():
         anchor += f" ({subject_context.strip()})"
     if style_ref:
         text = (
-            f"Image 1 is the overhead map of {anchor}; Image 2 is only a "
+            f"Image 1 is {source_phrase} of {anchor}; Image 2 is only a "
             "style reference — take no content from it. "
         )
         ref_name = "Image 2"
     else:
-        text = f"The provided image is the overhead map of {anchor}. "
+        text = f"The provided image is {source_phrase} of {anchor}. "
         ref_name = "the reference"
     proj = str(view.get("projection") or "")
     if interior:
@@ -412,7 +433,7 @@ def _enter_nano(
         text += " " + _interior_invariants_sentence(named, exterior_appearance)
     else:
         text += _transform_sentence(view)
-        text += " " + _invariants_sentence(named, view)
+        text += " " + _invariants_sentence(named, view, source_kind=source_kind)
     text += _surroundings_sentence(
         surroundings,
         pov=surroundings_pov,
@@ -427,8 +448,15 @@ def _enter_nano(
 
 
 def _gpt_change_sentence(
-    title: str, ctx: str, proj: str, view: ViewSpec, *, interior: bool
+    title: str,
+    ctx: str,
+    proj: str,
+    view: ViewSpec,
+    *,
+    interior: bool,
+    source_kind: str = "map",
 ) -> str:
+    _, from_view_phrase, _, _ = _source_labels(source_kind)
     if interior:
         # INTERIOR ENTERS: the change-first sentence goes INDOORS — the
         # camera doesn't just drop to eye level in front of the facade.
@@ -441,7 +469,7 @@ def _gpt_change_sentence(
         )
     if proj == "eye_level":
         return (
-            "Change only the camera: move it from the overhead map view "
+            f"Change only the camera: move it from {from_view_phrase} "
             "(Image 1) to eye level, about 1.7 m up, standing inside "
             f'"{title}"{ctx}{_facing_fragment(view)}.'
         )
@@ -472,6 +500,7 @@ def _gpt_preserve_sentence(
     *,
     interior: bool,
     exterior_appearance: str | None,
+    source_kind: str = "map",
 ) -> str:
     if interior:
         return _interior_invariants_sentence(named, exterior_appearance)
@@ -481,7 +510,7 @@ def _gpt_preserve_sentence(
     )
     if named:
         text += f", this exact landmark set ({'; '.join(named[:8])})"
-    if _lr_consistent_with_map(view):
+    if source_kind == "map" and _lr_consistent_with_map(view):
         return text + ", and their left/right relations as the map implies."
     return text + ", and their relative positions as seen from this viewpoint."
 
@@ -528,21 +557,29 @@ def _enter_gpt(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    source_kind: str = "map",
 ) -> str:
+    _, _, _, gpt_ref_phrase = _source_labels(source_kind)
     proj = str(view.get("projection") or "")
     ctx = (
         f" ({subject_context.strip()})"
         if subject_context and subject_context.strip()
         else ""
     )
-    change = _gpt_change_sentence(title, ctx, proj, view, interior=interior)
-    refs = "Image 1 is the map — the place itself."
+    change = _gpt_change_sentence(
+        title, ctx, proj, view, interior=interior, source_kind=source_kind
+    )
+    refs = f"Image 1 is {gpt_ref_phrase}"
     ref_name = "the reference"
     if style_ref:
         refs += " Image 2 is a style reference only — take no content from it."
         ref_name = "Image 2"
     preserve = _gpt_preserve_sentence(
-        named, view, interior=interior, exterior_appearance=exterior_appearance
+        named,
+        view,
+        interior=interior,
+        exterior_appearance=exterior_appearance,
+        source_kind=source_kind,
     )
     text = f"{change} {refs} {preserve}"
     text += _gpt_surroundings_sentence(
@@ -888,6 +925,7 @@ def build_enter_instruction(
     surroundings_behind: str | None = None,
     interior: bool = False,
     exterior_appearance: str | None = None,
+    source_kind: str = "map",
 ) -> str:
     """Enter: a view CHANGE that keeps the place. view=None -> today's exact
     string. All four projections are honored — top_down renders the place as
@@ -907,6 +945,7 @@ def build_enter_instruction(
             surroundings_behind=surroundings_behind,
             interior=interior,
             exterior_appearance=exterior_appearance,
+            source_kind=source_kind,
         )
     title = page_title.strip() or "this place"
     named = [f.strip() for f in facts if f and f.strip()]
@@ -929,6 +968,7 @@ def build_enter_instruction(
             surroundings_behind=surroundings_behind,
             style_ref=style_ref,
             interior=interior, exterior_appearance=exterior_appearance,
+            source_kind=source_kind,
         )
     return _enter_nano(
         title, named,
@@ -938,6 +978,7 @@ def build_enter_instruction(
         surroundings_behind=surroundings_behind,
         style_ref=style_ref,
         interior=interior, exterior_appearance=exterior_appearance,
+        source_kind=source_kind,
     )
 
 
