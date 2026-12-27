@@ -5,12 +5,16 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { clear, country, global, house, inBox, land, inside } from "./rules.mjs";
 import { places } from "./places.mjs";
+import { slopes } from "./floors.mjs";
+import { drawBlock, mesher } from "./mesh.mjs";
+import { gunzipSync } from "node:zlib";
 
 // Any built place can be tested: CITY=<folder> node --test rules.test.mjs
 // The usual one costs nothing: cd apps/modal-backend && python -m city.mock .city-builds/small
 const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));
 const city = JSON.parse(readFileSync(FOLDER + "/city.json", "utf8")),
-  L = land(city),
+  rise = city.terrain ? slopes(city.terrain, gunzipSync(readFileSync(FOLDER + "/terrain.bin"))) : undefined,
+  L = land(city, rise),
   wet = (x, z) => city.water.reduce((on, q) => on !== inside(q, x, z), false);
 
 test("each house is the same in any order", () => {
@@ -26,6 +30,20 @@ test("every house has one door, and its windows do not touch each other", () => 
       const row = h.holes.filter((o) => o.level === l).sort((a, b) => a.m - b.m);
       for (let i = 1; i < row.length; i++) assert.ok(row[i].m - row[i].w / 2 > row[i - 1].m + row[i - 1].w / 2 + 0.1, String(h.part));
       for (const o of row) assert.ok(Math.abs(o.m) + o.w / 2 < h.f / 2 - 0.08 && o.y1 < h.levels[l].y1 - h.levels[l].y0 - 0.2);
+    }
+  }
+});
+test("a town with flat roofs has no ridge, no dormer and no chimney", () => {
+  const flat = { ...city, districts: city.districts.map((d) => ({ ...d, look: { ...d.look, pitch: [0, 0], flat: true } })) },
+    F = land(flat, rise),
+    M = mesher();
+  for (const q of city.houses) {
+    const own = q.slice(0, 8), // a house that nobody saw in the painting
+      seen = q.with(10, 0);
+    for (const h of [house(own, F), house(seen, F)]) {
+      assert.deepEqual([h.roof.rise, h.dormers, h.chimneys], [0, 0, 0]);
+      drawBlock(M, h);
+      assert.ok(M.peak() < h.ground + h.top + 0.2, "a low wall around the roof, and nothing above it");
     }
   }
 });
@@ -60,7 +78,25 @@ test("the ground has no steps, and streets are easy to climb", () => {
     }
   /* a beach goes down to the water */ assert.ok(steep < 0.16, "steepest street " + steep.toFixed(3));
   for (let x = -3000; x < 3000; x += 37)
-    for (let z = -2500; z < 2500; z += 41) assert.ok(Math.abs(L.height(x, z) - L.height(x + 1, z)) < 0.75, `${x} ${z}`);
+    for (let z = -2500; z < 2500; z += 41)
+      assert.ok(Math.abs(L.height(x, z) - L.height(x + 1, z)) < (L.rise(x, z) > 0.1 ? 2.5 : 0.75), `${x} ${z}`);
+});
+test("nobody builds a house or a field on a mountain", { skip: !city.terrain }, () => {
+  const { x, z, cell, wide } = city.terrain,
+    C = country(city, L),
+    high = [];
+  for (let i = 0; i < 400 * wide; i += 7) {
+    const at = [x + (i % wide) * cell, z + Math.floor(i / wide) * cell];
+    if (L.rise(...at) > 3) high.push(at);
+  }
+  assert.ok(high.length > 30, "there are mountains");
+  for (const at of high)
+    assert.ok(Math.abs(L.height(...at) - land(city).height(...at) - L.rise(...at)) < 1e-6, "the ground is that much higher");
+  for (const k of new Set(high.map((p) => p.map((v) => Math.floor(v / 128)).join(":")))) {
+    const { houses, fields } = C.cell(...k.split(":").map(Number), 128);
+    for (const h of houses) assert.ok(L.rise(h[0] / 10, h[1] / 10) < 1, "a house");
+    for (const f of fields) if (f.tint === undefined) assert.ok(L.rise(f.x, f.z) < 1, "a field");
+  }
 });
 test("the country is the same from every side, has roads from each gate and dry houses", () => {
   const a = country(city, L),
@@ -81,6 +117,23 @@ test("the country is the same from every side, has roads from each gate and dry 
         assert.ok(L.river(q[0] / 10, q[1] / 10) > 10 && L.outside(q[0] / 10, q[1] / 10) > 30);
       }
   assert.ok(sea || homes > 100, homes + " homes");
+});
+test("a forest at the edge of the picture goes on behind it", () => {
+  const { edge, kinds, trees } = city.forest,
+    C = country(city, L),
+    behind = (on) =>
+      edge
+        .filter((p) => p[2] === on)
+        .flatMap(([x, z]) => {
+          const l = Math.hypot(x, z),
+            far = [x, z].map((v) => v * (1 + 70 / l));
+          return L.outside(...far) > 40 && L.river(...far) > 40 ? C.cell(Math.floor(far[0] / 32), Math.floor(far[1] / 32), 32).trees : [];
+        });
+  assert.ok(trees.length > 500 && trees.every((t) => kinds.includes(t[3])));
+  const more = behind(1).filter((t) => t[4]);
+  assert.ok(more.length > 50 && more.every((t) => kinds.includes(t[3])), more.length + " trees behind the forest");
+  const open = behind(0);
+  assert.ok(open.filter((t) => t[4]).length < 0.2 * more.length, "no forest behind the open land");
 });
 test("each gate of a walled place and each public building stands at a street or a square, with no house in between", () => {
   const list = places(city, L),

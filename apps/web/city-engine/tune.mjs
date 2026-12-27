@@ -3,12 +3,15 @@
 import { MEAN } from "./rules.mjs";
 
 export const NAMES = ["", "walls", "roofs", "paving", "green", "sand", "water"],
+  LEAVES = 91,
   MEADOW = 92,
   FLAGS = 93,
+  CRAG = 94,
   DARK = 250,
   BRIGHT = 251,
   FIRST = 7; // numbers in the picture "seen". 7 and more: the 3D bodies. DARK and BRIGHT: roofs in the shade and in the sun
-const GROUND = ["walls", "roofs", "paving", "green", "sand", "water", "meadow", "flags"],
+const GROUND = ["walls", "roofs", "paving", "green", "sand", "water", "leaves", "meadow", "flags", "crag"],
+  OTHER = { [LEAVES]: "leaves", [MEADOW]: "meadow", [FLAGS]: "flags", [CRAG]: "crag" },
   clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
   gmean = (a) => Math.exp(a.reduce((s, v) => s + Math.log(v), 0) / a.length),
   each = (f) => [0, 1, 2].map(f),
@@ -36,7 +39,7 @@ export function groups(seen) {
     if (k === DARK || k === BRIGHT) {
       put(k === DARK ? "dark" : "bright", i);
       put("roofs", i);
-    } else put(k === MEADOW ? "meadow" : k === FLAGS ? "flags" : (NAMES[k] ?? k - FIRST), i);
+    } else put(OTHER[k] ?? NAMES[k] ?? k - FIRST, i);
   });
   return out;
 }
@@ -66,7 +69,6 @@ export function first(city) {
   return {
     ...Object.fromEntries(GROUND.map((n) => [n, [1, 1, 1]])),
     plaster: [0.62, 0.62, 0.62],
-    leaves: [1, 1, 1],
     bodies: (city.models ?? []).map(() => [0.5, 0.5, 0.5]),
     light: 1,
     soft: [city.scene.soft ?? 1].flat(),

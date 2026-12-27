@@ -106,14 +106,18 @@ class Camera:
             -1,
         )
 
-    def ground(
-        self, x: np.ndarray | float, y: np.ndarray | float, up: np.ndarray | float = 0.0
-    ) -> np.ndarray:
+    def ray(self, x: np.ndarray | float, y: np.ndarray | float) -> np.ndarray:
+        """The direction in which the painter sees a pixel."""
         x, y = np.asarray(x, float), np.asarray(y, float)
-        d = (
+        return (
             np.stack([(x - self.w / 2) / self.f, (self.h / 2 - y) / self.f, np.ones_like(x)], -1)
             @ self.axes
         )
+
+    def ground(
+        self, x: np.ndarray | float, y: np.ndarray | float, up: np.ndarray | float = 0.0
+    ) -> np.ndarray:
+        d = self.ray(x, y)
         return self.at + d * ((up - self.at[1]) / d[..., 1])[..., None]
 
 

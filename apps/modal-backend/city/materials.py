@@ -4,12 +4,13 @@ from typing import Any
 
 import numpy as np
 
-PLASTER, LEAVES, MEADOW, FLAGS = (
+PLASTER, LEAVES, MEADOW, FLAGS, CRAG = (
     90,
     91,
     92,
     93,
-)  # walls of houses, trees, the land just outside the wall, large light stones on the ground
+    94,
+)  # walls of houses, trees, the land just outside the wall, large light stones on the ground, mountains
 CLASSES = ("", "walls", "roofs", "paving", "green", "sand", "water", "bodies")
 
 

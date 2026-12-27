@@ -1,4 +1,4 @@
-// Floors above the ground and places that are closed, read from a picture: red is the height in steps (green up to 127 is its high part), green above 127 says closed, blue says that it is a hill and no landmark. No drawing here.
+// Floors above the ground and places that are closed, read from a picture: red is the height in steps (green up to 127 is its high part), green above 127 says closed, blue above 127 says that it is a hill and no landmark, and 64 that a visitor may arrive on this wild ground. No drawing here.
 const TALL = 0.9,
   STEEP = 1.35; // you climb stairs of 0.6 m on each 0.5 m, and no wall
 export function floors(info, data, wide) {
@@ -32,6 +32,11 @@ export function floors(info, data, wide) {
       j = Math.floor((z - info.z) / info.cell);
     return on(i, j) && data[put(i, j) + 2] > 127;
   }; // a garden, a hill or a stair, and no floor of a landmark
+  const wild = (x, z) => {
+    const i = Math.floor((x - info.x) / info.cell),
+      j = Math.floor((z - info.z) / info.cell);
+    return on(i, j) && (data[put(i, j) + 2] & 64) > 0;
+  };
   const wall = (x, z) => {
     const y = up(x, z);
     let m = 0;
@@ -44,6 +49,23 @@ export function floors(info, data, wide) {
       w = wall(x1, z1);
     return (a + b < 0.05 || Math.abs(a - b) <= 0.03 + STEEP * Math.hypot(x1 - x0, z1 - z0)) && (w < TALL || w <= wall(x0, z0));
   };
-  return { up, shut, made, step, tight: (x, z) => wall(x, z) >= TALL };
+  return { up, shut, made, wild, step, tight: (x, z) => wall(x, z) >= TALL };
 }
-export const FLAT = { up: () => 0, shut: () => false, made: () => false, step: () => true, tight: () => false };
+export const FLAT = { up: () => 0, shut: () => false, made: () => false, wild: () => false, step: () => true, tight: () => false };
+
+// Mountains: meters above the usual ground, between the numbers of a map. bytes: whole numbers of 16 bits, "wide" of them in each row
+export function slopes({ x: x0, z: z0, cell, step, wide }, bytes) {
+  const H = new Int16Array(Uint8Array.from(bytes).buffer),
+    rows = H.length / wide;
+  return (x, z) => {
+    const a = (x - x0) / cell,
+      b = (z - z0) / cell,
+      i = Math.floor(a),
+      j = Math.floor(b);
+    if (i < 0 || j < 0 || i >= wide - 1 || j >= rows - 1) return 0;
+    const u = a - i,
+      v = b - j,
+      n = j * wide + i;
+    return ((H[n] * (1 - u) + H[n + 1] * u) * (1 - v) + (H[n + wide] * (1 - u) + H[n + wide + 1] * u) * v) * step;
+  };
+}

@@ -6,6 +6,7 @@ The ground is a grid of small squares: top() asks for each square which pixel of
 
 import hashlib
 import json
+import math
 from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
@@ -49,6 +50,21 @@ def join(shapes: list) -> Any:
     return unary_union([s for s in shapes if not s.is_empty]) if shapes else MultiPolygon()
 
 
+def raster(shape: Any, zero: Any, size: tuple, cell: float) -> np.ndarray:
+    """The squares of a grid that lie in these polygons. zero: the corner of the first square."""
+    im = Image.new("1", size[::-1])
+    d = ImageDraw.Draw(im)
+
+    def at(ring):
+        return [tuple(q) for q in (np.array(ring.coords)[:, :2] - zero) / cell - 0.5]
+
+    for p in parts(shape):
+        d.polygon(at(p.exterior), fill=1)
+        for hole in p.interiors:
+            d.polygon(at(hole), fill=0)
+    return np.asarray(im)
+
+
 def called(name: str, own: str, most: int = 40) -> str:
     """The name of the whole place. The app may send the whole sentence that a person typed: the picture then has a better one."""
     best = name if name and len(name) <= most else own or name or "This place"
@@ -66,6 +82,24 @@ def title(look: str) -> str:
     return " ".join(words) or "Landmark"
 
 
+def blind(label: np.ndarray, inner: Sequence[float], printed: Sequence[Sequence[float]]) -> Any:
+    """Work pixels that show no place: the paper around the painted land, and what is printed over it (legend, compass). inner, printed: boxes in work pixels."""
+    h, w = label.shape
+
+    def cut(b):
+        x0, y0, x1, y1 = (round(float(v)) for v in b)
+        return slice(max(0, y0), min(h, y1)), slice(max(0, x0), min(w, x1))
+
+    m = np.ones((h, w), bool)
+    m[cut(inner)] = False
+    for b in printed:
+        # a box of half the picture is a frame, and not a legend
+        if (b[2] - b[0]) * (b[3] - b[1]) < 0.25 * h * w:
+            m[cut(b)] |= label[cut(b)] == NUMBER["outside"]
+    # the pixels at its edge have the color of the paper and of the land
+    return nd.distance_transform_edt(~m) <= max(2, 0.004 * w) if m.any() else m
+
+
 class City:
     """One painted place with its camera, masks and ground grid."""
 
@@ -77,6 +111,8 @@ class City:
 
         job, self.plan, marks = read("job.json"), read("plan.json"), read("marks.json")
         self.place = self.plan["place"]
+        self.flat = self.place.get("roof_shape") == "flat"
+        self.places = job.get("places") or [] if (self.dir / "map.png").exists() else []
         self.name = called(job.get("name", ""), self.place["title"])
         self.outside = job.get("outside") or OUTSIDE[self.place["outside"]]
         self.seed = (
@@ -94,6 +130,16 @@ class City:
         self.big = Image.open(clean if clean.exists() else self.dir / "city.png").convert("RGB")
         self.art = np.asarray(self.big.resize((self.w, self.h), Image.BOX))
         self.label = classes(result(self.dir, "areas", "*.png"), self.size)
+        self.inner = self.inside()
+        self.blind = blind(
+            self.label,
+            [v * K for v in self.inner],
+            [[v * K for v in t["box"]] for t in self.things("lettering")],
+        )
+        self.art, self.label = (
+            a[tuple(nd.distance_transform_edt(m, return_distances=False, return_indices=True))]
+            for a, m in ((self.art, self.blind[::K, ::K]), (self.label, self.blind))
+        )  # the place goes on there as it is beside it
         self.data = {"camera": camera, "landmarks": [self.mark(m) for m in marks]}
         self.frame([-10, -10, 10, 10])
 
@@ -106,7 +152,12 @@ class City:
             (np.arange(self.shape[1]) + 0.5) * CELL + x0,
             (np.arange(self.shape[0]) + 0.5) * CELL + z0,
         )
-        self._at = {}
+        self.lift(np.zeros(self.shape))
+
+    def lift(self, rise: np.ndarray) -> None:
+        """The ground is not flat: meters above the flat ground for each square."""
+        self.rise = rise
+        self._at: dict = {}
 
     # ---- plan of the vision model
     def things(self, kind: str) -> list[dict]:
@@ -117,6 +168,13 @@ class City:
             for t in self.plan["things"]
             if t["kind"] == kind
         ]
+
+    def inside(self) -> list[float]:
+        """The part of the painting that shows the place, without a painted frame: left, top, right, bottom in pixels."""
+        b = np.clip(self.place.get("inside") or [0, 0, 1000, 1000], 0, 1000)
+        if min(b[2] - b[0], b[3] - b[1]) < 500:  # nobody paints a frame that wide
+            b = np.array([0, 0, 1000, 1000])
+        return (b / 1000 * [self.w, self.h, self.w, self.h]).tolist()
 
     def numbers(self, *kinds: str) -> list[int]:
         return [i for i, t in enumerate(self.plan["things"]) if t["kind"] in kinds]
@@ -203,7 +261,7 @@ class City:
     def pixels(self, up: float = 0.0) -> tuple:
         """Work pixel that shows each square of the ground, when the ground lies "up" metres higher."""
         if up not in self._at:
-            s = self.cam.see(np.stack([self.gx, np.full_like(self.gx, up), self.gz], -1)) * K
+            s = self.cam.see(np.stack([self.gx, self.rise + up, self.gz], -1)) * K
             u, v = s[..., 0].astype(int), s[..., 1].astype(int)
             ok = (u >= 0) & (v >= 0) & (u < self.size[0]) & (v < self.size[1])
             self._at[up] = np.where(ok, u, 0), np.where(ok, v, 0), ok
@@ -219,6 +277,22 @@ class City:
     def cell(self, x: float, z: float) -> tuple[int, int]:
         return int((z - self.zero[1]) / CELL), int((x - self.zero[0]) / CELL)
 
+    def height(self, p: np.ndarray) -> np.ndarray:
+        """Meters of the ground at these places (x, y, z), 0 outside the grid."""
+        i, j = (((p[..., k] - self.zero[n]) / CELL).astype(int) for k, n in ((2, 1), (0, 0)))
+        ok = (i >= 0) & (j >= 0) & (i < self.shape[0]) & (j < self.shape[1])
+        return np.where(ok, self.rise[np.where(ok, i, 0), np.where(ok, j, 0)], 0.0)
+
+    def foot(self, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+        """The places on the ground (x, y, z) that these pixels of the painting show, also on a mountain."""
+        p = self.cam.ground(u, v)
+        most = float(self.rise.max())
+        for up in np.linspace(0, most, min(48, math.ceil(most)) + 1)[1:]:
+            q = self.cam.ground(u, v, up)
+            on = self.height(q) >= up  # the last one is the nearest one to the painter
+            p[on] = q[on]
+        return p
+
     def shapes(
         self, grid: np.ndarray, smooth: float = 1.0, least: float = 12.0, simple: float = 0.4
     ) -> Any:
@@ -233,17 +307,7 @@ class City:
 
     def grid(self, shape: Any, grow: float = 0.0) -> np.ndarray:
         """Polygons in metres -> grid of the ground."""
-        im = Image.new("1", self.shape[::-1])
-        d = ImageDraw.Draw(im)
-
-        def at(ring):
-            return [tuple(q) for q in (np.array(ring.coords)[:, :2] - self.zero) / CELL - 0.5]
-
-        for p in parts(shape.buffer(grow) if grow else shape):
-            d.polygon(at(p.exterior), fill=1)
-            for hole in p.interiors:
-                d.polygon(at(hole), fill=0)
-        return np.asarray(im)
+        return raster(shape.buffer(grow) if grow else shape, self.zero, self.shape, CELL)
 
     # ---- landmarks
     def landmarks(self) -> list[dict]:

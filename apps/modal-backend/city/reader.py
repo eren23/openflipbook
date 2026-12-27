@@ -24,7 +24,7 @@ KINDS = {
     "small building": "a small special building or thing that is no ordinary house: kiosk, small tower, fountain, statue, well, crane",
     "terrace": "a garden or field that rises in steps",
     "park": "a lawn, a garden or a group of trees with a clear edge",
-    "hill": "a hill, rock or cliff that stands clearly higher than the ground around it",
+    "hill": "a hill, rock or cliff with buildings on it, or a rock in the water",
     "boat": "each boat or ship",
     "pier": "each pier or jetty",
     "district": "a part of the town that has a name in the picture, or whose houses look clearly different from the others (color, density, state)",
@@ -80,12 +80,14 @@ STYLES = [
     "sunny",
 ]
 SIDES = ["down", "left", "right", "up", "unclear"]
+TREES = ["round", "pointed", "palms", "mixed", "none"]
 BOX = {
     "type": "array",
     "items": {"type": "integer"},
     "description": "left, top, right, bottom, each from 0 to 1000",
 }
 TEXT_ = {"type": "string"}
+LIST = {"type": "array", "items": TEXT_}
 
 
 def words(*names: str, **more: dict) -> dict:
@@ -111,11 +113,14 @@ SCHEMA = words(
             like=one_of(LIKE),
             style=one_of([*STYLES, "none"]),
             front=one_of(SIDES),
+            call=TEXT_,
             box=BOX,
         ),
     },
     circles={"type": "array", "items": words("what", box=BOX)},
     houses={"type": "array", "items": BOX},
+    trees={"type": "array", "items": BOX},
+    mountains={"type": "array", "items": BOX},
     place=words(
         "title",
         "intro",
@@ -131,11 +136,16 @@ SCHEMA = words(
         water_kind=one_of(["river", "sea", "lake", "river and sea", "none"]),
         style=one_of(STYLES),
         floors={"type": "integer"},
+        roof_shape=one_of(["pitched", "flat"]),
         street_ground=one_of(["stone", "sand or earth", "grass", "bare paper"]),
         outside=one_of(["fields", "sea", "forest", "desert", "bare paper", "clouds"]),
+        inside=BOX,
+        tree_shape=one_of(TREES),
+        forest_shape=one_of(TREES),
         sun_from=one_of(["left", "right", "behind the viewer", "ahead", "unclear"]),
         hour={"type": "integer"},
     ),
+    names=words(first=LIST, last=LIST, streets=LIST),
 )
 TEXT = (
     """This is a picture of a whole place. A program will build it as a 3D world, so it needs every special thing with its place in the picture. Do not list ordinary houses, single trees or streets.
@@ -152,15 +162,23 @@ For each thing:
 - like: the usual kind of building that is nearest to it, for landmarks and small buildings, else "none".
 - style: for districts and villages the style of the houses that fits best, else "none".
 - front: the side of the picture that its main entrance looks to, else "unclear".
+- call: for each landmark, gate, bridge, square, park, district and village without a written name: what the people there call it, in at most 3 words. The name says what the thing is, like "Gull Bridge" for a bridge. Else an empty string.
 Go around the picture once in the order of a clock for the towers of the wall, so that none is missing and none is there twice. Do not invent anything that you cannot see.
 
 circles: up to 8 things that are round in the world and lie flat (round plaza, rim of a round building, round tower top, pond), with the box of the whole ellipse. Not the compass or other lettering.
 houses: the boxes of 10 single ordinary houses whose foot nobody hides: 5 from the far part of the place and 5 from the near part.
+trees: the boxes of up to 6 single trees of the usual size, each from its foot to its top: from the edge of the dense forest when there is one. An empty list when no tree can be seen alone.
+mountains: up to 40 boxes, one for each single mountain, peak or hill without buildings, from its foot to its top, the nearest first. An empty list when the land is flat.
 
 place:
 - title: the name of the whole place when the picture gives it, else a plain name of 2 to 4 words for what you see. intro: one sentence of at most 22 words that makes a visitor curious, only from what you see.
 - wall, water, house_walls, house_roofs, streets: material and color of each in at most 8 words, "none" if there is none.
-- floors: floors of the usual house. hour: the hour of the day (0 to 23) that fits the light, 13 when the picture has no special light."""
+- inside: the box of the painted land itself: without a painted frame, paper edge or title bar around it, and without sky above it. 0, 0, 1000, 1000 when the picture has none of these.
+- tree_shape: the shape of single trees in and near the town. forest_shape: the shape of the trees in the dense forest. "none" when there are no such trees.
+- floors: floors of the usual house. roof_shape: "flat" only when most of the usual houses have a flat roof that one can stand on. hour: the hour of the day (0 to 23) that fits the light, 13 when the picture has no special light.
+
+names: for the people and the streets of this place. They fit its climate, its buildings and the names that are written in the picture, and they come from no book, film or game.
+- first: 40 first names. last: 30 family names. streets: 24 names of streets, the main street first."""
 )
 
 
@@ -170,14 +188,17 @@ People already know these places of the picture by name. Each one that you can s
 """
 
 
-def question(places: list[dict]) -> str:
-    """places: what the app knows in this picture, with boxes as shares of it."""
+MOVED = "The picture was painted after a map. The boxes are from the map, and each place can have moved a little.\n"
+
+
+def question(places: list[dict], moved: bool = False) -> str:
+    """places: what the app knows in this picture, with boxes as shares of it. moved: the boxes belong to the map that the picture was painted after."""
     lines = [f"- {p['name']}: {[round(v * 1000) for v in p['box']]}" for p in places]
-    return TEXT + KNOWN + "\n".join(lines) if lines else TEXT
+    return TEXT + KNOWN + MOVED * moved + "\n".join(lines) if lines else TEXT
 
 
 def named(things: list[dict], places: list[dict], least: float = 0.35) -> list[dict]:
-    """The app and the builder must call a place by the same name: a thing in the box of a known place takes its name. The best pair comes first."""
+    """The app and the builder must call a place by the same name: a thing in the box of a known place takes its name. The best pair comes first. A thing without a name gets the one that the model made for it."""
     used = {t["name"] for t in things}
     pairs = [
         (same(t["box"], [v * 1000 for v in p["box"]]), i, p["name"])
@@ -189,7 +210,11 @@ def named(things: list[dict], places: list[dict], least: float = 0.35) -> list[d
     for share, i, name in sorted(pairs, reverse=True):
         if share >= least and i not in new and name not in new.values():
             new[i] = name
-    return [{**t, "name": new.get(i, t["name"])} for i, t in enumerate(things)]
+    return [
+        {k: v for k, v in t.items() if k != "call"}
+        | {"name": new.get(i) or t["name"] or t.get("call", "")}
+        for i, t in enumerate(things)
+    ]
 
 
 def enlarge(folder: Path, orders: Orders) -> tuple[int, int]:
@@ -212,12 +237,12 @@ def enlarge(folder: Path, orders: Orders) -> tuple[int, int]:
     return im.size
 
 
-def read(folder: Path, orders: Orders, places: list[dict]) -> None:
+def read(folder: Path, orders: Orders, places: list[dict], moved: bool = False) -> None:
     """The answer of the model goes to plan.json."""
     answer = orders.ask(
         "plan",
         MODEL,
-        question(places),
+        question(places, moved),
         [folder / "city-2k.jpg"],
         max_tokens=24000,
         schema=SCHEMA,

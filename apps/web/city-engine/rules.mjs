@@ -54,8 +54,8 @@ const wave = (x, z) =>
   11 * Math.sin(x / 520 + z / 610 + 2) +
   2 * Math.sin(z / 61 + 1) * Math.sin(x / 73);
 
-export function land(city) {
-  // hills, water and the edge of the city are data: rings of points in metres
+export function land(city, rise = () => 0) {
+  // hills, water and the edge of the city are data: rings of points in metres. rise: the height of the mountains (floors.mjs)
   const [gx, gz, gw, gh] = city.ground,
     { hills, water, wall, edge = wall, stream: way } = city,
     beach = city.scene?.beach,
@@ -103,7 +103,8 @@ export function land(city) {
     return Math.abs(z - stream(x)) / Math.hypot(1, slope) - way.half;
   }; // metres to the water, negative in it
   let tall = 1;
-  function raw(x, z) {
+  const raw = (x, z) => base(x, z) + rise(x, z);
+  function base(x, z) {
     let h = 0.15;
     for (const [a, b, w, t] of hills) h += tall * t * Math.exp(-((x - a) ** 2 + (z - b) ** 2) / (2 * w * w));
     const o = outside(x, z),
@@ -175,7 +176,7 @@ export function land(city) {
         return clamp(raw(x, z), lo, hi);
       }
     : raw;
-  return { height, outside, river, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country };
+  return { height, rise, outside, river, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country };
 }
 
 // ---- houses
@@ -314,7 +315,7 @@ export function house(q, land) {
     front = seen ? q[8] === 0 : own,
     span = front ? f : d + o,
     pitch = r.in(...s.pitch),
-    rise = seen ? ((span / 2) * q[10]) / 100 : clamp((span / 2) * pitch, 1.5, front ? 5 : 5.6);
+    rise = seen ? ((span / 2) * q[10]) / 100 : pitch ? clamp((span / 2) * pitch, 1.5, front ? 5 : 5.6) : 0; // 0: a flat roof
   const cover = q[11] ? 2 : red === 2 ? 6 : red === 1 ? 2 : r.is(s.thatch) ? 7 : red === 0 && r.is(s.slate) ? 6 : 2; // 0: the style decides, 1: tiles, 2: slate, 3: thatch or tiles
   return {
     x,
@@ -363,8 +364,8 @@ export function house(q, land) {
           ],
         )
       : null,
-    dormers: !front && f > 6 && r.is(0.42) ? r.int(1, f > 8.5 ? 2 : 1) : 0,
-    chimneys: r.is(0.86) ? (f > 8 && r.is(0.4) ? 2 : 1) : 0,
+    dormers: rise && !front && f > 6 && r.is(0.42) ? r.int(1, f > 8.5 ? 2 : 1) : 0,
+    chimneys: rise && r.is(0.86) ? (f > 8 && r.is(0.4) ? 2 : 1) : 0,
     lamp: r.is(s.lamps) || shop,
     stuff: r.is(s.things) ? r.int(1, 3) : 0,
     sign: shop || r.is(0.04) ? r.int(6, 7) : -1,
@@ -511,10 +512,14 @@ export function site(i, j) {
 export function country(city, land) {
   const own = city.painted,
     seen = (x, z) => own && inside(own.area, x, z); // the land that the painting shows: its houses, fields and trees stand where the painter put them, and no others
-  const free = (s) => land.outside(s.x, s.z) > 190 && land.river(s.x, s.z) > 95,
+  const level = (x, z, w = 0, h = 0) =>
+    Math.max(...[-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => land.rise(x + i * w, z + j * h)))) < 0.5; // no mountain here
+  const free = (s) => land.outside(s.x, s.z) > 190 && land.river(s.x, s.z) > 95 && level(s.x, s.z),
     wet = (a, b) => {
-      for (let t = 0; t <= 1; t += 0.04)
-        if (land.river(mix(a.x, b.x, t), mix(a.z, b.z, t)) < 12 || land.outside(mix(a.x, b.x, t), mix(a.z, b.z, t)) < 22) return true;
+      for (let t = 0; t <= 1; t += 0.04) {
+        const at = [mix(a.x, b.x, t), mix(a.z, b.z, t)];
+        if (land.river(...at) < 12 || land.outside(...at) < 22 || !level(...at)) return true;
+      }
       return false;
     };
   const bend = (a, b, k) => {
@@ -655,6 +660,7 @@ export function country(city, land) {
           seen(hx, hz) ||
           land.river(hx, hz) < 16 ||
           land.outside(hx, hz) < 40 ||
+          !level(hx, hz, 5, 5) ||
           off(hx, hz, list) < Math.min(f, d) / 2 + 0.2 ||
           out.some((h) => Math.hypot(h[0] / 10 - hx, h[1] / 10 - hz) < R + Math.hypot(h[3], h[4]) / 200)
         )
@@ -674,6 +680,15 @@ export function country(city, land) {
     hamlets.set(k, out);
     return out;
   }
+  const beside = (x, z) => {
+    // the forest that the painting shows at its edge goes on behind it
+    const { edge = [], apart, size, kinds } = city.forest ?? {},
+      far = Math.max(0, land.outside(x, z));
+    if (!edge.length || far > 420 + 90 * Math.sin(x / 70) + 90 * Math.sin(z / 90)) return null;
+    const near = (p) => Math.hypot(p[0] - x, p[1] - z),
+      best = edge.reduce((a, b) => (near(b) < near(a) ? b : a));
+    return best[2] ? { kinds, apart: apart * (1 + far / 200), size: size * (1 + far / 500) } : null; // farther away fewer and larger trees look the same
+  };
   function cell(cx, cz, S) {
     // what stands in one square of the country
     const x0 = cx * S,
@@ -698,7 +713,8 @@ export function country(city, land) {
       for (const [x, z, w, h, a, tint] of own.fields) if (here(x, z)) fields.push({ x, z, w, h, a, kind: 3, tint });
       for (const [x, z, s] of own.trees) if (here(x / 10, z / 10) && clear(x / 10, z / 10, 1.6)) trees.push([x / 10, z / 10, s / 100, 0]);
     }
-    const wood = Math.sin(mx / 430 + 1) + Math.sin(mz / 370 - 2) + Math.sin((mx + mz) / 690); // woods, fields and meadows change over a few hundred metres
+    const forest = beside(mx, mz),
+      wood = forest ? 2 : Math.sin(mx / 430 + 1) + Math.sin(mz / 370 - 2) + Math.sin((mx + mz) / 690); // woods, fields and meadows change over a few hundred metres
     if (wood < 0.7)
       for (let i = 0; i < 2; i++)
         for (let j = 0; j < 2; j++) {
@@ -713,25 +729,27 @@ export function country(city, land) {
             !seen(x, z) &&
             land.outside(x, z) > (city.scene?.fields ?? 45) &&
             land.river(x, z) > 60 &&
+            level(x, z, w, h) &&
             off(x, z, list) > Math.max(w, h) * 1.25 &&
             !houses.some((q) => Math.hypot(q[0] / 10 - x, q[1] / 10 - z) < Math.max(w, h) + 9)
           )
             fields.push({ x, z, w, h, a, kind });
         }
-    const many = wood > 0.9 ? (S * S) / 46 : (S * S) / 620;
+    const many = forest ? (S * S) / forest.apart ** 2 : wood > 0.9 ? (S * S) / 46 : (S * S) / 620;
     for (let i = 0; i < many; i++) {
       const x = x0 + r() * S,
         z = z0 + r() * S,
-        s = r.in(0.7, 1.5);
+        s = forest ? forest.size * r.in(0.8, 1.2) : r.in(0.7, 1.5);
       if (
         !seen(x, z) &&
-        land.outside(x, z) > 16 &&
+        land.outside(x, z) > (forest ? 1 : 16) &&
         land.river(x, z) > 7 &&
+        land.rise(x, z) < (forest ? 25 : 0.5) &&
         off(x, z, list) > 1.6 &&
         !fields.some((q) => Math.abs(x - q.x) < q.w + 2 && Math.abs(z - q.z) < q.h + 2) &&
         !houses.some((q) => Math.hypot(q[0] / 10 - x, q[1] / 10 - z) < 8)
       )
-        trees.push([x, z, s, r.is(0.3) ? 1 : 0]);
+        trees.push(forest ? [x, z, s, r.pick(forest.kinds), true] : [x, z, s, r.is(0.3) ? 1 : 0]);
     }
     const rocks = city.scene?.rocks ?? 0;
     if (rocks)

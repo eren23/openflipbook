@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from city.areas import AREAS
-from city.finder import SIDE, across, pieces
+from city.finder import MASKS, SIDE, across, pieces
 from city.fit import Camera, place
 from city.slim import write as glb
 
@@ -24,7 +24,26 @@ SAND, STONE, CREAM, DARK = (226, 208, 172), (150, 146, 138), (238, 226, 198), (7
 WALLS = ((236, 222, 190), (226, 205, 165), (240, 232, 214), (214, 188, 150))
 ROOFS = ((178, 84, 58), (164, 72, 52), (192, 102, 66), (150, 78, 62))
 GREENS = ((92, 128, 66), (108, 142, 74), (80, 116, 62))
-AREA = {"landmark": "large", "house": "houses", "tree": "green", "pier": "boats", "boat": "boats"}
+FIRS = ((60, 96, 70), (70, 108, 74), (52, 86, 66))
+PAPER = (232, 214, 176)
+WOOD = [  # a closed forest: its outline on the ground
+    (-150, -58),
+    (-142, -100),
+    (-100, -135),
+    (-40, -140),
+    (10, -165),
+    (0, -244),
+    (-239, -244),
+    (-178, -58),
+]
+AREA = {
+    "landmark": "large",
+    "house": "houses",
+    "tree": "green",
+    "fir": "woods",
+    "pier": "boats",
+    "boat": "boats",
+}
 
 Faces = tuple[np.ndarray, np.ndarray]  # (n, 4, 3) corners and (n, 3) colors, back parts first
 
@@ -182,6 +201,30 @@ def tree(rng: np.random.Generator) -> Faces:
     )
 
 
+def fir(rng: np.random.Generator) -> Faces:
+    r, high, color = rng.uniform(2.5, 3.2), rng.uniform(9, 12), FIRS[rng.integers(3)]
+    skirts = [(0.12, 0.55, 1, 0.4), (0.4, 0.8, 0.74, 0.2), (0.66, 1, 0.5, 0)]
+    return join(
+        ring(5, 0, 2, 0.4, 0.3, DARK),
+        *(ring(7, a * high, b * high, c * r, d * r, color) for a, b, c, d in skirts),
+    )
+
+
+def mountains() -> list[Thing]:
+    return [
+        Thing("mountain", at, 0, ring(9, 0, high, wide, 0, (150, 142, 132)))
+        for at, high, wide in (((152, -160), 27, 30), ((101, -152), 19, 22))
+    ]
+
+
+def forest(rng: np.random.Generator) -> list[Thing]:
+    edge = np.array(WOOD, np.float32)
+    at = [(x + 2.8 * (n % 2), -242 + 5 * n) for n in range(40) for x in np.arange(-240, 12, 5.6)]
+    at = [p for p in at if cv2.pointPolygonTest(edge, (float(p[0]), float(p[1])), False) > 0]
+    near = rng.uniform(-0.9, 0.9, (len(at), 2)) + at
+    return [Thing("fir", (float(x), float(z)), 0, fir(rng)) for x, z in near]
+
+
 def boat() -> Faces:
     hull = faces(
         [[(-4.5, 0, s), (4.5, 0, s), (5.5, 1.6, s * 1.4), (-5, 1.6, s * 1.4)] for s in (-1.1, 1.1)]
@@ -275,7 +318,7 @@ def town() -> list[Thing]:
                 out.append(Thing("house", at, turn, body))
     for x, z in rng.uniform((58, -56), (102, -16), (16, 2)):
         out.append(Thing("tree", (float(x), float(z)), 0, tree(rng)))
-    return out
+    return out + forest(rng) + mountains()
 
 
 def world(t: Thing) -> np.ndarray:
@@ -292,6 +335,7 @@ def land() -> list[tuple[str, tuple, list]]:
             (150, 168, 104),
             [(-700.0, -900.0), (700.0, -900.0), (700.0, 200.0), (-700.0, 200.0)],
         ),
+        ("woods", (74, 98, 64), WOOD),
         (
             "ground",
             SAND,
@@ -408,9 +452,10 @@ def answer(folder: Path, name: str, body: dict, files: dict[str, bytes]) -> None
 
 
 def outlines(folder: Path, name: str, number: np.ndarray, which: Iterable[int]) -> None:
-    """The answer of the mask service: one black and white picture for each thing that can be seen."""
+    """The answer of the mask service: one black and white picture for each thing that can be seen, at most as many as we ask for."""
     size = np.bincount(number.ravel(), minlength=1)
     seen = [i for i in which if i < len(size) and size[i] > 60]
+    seen = sorted(sorted(seen, key=lambda i: -size[i])[:MASKS])
     files = {f"{i}.png": coded((number == i).astype(np.uint8) * 255) for i in seen}
     body = {"masks": [{"file_name": f} for f in files], "scores": [0.9] * len(files)}
     answer(folder, name, body, files)
@@ -434,19 +479,25 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "like": t.like,
             "style": "none",
             "front": "down",
+            "call": "Sand Quay" if t.kind == "square" else "",
             "box": box_of(number, i),
         }
         for i, t in enumerate(things, 1)
-        if t.kind not in ("house", "tree")
+        if t.kind not in ("house", "tree", "fir", "mountain")
     ]
     size = np.bincount(number.ravel())
-    houses = sorted(
-        (i for i, t in enumerate(things, 1) if t.kind == "house"), key=lambda i: -size[i]
-    )
+
+    def largest(kind: str) -> list[int]:
+        found = [i for i, t in enumerate(things, 1) if t.kind == kind and i < len(size) and size[i]]
+        return sorted(found, key=lambda i: -size[i])
+
+    houses, trees = largest("house"), largest("fir") or largest("tree")
     return {
         "things": listed,
         "circles": [],
         "houses": [box_of(number, i) for i in houses[:: max(1, len(houses) // 10)][:10]],
+        "trees": [box_of(number, i) for i in trees[:6]],
+        "mountains": [box_of(number, i) for i, t in enumerate(things, 1) if t.kind == "mountain"],
         "place": {
             "title": "Small Harbor",
             "intro": "A small harbor town with a white lighthouse waits for the next ship.",
@@ -462,24 +513,56 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "water_kind": "sea",
             "style": "harbor",
             "floors": 2,
+            "roof_shape": "pitched",
             "street_ground": "stone",
             "outside": "fields",
+            "inside": [0, 0, 1000, 1000],
+            "tree_shape": "round" if largest("tree") else "none",
+            "forest_shape": "pointed" if largest("fir") else "none",
             "sun_from": "left",
             "hour": 13,
+        },
+        "names": {
+            "first": ["Anka", "Bero", "Cilla", "Dag", "Elin", "Finn", "Gita", "Hauk"],
+            "last": ["Reed", "Sandby", "Tarn", "Holm", "Kvist", "Strand"],
+            "streets": ["Harbor Street", "Net Lane", "Salt Lane", "Tar Lane"],
         },
     }
 
 
-def write(folder: Path, things: list[Thing] | None = None, areas: list | None = None) -> None:
-    """city.png and an answer for each order that the steps will ask for."""
+def printed(picture: np.ndarray, number: np.ndarray, area: np.ndarray, share: float) -> tuple:
+    """Turns the painting into a printed map: a paper frame of this share of its size, and a compass on the sea. Returns the boxes of the place and of the compass."""
+    h, w = area.shape
+    x, y, r = round(share * w), round(share * h), round(0.06 * h)
+    paper, middle = np.ones((h, w), np.uint8), (w - x - 2 * r, h - y - round(1.5 * r))
+    paper[y : h - y, x : w - x] = 0
+    cv2.circle(paper, middle, r, 1, -1)
+    m = paper > 0
+    picture[m], number[m], area[m] = PAPER, 0, AREAS["outside"][0]
+    compass = np.add(np.tile(middle, 2), (-r, -r, r, r)) / np.tile((w, h), 2)
+    boxes = ([share, share, 1 - share, 1 - share], compass)
+    return tuple([round(1000 * float(v)) for v in b] for b in boxes)
+
+
+def write(
+    folder: Path, things: list[Thing] | None = None, areas: list | None = None, paper: float = 0
+) -> None:
+    """city.png and an answer for each order that the steps will ask for. paper: the share of a paper frame around the painting."""
     things = things or town()
     picture, number, area = draw(things, areas or land())
+    inside, compass = printed(picture, number, area, paper) if paper else (None, None)
     small = cv2.resize(picture, SIZE, interpolation=cv2.INTER_AREA)
     (folder / "city.png").write_bytes(coded(small))
     answer(folder, "big", {}, {"big.png": coded(picture)})
     text = plan(things, number)
-    (folder / "orders" / "plan.txt").write_text(json.dumps(text))
-    (folder / "orders" / "plan.done").write_text('{"cost": "0"}')
+    if inside:
+        text["place"]["inside"] = inside
+        look = {"name": "", "look": "round compass", "like": "none", "style": "none"}
+        more = {"front": "unclear", "call": "", "box": compass}
+        text["things"].append({"kind": "lettering", **look, **more})
+    for name, said in (("look", {"kind": "landscape"}), ("plan", text)):
+        (folder / "orders" / f"{name}.txt").write_text(json.dumps(said))
+        (folder / "orders" / f"{name}.done").write_text('{"cost": "0"}')
     code = np.zeros((10, 3), np.uint8)
     for n, color, *_ in AREAS.values():
         code[n] = [int(color[i : i + 2], 16) for i in (1, 3, 5)]
@@ -492,12 +575,15 @@ def write(folder: Path, things: list[Thing] | None = None, areas: list | None = 
     outlines(folder, "boxes", half, of("landmark", "small building"))
     outlines(folder, "harbor", half, of("pier", "boat"))
     h, w = number.shape
-    for kind, n in (("house", across(text, SIZE[0])), ("tree", 3)):
+    for kind, which, n in (
+        ("house", of("house"), across(text, SIZE[0])),
+        ("tree", of("tree", "fir"), 3),
+    ):
         for i, (x0, y0, x1, y1) in enumerate(pieces(w, h, n)):
             size = (SIDE, round(SIDE * (y1 - y0) / (x1 - x0)))
             part = number[y0:y1, x0:x1].astype(np.float32)
             part = cv2.resize(part, size, interpolation=cv2.INTER_NEAREST).astype(int)
-            outlines(folder, f"{kind}-{i}", part, of(kind))
+            outlines(folder, f"{kind}-{i}", part, which)
     for i in of("landmark", "small building"):
         for service, turn in (("sam", 40.0 * i), ("tripo", -65.0 * i)):
             if service == "sam" or i == 1:

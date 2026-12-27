@@ -98,11 +98,11 @@ ${SWAY}
 void main() { vec4 p = modelMatrix * vec4(position, 1.); p.xyz += sway(p.xyz, K.w > 127. ? 0. : K.z / 255.); vT = T; vL = K.x; gl_Position = projectionMatrix * viewMatrix * p; }`;
 export const SHADOW_F = /* glsl */ `uniform sampler2DArray pics; varying vec2 vT; flat varying float vL; void main() { if (vL == 13. && texture(pics, vec3(vT, vL)).a < .5) discard; gl_FragColor = vec4(1.); }`;
 
-// Ground. "plan" says where streets, water and green are, in metres. O: metres outside the wall, how muddy the district is
+// Ground. "plan" says where streets, water and green are, in metres. O: metres outside the wall, how muddy the district is, metres of a mountain above the usual ground
 export const GROUND_V = /* glsl */ `
 #include <common>
 #include <shadowmap_pars_vertex>
-attribute vec2 O; varying vec3 vW, vN; varying vec2 vO;
+attribute vec3 O; varying vec3 vW, vN, vO;
 void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); vec3 transformedNormal = normalMatrix * normal; vec4 mvPosition = viewMatrix * worldPosition; vW = worldPosition.xyz; vN = normal; vO = O; gl_Position = projectionMatrix * mvPosition;
   #include <shadowmap_vertex>
 }`;
@@ -110,23 +110,24 @@ export const GROUND_F = /* glsl */ `
 ${AIR}
 ${LIGHT}
 ${COAT}
-uniform sampler2DArray pics; uniform sampler2D plan, tint; uniform vec4 frame, pit; uniform vec2 pitS; uniform vec3 pave, road, flag, lawn, soil, mead; uniform float rocks, damp, beach, cobble; // cobble: 0 where the streets are sand. pit: the open house. No ground in its rooms
- varying vec3 vW, vN; varying vec2 vO;
+uniform sampler2DArray pics; uniform sampler2D plan, tint; uniform vec4 frame, pit; uniform vec2 pitS; uniform vec3 pave, road, flag, lawn, soil, mead, crag; uniform float rocks, damp, beach, cobble, peaks; // peaks: 1 if the land has mountains. crag: their usual color. cobble: 0 where the streets are sand. pit: the open house. No ground in its rooms
+ varying vec3 vW, vN, vO;
 vec3 pic(vec2 p, float l) { return texture(pics, vec3(p, l)).rgb; }
+float cliff(vec3 n) { vec3 w = pow(abs(n), vec3(4.)); w /= w.x + w.y + w.z; float b = 0.; for (int i = 0; i < 2; i++) { vec3 q = vW * (i > 0 ? .045 : .17) + .31 * float(i); b += dot(pic(q.zy, 9.) * w.x + pic(q.xz, 9.) * w.y + pic(q.xy, 9.) * w.z, vec3(.333)) / .105; } return pow(b * .5, 1.9); } // rough stone without any blocks, in two sizes, 1 on average
 float slabs(vec2 p, float near) { // large flat stones without a pattern, with dark joints. near: 0 far away, where nobody sees a joint
   vec2 q = p * .85, i = floor(q), f = q - i, id = i; float a = 9., b = 9.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = g + .5 + .8 * (vec2(spot(i + g), spot(i + g + 31.)) - .5) - f; float d = dot(o, o); if (d < a) { b = a; a = d; id = i + g; } else b = min(b, d); }
   return (.80 + .30 * spot(id + 7.) + .22 * (puff(p * 3.) - .5)) * mix(.82, mix(.38, 1., smoothstep(.015, .085, sqrt(b) - sqrt(a))), near); }
 void main() { vec2 p = vW.xz, h = p - pit.xy; if (abs(h.x * pit.w - h.y * pit.z) < pitS.x && abs(h.x * pit.z + h.y * pit.w) < pitS.y) discard; vec4 m = textureLod(plan, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.) * 255.; float town = 1. - smoothstep(-1.5, 1.5, vO.x), street = (m.r - 128.) / 10., water = (m.g - 128.) / 6.;
-  float wild = town * smoothstep(-.6, -1.6, street) * smoothstep(.4, .6, m.a / 255.), tame = town * (1. - wild); /* the same picture says where the ground has large light stones (on a street) and where it is wild land (beside it) */ if (town > .5 && water > .1 + .3 * beach) discard; /* also at a beach: a stream is narrower than the squares of the ground */ const float keep = 1.; rural = mix(1. - smoothstep(18., 48., vO.x), 1., smoothstep(20., 110., cameraPosition.y)); // from the street the painting ends behind the wall
+  float wild = town * smoothstep(-.6, -1.6, street) * smoothstep(.4, .6, m.a / 255.), tame = town * (1. - wild); /* the same picture says where the ground has large light stones (on a street) and where it is wild land (beside it) */ if (vO.x < 10. && water > .1 + .3 * beach) discard; /* also at a beach: a stream is narrower than the squares of the ground. And a little outside, where these squares go down into the sea */ const float keep = 1.; rural = mix(1. - smoothstep(18., 48., vO.x), 1., smoothstep(20., 110., cameraPosition.y)); // from the street the painting ends behind the wall
   vec2 dx = dFdx(p) / 3.3, dy = dFdy(p) / 3.3; vec3 rock = pic(p / 3.3, 4.), earth = pic(p / 3.3, 9.), herb = pic(p / 3.1, 8.), shore = pic(p / 4.3, 9.); rock = mix(vec3(.12, .11, .10), rock, mix(.42, 1., bare)); // before a painted pixel ends here: its neighbors need it to find the size of a texture
   ${SKIN}
   float n1 = puff(p * 1.1), n2 = puff(p * .23 + 7.), n3 = puff(p * .05 + 3.), far = length(vW - cameraPosition), mud = vO.y;
-  vec3 stones = rock * pave, dirt = earth * mix(vec3(.50, .47, .45), vec3(.40, .36, .32), mud) * mix(mead, soil, tame), grass = herb * vec3(.92, .80, .74) * mix(mead, lawn, tame); dirt = mix(grass * (.72 + .5 * n1), dirt, max(tame, bare)); /* on paper the land outside has one color */
+  vec3 stones = rock * pave, dirt = earth * mix(vec3(.50, .47, .45), vec3(.40, .36, .32), mud) * mix(mead, soil, tame), grass = herb * vec3(.92, .80, .74) * mix(mead, lawn, tame); dirt = mix(grass * (.72 + .5 * n1), mix(grass * dot(earth, vec3(2.2)), dirt, mix(.35, 1., tame)), max(tame, bare)); /* on paper the land outside has one color. And a bare spot in a meadow is a darker meadow, not brown earth in the light of a meadow */
   float paved = smoothstep(-.35, .3, street + (n1 - .5) * .7) * town * cobble, green = tame > .5 ? smoothstep(.34, .62, m.b / 255. + (n1 - .5) * .5) * (1. - .6 * mud * cobble) * (1. - beach * smoothstep(-4., -2., water)) : smoothstep(.16, .36, n2 * .5 + n3 * .5);
   vec3 a = mix(dirt, grass * mix(vec3(1.), vec3(1.12, 1.02, .8), n3), green);
   a = mix(a, shore * vec3(1.9, 1.75, 1.5) * (.55 + .6 * n1), rocks * (1. - town) * smoothstep(-13., -8., water + (n2 - .5) * 7.)); // a rocky shore
   a = mix(a, stones * mix(1.08, .82, mud) * (.86 + .28 * n3), paved);
-  float dirty = smoothstep(.55 - .25 * mud, .95 - .2 * mud, n2 * .7 + n1 * .3 + .35 * smoothstep(1.6, .1, street)) * paved; a = mix(a, dirt * .9, dirty * .75); a *= mix(vec3(1.), road, paved); float flat_ = smoothstep(.35, .65, m.a / 255. + (n1 - .5) * .15) * paved; if (flat_ > .01) a = mix(a, flag * slabs(p, smoothstep(90., 25., far)) * (.92 + .16 * n3), flat_); a *= textureLod(tint, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.).rgb * (255. / 128.); /* the painted color of this place against the usual color of its kind */
+  float dirty = smoothstep(.55 - .25 * mud, .95 - .2 * mud, n2 * .7 + n1 * .3 + .35 * smoothstep(1.6, .1, street)) * paved; a = mix(a, dirt * .9, dirty * .75); a *= mix(vec3(1.), road, paved); float flat_ = smoothstep(.35, .65, m.a / 255. + (n1 - .5) * .15) * paved; if (flat_ > .01) a = mix(a, flag * slabs(p, smoothstep(90., 25., far)) * (.92 + .16 * n3), flat_); if (peaks > .5) a = mix(a, crag * cliff(normalize(vN)), smoothstep(.5, 3., vO.z + (n1 - .5) * 2.)); a *= textureLod(tint, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.).rgb * (255. / 128.); /* the painted color of this place against the usual color of its kind */
   float gutter = paved * smoothstep(.5, .0, abs(street - .85)), wet = (paved * smoothstep(.50, .62, n2 * .62 + puff(p * .6 + 30.) * .38 + .12 * mud) + .55 * gutter) * damp; // damp: puddles without rain
    wet = max(wet, .8 * beach * town * smoothstep(-2.6, -.5, water + (n1 - .5) * 1.2)); a *= 1. - .3 * beach * town * smoothstep(-3.2, -1.2, water + (n1 - .5)); /* the sand that the last wave reached */ wet = min(max(wet, rain * (.45 + .55 * smoothstep(.30, .62, n2 * .6 + n1 * .4)) * (.25 + .75 * paved)), 1.);
   a *= mix(1., .58, wet) * mix(1., .55, smoothstep(1.5, -.5, street) * town * cobble * step(-.8, street)); /* the dirty edge of a paved street: sand has none */

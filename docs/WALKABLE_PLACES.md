@@ -40,20 +40,27 @@ while the build runs, and the real cost after that.
 
 ## Which pictures work
 
-The builder needs a picture of one whole place, seen from above at an angle.
+The builder needs one whole place, painted from above at an angle. A model looks at the picture first. If the picture is a
+map or shows the place in another way, the builder orders one new picture. The new picture shows the same place as a
+landscape, with the same things at the same positions. This order costs about $0.08 and is part of the maximum price.
+Play keeps your picture. The page that you walk in shows the new one, and **Fly there** finds the same place in it.
 
-| Picture | Result |
+| Your picture | Result |
 | --- | --- |
-| A town, a harbor or an island with houses and some large buildings | Good |
-| A map with labels, a frame or a legend | The builder removes them. Small errors stay |
-| A kingdom with many towns, forests and mountains | Poor. The ground becomes flat and a forest becomes a few trees |
-| A view from the street, a room, a diagram | Does not work |
+| A town, a harbor or an island, painted from above at an angle | The builder uses it as it is |
+| A map with labels, a frame, a legend or symbols | The builder paints it as a landscape first |
+| A kingdom with forests and mountains | The same. The land has the size of one large town, and you can walk through all of it |
+| A view from the street | The builder paints the whole place from above first |
+| A room, a diagram, or a picture without a place | The app says that nobody can walk there. You pay only for the look, less than $0.03 |
 
 ## Limits
 
 - The app knows only one picture. The backs of the buildings are invented once, during the build, and then saved.
-- The ground is flat, except for terraces and one kind of hill.
-- Most houses come from a small set of parts. The builder takes their position, size and colors from the picture.
+- The ground is flat, except for terraces, mountains and hills with buildings. Cliffs at a coast stay low.
+- The builder reads the height of a mountain from its outline. A flat hill becomes too high.
+- Most houses come from a small set of parts. The builder takes their position, size, colors and kind of roof from the
+  picture. The roof is steep or flat.
+- A forest gets its place, its kind of tree and the height of its trees from the picture. The single trees are new.
 - Only the browser that owns the world can open the place.
 - One backend builds one place at a time.
 - The Modal deployment does not build places. Use the Docker stack or a local backend.
@@ -65,14 +72,15 @@ Each step writes a file. A second run does only the steps that have no file.
 
 | Step | What it does | Model |
 | --- | --- | --- |
-| Read | Lists the special buildings, walls, gates, boats and districts | Claude Opus 5.6 |
-| Areas | Paints water, streets, houses and gardens in flat colors | Nano Banana 3 |
+| View | Looks at the picture, and paints a map as a landscape | Gemini 3.7 Flash, Nano Banana 3 |
+| Read | Lists the special buildings, walls, gates, boats, mountains and districts, and gives names to people and streets | Claude Opus 5.6 |
+| Areas | Paints water, streets, houses, gardens and forests in flat colors | Nano Banana 3 |
 | Clean | Removes letters from the picture | Nano Banana 3 |
 | Cut out | Cuts out each special building | SAM 3.1 |
 | Houses | Finds the outline of each house and tree | SAM 3.1 |
 | Models | Makes a 3D model of each special building | SAM 3D, Tripo H3.5 |
 | Place | Finds the camera of the painter and puts all things where the picture shows them | None |
-| Build | Makes the ground, streets, walls and houses, and packs the files | None |
+| Build | Makes the ground, mountains, forests, streets, walls and houses, and packs the files | None |
 
 The page that shows the place is `apps/web/city-engine`. It has no code for a single place. It reads the files of the
 place, and it makes the houses, rooms, people, light and sound in the browser.
