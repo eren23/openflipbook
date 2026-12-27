@@ -479,6 +479,7 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "like": t.like,
             "style": "none",
             "front": "down",
+            "call": "Sand Quay" if t.kind == "square" else "",
             "box": box_of(number, i),
         }
         for i, t in enumerate(things, 1)
@@ -512,6 +513,7 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "water_kind": "sea",
             "style": "harbor",
             "floors": 2,
+            "roof_shape": "pitched",
             "street_ground": "stone",
             "outside": "fields",
             "inside": [0, 0, 1000, 1000],
@@ -519,6 +521,11 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "forest_shape": "pointed" if largest("fir") else "none",
             "sun_from": "left",
             "hour": 13,
+        },
+        "names": {
+            "first": ["Anka", "Bero", "Cilla", "Dag", "Elin", "Finn", "Gita", "Hauk"],
+            "last": ["Reed", "Sandby", "Tarn", "Holm", "Kvist", "Strand"],
+            "streets": ["Harbor Street", "Net Lane", "Salt Lane", "Tar Lane"],
         },
     }
 
@@ -551,7 +558,8 @@ def write(
     if inside:
         text["place"]["inside"] = inside
         look = {"name": "", "look": "round compass", "like": "none", "style": "none"}
-        text["things"].append({"kind": "lettering", **look, "front": "unclear", "box": compass})
+        more = {"front": "unclear", "call": "", "box": compass}
+        text["things"].append({"kind": "lettering", **look, **more})
     for name, said in (("look", {"kind": "landscape"}), ("plan", text)):
         (folder / "orders" / f"{name}.txt").write_text(json.dumps(said))
         (folder / "orders" / f"{name}.done").write_text('{"cost": "0"}')

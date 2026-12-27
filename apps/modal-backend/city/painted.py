@@ -111,6 +111,7 @@ class City:
 
         job, self.plan, marks = read("job.json"), read("plan.json"), read("marks.json")
         self.place = self.plan["place"]
+        self.flat = self.place.get("roof_shape") == "flat"
         self.places = job.get("places") or [] if (self.dir / "map.png").exists() else []
         self.name = called(job.get("name", ""), self.place["title"])
         self.outside = job.get("outside") or OUTSIDE[self.place["outside"]]

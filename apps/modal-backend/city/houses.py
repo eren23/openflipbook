@@ -93,7 +93,7 @@ def _loss(job: dict, q, parts: bool = False):
         job[n] for n in ("cam", "k", "box", "m", "roof", "other")
     )
     long, deep, e, t = q[3], q[4], q[5], q[6]
-    if not (3 < long < 60 and 2.5 < deep < 20 and 1.5 < e < 14 and 0.35 < t < 2.2):
+    if not (3 < long < 60 and 2.5 < deep < 20 and 1.5 < e < 14 and (t == 0 or 0.35 < t < 2.2)):
         return 9.0
     size, free = (x1 - x0, y1 - y0), ~other
     out, tops = shapes(cam, q, k)
@@ -109,9 +109,8 @@ def _loss(job: dict, q, parts: bool = False):
         i = (r & roof).sum() / max(1, ((r & free) | roof).sum())
         v += (1 - i) * (0.8 if m is not None else 1.4)
         got.append(i)
-    usual = 0.012 * (_soft(e, EAVE) + _soft(t, RISE) + _soft(deep, DEEP)) + 0.003 * _soft(
-        long, LONG
-    )
+    usual = 0.012 * (_soft(e, EAVE) + (_soft(t, RISE) if t else 0) + _soft(deep, DEEP))
+    usual += 0.003 * _soft(long, LONG)
     v += usual + (0.15 * max(0, deep - long) / deep)
     return got if parts else v
 
@@ -134,28 +133,34 @@ def _starts(job: dict) -> list:
     for a in [lead + i * math.pi / 8 for i in range(8)]:
         for ratio in (1.15, 2.0):
             deep = min(12, max(3, math.sqrt(area / ratio)))
-            q = [g[0], g[2], a, max(deep, area / deep), deep, EAVE[0], 1.0]
+            q = [g[0], g[2], a, max(deep, area / deep), deep, EAVE[0], 0.0 if job["flat"] else 1.0]
             tries.append((_loss(job, q), q))
     tries.sort(key=lambda t: t[0])
     return [q for _, q in tries[:3]]
 
 
 def fit(job: dict) -> dict:
-    """One house. job: camera, k, box, m (whole outline or None), roof (outline of the roof or None), other (pixels that belong to something else)"""
-    step = np.array([1.2, 1.2, 0.16, 2.0, 1.2, 0.8, 0.15])
+    """One house. job: camera, k, box, m (whole outline or None), roof (outline of the roof or None), other (pixels that belong to something else), flat (the roof has no ridge)"""
+    n = 6 if job["flat"] else 7  # a flat roof stays flat: nobody searches its rise
+    step = np.array([1.2, 1.2, 0.16, 2.0, 1.2, 0.8, 0.15])[:n]
+
+    def whole(p):
+        return p if n == 7 else [*p, 0.0]
+
     best = None
     for q in _starts(job):
-        simplex = np.array([q] + [np.array(q) + step * (np.arange(7) == i) for i in range(7)])
+        q = q[:n]
+        simplex = np.array([q] + [np.array(q) + step * (np.arange(n) == i) for i in range(n)])
         s = minimize(
-            lambda p: _loss(job, p),
+            lambda p: _loss(job, whole(p)),
             q,
             method="Nelder-Mead",
             options={"maxfev": 420, "xatol": 0.03, "fatol": 2e-4, "initial_simplex": simplex},
         )
         if best is None or s.fun < best.fun:
             best = s
-    got = _loss(job, best.x, True)
-    q = [float(v) for v in best.x]
+    q = [float(v) for v in whole(best.x)]
+    got = _loss(job, q, True)
     q[2] %= math.pi
     return {
         "q": q,
@@ -192,9 +197,16 @@ def _job(cam: Camera, k: float, i: int, o: dict, label: np.ndarray, margin: int)
 
 
 def fit_all(
-    cam: Camera, k: float, items: list[dict], label: np.ndarray, margin: int = 26
+    cam: Camera,
+    k: float,
+    items: list[dict],
+    label: np.ndarray,
+    margin: int = 26,
+    flat: bool = False,
 ) -> list[dict]:
-    """items: list of dict(box, m, roof). label: picture with the number of the item (from 1) at each work pixel, larger numbers for everything else that hides houses."""
-    jobs = [_job(cam, k, o.get("id", i), o, label, margin) for i, o in enumerate(items)]
+    """items: list of dict(box, m, roof). label: picture with the number of the item (from 1) at each work pixel, larger numbers for everything else that hides houses. flat: the houses of this place have flat roofs."""
+    jobs = [
+        _job(cam, k, o.get("id", i), o, label, margin) | {"flat": flat} for i, o in enumerate(items)
+    ]
     with workers() as pool:
         return pool.map(fit, jobs, chunksize=4)

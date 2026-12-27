@@ -477,13 +477,17 @@ class Build(Export):
             if o["m"].sum() > 150
             and other[o["box"][1] : o["box"][3], o["box"][0] : o["box"][2]][o["m"]].mean() < 0.35
         ]
-        key = [len(items), w.data["camera"]]
+        key = [len(items), w.data["camera"], *["flat"] * w.flat]
         old = json.loads(cache.read_text()) if cache.exists() else {}
         if old.get("key") != key:
             old = {
                 "key": key,
                 "fits": houses.fit_all(
-                    w.cam, K, items, np.where((self.which == 0) & other, 99999, self.which)
+                    w.cam,
+                    K,
+                    items,
+                    np.where((self.which == 0) & other, 99999, self.which),
+                    flat=w.flat,
                 ),
             }
             cache.write_text(json.dumps(old))
@@ -639,7 +643,9 @@ class Build(Export):
                 "part": self.part(r["x"], r["z"]),
                 "floors": floors,
                 "eave": floors * STOREY + 0.14,
-                "rise": float(np.clip(r["rise"], 0.6, 1.3)) * min(1, 6.4 / r["deep"]),
+                "rise": 0.0
+                if w.flat
+                else float(np.clip(r["rise"], 0.6, 1.3)) * min(1, 6.4 / r["deep"]),
             }
             r["roof"], r["wall"] = self.inside_outline(r)
             return r
@@ -652,6 +658,7 @@ class Build(Export):
         rise *= min(
             1, 6.4 / (r["deep"] if r["ridge"] else r["front"])
         )  # a deep house gets no roof like a tower
+        rise *= not w.flat
         r["floors"], r["eave"], r["rise"] = floors, eave, rise
         r["roof"] = self.color(r, eave + 0.3 * rise * r["deep"], 0.34)
         known = [q for q in self.rows if "n" in q and q["wall"]]

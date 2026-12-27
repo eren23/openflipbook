@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { clear, country, global, house, inBox, land, inside } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { slopes } from "./floors.mjs";
+import { drawBlock, mesher } from "./mesh.mjs";
 import { gunzipSync } from "node:zlib";
 
 // Any built place can be tested: CITY=<folder> node --test rules.test.mjs
@@ -29,6 +30,20 @@ test("every house has one door, and its windows do not touch each other", () => 
       const row = h.holes.filter((o) => o.level === l).sort((a, b) => a.m - b.m);
       for (let i = 1; i < row.length; i++) assert.ok(row[i].m - row[i].w / 2 > row[i - 1].m + row[i - 1].w / 2 + 0.1, String(h.part));
       for (const o of row) assert.ok(Math.abs(o.m) + o.w / 2 < h.f / 2 - 0.08 && o.y1 < h.levels[l].y1 - h.levels[l].y0 - 0.2);
+    }
+  }
+});
+test("a town with flat roofs has no ridge, no dormer and no chimney", () => {
+  const flat = { ...city, districts: city.districts.map((d) => ({ ...d, look: { ...d.look, pitch: [0, 0], flat: true } })) },
+    F = land(flat, rise),
+    M = mesher();
+  for (const q of city.houses) {
+    const own = q.slice(0, 8), // a house that nobody saw in the painting
+      seen = q.with(10, 0);
+    for (const h of [house(own, F), house(seen, F)]) {
+      assert.deepEqual([h.roof.rise, h.dormers, h.chimneys], [0, 0, 0]);
+      drawBlock(M, h);
+      assert.ok(M.peak() < h.ground + h.top + 0.2, "a low wall around the roof, and nothing above it");
     }
   }
 });

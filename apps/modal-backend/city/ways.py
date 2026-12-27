@@ -54,6 +54,38 @@ def cliffs(high: np.ndarray, most: float = 0.95) -> np.ndarray:
     return out
 
 
+def streets(nodes: list, edges: list, names: list[str], least: float = 40.0) -> list[dict]:
+    """The longest ways get a name each, the first name for the longest one. At a corner a street goes on along the edge that bends least."""
+    lines = [np.array(e[3], float) for e in edges]
+    ends: list = [[] for _ in nodes]
+    for i, (e, line) in enumerate(zip(edges, lines, strict=True)):
+        for k, p in ((0, line), (1, line[::-1])):
+            far = p[min(len(p) - 1, 1 + int(np.linalg.norm(p[1] - p[0]) < 3))] - p[0]
+            ends[e[k]].append((i, k, far / (np.linalg.norm(far) or 1)))
+    on: dict = {}
+    for around in ends:
+        pairs = [(a[2] @ b[2], a[:2], b[:2]) for n, a in enumerate(around) for b in around[:n]]
+        for bend, a, b in sorted(pairs):
+            if bend < -0.8 and a not in on and b not in on and a[0] != b[0]:
+                on[a], on[b] = b, a
+    found, used = [], set()
+    # a street starts at an end that nothing goes on from. What is left then are rings
+    for i, k in sorted(((i, k) for i in range(len(edges)) for k in (0, 1)), key=lambda q: q in on):
+        line, wide, at = [], [], (i, k)
+        while at and at[0] not in used:
+            used.add(at[0])
+            line += lines[at[0]][:: -1 if at[1] else 1].tolist()[bool(line) :]
+            wide.append(edges[at[0]][2])
+            at = on.get((at[0], 1 - at[1]))
+        if line:
+            found.append((float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()), line, wide))
+    found = sorted((f for f in found if f[0] >= least), key=lambda f: -f[0])
+    return [
+        {"name": n, "line": line, "wide": round(float(np.median(wide)), 1)}
+        for n, (_, line, wide) in zip(names, found, strict=False)
+    ]
+
+
 def connected(nodes: list, edges: list) -> tuple[list, list, float]:
     """Keeps the largest part that hangs together. Returns it and its share of the length."""
     a = np.array([e[:2] for e in edges])

@@ -623,6 +623,31 @@ const skinOf = (h, w) => {
             [1.75, 1.6, 1.42].map((c) => c * (0.72 + (h.seed % 7) / 14) * dark),
           );
 };
+// a flat roof: its floor lies behind a low wall
+function terrace(M, h, wall) {
+  const u = h.f / 2,
+    a = h.d / 2 + h.out,
+    b = -h.d / 2,
+    y = h.top - 0.5,
+    t = 0.24,
+    H = h.top,
+    { color, tone } = h.roof,
+    floor = M_(L.plaster, color ? dyed("plaster", color, tone) : h.tone.map((c) => c * 0.9), { o: color ? OWN.roofs : OWN.house });
+  M.quad([-u + t, y, a - t], [u - t, y, a - t], [u - t, y, b + t], [-u + t, y, b + t], floor);
+  const outer = [
+      [-u, a],
+      [u, a],
+      [u, b],
+      [-u, b],
+    ],
+    inner = outer.map(([x, z]) => [x - Math.sign(x) * t, z === a ? a - t : b + t]);
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4,
+      at = ([x, z], h_) => [x, h_, z];
+    M.quad(at(outer[i], H), at(outer[j], H), at(inner[j], H), at(inner[i], H), wall);
+    M.quad(at(inner[j], y), at(inner[i], y), at(inner[i], H), at(inner[j], H), wall, null, [0.7, 0.7, 1, 1]);
+  }
+}
 export function drawBlock(M, h) {
   const { f, d, roof } = h,
     H = h.top,
@@ -640,7 +665,8 @@ export function drawBlock(M, h) {
   M.quad([u, low, -d / 2], [-u, low, -d / 2], [-u, H, -d / 2], [u, H, -d / 2], q, null, ao);
   M.quad([u, low, V], [u, low, -d / 2], [u, H, -d / 2], [u, H, V], q, null, ao);
   M.quad([-u, low, -d / 2], [-u, low, V], [-u, H, V], [-u, H, -d / 2], q, null, ao);
-  if (roof.front) {
+  if (!R) terrace(M, h, q);
+  else if (roof.front) {
     const y = H - (e * R) / u;
     M.quad([u + e, y, V + e], [u + e, y, -d / 2], [0, H + R, -d / 2], [0, H + R, V + e], tile);
     M.quad([-u - e, y, -d / 2], [-u - e, y, V + e], [0, H + R, V + e], [0, H + R, -d / 2], tile);
@@ -949,7 +975,8 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
       s += w;
     }
   }
-  if (roof.front) {
+  if (!R) terrace(M, h, up);
+  else if (roof.front) {
     const e = shut[0] || shut[2] ? 0.12 : 0.34,
       q = R / (f / 2),
       a0 = V0 - 0.16,

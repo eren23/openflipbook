@@ -315,7 +315,7 @@ export function house(q, land) {
     front = seen ? q[8] === 0 : own,
     span = front ? f : d + o,
     pitch = r.in(...s.pitch),
-    rise = seen ? ((span / 2) * q[10]) / 100 : clamp((span / 2) * pitch, 1.5, front ? 5 : 5.6);
+    rise = seen ? ((span / 2) * q[10]) / 100 : pitch ? clamp((span / 2) * pitch, 1.5, front ? 5 : 5.6) : 0; // 0: a flat roof
   const cover = q[11] ? 2 : red === 2 ? 6 : red === 1 ? 2 : r.is(s.thatch) ? 7 : red === 0 && r.is(s.slate) ? 6 : 2; // 0: the style decides, 1: tiles, 2: slate, 3: thatch or tiles
   return {
     x,
@@ -364,8 +364,8 @@ export function house(q, land) {
           ],
         )
       : null,
-    dormers: !front && f > 6 && r.is(0.42) ? r.int(1, f > 8.5 ? 2 : 1) : 0,
-    chimneys: r.is(0.86) ? (f > 8 && r.is(0.4) ? 2 : 1) : 0,
+    dormers: rise && !front && f > 6 && r.is(0.42) ? r.int(1, f > 8.5 ? 2 : 1) : 0,
+    chimneys: rise && r.is(0.86) ? (f > 8 && r.is(0.4) ? 2 : 1) : 0,
     lamp: r.is(s.lamps) || shop,
     stuff: r.is(s.things) ? r.int(1, 3) : 0,
     sign: shop || r.is(0.04) ? r.int(6, 7) : -1,

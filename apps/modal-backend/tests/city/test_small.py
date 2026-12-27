@@ -139,6 +139,13 @@ def test_the_houses_and_the_sea_are_there(built):
     assert city["water"] and city["boats"] and city["piers"]
 
 
+def test_people_and_streets_have_names_of_this_place(built):
+    city, names = read(built, "out/city.json"), read(built, "plan.json")["names"]
+    assert city["life"]["names"] == {"first": names["first"], "last": names["last"]}
+    assert city["streets"][0]["name"] == names["streets"][0]
+    assert all(len(s["line"]) > 1 and s["wide"] > 0 for s in city["streets"])
+
+
 def test_a_village_with_nothing_but_houses_can_be_built(tmp_path):
     """No wall, no sea, no trees and no large building: a step that waits for one of them must not stop the build."""
     houses = [t for t in small.town() if t.kind == "house"]

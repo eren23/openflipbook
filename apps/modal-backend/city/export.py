@@ -20,6 +20,7 @@ from city.masks import K
 from city.materials import CRAG, FLAGS, LEAVES, MEADOW, PLASTER, bright, hexa, linear
 from city.painted import CELL, join, parts, raster
 from city.wanted import wanted
+from city.ways import streets
 
 GROUND, SEABED, SUNK = (
     0.15,
@@ -33,17 +34,19 @@ WALLS = (
     "stone",
     "brick",
     "plank board",
-    "plaster stucco lime",
+    "plaster stucco lime mud adobe",
 )  # the page knows each material by its place in this list
 
 
 def walls_of(style: dict, words: str) -> dict:
     """The walls that the plan names, in the mixture that is usual for a district. The others are rare."""
-    named = [any(k in words.lower() for k in n.split()) for n in WALLS]
+    named = np.array([any(k in words.lower() for k in n.split()) for n in WALLS])
     share = np.array([*style["walls"], 0, 0][:5], float)
-    if any(named):
-        share = np.where(named, np.maximum(share, 0.25), share * 0.1)
-    return {**style, "walls": (share / share.sum()).round(3).tolist()}
+    if named.any():
+        share = np.where(named, np.maximum(share, 0.25), 0)
+        share = np.where(named, share / share.sum(), 0.01)
+    upper = style["upper"] if named[0] or not named.any() else 0  # an upper floor of timber
+    return {**style, "walls": (share / share.sum()).round(3).tolist(), "upper": upper}
 
 
 def planted(trees: list) -> list:
@@ -281,7 +284,9 @@ class Export:
         def style(n):
             return walls_of(
                 {**styles["plain"], **styles.get(n, styles["old town"])}, w.place["house_walls"]
-            )
+            ) | ({"pitch": [0, 0], "flat": True} if w.flat else {})
+
+        names = w.plan.get("names", {})
 
         data = {
             "name": w.name,
@@ -297,7 +302,9 @@ class Export:
             "country": style("country"),
             "colors": {"walls": walls, **self.tops()},
             "scene": scene,
-            "life": {},
+            "life": {"names": {k: names[k] for k in ("first", "last")}}
+            if min(len(names.get(k, [])) for k in ("first", "last")) >= 5
+            else {},
             "edge": r1(self.land.exterior.coords[:-1]),
             "wall": r1(self.line),
             "open": self.open,
@@ -337,7 +344,7 @@ class Export:
             "piers": self.piers,
             "boats": self.boats,
             "sails": [],
-            "streets": [],
+            "streets": streets(self.nodes, self.edges, names.get("streets", [])),
             "squares": [
                 {"name": s["name"], "line": r1(s["shape"].exterior.coords[:-1])}
                 for s in self.squares
