@@ -53,8 +53,10 @@ it("plays on explicit intent, stops on manual input and cancels its animation on
   await waitFor(() => expect(raf).toHaveBeenCalled());
   act(() => step(3000)); expect(value.azimuth).toBe(90);
   act(() => listener("start")); expect(screen.getByRole("button", { name: "Play camera path" })).toBeTruthy(); expect(cancel).toHaveBeenCalledWith(42);
+  raf.mockClear();
   fireEvent.click(screen.getByRole("button", { name: "Play camera path" }));
   await screen.findByRole("button", { name: "Pause camera path" });
+  await waitFor(() => expect(raf).toHaveBeenCalled()); // else step is still the loop of the first play
   act(() => step(3000)); expect(value.azimuth).toBe(180); expect(screen.getByRole("button", { name: "Play camera path" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Play camera path" })); await screen.findByRole("button", { name: "Pause camera path" }); ui.unmount(); expect(cancel).toHaveBeenCalledWith(42); expect(rig.setActive).toHaveBeenLastCalledWith(false);
   now.mockRestore(); vi.unstubAllGlobals();
