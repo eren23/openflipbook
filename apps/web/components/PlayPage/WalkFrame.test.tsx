@@ -49,6 +49,22 @@ it("listens only to its own engine", async () => {
   expect(screen.getByRole("alert").textContent).toContain("Broken model");
 });
 
+it("gives the keyboard to the open place", async () => {
+  await open();
+  const frame = screen.getByTitle("Crescent Bay");
+  expect(document.activeElement).not.toBe(frame);
+  await say({ type: "city", what: "ready" });
+  expect(document.activeElement).toBe(frame);
+});
+
+it("leaves the keyboard with a person who is at the link", async () => {
+  await open();
+  const link = screen.getByRole("link", { name: "Back to the picture" });
+  link.focus();
+  await say({ type: "city", what: "ready" });
+  expect(document.activeElement).toBe(link);
+});
+
 it.each([
   [null, "This place was not found."],
   [{ ...doc, state: "running" }, "This place is not ready yet."],

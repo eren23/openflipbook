@@ -25,6 +25,9 @@ test("a typed place becomes a place to walk in, and it stays after a reload", as
   await expect(engine).toHaveClass(/ready/, { timeout: 90_000 });
   // "above" goes away when the flight from the picture down to the street begins.
   await expect(engine).not.toHaveClass(/above/, { timeout: 30_000 });
+  // The keys work without a click into the picture first. V lifts you over the roofs.
+  await page.keyboard.press("v");
+  await expect.poll(() => page.frame({ url: /city-engine/ })?.evaluate("window.city.me.fly")).toBe(true);
   await page.getByRole("link", { name: "Back to the picture" }).click();
   await waitForStableImage(page);
 });

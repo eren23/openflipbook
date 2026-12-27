@@ -15,7 +15,7 @@ test("stairs can be climbed, a wall and a closed place cannot", () => {
   assert.equal(walk(2, 9), 9);
   assert.ok(Math.abs(f.up(8.5, 5) - 3) < 0.01);
   assert.ok(walk(9, 14) < 10, "no step over the edge");
-  assert.ok(walk(12, 18) < 15.1, "a closed place stops you");
+  assert.ok(walk(12, 18) > 14.4 && walk(12, 18) < 14.75, "a closed place stops you before your shoulder is in it");
   assert.equal(f.up(-50, 5), 0);
 });
 test("you keep a little distance from a wall that is too high for a step", () => {

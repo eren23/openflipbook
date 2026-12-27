@@ -237,6 +237,24 @@ def test_where_one_can_walk():
     assert shut[_at(42, 2)] and not shut[_at(35, 5)]
 
 
+def test_the_thin_walls_of_a_hollow_building_are_closed():
+    # four walls of 20 cm with a door of two meters, and a loose splinter beside them
+    v, f = _blocks(
+        (0, 0.2, 0, 4, 0, 10),
+        (9.8, 10, 0, 4, 0, 10),
+        (0, 10, 0, 4, 9.8, 10),
+        (0, 4, 0, 4, 0, 0.2),
+        (6, 10, 0, 4, 0, 0.2),
+        (15, 15.1, 0, 2, 5, 5.1),
+    )
+    _, shut = relief.walkable(v, f, np.array([-10.0, -10.0]), (80, 80), 0.5)
+    along = np.arange(0.6, 9.6, 0.5)
+    assert all(shut[_at(x, z)] for z in along for x in (0.1, 9.9)), "no way through a wall"
+    assert all(shut[_at(x, 9.9)] for x in along)
+    assert not shut[_at(5, 0.1)] and not shut[_at(5, 5)], "one goes in through the door"
+    assert not shut[_at(15, 5)], "a splinter stops nobody"
+
+
 def test_a_model_sinks_and_a_stair_goes_up_a_hill():
     v, f = _block(0, 12, 0, 1.0, 0, 12)
     s, high, _ = relief.settle(v, f, np.array([-10.0, -10.0]), (80, 80), 0.5, (0, -1.5))

@@ -88,9 +88,8 @@ def walkable(
     at = (slice(max(0, i0), min(shape[0], i0 + h)), slice(max(0, j0), min(shape[1], j0 + w)))
     cut = (slice(at[0].start - i0, at[0].stop - i0), slice(at[1].start - j0, at[1].stop - j0))
     high[at], block[at] = np.where(level > SLICE, level + SLICE / 2, 0)[cut], ~any_[cut]
-    block = nd.binary_opening(block, iterations=1) | (
-        block & (nd.uniform_filter(block.astype(float), 3) > 0.5)
-    )
+    part, _ = nd.label(block, np.ones((3, 3)))
+    block &= np.bincount(part.ravel())[part] > 3  # a loose splinter stops nobody, a thin wall does
     return smooth(high, block), block
 
 
