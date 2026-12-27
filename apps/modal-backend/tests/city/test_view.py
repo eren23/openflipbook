@@ -1,6 +1,7 @@
 """A picture that shows too little of its buildings becomes a landscape first."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -44,13 +45,29 @@ def test_a_map_is_painted_again_once(tmp_path):
         assert (np.asarray(Image.open(tmp_path / "city.png").convert("RGB")) == new).all()
 
 
-def test_a_picture_that_was_already_read_stays(tmp_path):
+@pytest.mark.parametrize("trace", ["city-4x.png", "orders/big.reserve"])
+def test_a_picture_that_was_already_read_stays(tmp_path, trace):
     """An older builder did not look first. Its paid answers belong to the picture that it began with."""
     before, orders = sent(tmp_path, "map")
-    (tmp_path / "city-4x.png").write_bytes(before)
+    (tmp_path / trace).write_bytes(before)
     view.choose(tmp_path, orders, PLACES)
     assert (tmp_path / "city.png").read_bytes() == before and not (tmp_path / "map.png").exists()
     assert (tmp_path / "view.json").exists()
+
+
+def test_a_stop_during_the_copy_leaves_no_broken_map(tmp_path, monkeypatch):
+    new = np.full((720, 1280, 3), (30, 90, 40), np.uint8)
+    before, orders = sent(tmp_path, "map", new)
+
+    def half(source, target):
+        Path(target).write_bytes(Path(source).read_bytes()[:100])
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
+        m.setattr(view.shutil, "copy", half)
+        view.choose(tmp_path, orders, PLACES)
+    view.choose(tmp_path, orders, PLACES)
+    assert (tmp_path / "map.png").read_bytes() == before
 
 
 @pytest.mark.parametrize("kind", ["inside", "none"])

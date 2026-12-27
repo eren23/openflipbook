@@ -87,10 +87,9 @@ def choose(folder: Path, orders: Orders, places: list[dict]) -> None:
     """Leaves the picture that gets built in city.png."""
     old = folder / "map.png"
     seen = old if old.exists() else folder / "city.png"
-    if (folder / "city-4x.png").exists() and not old.exists():
-        kind = (
-            "landscape"  # an older builder has read this picture, and its paid answers belong to it
-        )
+    begun = any((folder / n).exists() for n in ("city-4x.png", "orders/big.reserve"))
+    if begun and not old.exists():  # by an older builder: its paid answers belong to this picture
+        kind = "landscape"
     else:
         kind = json.loads(
             orders.ask("look", LOOKER, LOOK, [seen], 4000, FORM, effort="low", reserve_usd="0.03")
@@ -99,7 +98,8 @@ def choose(folder: Path, orders: Orders, places: list[dict]) -> None:
         raise NoPlace(NO[kind])
     if kind != "landscape":
         if not old.exists():
-            shutil.copy(folder / "city.png", old)
+            shutil.copy(folder / "city.png", folder / "map.tmp")
+            (folder / "map.tmp").replace(old)
         Image.open(paint(folder, orders, places)).convert("RGB").save(folder / "city.png")
     (folder / "view.json").write_text(json.dumps({"kind": kind}))
 
