@@ -45,6 +45,8 @@ const builds = (db: Db) => db.collection<CityDoc>(COLLECTION);
 const cents = (value: number) => Math.round(value * 100) / 100;
 // One picture has one place. The id comes from the picture.
 const cityId = (sessionId: string, nodeId: string) => `city_${createHash("sha256").update(`${sessionId}:${nodeId}`).digest("hex").slice(0, 32)}`;
+// An uploaded picture has no title of its own. The builder then takes the name that it reads in the picture.
+const titleOf = (node: NodeRow) => (node.page_title === "Uploaded image" ? "" : node.page_title.slice(0, 120));
 const findBuild = async (id: string) => builds(await getDb()).findOne({ _id: id });
 
 export const configured = () => Boolean(process.env.MONGODB_URI && process.env.MONGODB_DB);
@@ -160,7 +162,7 @@ async function savedPlaces(sessionId: string, nodeId: string) {
 function nextDoc(node: NodeRow, quote: CityQuote, old: CityDoc | null, ledgerIds: string[]): CityDoc {
   const max = old?.max_usd ?? Number(quote.max_usd);
   return {
-    _id: cityId(node.session_id, node.id), session_id: node.session_id, node_id: node.id, name: node.page_title.slice(0, 120),
+    _id: cityId(node.session_id, node.id), session_id: node.session_id, node_id: node.id, name: titleOf(node),
     step: "", done: [], spent_usd: 0, expected_usd: quote.expected_usd, files: [], created_at: new Date(),
     ...old,
     state: "running", message: "", max_usd: max, charged: max, ledger_ids: ledgerIds,
