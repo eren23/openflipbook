@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from city.areas import AREAS, classes
@@ -15,6 +16,7 @@ from city.fit import Camera
 from city.masks import K, common, merge
 from city.painted import blind
 from city.shaper import choose
+from city.stand import lowest
 from city.wanted import BRIGHT, DARK, before_ink, slopes, wanted
 
 
@@ -84,6 +86,16 @@ def test_round_things_tell_the_angle_when_there_is_no_large_building():
     ((row, tilt, _),) = rounds(circles, (1000, 500))
     assert row == 125 and abs(tilt - 30) < 0.1, "100 pixels wide and 50 high"
     assert rounds([], (1000, 500)) == [(250, 42.0, 0.3)], "the usual angle of such pictures"
+
+
+def test_a_few_changed_pixels_do_not_move_the_lens():
+    """Next to the best field of view the values are almost equal, and their order changes with each processor."""
+    views = np.geomspace(18, 34, 9)
+    misfit, noise = 4 + 3 * np.log(views / 25) ** 2, 0.02 * (-1.0) ** np.arange(9)
+    one, two = (lowest(views, misfit + d) for d in (noise, -noise))
+    assert abs(one - 25) < 0.5 and abs(two - 25) < 0.5, (one, two)
+    # A curve that only falls has its bottom at the end of the range and not outside of it.
+    assert lowest(views, 5 - np.log(views)) == pytest.approx(34)
 
 
 def test_no_outline_at_all():

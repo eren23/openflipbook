@@ -5,7 +5,7 @@ camera.json, plan.json, things.json -> camera.json (with the distance), marks.js
 
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -135,12 +135,49 @@ def quick(job: dict) -> float:
     return min(look.loss(look.first(job["turn"] + d)) for d in (-8, 0, 8))
 
 
+def search(look: Look, q: np.ndarray, evals: int) -> tuple[float, np.ndarray]:
+    """The best place, turn, size and height near a first guess, with its loss."""
+    step = np.array([3, 3, 7, q[3] * 0.05, 0.08])
+    s = minimize(
+        lambda d: look.loss(np.append(q[:5] + d * step, 0)),
+        np.zeros(5),
+        method="Nelder-Mead",
+        options={"maxfev": evals, "initial_simplex": np.vstack([np.zeros(5), np.eye(5)])},
+    )
+    return float(s.fun), np.append(q[:5] + s.x * step, 0)
+
+
+def closer(job: dict) -> float:
+    """The same after a short search. A quick look alone has so much noise that a few changed pixels move the lens by three degrees."""
+    look = Look(job, 110, 20000)
+    return search(look, min((look.first(job["turn"] + d) for d in (-8, 0, 8)), key=look.loss), 60)[
+        0
+    ]
+
+
+def lowest(x: Sequence[float], y: Sequence[float]) -> float:
+    """The bottom of the curve through noisy values. The lowest value alone jumps from one try to the next one when a few pixels change."""
+    u = np.log(x)
+    a, b, _ = np.polyfit(u - u.mean(), y, 2)
+    best = u.mean() - b / (2 * a) if a > 0 else u[int(np.argmin(y))]
+    return float(np.exp(np.clip(best, u.min(), u.max())))
+
+
 def lens(data: dict, jobs: list) -> dict:
     """The field of view with which all models together cover their outlines best: with a wrong one the towers at the sides lean too much or too little."""
     size = data["camera"]["width"], data["camera"]["height"]
-    tries = [{**data["camera"], "fov": v, "tilt": tilt(size, data["angles"], v)} for v in VIEWS]
+    n = int(np.argmin(misfits(data, jobs, VIEWS, quick)))
+    near = np.geomspace(VIEWS[max(n - 1, 0)], VIEWS[min(n + 1, len(VIEWS) - 1)], 9).tolist()
+    fov = round(lowest(near, misfits(data, jobs, near, closer)), 1)
+    return {**data["camera"], "fov": fov, "tilt": round(tilt(size, data["angles"], fov), 2)}
+
+
+def misfits(data: dict, jobs: list, views: Sequence[float], look: Callable) -> list[float]:
+    """For each field of view the sum over the landmarks. The better model of a landmark counts."""
+    size = data["camera"]["width"], data["camera"]["height"]
+    tries = [{**data["camera"], "fov": v, "tilt": tilt(size, data["angles"], v)} for v in views]
     with workers() as pool:
-        got = iter(pool.map(quick, [{**j, "camera": c} for c in tries for j in jobs], chunksize=2))
+        got = iter(pool.map(look, [{**j, "camera": c} for c in tries for j in jobs], chunksize=2))
     sums = []
     for c in tries:
         best: dict[int, float] = {}
@@ -149,10 +186,9 @@ def lens(data: dict, jobs: list) -> dict:
         sums.append(sum(best.values()) + 0.05 * math.log(c["fov"] / USUAL) ** 2)
     print(
         "misfit by field of view:",
-        ", ".join(f"{c['fov']} {s:.2f}" for c, s in zip(tries, sums, strict=True)),
+        ", ".join(f"{c['fov']:.3g} {s:.2f}" for c, s in zip(tries, sums, strict=True)),
     )
-    out = tries[int(np.argmin(sums))]
-    return {**out, "tilt": round(out["tilt"], 2)}
+    return sums
 
 
 def settle(job: dict) -> dict:
@@ -160,15 +196,9 @@ def settle(job: dict) -> dict:
     look = Look(job)
     best, tries = None, [look.first(job["turn"] + d) for d in range(-24, 25, 8)]
     for q in sorted(tries, key=look.loss)[:3]:
-        step = np.array([3, 3, 7, q[3] * 0.05, 0.08])
-        s = minimize(
-            lambda d, q=q, step=step: look.loss(np.append(q[:5] + d * step, 0)),
-            np.zeros(5),
-            method="Nelder-Mead",
-            options={"maxfev": 170, "initial_simplex": np.vstack([np.zeros(5), np.eye(5)])},
-        )
-        if best is None or s.fun < best[0]:
-            best = (float(s.fun), np.append(q[:5] + s.x * step, 0))
+        got = search(look, q, 170)
+        if best is None or got[0] < best[0]:
+            best = got
     q = best[1]
     im, m, out = look.drawn(q)
     _, same, colors = compare(im, m, out, look.ref, look.want)
