@@ -52,3 +52,20 @@ export function floors(info, data, wide) {
   return { up, shut, made, wild, step, tight: (x, z) => wall(x, z) >= TALL };
 }
 export const FLAT = { up: () => 0, shut: () => false, made: () => false, wild: () => false, step: () => true, tight: () => false };
+
+// Mountains: meters above the usual ground, between the numbers of a map. bytes: whole numbers of 16 bits, "wide" of them in each row
+export function slopes({ x: x0, z: z0, cell, step, wide }, bytes) {
+  const H = new Int16Array(Uint8Array.from(bytes).buffer),
+    rows = H.length / wide;
+  return (x, z) => {
+    const a = (x - x0) / cell,
+      b = (z - z0) / cell,
+      i = Math.floor(a),
+      j = Math.floor(b);
+    if (i < 0 || j < 0 || i >= wide - 1 || j >= rows - 1) return 0;
+    const u = a - i,
+      v = b - j,
+      n = j * wide + i;
+    return ((H[n] * (1 - u) + H[n + 1] * u) * (1 - v) + (H[n + wide] * (1 - u) + H[n + wide + 1] * u) * v) * step;
+  };
+}

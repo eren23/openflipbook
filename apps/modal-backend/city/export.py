@@ -12,13 +12,13 @@ from PIL import Image, ImageDraw
 from scipy import ndimage as nd
 from shapely.geometry import LineString
 
-from city import houses, woods
+from city import hills, houses, view, woods
 from city.areas import AREAS
 from city.finder import pen
 from city.ground import ground_picture
 from city.masks import K
-from city.materials import FLAGS, LEAVES, MEADOW, PLASTER, bright, hexa, linear
-from city.painted import CELL, join, parts
+from city.materials import CRAG, FLAGS, LEAVES, MEADOW, PLASTER, bright, hexa, linear
+from city.painted import CELL, join, parts, raster
 from city.wanted import wanted
 
 GROUND, SEABED, SUNK = (
@@ -210,11 +210,17 @@ class Export:
             [
                 k & self.seen_ground & self.gin
                 for k in (
-                    stone & ~flags,
-                    flags & ~wild,
-                    self.lawn,
-                    wild,
-                    ~stone & ~self.lawn & ~wild,
+                    *(
+                        k & ~self.crag
+                        for k in (
+                            stone & ~flags,
+                            flags & ~wild,
+                            self.lawn,
+                            wild,
+                            ~stone & ~self.lawn & ~wild,
+                        )
+                    ),
+                    self.crag,
                 )
             ],
             out / "tint.bin",
@@ -359,6 +365,7 @@ class Export:
             "flights": [],
             "flags": bool((flags | wild).any()),
             "tint": self.tinted,
+            "terrain": self.terrain(out),
             "models": self.files_of(out),
             "relief": {
                 "x": float(w.zero[0]),
@@ -368,6 +375,7 @@ class Export:
                 "wide": w.shape[1],
             },
             "painting": {k: c[k] for k in ("tilt", "fov", "width", "height", "distance")},
+            "moved": view.moved(w.places, w.plan["things"]),
         }
         w.big.resize((w.w * 3, w.h * 3), Image.LANCZOS).save(
             out / "painting.jpg", quality=88, optimize=True
@@ -385,6 +393,25 @@ class Export:
         _raw(out / "seen.bin", seen)
         (out / "city.json").write_text(json.dumps(data, separators=(",", ":")))
         return data
+
+    def terrain(self, out: Path) -> dict | None:
+        """The heights of the mountains, for the painted land and for the land around it. The page adds them to its ground."""
+        if not self.peaks:
+            return None
+        cell, (x0, z0, x1, z1) = hills.STEP, self.land.bounds
+        zero = [math.floor((v - hills.ROOM) / cell) * cell for v in (x0, z0)]
+        shape = tuple(
+            math.ceil((b + hills.ROOM - a) / cell)
+            for a, b in zip(zero[::-1], (z1, x1), strict=True)
+        )
+        more = hills.behind(self.land, self.peaks, np.random.default_rng(self.dice))
+        level = self.w.shapes(self.level | self.under | self.fence, smooth=0.5, least=4)
+        keep = join([level, self.water_, self.built, self.over, self.way.buffer(3)])
+        rise = hills.heights(zero, shape, cell, [*self.peaks, *more], self.dice)
+        fine = raster(keep, np.subtract(zero, cell / 2), (shape[0] * 4, shape[1] * 4), cell / 4)
+        rise = hills.flat(rise, fine.reshape(shape[0], 4, shape[1], 4).any((1, 3)), cell)
+        _raw(out / "terrain.bin", np.round(rise * 10).astype("<i2"))
+        return {"x": zero[0], "z": zero[1], "cell": cell, "step": 0.1, "wide": shape[1]}
 
     def floors(self) -> np.ndarray:
         """Heights above the ground of the page. At a beach the ground goes down, and an islet stands in the water."""
@@ -455,8 +482,9 @@ class Export:
         kinds[flags] = FLAGS
         kinds[~self.free & ~self.wet] = 0
         kinds[self.wet] = 6
+        kinds[self.crag] = CRAG
         u, v = np.meshgrid((np.arange(w.size[0]) + 0.5) / K, (np.arange(w.size[1]) + 0.5) / K)
-        p = w.cam.ground(u, v)
+        p = w.foot(u, v)
         i, j = (((p[..., k] - w.zero[1 - n]) / CELL).astype(int) for n, k in enumerate((2, 0)))
         ok = (i >= 0) & (j >= 0) & (i < w.shape[0]) & (j < w.shape[1])
         out = np.zeros(w.size[::-1], np.uint8)
@@ -483,7 +511,9 @@ class Export:
         land_ = w.area("ground", "outside") & ~nd.binary_dilation(
             w.area("wall", "houses", "large", "bridge", "boats"), iterations=2
         )
-        out = np.where(land_ & np.isin(floor, (3, 5, MEADOW, FLAGS)), floor, 0).astype(np.uint8)
+        out = np.where(land_ & np.isin(floor, (3, 5, MEADOW, FLAGS, CRAG)), floor, 0).astype(
+            np.uint8
+        )
         for name, k in (("water", 6), ("wall", 1), ("green", 4), ("woods", LEAVES)):
             out[w.area(name)] = k
         im = Image.fromarray(out)

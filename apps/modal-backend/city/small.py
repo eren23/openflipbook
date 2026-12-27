@@ -210,6 +210,13 @@ def fir(rng: np.random.Generator) -> Faces:
     )
 
 
+def mountains() -> list[Thing]:
+    return [
+        Thing("mountain", at, 0, ring(9, 0, high, wide, 0, (150, 142, 132)))
+        for at, high, wide in (((152, -160), 27, 30), ((101, -152), 19, 22))
+    ]
+
+
 def forest(rng: np.random.Generator) -> list[Thing]:
     edge = np.array(WOOD, np.float32)
     at = [(x + 2.8 * (n % 2), -242 + 5 * n) for n in range(40) for x in np.arange(-240, 12, 5.6)]
@@ -311,7 +318,7 @@ def town() -> list[Thing]:
                 out.append(Thing("house", at, turn, body))
     for x, z in rng.uniform((58, -56), (102, -16), (16, 2)):
         out.append(Thing("tree", (float(x), float(z)), 0, tree(rng)))
-    return out + forest(rng)
+    return out + forest(rng) + mountains()
 
 
 def world(t: Thing) -> np.ndarray:
@@ -475,7 +482,7 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "box": box_of(number, i),
         }
         for i, t in enumerate(things, 1)
-        if t.kind not in ("house", "tree", "fir")
+        if t.kind not in ("house", "tree", "fir", "mountain")
     ]
     size = np.bincount(number.ravel())
 
@@ -489,6 +496,7 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
         "circles": [],
         "houses": [box_of(number, i) for i in houses[:: max(1, len(houses) // 10)][:10]],
         "trees": [box_of(number, i) for i in trees[:6]],
+        "mountains": [box_of(number, i) for i, t in enumerate(things, 1) if t.kind == "mountain"],
         "place": {
             "title": "Small Harbor",
             "intro": "A small harbor town with a white lighthouse waits for the next ship.",
@@ -544,8 +552,9 @@ def write(
         text["place"]["inside"] = inside
         look = {"name": "", "look": "round compass", "like": "none", "style": "none"}
         text["things"].append({"kind": "lettering", **look, "front": "unclear", "box": compass})
-    (folder / "orders" / "plan.txt").write_text(json.dumps(text))
-    (folder / "orders" / "plan.done").write_text('{"cost": "0"}')
+    for name, said in (("look", {"kind": "landscape"}), ("plan", text)):
+        (folder / "orders" / f"{name}.txt").write_text(json.dumps(said))
+        (folder / "orders" / f"{name}.done").write_text('{"cost": "0"}')
     code = np.zeros((10, 3), np.uint8)
     for n, color, *_ in AREAS.values():
         code[n] = [int(color[i : i + 2], 16) for i in (1, 3, 5)]

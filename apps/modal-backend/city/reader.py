@@ -24,7 +24,7 @@ KINDS = {
     "small building": "a small special building or thing that is no ordinary house: kiosk, small tower, fountain, statue, well, crane",
     "terrace": "a garden or field that rises in steps",
     "park": "a lawn, a garden or a group of trees with a clear edge",
-    "hill": "a hill, rock or cliff that stands clearly higher than the ground around it",
+    "hill": "a hill, rock or cliff with buildings on it, or a rock in the water",
     "boat": "each boat or ship",
     "pier": "each pier or jetty",
     "district": "a part of the town that has a name in the picture, or whose houses look clearly different from the others (color, density, state)",
@@ -118,6 +118,7 @@ SCHEMA = words(
     circles={"type": "array", "items": words("what", box=BOX)},
     houses={"type": "array", "items": BOX},
     trees={"type": "array", "items": BOX},
+    mountains={"type": "array", "items": BOX},
     place=words(
         "title",
         "intro",
@@ -162,6 +163,7 @@ Go around the picture once in the order of a clock for the towers of the wall, s
 circles: up to 8 things that are round in the world and lie flat (round plaza, rim of a round building, round tower top, pond), with the box of the whole ellipse. Not the compass or other lettering.
 houses: the boxes of 10 single ordinary houses whose foot nobody hides: 5 from the far part of the place and 5 from the near part.
 trees: the boxes of up to 6 single trees of the usual size, each from its foot to its top: from the edge of the dense forest when there is one. An empty list when no tree can be seen alone.
+mountains: up to 40 boxes, one for each single mountain, peak or hill without buildings, from its foot to its top, the nearest first. An empty list when the land is flat.
 
 place:
 - title: the name of the whole place when the picture gives it, else a plain name of 2 to 4 words for what you see. intro: one sentence of at most 22 words that makes a visitor curious, only from what you see.
@@ -178,10 +180,13 @@ People already know these places of the picture by name. Each one that you can s
 """
 
 
-def question(places: list[dict]) -> str:
-    """places: what the app knows in this picture, with boxes as shares of it."""
+MOVED = "The picture was painted after a map. The boxes are from the map, and each place can have moved a little.\n"
+
+
+def question(places: list[dict], moved: bool = False) -> str:
+    """places: what the app knows in this picture, with boxes as shares of it. moved: the boxes belong to the map that the picture was painted after."""
     lines = [f"- {p['name']}: {[round(v * 1000) for v in p['box']]}" for p in places]
-    return TEXT + KNOWN + "\n".join(lines) if lines else TEXT
+    return TEXT + KNOWN + MOVED * moved + "\n".join(lines) if lines else TEXT
 
 
 def named(things: list[dict], places: list[dict], least: float = 0.35) -> list[dict]:
@@ -220,12 +225,12 @@ def enlarge(folder: Path, orders: Orders) -> tuple[int, int]:
     return im.size
 
 
-def read(folder: Path, orders: Orders, places: list[dict]) -> None:
+def read(folder: Path, orders: Orders, places: list[dict], moved: bool = False) -> None:
     """The answer of the model goes to plan.json."""
     answer = orders.ask(
         "plan",
         MODEL,
-        question(places),
+        question(places, moved),
         [folder / "city-2k.jpg"],
         max_tokens=24000,
         schema=SCHEMA,

@@ -19,7 +19,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points, unary_union
 from shapely.strtree import STRtree
 
-from city import blocks, homes, houses, land, rim, ring, woods
+from city import blocks, hills, homes, houses, land, rim, ring, woods
 from city.export import SUNK, Export
 from city.fit import load
 from city.marks import landmarks
@@ -174,6 +174,25 @@ class Build(Export):
             len(self.gates),
             "gates; land",
             [round(v) for v in self.land.bounds],
+        )
+
+    def mountains(self) -> None:
+        """The ground rises where the painting shows a mountain, but not below a painted house or at the water."""
+        w = self.w
+        s = np.array([w.w, w.h, w.w, w.h]) / 1000
+        found = [hills.peak(w.cam, np.array(b) * s) for b in w.plan.get("mountains", [])]
+        self.peaks, self.dice = [p for p in found if p], 0
+        if not self.peaks:
+            return
+        self.dice = self.rng.getrandbits(16)
+        self.level = nd.binary_opening(
+            w.top(w.area("houses", "large", "wall", "bridge", "boats", "water")),
+            iterations=round(2 / CELL),
+        )
+        rise = hills.heights(w.zero + CELL / 2, w.shape, CELL, self.peaks, self.dice)
+        w.lift(hills.flat(rise, self.level, CELL))
+        self.say(
+            len(self.peaks), "of", len(found), "mountains, the highest", round(w.rise.max()), "m"
         )
 
     def strip(self) -> Any:
@@ -371,6 +390,13 @@ class Build(Export):
         seen = self.seen_ground = (
             self.gin & ~self.wet & ~self.under & ~beside & np.isin(label, (0, 1, 7))
         )
+        if self.peaks:
+            high, (u, v, _) = w.rise > 1.5, w.pixels()
+            shown = np.zeros(w.size[::-1], bool)
+            shown[v[high], u[high]] = True
+            sure = w.top(hills.sure(nd.binary_closing(shown, iterations=4)))
+            foot = nd.binary_dilation(w.rise > 0.1, iterations=round(4 / CELL))
+            seen &= hills.seen(w.cam, w.rise, w.zero + CELL / 2, CELL) & np.where(high, sure, ~foot)
         near = tuple(
             nd.distance_transform_edt(~seen, return_distances=False, return_indices=True)
         )  # what hides the ground stands on the same ground as beside it
@@ -385,6 +411,7 @@ class Build(Export):
             if len(self.towers)
             else nd.binary_opening(most(label == 0), iterations=4)
         )  # land outside the town
+        self.crag = (w.rise > 1.5) & self.gin & ~self.woods & ~self.wet & ~self.under
         self.meadow, self.fields = self.country()
         green, wild = most(label == 7), place["outside"] in ("fields", "forest")
         self.lawns = (
@@ -909,7 +936,7 @@ class Build(Export):
         got = [t for t in json.loads(file.read_text()) if t[4] > 0.4] if file.exists() else []
         self.palms = len(got) > 5
         for u, v, wide, long, _ in got if self.palms else []:
-            p = w.cam.ground(np.array([u]), np.array([v]))[0]
+            p = w.foot(np.array([u]), np.array([v]))[0]
             i, j = w.cell(p[0], p[2])
             if 0 <= i < w.shape[0] and 0 <= j < w.shape[1] and not stop[i, j]:
                 metres = (
@@ -1087,7 +1114,7 @@ class Build(Export):
         walk = (
             self.gin & ~w.grid(self.water_, 1.5) & ~w.grid(self.built, 0.35) & ~self.shut & ~blocked
         )
-        self.free = walk & ~self.farmed() & ~self.woods
+        self.free = walk & ~self.farmed() & ~self.woods & (w.rise < 1)
         joints = [
             LineString([extend(b["line"], 1), extend(b["line"], 0)]).buffer(
                 b["wide"] / 2 - 0.6, cap_style="flat"
@@ -1203,6 +1230,7 @@ def build(folder: Path | str, out: Path) -> dict:
     b = Build(folder)
     for step in (
         b.edge,
+        b.mountains,
         b.bodies,
         b.water,
         b.bridges,

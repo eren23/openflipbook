@@ -17,6 +17,18 @@ export function address(name) {
   return `${home}/${name}`;
 }
 
+/** A point of the picture that the app shows -> the same place in the picture that the city was built from. pairs: x, y, x, y of each place that both pictures show. The nearest ones count most. */
+export function moved(pairs, u, v) {
+  let [a, b, all] = [0, 0, 0];
+  for (const [x, y, p, q] of pairs) {
+    const near = 1 / ((x - u) ** 2 + (y - v) ** 2 + 1e-5);
+    a += near * (p - x);
+    b += near * (q - y);
+    all += near;
+  }
+  return all ? [u + a / all, v + b / all] : [u, v];
+}
+
 async function load(name) {
   const r = await fetch(address(name));
   if (!r.ok) throw Error(`the file ${name} did not arrive (${r.status})`);

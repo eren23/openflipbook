@@ -11,7 +11,7 @@ from scipy import ndimage as nd
 
 from city.fit import Camera
 from city.houses import corners
-from city.materials import CLASSES, FLAGS, LEAVES, MEADOW, PLASTER
+from city.materials import CLASSES, CRAG, FLAGS, LEAVES, MEADOW, PLASTER
 
 DARK, BRIGHT, BODY = (
     250,
@@ -19,7 +19,7 @@ DARK, BRIGHT, BODY = (
     7,
 )  # roofs in the shade and in the sun, and the first 3D body: the page uses the same numbers
 NAMES = {k: n for k, n in enumerate(CLASSES[:BODY]) if k}
-NAMES |= {LEAVES: "leaves", MEADOW: "meadow", FLAGS: "flags"}
+NAMES |= {LEAVES: "leaves", MEADOW: "meadow", FLAGS: "flags", CRAG: "crag"}
 
 
 def usual(c: np.ndarray, part: float = 0.4) -> np.ndarray:

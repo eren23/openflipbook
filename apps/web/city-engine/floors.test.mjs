@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { floors } from "./floors.mjs";
+import { floors, slopes } from "./floors.mjs";
 test("stairs can be climbed, a wall and a closed place cannot", () => {
   const wide = 40,
     d = new Uint8Array(wide * 40 * 3),
@@ -45,4 +45,13 @@ test("a visitor may arrive in the forest, and a hill is no forest", () => {
   assert.ok(f.wild(0.5, 0.5) && !f.made(0.5, 0.5));
   assert.ok(f.made(1.5, 0.5) && !f.wild(1.5, 0.5));
   assert.ok(!f.wild(2.5, 0.5) && !f.wild(-9, 0));
+});
+test("the map of heights gives the ground between its numbers, and nothing outside", () => {
+  const data = new Int16Array(16);
+  data[5] = 400; // 40 m at x = 104, z = -96
+  const up = slopes({ x: 100, z: -100, cell: 4, step: 0.1, wide: 4 }, new Uint8Array(data.buffer));
+  assert.ok(Math.abs(up(104, -96) - 40) < 1e-6 && Math.abs(up(106, -96) - 20) < 1e-6);
+  assert.equal(up(100, -100), 0);
+  assert.equal(up(0, 0), 0);
+  assert.equal(up(1e5, 1e5), 0);
 });

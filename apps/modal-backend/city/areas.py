@@ -44,7 +44,7 @@ AREAS = {  # number, color, what the painter is told
         0,
         "#000000",
         "pure black",
-        "everything outside the city wall that is not water and not dense forest, and also frame, paper edge, legend, compass and banner",
+        "everything outside the city wall that is not water and not dense forest, also mountains, hills and bare rock, and also frame, paper edge, legend, compass and banner",
     ),
 }
 TEXT = """Turn this picture into a segmentation map: exactly the same view, the same frame and the same size, but every area is filled with ONE flat color. No lines, no shading, no texture, no text, no soft edges.

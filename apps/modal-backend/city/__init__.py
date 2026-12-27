@@ -4,6 +4,7 @@ This file imports nothing: the backend reads the list of steps without numpy.
 """
 
 STEPS: tuple[tuple[str, str, int], ...] = (  # id, text for a person, usual seconds
+    ("view", "Looking for the best view", 5),
     ("read", "Reading the picture", 60),
     ("areas", "Finding water, streets and houses", 40),
     ("clean", "Taking off the letters", 40),

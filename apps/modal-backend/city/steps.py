@@ -29,6 +29,7 @@ from city import (
     sizes,
     stand,
     state,
+    view,
 )
 from city.orders import OrderError, Orders
 
@@ -49,7 +50,8 @@ class Step:
 
 def _read(p: Place) -> None:
     reader.enlarge(p.folder, p.orders)
-    reader.read(p.folder, p.orders, p.job.get("places") or [])
+    moved = (p.folder / "map.png").exists()
+    reader.read(p.folder, p.orders, p.job.get("places") or [], moved)
 
 
 def _find(p: Place) -> None:
@@ -71,6 +73,7 @@ def _build(p: Place) -> None:
 
 
 WORK = {  # id: the file that the step makes, and what it does
+    "view": ("view.json", lambda p: view.choose(p.folder, p.orders, p.job.get("places") or [])),
     "read": ("plan.json", _read),
     "areas": ("areas.png", lambda p: areas.make(p.folder, p.orders)),
     "clean": ("clean-4x.png", lambda p: clean.clean(p.folder, p.orders)),

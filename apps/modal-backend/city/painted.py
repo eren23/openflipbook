@@ -6,6 +6,7 @@ The ground is a grid of small squares: top() asks for each square which pixel of
 
 import hashlib
 import json
+import math
 from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
@@ -47,6 +48,21 @@ def parts(shape: Any) -> list:
 
 def join(shapes: list) -> Any:
     return unary_union([s for s in shapes if not s.is_empty]) if shapes else MultiPolygon()
+
+
+def raster(shape: Any, zero: Any, size: tuple, cell: float) -> np.ndarray:
+    """The squares of a grid that lie in these polygons. zero: the corner of the first square."""
+    im = Image.new("1", size[::-1])
+    d = ImageDraw.Draw(im)
+
+    def at(ring):
+        return [tuple(q) for q in (np.array(ring.coords)[:, :2] - zero) / cell - 0.5]
+
+    for p in parts(shape):
+        d.polygon(at(p.exterior), fill=1)
+        for hole in p.interiors:
+            d.polygon(at(hole), fill=0)
+    return np.asarray(im)
 
 
 def called(name: str, own: str, most: int = 40) -> str:
@@ -95,6 +111,7 @@ class City:
 
         job, self.plan, marks = read("job.json"), read("plan.json"), read("marks.json")
         self.place = self.plan["place"]
+        self.places = job.get("places") or [] if (self.dir / "map.png").exists() else []
         self.name = called(job.get("name", ""), self.place["title"])
         self.outside = job.get("outside") or OUTSIDE[self.place["outside"]]
         self.seed = (
@@ -134,7 +151,12 @@ class City:
             (np.arange(self.shape[1]) + 0.5) * CELL + x0,
             (np.arange(self.shape[0]) + 0.5) * CELL + z0,
         )
-        self._at = {}
+        self.lift(np.zeros(self.shape))
+
+    def lift(self, rise: np.ndarray) -> None:
+        """The ground is not flat: meters above the flat ground for each square."""
+        self.rise = rise
+        self._at: dict = {}
 
     # ---- plan of the vision model
     def things(self, kind: str) -> list[dict]:
@@ -238,7 +260,7 @@ class City:
     def pixels(self, up: float = 0.0) -> tuple:
         """Work pixel that shows each square of the ground, when the ground lies "up" metres higher."""
         if up not in self._at:
-            s = self.cam.see(np.stack([self.gx, np.full_like(self.gx, up), self.gz], -1)) * K
+            s = self.cam.see(np.stack([self.gx, self.rise + up, self.gz], -1)) * K
             u, v = s[..., 0].astype(int), s[..., 1].astype(int)
             ok = (u >= 0) & (v >= 0) & (u < self.size[0]) & (v < self.size[1])
             self._at[up] = np.where(ok, u, 0), np.where(ok, v, 0), ok
@@ -254,6 +276,22 @@ class City:
     def cell(self, x: float, z: float) -> tuple[int, int]:
         return int((z - self.zero[1]) / CELL), int((x - self.zero[0]) / CELL)
 
+    def height(self, p: np.ndarray) -> np.ndarray:
+        """Meters of the ground at these places (x, y, z), 0 outside the grid."""
+        i, j = (((p[..., k] - self.zero[n]) / CELL).astype(int) for k, n in ((2, 1), (0, 0)))
+        ok = (i >= 0) & (j >= 0) & (i < self.shape[0]) & (j < self.shape[1])
+        return np.where(ok, self.rise[np.where(ok, i, 0), np.where(ok, j, 0)], 0.0)
+
+    def foot(self, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+        """The places on the ground (x, y, z) that these pixels of the painting show, also on a mountain."""
+        p = self.cam.ground(u, v)
+        most = float(self.rise.max())
+        for up in np.linspace(0, most, min(48, math.ceil(most)) + 1)[1:]:
+            q = self.cam.ground(u, v, up)
+            on = self.height(q) >= up  # the last one is the nearest one to the painter
+            p[on] = q[on]
+        return p
+
     def shapes(
         self, grid: np.ndarray, smooth: float = 1.0, least: float = 12.0, simple: float = 0.4
     ) -> Any:
@@ -268,17 +306,7 @@ class City:
 
     def grid(self, shape: Any, grow: float = 0.0) -> np.ndarray:
         """Polygons in metres -> grid of the ground."""
-        im = Image.new("1", self.shape[::-1])
-        d = ImageDraw.Draw(im)
-
-        def at(ring):
-            return [tuple(q) for q in (np.array(ring.coords)[:, :2] - self.zero) / CELL - 0.5]
-
-        for p in parts(shape.buffer(grow) if grow else shape):
-            d.polygon(at(p.exterior), fill=1)
-            for hole in p.interiors:
-                d.polygon(at(hole), fill=0)
-        return np.asarray(im)
+        return raster(shape.buffer(grow) if grow else shape, self.zero, self.shape, CELL)
 
     # ---- landmarks
     def landmarks(self) -> list[dict]:

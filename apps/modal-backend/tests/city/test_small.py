@@ -1,5 +1,6 @@
 """The whole builder on a small made-up town whose measures are known: every step runs, and nobody is asked or paid."""
 
+import gzip
 import json
 
 import numpy as np
@@ -65,6 +66,35 @@ def test_a_painted_forest_becomes_a_forest(built):
     high = np.median([t.faces[0][..., 1].max() for t in firs])
     got = np.median([s / 100 for _, _, s, _ in trees]) * woods.HIGH[woods.FIR] * size
     assert 0.75 < got / high < 1.3, (got, high)
+
+
+def ground(folder):
+    """Places of the ground (x, z) and its heights in meters, from the file that the page reads."""
+    info = read(folder, "out/city.json")["terrain"]
+    data = np.frombuffer(gzip.decompress((folder / "out/terrain.bin").read_bytes()), "<i2")
+    n = np.arange(len(data))
+    at = np.stack([n % info["wide"], n // info["wide"]], 1) * info["cell"]
+    return np.add(at, [info["x"], info["z"]]), data * info["step"]
+
+
+def test_a_painted_mountain_rises_where_it_was_painted(built):
+    """The painting shows its foot and its top, and both say how far away it is and how high."""
+    places, rise = ground(built)
+    at, size = drawn(built, places)
+    for one in small.mountains():
+        wide, high, _ = one.faces[0].reshape(-1, 3).max(0)
+        away = np.linalg.norm(at - one.at, axis=1)
+        top = np.where(away < wide, rise, 0).argmax()
+        assert away[top] < 0.4 * wide, (at[top], one.at)
+        assert 0.75 < size * rise[top] / high < 1.25, (size * rise[top], high)
+        assert size * rise[np.abs(away - 0.5 * wide) < 3].mean() > 0.3 * high
+
+
+def test_the_town_beside_the_mountains_is_level(built):
+    city, (places, rise) = read(built, "out/city.json"), ground(built)
+    used = [[h[0] / 10, h[1] / 10] for h in city["houses"]] + city["nodes"]
+    away = np.linalg.norm(places[rise > 0.5][:, None] - np.array(used)[None], axis=2)
+    assert away.min() > 2
 
 
 def test_no_way_and_no_house_in_the_closed_forest(built):

@@ -30,10 +30,10 @@ import { painting, paintUniforms, nearest } from "./paint.js";
 import { clock, light, SKIES, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
-import { FLAT, floors } from "./floors.mjs";
+import { FLAT, floors, slopes } from "./floors.mjs";
 import { apart, better, first, groups, linear, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { bytes, inApp, json, picture, tell, unzip } from "./files.js";
+import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
 
 const $ = (id) => document.getElementById(id);
 document.body.classList.toggle("app", inApp);
@@ -91,6 +91,8 @@ const U = {
   lawn: v3(1, 1, 1),
   soil: v3(1, 1, 1),
   mead: v3(1, 1, 1),
+  crag: v3(0.3, 0.27, 0.23),
+  peaks: { value: 0 },
   puffs: v3(1, 1, 1),
   soft: v3(1, 1, 1),
   leafs: v3(1, 1, 1),
@@ -253,6 +255,7 @@ function tuned(m) {
     ["wave", "water"],
     ["wave2", "water"],
     ["mead", "meadow"],
+    ["crag", "crag"],
   ])
     U[n].value.copy((plain[n] ??= U[n].value.clone())).multiply(by(k));
   for (const [k, i] of Object.entries(OWN)) U.gain.value[i - 1].copy(by(k === "house" ? "plaster" : k));
@@ -440,15 +443,18 @@ function shape(q, x, z, material = SOLID, o = {}) {
   return m;
 }
 function dirt(cx, cz) {
-  // one square of ground, a point every 8 m, or every 4 m where a beach goes down into the water
-  const m_ = city.scene.beach ? 32 : 16,
+  // one square of ground, a point every 8 m, or every 4 m where a beach goes down into the water and on a mountain
+  const x0 = cx * BIG,
+    z0 = cz * BIG,
+    steep = Array.from({ length: 324 }, (_, i) => land.rise(x0 + ((i % 18) - 0.5) * 8, z0 + (Math.floor(i / 18) - 0.5) * 8)).some(
+      (h) => h > 0.2,
+    ),
+    m_ = city.scene.beach || steep ? 32 : 16,
     n = m_ + 1,
     D = BIG / m_,
-    x0 = cx * BIG,
-    z0 = cz * BIG,
     P = new Float32Array(n * n * 3),
     N = new Int8Array(n * n * 4),
-    O = new Float32Array(n * n * 2),
+    O = new Float32Array(n * n * 3),
     H = new Float32Array((n + 2) * (n + 2)),
     kinds = [0, 1].map((j) => [0, 1].map((i) => land.look(partAt(x0 + BIG * (i + 0.02) * 0.98, z0 + BIG * (j + 0.02) * 0.98)).mud));
   for (let j = 0; j < n + 2; j++) for (let i = 0; i < n + 2; i++) H[j * (n + 2) + i] = land.height(x0 + (i - 1) * D, z0 + (j - 1) * D);
@@ -461,10 +467,12 @@ function dirt(cx, cz) {
         l = Math.hypot(nx, 1, nz);
       P.set([i * D, h(0, 0), j * D], k * 3);
       N.set([(nx / l) * 127, 127 / l, (nz / l) * 127], k * 4);
-      O[k * 2] = land.outside(x0 + i * D, z0 + j * D);
-      O[k * 2 + 1] = mix(mix(kinds[0][0], kinds[0][1], i / m_), mix(kinds[1][0], kinds[1][1], i / m_), j / m_);
+      O[k * 3] = land.outside(x0 + i * D, z0 + j * D);
+      O[k * 3 + 1] = mix(mix(kinds[0][0], kinds[0][1], i / m_), mix(kinds[1][0], kinds[1][1], i / m_), j / m_);
+      O[k * 3 + 2] = land.rise(x0 + i * D, z0 + j * D);
     }
-  if (!dirt.index) {
+  dirt.index ??= {};
+  if (!dirt.index[m_]) {
     const X = new Uint16Array(m_ * m_ * 6);
     let m = 0;
     for (let j = 0; j < m_; j++)
@@ -473,13 +481,13 @@ function dirt(cx, cz) {
         X.set([a, a + n, a + 1, a + 1, a + n, a + n + 1], m);
         m += 6;
       }
-    dirt.index = new THREE.BufferAttribute(X, 1);
+    dirt.index[m_] = new THREE.BufferAttribute(X, 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(P, 3));
   g.setAttribute("normal", new THREE.BufferAttribute(N, 4, true));
-  g.setAttribute("O", new THREE.BufferAttribute(O, 2));
-  g.setIndex(dirt.index);
+  g.setAttribute("O", new THREE.BufferAttribute(O, 3));
+  g.setIndex(dirt.index[m_]);
   g.computeBoundingSphere();
   const o = new THREE.Mesh(g, GROUND);
   o.position.set(x0, 0, z0);
@@ -2177,7 +2185,7 @@ function cover(line, y) {
     g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(line.flatMap(([x, z]) => [x, land.height(x, z) + y, z])), 3));
   g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(line.flatMap(() => [0, 1, 0])), 3));
-  g.setAttribute("O", new THREE.BufferAttribute(new Float32Array(line.flatMap(([x, z]) => [land.outside(x, z), 0])), 2));
+  g.setAttribute("O", new THREE.BufferAttribute(new Float32Array(line.flatMap(([x, z]) => [land.outside(x, z), 0, 0])), 3));
   g.setIndex(X);
   const o = new THREE.Mesh(g, GROUND);
   o.receiveShadow = true;
@@ -2191,7 +2199,10 @@ async function start() {
   city = a;
   sign();
   plan = b;
-  land = makeLand(city);
+  if (city.terrain) {
+    land = makeLand(city, slopes(city.terrain, await unzip("terrain.bin")));
+    U.peaks.value = 1;
+  } else land = makeLand(city);
   if (city.scene.ink) {
     ink = inking(renderer, U);
     for (const n of ["wash", "lift"]) if (city.scene.ink[n]) ink.u[n].value = city.scene.ink[n];
@@ -2507,7 +2518,8 @@ async function start() {
   if (inApp) {
     document.body.classList.add("walk"); // no start card: the picture is the start
     const [u, v] = (new URLSearchParams(location.search).get("at") ?? "").split(",").map(Number), // the app names a point of the picture, as shares
-      p = v >= 0 && art?.point(2 * u - 1, 1 - 2 * v);
+      [x, y] = moved(city.moved ?? [], u, v),
+      p = v >= 0 && art?.point(2 * x - 1, 1 - 2 * y);
     if (p) setTimeout(() => trip.k || trip.go || descend(visit(p)), 900); // first you see the picture
   }
   tell("ready");

@@ -110,10 +110,12 @@ CROWN = {  # height of a ring around the crown and how wide it is there, as shar
 def crown(w: City, tree: list) -> np.ndarray:
     """Points around the crown of a tree, in pixels of the painting."""
     x, z, size, kind = tree
-    high = HIGH[kind or ROUND] * size
+    high, foot = HIGH[kind or ROUND] * size, w.height(np.array([x, 0, z]))
     a = np.arange(8) / 8 * 2 * np.pi
     rings = [
-        np.stack([x + r * high * np.cos(a), np.full(8, y * high), z + r * high * np.sin(a)], 1)
+        np.stack(
+            [x + r * high * np.cos(a), np.full(8, foot + y * high), z + r * high * np.sin(a)], 1
+        )
         for y, r in CROWN[kind or ROUND]
     ]
     return w.cam.see(np.concatenate(rings))[:, :2]
