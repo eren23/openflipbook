@@ -15,6 +15,7 @@ from city.masks import K, merge, paint, read
 from city.orders import Orders, png
 
 SIDE = 1024  # pixels of one piece that goes to the service
+MASKS = 32  # the most outlines that the service gives for one piece
 
 
 def pieces(w: int, h: int, across: int, share: float = 0.12) -> list[tuple]:
@@ -67,7 +68,7 @@ def find(folder: Path, orders: Orders, key: str, what: str, across: int) -> list
                 "prompt": what,
                 "apply_mask": False,
                 "return_multiple_masks": True,
-                "max_masks": 32,
+                "max_masks": MASKS,
                 "include_scores": True,
                 "include_boxes": True,
             },

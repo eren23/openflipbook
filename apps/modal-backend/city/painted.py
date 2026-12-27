@@ -66,6 +66,24 @@ def title(look: str) -> str:
     return " ".join(words) or "Landmark"
 
 
+def blind(label: np.ndarray, inner: Sequence[float], printed: Sequence[Sequence[float]]) -> Any:
+    """Work pixels that show no place: the paper around the painted land, and what is printed over it (legend, compass). inner, printed: boxes in work pixels."""
+    h, w = label.shape
+
+    def cut(b):
+        x0, y0, x1, y1 = (round(float(v)) for v in b)
+        return slice(max(0, y0), min(h, y1)), slice(max(0, x0), min(w, x1))
+
+    m = np.ones((h, w), bool)
+    m[cut(inner)] = False
+    for b in printed:
+        # a box of half the picture is a frame, and not a legend
+        if (b[2] - b[0]) * (b[3] - b[1]) < 0.25 * h * w:
+            m[cut(b)] |= label[cut(b)] == NUMBER["outside"]
+    # the pixels at its edge have the color of the paper and of the land
+    return nd.distance_transform_edt(~m) <= max(2, 0.004 * w) if m.any() else m
+
+
 class City:
     """One painted place with its camera, masks and ground grid."""
 
@@ -94,6 +112,16 @@ class City:
         self.big = Image.open(clean if clean.exists() else self.dir / "city.png").convert("RGB")
         self.art = np.asarray(self.big.resize((self.w, self.h), Image.BOX))
         self.label = classes(result(self.dir, "areas", "*.png"), self.size)
+        self.inner = self.inside()
+        self.blind = blind(
+            self.label,
+            [v * K for v in self.inner],
+            [[v * K for v in t["box"]] for t in self.things("lettering")],
+        )
+        self.art, self.label = (
+            a[tuple(nd.distance_transform_edt(m, return_distances=False, return_indices=True))]
+            for a, m in ((self.art, self.blind[::K, ::K]), (self.label, self.blind))
+        )  # the place goes on there as it is beside it
         self.data = {"camera": camera, "landmarks": [self.mark(m) for m in marks]}
         self.frame([-10, -10, 10, 10])
 
@@ -117,6 +145,13 @@ class City:
             for t in self.plan["things"]
             if t["kind"] == kind
         ]
+
+    def inside(self) -> list[float]:
+        """The part of the painting that shows the place, without a painted frame: left, top, right, bottom in pixels."""
+        b = np.clip(self.place.get("inside") or [0, 0, 1000, 1000], 0, 1000)
+        if min(b[2] - b[0], b[3] - b[1]) < 500:  # nobody paints a frame that wide
+            b = np.array([0, 0, 1000, 1000])
+        return (b / 1000 * [self.w, self.h, self.w, self.h]).tolist()
 
     def numbers(self, *kinds: str) -> list[int]:
         return [i for i, t in enumerate(self.plan["things"]) if t["kind"] in kinds]

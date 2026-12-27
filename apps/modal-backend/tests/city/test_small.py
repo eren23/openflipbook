@@ -4,9 +4,12 @@ import json
 
 import numpy as np
 import pytest
+from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 
-from city import mock, small, steps
+from city import mock, reader, small, steps, woods
 from city.fit import load, unpack
+from city.painted import City
 
 
 @pytest.fixture(scope="module")
@@ -31,16 +34,46 @@ def test_the_camera_of_the_painter_is_found(built):
     assert abs(got["tilt"] - small.TILT) < 4 and abs(got["fov"] - small.FOV) < 5, got
 
 
-def test_each_large_building_stands_where_it_was_drawn(built):
+def drawn(folder, at):
+    """Places of the built town -> places of the drawn one. The painting does not say how long a meter is, and not where the middle of the world lies."""
     want = {t.name: np.array(t.at) for t in small.town() if t.kind == "landmark"}
-    got = {m["name"]: np.array(m["at"]) for m in read(built, "out/city.json")["models"]}
+    got = {m["name"]: np.array(m["at"]) for m in read(folder, "out/city.json")["models"]}
     assert want.keys() <= got.keys()
-    names = sorted(want)
-    a, b = (np.array([v[n] for n in names]) for v in (want, got))
-    a, b = a - a.mean(0), b - b.mean(0)
-    size = (a * b).sum() / (b * b).sum()  # the painting does not say how long a meter is
+    a, b = (np.array([v[n] for n in sorted(want)]) for v in (want, got))
+    p, q = a - a.mean(0), b - b.mean(0)
+    size = (p * q).sum() / (q * q).sum()
     assert 0.8 < size < 1.25
-    assert np.linalg.norm(a - size * b, axis=1).max() < 8, "meters"
+    assert np.linalg.norm(p - size * q, axis=1).max() < 8, "meters"
+    return a.mean(0) + size * (np.asarray(at, float) - b.mean(0)), size
+
+
+def test_each_large_building_stands_where_it_was_drawn(built):
+    drawn(built, [0, 0])
+
+
+def test_a_painted_forest_becomes_a_forest(built):
+    """Nobody sees each tree of a closed forest. But it stands where it was painted, and its trees have the painted height."""
+    firs = [t for t in small.town() if t.kind == "fir"]
+    trees = read(built, "out/city.json")["forest"]["trees"]
+    assert {kind for *_, kind in trees} == {woods.FIR}
+    at, size = drawn(built, [[x / 10, z / 10] for x, z, *_ in trees])
+    want = np.array([t.at for t in firs])
+    assert 0.6 * len(firs) < len(trees) < 1.5 * len(firs), (len(trees), len(firs))
+    away = np.linalg.norm(at[:, None] - want[None], axis=2)
+    assert (away.min(1) < 9).mean() > 0.95, "no tree where none was painted"
+    assert (away.min(0) < 9).mean() > 0.8, "no hole in the forest"
+    high = np.median([t.faces[0][..., 1].max() for t in firs])
+    got = np.median([s / 100 for _, _, s, _ in trees]) * woods.HIGH[woods.FIR] * size
+    assert 0.75 < got / high < 1.3, (got, high)
+
+
+def test_no_way_and_no_house_in_the_closed_forest(built):
+    city = read(built, "out/city.json")
+    firs = np.array([t.at for t in small.town() if t.kind == "fir"])
+    for places in ([h[:2] for h in city["houses"]], [[10 * v for v in n] for n in city["nodes"]]):
+        at, _ = drawn(built, np.array(places) / 10)
+        close = np.sort(np.linalg.norm(at[:, None] - firs[None], axis=2), axis=1)[:, 5]
+        assert (close > 9).mean() > 0.98, "five trees around it: this is the middle of the forest"
 
 
 def test_the_page_gets_each_body_in_its_right_size(built):
@@ -85,3 +118,27 @@ def test_a_village_with_nothing_but_houses_can_be_built(tmp_path):
     city = read(tmp_path, "out/city.json")
     assert not city["models"] and not city["boats"]
     assert len(city["houses"]) + len(city["painted"]["houses"]) > 0.6 * len(houses)
+
+
+def test_a_paper_frame_and_a_compass_are_no_land(tmp_path):
+    """Maps often have both. The land ends at the frame, and the sea goes on below the compass."""
+    (tmp_path / "job.json").write_text(json.dumps({"id": "f", "name": "", "max_usd": "2.00"}))
+    small.write(tmp_path, paper=0.06)
+    assert steps.run(tmp_path, http=None) == 0
+    w, city = City(tmp_path), read(tmp_path, "out/city.json")
+    edge = w.cam.see(np.array([(x, 0, z) for x, z in city["edge"]]))[:, :2] / [w.w, w.h]
+    assert edge.min() > 0.06 and edge.max() < 0.94, edge
+    ((x0, y0, x1, y1),) = [t["box"] for t in w.things("lettering")]
+    at = Point(w.cam.ground((x0 + x1) / 2, (y0 + y1) / 2)[[0, 2]])
+    sea = unary_union([Polygon(q) for q in city["water"][:1]])
+    assert sea.contains(at) and not any(Polygon(q).contains(at) for q in city["water"][1:])
+    assert "streaks" not in city["scene"], "the sea has the color of the paper in it"
+
+
+def test_the_ready_answer_has_the_form_of_a_real_one():
+    """Else the free town proves nothing about a real painting."""
+    things, form = small.town(), reader.SCHEMA["properties"]
+    answer = small.plan(things, small.draw(things, small.land())[1])
+    assert answer.keys() == form.keys()
+    assert answer["place"].keys() == form["place"]["properties"].keys()
+    assert all(t.keys() == form["things"]["items"]["properties"].keys() for t in answer["things"])

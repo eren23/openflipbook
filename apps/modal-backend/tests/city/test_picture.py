@@ -3,7 +3,9 @@
 import math
 
 import numpy as np
+from PIL import Image
 
+from city.areas import AREAS, classes
 from city.body import move, plate
 from city.climb import lift, rise
 from city.cutter import carried, matched, same
@@ -11,6 +13,7 @@ from city.eye import rounds, tilt
 from city.finder import pieces
 from city.fit import Camera
 from city.masks import K, common, merge
+from city.painted import blind
 from city.shaper import choose
 from city.wanted import BRIGHT, DARK, before_ink, slopes, wanted
 
@@ -208,3 +211,29 @@ def test_a_rare_color_of_a_body_stays_the_same_color():
     door = np.array([[44, 62, 120], [75, 58, 48]], np.float32)
     got = change(door)
     assert np.abs(got / got.sum(1)[:, None] - door / door.sum(1)[:, None]).max() < 0.03, got
+
+
+def test_the_edge_between_a_lawn_and_wild_land_is_no_forest(tmp_path):
+    """A soft edge between pure green and black has the color of the forest."""
+    a = np.zeros((60, 200, 3), np.uint8)
+    a[:, 100:] = (0, 255, 0)
+    a[:, 98:102] = (0, 100, 0)
+    a[:, :40] = (0, 100, 0)
+    Image.fromarray(a).save(tmp_path / "areas.png")
+    got = classes(tmp_path / "areas.png", (200, 60))
+    forest, green = AREAS["woods"][0], AREAS["green"][0]
+    assert (got[:, :38] == forest).all() and not (got[:, 45:] == forest).any()
+    assert (got[:, 103:] == green).all() and (got[:, 45:97] == 0).all()
+
+
+def test_what_is_printed_on_a_map_shows_no_place():
+    label = np.zeros((100, 200), np.uint8)
+    label[:, 100:] = 2  # the sea
+    label[40:60, 140:160] = 0  # a legend on the sea
+    label[45:50, 145:155] = 2
+    inner, legend, all_ = (10, 5, 190, 95), (138, 38, 162, 62), (0, 0, 200, 100)
+    m = blind(label, inner, [legend, all_])
+    assert m[:5].all() and m[:, :10].all() and m[95:].all() and m[:, 190:].all(), "the frame"
+    assert m[41, 141] and not m[47, 150], "the legend, but not the sea in its box"
+    assert not m[10:90, 14:90].any(), "a frame that is listed as lettering does not hide the land"
+    assert m[6, 50] and m[39, 150], "its edge has the color of the paper and of the land"

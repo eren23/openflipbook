@@ -80,6 +80,7 @@ STYLES = [
     "sunny",
 ]
 SIDES = ["down", "left", "right", "up", "unclear"]
+TREES = ["round", "pointed", "palms", "mixed", "none"]
 BOX = {
     "type": "array",
     "items": {"type": "integer"},
@@ -116,6 +117,7 @@ SCHEMA = words(
     },
     circles={"type": "array", "items": words("what", box=BOX)},
     houses={"type": "array", "items": BOX},
+    trees={"type": "array", "items": BOX},
     place=words(
         "title",
         "intro",
@@ -133,6 +135,9 @@ SCHEMA = words(
         floors={"type": "integer"},
         street_ground=one_of(["stone", "sand or earth", "grass", "bare paper"]),
         outside=one_of(["fields", "sea", "forest", "desert", "bare paper", "clouds"]),
+        inside=BOX,
+        tree_shape=one_of(TREES),
+        forest_shape=one_of(TREES),
         sun_from=one_of(["left", "right", "behind the viewer", "ahead", "unclear"]),
         hour={"type": "integer"},
     ),
@@ -156,10 +161,13 @@ Go around the picture once in the order of a clock for the towers of the wall, s
 
 circles: up to 8 things that are round in the world and lie flat (round plaza, rim of a round building, round tower top, pond), with the box of the whole ellipse. Not the compass or other lettering.
 houses: the boxes of 10 single ordinary houses whose foot nobody hides: 5 from the far part of the place and 5 from the near part.
+trees: the boxes of up to 6 single trees of the usual size, each from its foot to its top: from the edge of the dense forest when there is one. An empty list when no tree can be seen alone.
 
 place:
 - title: the name of the whole place when the picture gives it, else a plain name of 2 to 4 words for what you see. intro: one sentence of at most 22 words that makes a visitor curious, only from what you see.
 - wall, water, house_walls, house_roofs, streets: material and color of each in at most 8 words, "none" if there is none.
+- inside: the box of the painted land itself: without a painted frame, paper edge or title bar around it, and without sky above it. 0, 0, 1000, 1000 when the picture has none of these.
+- tree_shape: the shape of single trees in and near the town. forest_shape: the shape of the trees in the dense forest. "none" when there are no such trees.
 - floors: floors of the usual house. hour: the hour of the day (0 to 23) that fits the light, 13 when the picture has no special light."""
 )
 

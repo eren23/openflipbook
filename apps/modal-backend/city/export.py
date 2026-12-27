@@ -12,12 +12,12 @@ from PIL import Image, ImageDraw
 from scipy import ndimage as nd
 from shapely.geometry import LineString
 
-from city import houses
+from city import houses, woods
 from city.areas import AREAS
 from city.finder import pen
 from city.ground import ground_picture
 from city.masks import K
-from city.materials import FLAGS, MEADOW, PLASTER, bright, hexa, linear
+from city.materials import FLAGS, LEAVES, MEADOW, PLASTER, bright, hexa, linear
 from city.painted import CELL, join, parts
 from city.wanted import wanted
 
@@ -44,6 +44,14 @@ def walls_of(style: dict, words: str) -> dict:
     if any(named):
         share = np.where(named, np.maximum(share, 0.25), share * 0.1)
     return {**style, "walls": (share / share.sum()).round(3).tolist()}
+
+
+def planted(trees: list) -> list:
+    """Trees as the page reads them: decimeters, percent, and the kind if it is known."""
+    return [
+        [round(x * 10), round(z * 10), round(s * 100), *([] if kind is None else [kind])]
+        for x, z, s, kind in trees
+    ]
 
 
 def _raw(path: Path, numbers) -> None:
@@ -214,9 +222,9 @@ class Export:
         self.stone, tenth = stone, np.round(self.floors() * 10).astype(int).clip(0, 32000)
         _raw(
             out / "relief.bin",
-            np.dstack(
-                [tenth & 255, np.where(self.shut, 255, tenth >> 8), np.zeros(w.shape)]
-            ).astype(np.uint8),
+            np.dstack([tenth & 255, np.where(self.shut, 255, tenth >> 8), 64 * self.wild]).astype(
+                np.uint8
+            ),
         )
 
         def r1(pts):
@@ -339,10 +347,13 @@ class Export:
                 "houses": [],
                 "trees": [],
             },
-            "trees": [
-                [round(x * 10), round(z * 10), round(s * 100), *([kind] if kind else [])]
-                for x, z, s, kind in self.trees
-            ],
+            "trees": planted(self.trees),
+            "forest": {
+                **woods.beyond(w, self.land.exterior, self.woods, self.tree, self.seen_trees),
+                "trees": planted(self.forest),
+            }
+            if self.forest
+            else None,
             "things": self.things,
             "terraces": [],
             "flights": [],
@@ -400,6 +411,9 @@ class Export:
             m = nd.binary_erosion(m, iterations=1)
             if m.sum() * CELL**2 > 40:
                 got[m], seen = c[m] / np.median(c[m], 0), seen | m
+        if self.woods.any():  # nobody sees the ground of a forest: it gets the color of the trees
+            m = self.woods
+            got[m], seen = c[m] / np.median(c[kinds[3] if kinds[3].any() else m], 0), seen | m
         away, at = nd.distance_transform_edt(~seen, return_indices=True)
         got = 1 + (got[tuple(at)] - 1) * np.exp(-away * CELL / 5)[..., None]
         soft = np.dstack(
@@ -470,10 +484,12 @@ class Export:
             w.area("wall", "houses", "large", "bridge", "boats"), iterations=2
         )
         out = np.where(land_ & np.isin(floor, (3, 5, MEADOW, FLAGS)), floor, 0).astype(np.uint8)
-        for name, k in (("water", 6), ("wall", 1), ("green", 4)):
+        for name, k in (("water", 6), ("wall", 1), ("green", 4), ("woods", LEAVES)):
             out[w.area(name)] = k
         im = Image.fromarray(out)
         pen = ImageDraw.Draw(im)
+        for t in self.seen_trees:
+            pen.polygon(woods.outline(w, t), fill=0 if self.forest else LEAVES)
         for r in sorted(self.rows, key=lambda r: r["z"]):
             for polygon, k in self.houses2d(r):
                 pen.polygon([tuple(q) for q in polygon], fill=k)
@@ -481,6 +497,7 @@ class Export:
         a[w.mask("bridge", "boats") | (~w.area("houses") & np.isin(a, (2, PLASTER)))] = 0
         for n, mark in enumerate(w.landmarks()):
             a[w.shown(mark) & self.shadow] = 7 + n
+        a[w.blind] = 0
         return Image.fromarray(a)
 
     def classes3d(self, floor: np.ndarray) -> Image.Image:
@@ -506,6 +523,8 @@ class Export:
                 )
                 todo.append(((a[1] + b[1]) / 2, [(quad, 1)]))
         todo += [(r["z"], self.houses2d(r)) for r in self.rows]
+        todo += [(t[1], [(woods.outline(w, t), 0)]) for t in self.trees if self.forest]
+        todo += [(t[1], [(woods.outline(w, t), LEAVES)]) for t in self.forest or self.trees]
         todo += [(m["at"][1], 7 + n) for n, m in enumerate(self.models)]
         marks = w.landmarks()
         for _, what in sorted(todo, key=lambda t: t[0]):
@@ -517,4 +536,6 @@ class Export:
             else:
                 for polygon, k in what:
                     pen.polygon([tuple(q) for q in polygon], fill=k)
-        return im
+        a = np.asarray(im).copy()
+        a[w.blind] = 0
+        return Image.fromarray(a)

@@ -18,7 +18,8 @@ DARK, BRIGHT, BODY = (
     251,
     7,
 )  # roofs in the shade and in the sun, and the first 3D body: the page uses the same numbers
-NAMES = {**{k: n for k, n in enumerate(CLASSES[:BODY]) if k}, MEADOW: "meadow", FLAGS: "flags"}
+NAMES = {k: n for k, n in enumerate(CLASSES[:BODY]) if k}
+NAMES |= {LEAVES: "leaves", MEADOW: "meadow", FLAGS: "flags"}
 
 
 def usual(c: np.ndarray, part: float = 0.4) -> np.ndarray:
@@ -90,7 +91,7 @@ def points(label: np.ndarray, sides: list, roofs: dict, k: int) -> np.ndarray:
     out = label.reshape(h, k, w, k)[:, 0, :, 0].copy()
     out[
         (nd.minimum_filter(label, k + 1) != nd.maximum_filter(label, k + 1))[::k, ::k]
-        | np.isin(out, (PLASTER, LEAVES))
+        | (out == PLASTER)
     ] = 0
     out[nd.minimum_filter(out, 3) != nd.maximum_filter(out, 3)] = 0
     im = Image.new("L", (w, h))

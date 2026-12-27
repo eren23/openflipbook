@@ -82,6 +82,23 @@ test("the country is the same from every side, has roads from each gate and dry 
       }
   assert.ok(sea || homes > 100, homes + " homes");
 });
+test("a forest at the edge of the picture goes on behind it", () => {
+  const { edge, kinds, trees } = city.forest,
+    C = country(city, L),
+    behind = (on) =>
+      edge
+        .filter((p) => p[2] === on)
+        .flatMap(([x, z]) => {
+          const l = Math.hypot(x, z),
+            far = [x, z].map((v) => v * (1 + 70 / l));
+          return L.outside(...far) > 40 && L.river(...far) > 40 ? C.cell(Math.floor(far[0] / 32), Math.floor(far[1] / 32), 32).trees : [];
+        });
+  assert.ok(trees.length > 500 && trees.every((t) => kinds.includes(t[3])));
+  const more = behind(1).filter((t) => t[4]);
+  assert.ok(more.length > 50 && more.every((t) => kinds.includes(t[3])), more.length + " trees behind the forest");
+  const open = behind(0);
+  assert.ok(open.filter((t) => t[4]).length < 0.2 * more.length, "no forest behind the open land");
+});
 test("each gate of a walled place and each public building stands at a street or a square, with no house in between", () => {
   const list = places(city, L),
     ways = [

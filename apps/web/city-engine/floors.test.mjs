@@ -37,3 +37,12 @@ test("you keep a little distance from a wall that is too high for a step", () =>
   assert.ok(walk(x, 9, -0.1, 0)[0] < x - 5, "and away from it");
   assert.ok(f.tight(9.7, 9) && !f.tight(6, 9));
 });
+test("a visitor may arrive in the forest, and a hill is no forest", () => {
+  const d = new Uint8Array(4 * 4 * 3),
+    f = floors({ x: 0, z: 0, cell: 1, step: 0.1 }, d, 4);
+  d[2] = 64;
+  d[5] = 128;
+  assert.ok(f.wild(0.5, 0.5) && !f.made(0.5, 0.5));
+  assert.ok(f.made(1.5, 0.5) && !f.wild(1.5, 0.5));
+  assert.ok(!f.wild(2.5, 0.5) && !f.wild(-9, 0));
+});

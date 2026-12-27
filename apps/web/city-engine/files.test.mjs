@@ -9,7 +9,17 @@ const { address, folder, inApp } = await import("./files.js");
 test("only a folder of this site can be a city", () => {
   assert.equal(folder("/api/city/city_1"), "/api/city/city_1");
   assert.equal(folder("/worlds/crescent-bay/"), "/worlds/crescent-bay");
-  for (const other of ["", "/", "//other.example/city", "https://other.example/city", "/api/../city", "/city?x=1", "/city/%2e%2e", "javascript:alert(1)", "city"])
+  for (const other of [
+    "",
+    "/",
+    "//other.example/city",
+    "https://other.example/city",
+    "/api/../city",
+    "/city?x=1",
+    "/city/%2e%2e",
+    "javascript:alert(1)",
+    "city",
+  ])
     assert.equal(folder(other), null, other);
 });
 

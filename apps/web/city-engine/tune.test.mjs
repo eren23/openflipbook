@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEAN } from "./rules.mjs";
-import { apart, better, BRIGHT, DARK, first, groups, linear, painted, undo, usual } from "./tune.mjs";
+import { apart, better, BRIGHT, DARK, first, groups, LEAVES, linear, MEADOW, painted, undo, usual } from "./tune.mjs";
 
 const curve = (v) => {
   const y = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081),
@@ -30,6 +30,7 @@ const page = (m, city = CITY) => {
     bright: at(tiles, m.roofs, 1),
     dark: at(tiles, m.roofs, 0),
     paving: at([0.12, 0.11, 0.1], m.paving, 0.8),
+    leaves: at([0.05, 0.09, 0.04], m.leaves, 0.6),
     0: at([0.3, 0.25, 0.2], m.bodies[0], 0.7),
     1: at([0.2, 0.2, 0.2], m.bodies[1], 0.7),
   };
@@ -55,6 +56,7 @@ test("the city gets the colors of the painting", () => {
       bright: [190, 120, 78],
       dark: [120, 78, 60],
       paving: [160, 145, 120],
+      leaves: [70, 100, 60],
       0: [150, 130, 105],
       1: [120, 118, 112],
     },
@@ -75,9 +77,9 @@ test("pale roofs on paper are not brighter than their picture can be", () => {
   assert.ok(Math.max(...linear([230, 210, 170]).map((v, i) => (v / MEAN.tiles[i]) * m.roofs[i])) < 1.61);
 });
 test("points belong to their material, and the usual color is the one of the brighter part", () => {
-  const seen = Uint8Array.from([0, 1, 1, 1, 1, 2, DARK, BRIGHT, 7, 9]),
+  const seen = Uint8Array.from([0, 1, 1, 1, 1, 2, DARK, BRIGHT, 7, 9, LEAVES, MEADOW]),
     g = groups(seen);
-  assert.deepEqual(g, { walls: [1, 2, 3, 4], roofs: [5, 6, 7], dark: [6], bright: [7], 0: [8], 2: [9] });
+  assert.deepEqual(g, { walls: [1, 2, 3, 4], roofs: [5, 6, 7], dark: [6], bright: [7], 0: [8], 2: [9], leaves: [10], meadow: [11] });
   const rgba = new Uint8Array(40);
   [
     [9, 9, 9],

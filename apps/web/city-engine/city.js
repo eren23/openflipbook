@@ -18,7 +18,7 @@ import {
   WATER,
   ease,
 } from "./rules.mjs";
-import { drawBlock, drawHouse, L, mat, mesher, OWN, PALE, tree } from "./mesh.mjs";
+import { drawBlock, drawHouse, L, LEAFY, mat, mesher, OWN, PALE, tree } from "./mesh.mjs";
 import { places as makePlaces } from "./places.mjs";
 import { tint } from "./kinds.mjs";
 import { CALLED, daylight, drawLevel, rooms, SLIM } from "./inside.mjs";
@@ -653,8 +653,8 @@ function* build(c, level) {
     yield;
   }
   for (let i = 0; i < c.trees.length; i++) {
-    const [x, z, s, k] = c.trees[i];
-    tree(M, x, land.height(x, z), z, s, k, level);
+    const [x, z, s, k, forest] = c.trees[i];
+    tree(M, x, land.height(x, z), z, s, k, level, forest);
     if (i % (level ? 6 : 24) === 0) yield;
   }
   if (level) c.smoke = smoke;
@@ -907,7 +907,11 @@ function stand(x, z) {
       const a = (k / Math.max(1, r * 6)) * 6.283,
         p = x + Math.cos(a) * r,
         q = z + Math.sin(a) * r;
-      if (free(p, q) && !high.tight(p, q) && (land.outside(p, q) > 4 || street(p, q) > 0.5 || deck(p, q) !== null || high.up(p, q) > 0.2))
+      if (
+        free(p, q) &&
+        !high.tight(p, q) &&
+        (land.outside(p, q) > 4 || street(p, q) > 0.5 || deck(p, q) !== null || high.up(p, q) > 0.2 || high.wild(p, q))
+      )
         return [p, q];
     }
   return [x, z];
@@ -1623,7 +1627,7 @@ function makeSheet() {
     o.big.arc(...q.at, q.r * 0.62, 0, 7);
   }
   for (const q of city.squares) lay(o.squares, q.line);
-  for (const [x, z, s] of city.trees) {
+  for (const [x, z, s] of [...city.trees, ...(city.forest?.trees ?? [])]) {
     o.trees.moveTo(x / 10 + s / 40, z / 10);
     o.trees.arc(x / 10, z / 10, s / 40, 0, 7);
   }
@@ -2335,10 +2339,15 @@ async function start() {
     cellAt(h.x, h.z).plans.push(h);
     block(solidOf(h));
   }
-  for (const [x, z, s, kind] of city.trees) {
-    cellAt(x / 10, z / 10).trees.push([x / 10, z / 10, s / 100, kind ?? (dice(x, z).is(city.scene.slim ?? 0.35) ? 1 : 0)]);
-    block({ x: x / 10, z: z / 10, r: (0.3 * s) / 100 });
-  }
+  if (city.forest?.single) LEAFY.single = city.forest.single;
+  for (const [l, forest] of [
+    [city.trees, false],
+    [city.forest?.trees ?? [], true],
+  ])
+    for (const [x, z, s, kind] of l) {
+      cellAt(x / 10, z / 10).trees.push([x / 10, z / 10, s / 100, kind ?? (dice(x, z).is(city.scene.slim ?? 0.35) ? 1 : 0), forest]);
+      block({ x: x / 10, z: z / 10, r: (0.3 * s) / 100 });
+    }
   for (const c of cells.values())
     for (const h of c.plans) {
       const o = [Math.cos(h.a), Math.sin(h.a)],

@@ -674,6 +674,15 @@ export function country(city, land) {
     hamlets.set(k, out);
     return out;
   }
+  const beside = (x, z) => {
+    // the forest that the painting shows at its edge goes on behind it
+    const { edge = [], apart, size, kinds } = city.forest ?? {},
+      far = Math.max(0, land.outside(x, z));
+    if (!edge.length || far > 420 + 90 * Math.sin(x / 70) + 90 * Math.sin(z / 90)) return null;
+    const near = (p) => Math.hypot(p[0] - x, p[1] - z),
+      best = edge.reduce((a, b) => (near(b) < near(a) ? b : a));
+    return best[2] ? { kinds, apart: apart * (1 + far / 200), size: size * (1 + far / 500) } : null; // farther away fewer and larger trees look the same
+  };
   function cell(cx, cz, S) {
     // what stands in one square of the country
     const x0 = cx * S,
@@ -698,7 +707,8 @@ export function country(city, land) {
       for (const [x, z, w, h, a, tint] of own.fields) if (here(x, z)) fields.push({ x, z, w, h, a, kind: 3, tint });
       for (const [x, z, s] of own.trees) if (here(x / 10, z / 10) && clear(x / 10, z / 10, 1.6)) trees.push([x / 10, z / 10, s / 100, 0]);
     }
-    const wood = Math.sin(mx / 430 + 1) + Math.sin(mz / 370 - 2) + Math.sin((mx + mz) / 690); // woods, fields and meadows change over a few hundred metres
+    const forest = beside(mx, mz),
+      wood = forest ? 2 : Math.sin(mx / 430 + 1) + Math.sin(mz / 370 - 2) + Math.sin((mx + mz) / 690); // woods, fields and meadows change over a few hundred metres
     if (wood < 0.7)
       for (let i = 0; i < 2; i++)
         for (let j = 0; j < 2; j++) {
@@ -718,20 +728,20 @@ export function country(city, land) {
           )
             fields.push({ x, z, w, h, a, kind });
         }
-    const many = wood > 0.9 ? (S * S) / 46 : (S * S) / 620;
+    const many = forest ? (S * S) / forest.apart ** 2 : wood > 0.9 ? (S * S) / 46 : (S * S) / 620;
     for (let i = 0; i < many; i++) {
       const x = x0 + r() * S,
         z = z0 + r() * S,
-        s = r.in(0.7, 1.5);
+        s = forest ? forest.size * r.in(0.8, 1.2) : r.in(0.7, 1.5);
       if (
         !seen(x, z) &&
-        land.outside(x, z) > 16 &&
+        land.outside(x, z) > (forest ? 1 : 16) &&
         land.river(x, z) > 7 &&
         off(x, z, list) > 1.6 &&
         !fields.some((q) => Math.abs(x - q.x) < q.w + 2 && Math.abs(z - q.z) < q.h + 2) &&
         !houses.some((q) => Math.hypot(q[0] / 10 - x, q[1] / 10 - z) < 8)
       )
-        trees.push([x, z, s, r.is(0.3) ? 1 : 0]);
+        trees.push(forest ? [x, z, s, r.pick(forest.kinds), true] : [x, z, s, r.is(0.3) ? 1 : 0]);
     }
     const rocks = city.scene?.rocks ?? 0;
     if (rocks)

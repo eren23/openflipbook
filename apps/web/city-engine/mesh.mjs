@@ -414,10 +414,16 @@ export const lamp = (M, u, y, v, s = 1) => {
 export const plant = (M, u, v, y, r, s = 1, c = [1, 1, 0.95]) => {
   const n = r.int(2, 4);
   for (let i = 0; i < n; i++)
-    M.leaves(u + r.in(-0.2, 0.2) * s, y + r.in(0.12, 0.4) * s, v + r.in(-0.12, 0.12) * s, r.in(0.4, 0.75) * s, r, c, [u, y - 0.3, v]);
+    M.leaves(u + r.in(-0.2, 0.2) * s, y + r.in(0.12, 0.4) * s, v + r.in(-0.12, 0.12) * s, r.in(0.4, 0.75) * s, r, alone(c), [
+      u,
+      y - 0.3,
+      v,
+    ]);
 };
-export function tree(M, x, y, z, s, kind = 0, full = 2) {
-  // kind: 0 round, 1 slim, 2 a boulder, 3 a palm. full: 2 beside you, 1 along the street, 0 far away
+export const LEAFY = { single: [1, 1, 1] }; // the painted color of the trees that stand alone against the one of the forest
+const alone = (c) => c.map((v, i) => v * LEAFY.single[i]);
+export function tree(M, x, y, z, s, kind = 0, full = 2, forest = false) {
+  // kind: 0 round, 1 slim, 2 a boulder, 3 a palm, 4 a fir. full: 2 beside you, 1 along the street, 0 far away
   if (kind === 2) {
     const r = dice(x, z, 32),
       k = r.in(0.7, 1.1),
@@ -505,23 +511,20 @@ export function tree(M, x, y, z, s, kind = 0, full = 2) {
     return;
   }
   const r = dice(x, z, 31),
-    h = (kind ? 7.5 : 5.2) * s,
-    w = (kind ? 1.15 : 2.5) * s,
-    c = r.pick([
-      [1, 1, 1],
-      [1.12, 1.05, 0.8],
-      [0.86, 0.98, 0.84],
-      [1.2, 0.98, 0.62],
-    ]);
+    fir = kind === 4,
+    h = (fir ? 7.4 : kind ? 7.5 : 5.2) * s,
+    w = (fir ? 2 : kind ? 1.15 : 2.5) * s,
+    own = r.pick([[1, 1, 1], [1.12, 1.05, 0.8], [0.86, 0.98, 0.84], forest ? [1.05, 1.1, 1] : [1.2, 0.98, 0.62]]),
+    c = forest ? own : alone(own);
   M.frame(x, y, z, r() * 6.28, r.in(-0.05, 0.05), r.in(-0.05, 0.05));
   M.turn(
     0,
     0,
     full
       ? [
-          [0.3 * s, -0.3],
-          [0.19 * s, 0.8 * s],
-          [0.13 * s, h * 0.62],
+          [(fir ? 0.2 : 0.3) * s, -0.3],
+          [(fir ? 0.15 : 0.19) * s, 0.8 * s],
+          [(fir ? 0.04 : 0.13) * s, h * (fir ? 0.9 : 0.62)],
         ]
       : [
           [0.22 * s, -0.3],
@@ -545,6 +548,35 @@ export function tree(M, x, y, z, s, kind = 0, full = 2) {
   const n = [4, 11, kind ? 22 : 34][full],
     big = [2.5, 1.7, 1][full],
     mid = [0, h * (kind ? 0.56 : 0.78), 0];
+  if (fir) {
+    // skirts of branches, one above the other. In a forest people walk below them
+    const tiers = [2, 3, 6][full],
+      m = [5, 6, 9][full],
+      low = Math.max(0.12 * h, forest ? 2.3 : 0),
+      green = M_(L.leaves, c, { s: 0.4 });
+    for (let i = 0; i < tiers; i++) {
+      const y = low + ((h - low) * i) / tiers,
+        top = i === tiers - 1 ? h * 1.06 : y + (1.75 * (h - low)) / tiers,
+        R = w * (1 - i / tiers) + 0.1 * s,
+        turn = r() * 6.28,
+        rim = Array.from({ length: m }, (_, j, a = turn + (j / m) * 6.2832, q = R * r.in(0.82, 1.12)) => [
+          Math.sin(a) * q,
+          y - r.in(0, 0.12) * R,
+          Math.cos(a) * q,
+        ]),
+        tip = ([x, , z]) => (i === tiers - 1 ? [0, top, 0] : [x * 0.22, top, z * 0.22]);
+      for (let j = 0; j < m; j++) {
+        const [p, q] = [rim[j], rim[(j + 1) % m]],
+          k = full ? 2 : 1,
+          uv = [0, 0, k, 0, k, 1.5 * k, 0, 1.5 * k],
+          l = Math.hypot(p[0] + q[0], p[2] + q[2]) || 1,
+          n = [((p[0] + q[0]) / l) * 0.85, 0.5, ((p[2] + q[2]) / l) * 0.85];
+        M.quad(p, q, tip(q), tip(p), green, uv, [0.95, 0.95, 0.55, 0.55], n);
+        if (full > 1) M.quad(q, p, tip(p), tip(q), green, uv, [0.5, 0.5, 0.35, 0.35], n);
+      }
+    }
+    return;
+  }
   for (let i = 0; i < n; i++) {
     const a = r() * 6.28,
       b = Math.acos(r.in(-0.75, 1)),
@@ -1166,7 +1198,7 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
         u = s * (f / 2 - r() * w * (1.1 - (y / t) * 0.7)),
         lv = levels.findLast((l) => l.y0 <= y) ?? levels[0];
       if (h.holes.some((q) => q.level === levels.indexOf(lv) && Math.abs(q.m - u) < q.w / 2 + 0.2)) continue;
-      M.leaves(u, y, d / 2 + lv.out + 0.1, r.in(0.45, 0.8), r, [0.62, 0.62, 0.5], [u, y - 0.2, d / 2 - 1]);
+      M.leaves(u, y, d / 2 + lv.out + 0.1, r.in(0.45, 0.8), r, alone([0.62, 0.62, 0.5]), [u, y - 0.2, d / 2 - 1]);
     }
   }
   for (let u = -f / 2 + 0.3; u < f / 2; u += r.in(0.5, 1.9))

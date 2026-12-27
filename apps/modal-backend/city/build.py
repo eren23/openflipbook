@@ -19,7 +19,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points, unary_union
 from shapely.strtree import STRtree
 
-from city import blocks, homes, houses, land, rim, ring
+from city import blocks, homes, houses, land, rim, ring, woods
 from city.export import SUNK, Export
 from city.fit import load
 from city.marks import landmarks
@@ -378,7 +378,9 @@ class Build(Export):
         def most(m):
             return nd.gaussian_filter(m[near].astype(float), 0.7 / CELL) > 0.5
 
-        self.out = self.gin & (
+        self.tree = woods.usual(w)
+        self.woods = woods.ground(w, self.tree[1]) & self.gin & ~self.wet & ~self.under
+        self.out = self.woods | self.gin & (
             ~w.grid(self.wall)
             if len(self.towers)
             else nd.binary_opening(most(label == 0), iterations=4)
@@ -386,11 +388,13 @@ class Build(Export):
         self.meadow, self.fields = self.country()
         green, wild = most(label == 7), place["outside"] in ("fields", "forest")
         self.lawns = (
-            self.out & ~green & ~self.wet if wild else np.zeros(w.shape, bool)
+            self.woods | self.out & ~green & ~self.wet if wild else self.woods
         )  # it has its own color
         if not wild and "paper" not in place["drawn"]:
             green |= most(self.grassy() & (label < 2))
-        self.green = nd.binary_opening(green & self.gin & ~self.wet & ~self.under, iterations=1)
+        self.green = nd.binary_opening(
+            green & self.gin & ~self.wet & ~self.under & ~self.woods, iterations=1
+        )
         self.sand = (
             ~self.green
             & ~self.lawns
@@ -806,7 +810,7 @@ class Build(Export):
         return (
             place
             & np.repeat(np.repeat(dark, K, 0), K, 1)[: place.shape[0], : place.shape[1]]
-            & ~w.area("water", "boats", "wall", "green")
+            & ~w.area("water", "boats", "wall", "green", "woods")
         )
 
     # ---- 6. small things: garden walls, trees, ships, piers
@@ -822,8 +826,9 @@ class Build(Export):
             | self.farmed(1)
             | ~self.gin
         )
-        self.trees = []
+        self.trees, self.forest = [], []
         self.found(stop | self.foot)
+        self.seen_trees = self.trees[:]
         n = nd.label(self.green & ~stop & ~self.foot)[0]
         for i, b in enumerate(nd.find_objects(n), 1):
             m = np.pad(n[b] == i, 1)
@@ -841,6 +846,7 @@ class Build(Export):
                 1 if area < 45 else max(2, round(area / 70)),
                 5.5,
                 (0.45, 0.75) if area < 160 else (0.7, 1.3),
+                "tree_shape",
             )
         if self.palms:  # low bushes at the dark green places between the painted trees
             near = w.grid(join([Point(t[:2]).buffer(4) for t in self.trees]))
@@ -850,17 +856,26 @@ class Build(Export):
                 4.0,
                 (0.28, 0.5),
             )
-        else:  # no single trees are known: the dark green places of the land outside the wall
+        elif (
+            not self.woods.any()
+        ):  # no single trees are known: the dark green places of the land outside the wall
             self.plant(
                 np.argwhere(self.leafy(1.04, 1.15, 0.45) & self.out & ~stop & ~self.foot),
                 1500,
                 4.5,
                 (0.7, 1.3),
+                "tree_shape",
             )
+        if self.woods.any():
+            free, seed = self.woods & ~stop & ~self.foot, self.rng.getrandbits(32)
+            there = self.trees + self.forest
+            self.forest += woods.plant(w, free, self.tree, there, seed)
         self.boats, self.piers = self.fleet()
         self.say(
             len(self.trees),
-            "trees,",
+            "trees and",
+            len(self.forest),
+            "in the forest,",
             len(self.boats),
             "ships,",
             len(self.piers),
@@ -871,46 +886,46 @@ class Build(Export):
             "fields",
         )
 
-    def plant(self, at: np.ndarray, many: int, apart: float, size: tuple) -> None:
-        """Trees on some of these squares of the ground."""
+    def sort(self, shape: str) -> int | None:
+        """What the page draws for one of these trees. None: it chooses itself."""
+        which = woods.kinds(self.w, shape) or (None,)
+        return which[0] if len(which) == 1 else self.rng.choice(which)
+
+    def plant(self, at: np.ndarray, many: int, apart: float, size: tuple, shape: str = "") -> None:
+        """Trees on some of these squares of the ground. Without a shape they are bushes."""
         for _ in range(min(many, len(at)) * 6):
             if many == 0:
                 break
             z, x = at[self.rng.randrange(len(at))] * CELL + self.w.zero[::-1]
             if all(math.dist((x, z), t[:2]) > apart for t in self.trees):
-                self.trees.append(
-                    [round(float(x), 1), round(float(z), 1), round(self.rng.uniform(*size), 2), 0]
-                )
+                big = round(self.rng.uniform(*size), 2)
+                kind = self.sort(shape) if shape else None
+                self.trees.append([round(float(x), 1), round(float(z), 1), big, kind])
                 many -= 1
 
     def found(self, stop: np.ndarray) -> None:
         """The painted trees, one by one (finder.py), where their foot stands on free ground."""
-        w, file = self.w, self.w.dir / "trees.json"
+        w, file, dense = self.w, self.w.dir / "trees.json", self.w.area("woods")
         got = [t for t in json.loads(file.read_text()) if t[4] > 0.4] if file.exists() else []
         self.palms = len(got) > 5
-        words = " ".join(t["look"] for t in w.plan["things"]).lower()
-        kind = (
-            3
-            if "palm" in words
-            else 1
-            if any(k in words for k in ("cypress", "pine", "fir "))
-            else 0
-        )
-        for u, v, _, tall, _ in got if self.palms else []:
+        for u, v, wide, long, _ in got if self.palms else []:
             p = w.cam.ground(np.array([u]), np.array([v]))[0]
             i, j = w.cell(p[0], p[2])
             if 0 <= i < w.shape[0] and 0 <= j < w.shape[1] and not stop[i, j]:
                 metres = (
-                    tall
+                    long
                     / (w.cam.f / w.cam.see(p)[2])
                     / math.cos(math.radians(w.data["camera"]["tilt"]))
                 )
-                self.trees.append(
+                around = [int(k * K) for k in (v - long, v, u - wide / 2, u + wide / 2)]
+                deep = dense[max(0, around[0]) : around[1], max(0, around[2]) : around[3]]
+                part = deep.size > 0 and deep.mean() > 0.5
+                (self.forest if part else self.trees).append(
                     [
                         round(float(p[0]), 1),
                         round(float(p[2]), 1),
                         round(float(np.clip(metres / 6.3, 0.5, 1.7)), 2),
-                        kind,
+                        self.sort("forest_shape" if part else "tree_shape"),
                     ]
                 )
 
@@ -1069,14 +1084,10 @@ class Build(Export):
             blocked |= w.grid(
                 Polygon(homes.corners([t["at"][0], t["at"][1], t["a"], t["size"][1], t["size"][0]]))
             )
-        self.free = (
-            self.gin
-            & ~w.grid(self.water_, 1.5)
-            & ~w.grid(self.built, 0.35)
-            & ~self.shut
-            & ~blocked
-            & ~self.farmed()
+        walk = (
+            self.gin & ~w.grid(self.water_, 1.5) & ~w.grid(self.built, 0.35) & ~self.shut & ~blocked
         )
+        self.free = walk & ~self.farmed() & ~self.woods
         joints = [
             LineString([extend(b["line"], 1), extend(b["line"], 0)]).buffer(
                 b["wide"] / 2 - 0.6, cap_style="flat"
@@ -1111,6 +1122,9 @@ class Build(Export):
             )
         self.nodes, self.edges, share = connected(nodes, edges)
         self.way = unary_union([LineString(e[3]) for e in self.edges])
+        n = nd.label(walk)[0]
+        near = np.unique(n[w.grid(self.way.buffer(0.6)) & walk])
+        self.wild = self.lawns & walk & np.isin(n, near)  # wild ground that you can reach on foot
         self.rows, shut = doors(self.rows, self.way), len(self.rows)
         self.say(shut - len(self.rows), "closed houses became yards")
         self.start = self.begin()

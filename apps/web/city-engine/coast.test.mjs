@@ -1,6 +1,7 @@
 // A city with land outside its wall: the edge of the city is not its wall, and the shore is a beach and no quay.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { land, WATER } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { floors } from "./floors.mjs";
@@ -104,4 +105,39 @@ test("a palm has a bare trunk and its leaves at the top", () => {
     trunk = y(L.wood);
   assert.ok(leaves.length > 200 && Math.min(...leaves) > 2.5, "lowest leaf " + Math.min(...leaves));
   assert.ok(Math.max(...trunk) > 5 && Math.min(...trunk) < 0);
+});
+const heights = (kind, full, forest) => {
+  // the leaves of 40 trees of size 1: the usual highest and the usual lowest point
+  const high = [],
+    low = [];
+  for (let i = 0; i < 40; i++) {
+    const M = mesher(9000);
+    tree(M, i * 7, 0, i * 3, 1, kind, full, forest);
+    const m = M.take(),
+      y = Array.from({ length: m.K.length / 4 }, (_, k) => k)
+        .filter((k) => m.K[k * 4] !== L.wood)
+        .map((k) => m.P[k * 3 + 1]);
+    high.push(Math.max(...y));
+    low.push(Math.min(...y));
+  }
+  return [high, low].map((v) => v.sort((a, b) => a - b)[20]);
+};
+test("the trees are as high as the builder believes, near and far", () => {
+  const text = readFileSync(new URL("../../modal-backend/city/woods.py", import.meta.url), "utf8"),
+    high = text
+      .match(/^HIGH = \{(.+)\}/m)[1]
+      .match(/[\d.]+/g)
+      .map(Number);
+  [0, 1, 3, 4].forEach((kind, i) => {
+    for (const full of [0, 1, 2]) {
+      const top = heights(kind, full, true)[0];
+      assert.ok(Math.abs(top / high[i] - 1) < 0.12, `kind ${kind}, level ${full}: ${top.toFixed(1)} m, the builder believes ${high[i]} m`);
+    }
+  });
+});
+test("in a forest you walk below the branches of the firs", () => {
+  for (const full of [1, 2]) {
+    assert.ok(heights(4, full, true)[1] > 1.95, "forest");
+    assert.ok(heights(4, full, false)[1] < 1, "alone, its branches reach the ground");
+  }
 });

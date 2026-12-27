@@ -183,9 +183,10 @@ def edge(w: City) -> tuple:
 
 
 def frame(w: City, inset: float) -> Polygon:
-    """The painting, without a strip at its edge, on the ground."""
-    x, y = w.w * inset, w.h * inset
-    c = np.array([(x, y), (w.w - x, y), (w.w - x, w.h - y), (x, w.h - y)])
+    """The painted land, without a strip at its edge, on the ground."""
+    x0, y0, x1, y1 = w.inner
+    x, y = (x1 - x0) * inset, (y1 - y0) * inset
+    c = np.array([(x0 + x, y0 + y), (x1 - x, y0 + y), (x1 - x, y1 - y), (x0 + x, y1 - y)])
     return Polygon(w.cam.ground(c[:, 0], c[:, 1])[:, [0, 2]])
 
 

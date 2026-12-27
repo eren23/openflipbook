@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage as nd
 
 from city.orders import Orders, png, result
 
@@ -33,11 +34,17 @@ AREAS = {  # number, color, what the painter is told
         "lawns, gardens, single trees and groups of trees inside the city wall",
     ),
     "boats": (8, "#FF8000", "pure orange", "boats, ships and piers"),
+    "woods": (
+        9,
+        "#006400",
+        "dark green",
+        "dense forest, where the crowns of the trees touch each other, inside or outside the city wall",
+    ),
     "outside": (
         0,
         "#000000",
         "pure black",
-        "everything outside the city wall that is not water, and also frame, paper edge, legend and banner",
+        "everything outside the city wall that is not water and not dense forest, and also frame, paper edge, legend, compass and banner",
     ),
 }
 TEXT = """Turn this picture into a segmentation map: exactly the same view, the same frame and the same size, but every area is filled with ONE flat color. No lines, no shading, no texture, no text, no soft edges.
@@ -76,7 +83,14 @@ def classes(picture: Path, size: tuple[int, int]) -> np.ndarray:
     a = np.asarray(Image.open(picture).convert("RGB").resize(size, Image.BOX), int)
     codes = np.array([[int(c[i : i + 2], 16) for i in (1, 3, 5)] for _, c, _, _ in AREAS.values()])
     numbers = np.array([n for n, *_ in AREAS.values()])
-    return numbers[np.abs(a[:, :, None] - codes).sum(-1).argmin(-1)].astype(np.uint8)
+    got = numbers[np.abs(a[:, :, None] - codes).sum(-1).argmin(-1)].astype(np.uint8)
+    woods = got == AREAS["woods"][0]
+    thin = woods & ~nd.binary_opening(woods, iterations=4)
+    if thin.any():  # the soft edge between a lawn and wild land has the color of the forest
+        got = got[
+            tuple(nd.distance_transform_edt(thin, return_distances=False, return_indices=True))
+        ]
+    return got
 
 
 def make(folder: Path, orders: Orders) -> None:
