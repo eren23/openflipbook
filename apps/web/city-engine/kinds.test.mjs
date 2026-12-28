@@ -92,3 +92,8 @@ test("a lean-to roof goes down to its front", () => {
     high = (f) => Math.max(...p.filter(f).map((q) => q.y));
   assert.ok(high((q) => q.z < 0) > 4.9 && high((q) => q.z > 1.9) < 3.4);
 });
+test("the page knows every surface that the builder can name", () => {
+  // SURFACES in apart.py. One name without a picture would stop the whole page
+  for (const on of ["plaster", "timber", "planks", "stone", "brick", "tiles", "slate", "straw", "metal", "cloth", "leaves"])
+    assert.ok(points([block(on), { shape: "dome", at: [0, 0], y: 5, r: 3, h: 3, on, color: "#5c9c8a" }]).length > 20, on);
+});

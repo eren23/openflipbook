@@ -1699,7 +1699,7 @@ export function landmark(p, x, y, z, a, base = {}) {
       (["castle", "aqueduct", "gatehouse"].includes(kind) ? "stone" : dice(x, z, 52).pick(["stone", "stone", "stone", "brick", "plaster"]));
   const LIGHT = p.painted ? { stone: 0.8, tiles: 1.35, slate: 1.35, straw: 1.35 } : {}, // the colors of a painting: the page corrects the city wall and the roofs of the houses, which have this light (tune.mjs)
     dye = (name, color, k = LIGHT[name] ?? 1) => {
-      const on = { timber: "plaster", planks: "wood", leaves: "grass" }[name] ?? name,
+      const on = { timber: "plaster", planks: "wood", leaves: "grass", metal: "cloth" }[name] ?? name,
         o = { stone: OWN.walls, tiles: OWN.roofs, slate: OWN.roofs, straw: OWN.roofs }[on] ?? OWN.house;
       return { ...paint(on, color, k, MEAN[on === "wood" ? "boards" : on]), o }; // of painted wood only the grain is left (glsl.mjs)
     };
