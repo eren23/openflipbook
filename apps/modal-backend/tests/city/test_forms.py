@@ -1,0 +1,62 @@
+"""The forms that a plan has for its landmarks: what a mason builds, and what grows, shines or waves."""
+
+import numpy as np
+import pytest
+
+from city import drawn, forms, layout, wild
+from city.fit import Camera
+
+ALL = [*layout.FORMS, *layout.WILD]
+
+
+def one(form: str, **more) -> dict:
+    size = {"size": [6, 4, 9], "at": [0, 0], "up": 0, "turn": 0}
+    return {"form": form, "color": "#c08850", **size, **more}
+
+
+def test_the_planner_can_ask_only_for_forms_that_can_be_drawn():
+    part = layout.SCHEMA["properties"]["landmarks"]["items"]["properties"]["parts"]["items"]
+    assert part["properties"]["form"]["enum"] == ALL and set(ALL) <= forms.FORMS.keys()
+    assert all(f"{form}: " in layout.question("a town") for form in ALL)
+
+
+@pytest.mark.parametrize("form", ALL)
+def test_a_form_fills_its_size_and_stands_on_the_ground(form):
+    q, colors = forms.body(one(form))
+    p = q.reshape(-1, 3)
+    wide, high, deep = np.ptp(p, 0)
+    assert len(colors) == len(q) and abs(p[:, 1].min()) < 1e-6
+    assert abs(high - 9) < 0.01 and 5.6 < wide < 6.3
+    assert deep < 4.1 if form == "flag" else 3.7 < deep < 4.1
+
+
+@pytest.mark.parametrize("form", layout.WILD)
+def test_a_wild_form_has_no_open_side(form):
+    """Nobody looks into it, also when it stands on a tower. The faces of a closed body look out, and their directions add up to nothing."""
+    q, _ = forms.body(one(form, up=20))
+    out = np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]) / 2
+    assert np.abs(out.sum(0)).max() < 1e-6 * np.linalg.norm(out, axis=1).sum()
+    assert (out * (q.mean(1) - q.mean((0, 1)))).sum() > 0
+
+
+def test_dice_give_the_same_stone_each_time():
+    """The painter's drawing and the walk are made one after the other. Two stones side by side are not the same."""
+    a, b, other = (forms.body(one("rock", size=s))[0] for s in ([3, 2, 6], [3, 2, 6], [3, 2, 7]))
+    assert np.array_equal(a, b)
+    assert a.shape != other.shape or not np.allclose(a / (3, 6, 2), other / (3, 7, 2), atol=0.05)
+
+
+def test_the_sun_reaches_each_side_of_a_ball_that_looks_to_it():
+    """Small steep faces once threw a shadow beside themselves, and the painter got a ball with dark spots."""
+    q, colors = forms.body(one("ball", size=[9, 9, 9]))
+    lawn = drawn.Ground([-30, -30], 3, np.zeros((21, 21)), np.full((60, 60, 3), 90, np.uint8), 1)
+    got = drawn.draw(Camera(38, 5, 400, 300, 200), lawn, q, colors)
+    to_sun = drawn.normals(q)[got.face] @ drawn.SUN
+    lit = (got.face >= 0) & (to_sun > 0.25)
+    assert lit.sum() > 5000 and (got.light[lit] > 0).mean() > 0.995
+
+
+def test_a_tree_has_leaves_on_a_trunk_of_wood():
+    trunk, crown = one("cylinder", size=[2, 2, 8]), one("crown", up=6, size=[12, 12, 9])
+    body = forms.whole({"turn": 30, "parts": [trunk, crown, one("cylinder", at=[9, 0])]})
+    assert [set(body.on[body.part == n]) for n in range(3)] == [{wild.BARK}, {wild.LEAVES}, {0}]

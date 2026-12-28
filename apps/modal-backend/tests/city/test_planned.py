@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon
 
 import city
@@ -41,7 +42,7 @@ def mark(place: Planned, name: str) -> dict:
 
 def test_any_answer_of_a_language_model_becomes_a_plan():
     assert complete(PLAN) == PLAN
-    part = {"form": "ball", "size": [4, "wide"], "color": None}
+    part = {"form": "torus", "size": [4, "wide"], "color": None}
     bad = {"at": ["1", None], "turn": float("inf"), "parts": [part], "extra": 1}
     got = complete({"title": 5, "waters": "none", "landmarks": [bad, 7], "streets": [{}] * 5000})
     assert got.keys() == PLAN.keys() and got["title"] == "" and got["waters"] == []
@@ -89,6 +90,17 @@ def test_no_house_stands_where_something_else_is(place):
     }.items():
         assert houses.intersection(shape).area < 1, name
     assert houses.area > 0.99 * sum(solid(r).area for r in place.rows), "nor in another house"
+
+
+@pytest.mark.parametrize("turn", [0, 180])
+def test_a_visitor_can_stand_before_each_landmark(turn):
+    """The front of a building is no use when a row of houses stands right before it."""
+    place = built(landmarks=[{**m, "turn": turn} for m in PLAN["landmarks"]])
+    houses = join([solid(r) for r in place.rows])
+    for m in place.marks:
+        far = min(20, 0.4 * m["high"])
+        before = affinity.translate(m["foot"], 0, far if turn == 0 else -far)  # z: to the south
+        assert houses.intersection(before).area < 1, m["name"]
 
 
 def test_no_part_of_the_town_is_empty(place):

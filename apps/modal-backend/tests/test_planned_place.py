@@ -208,4 +208,4 @@ async def test_the_free_test_stack_has_a_plan_too(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("MOCK_PROVIDERS", "1")
     page = await llm_mod.plan_page("a small harbor town", web_search=False, render_mode="first_page")
     assert page.place and not (await llm_mod.plan_page("how do boilers work", web_search=False)).place
-    assert len((await planned_place._ask("a small harbor town"))["landmarks"]) == 5
+    assert len((await planned_place._ask("a small harbor town"))["landmarks"]) == 6

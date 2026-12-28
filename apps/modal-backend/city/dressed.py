@@ -14,8 +14,9 @@ from scipy import ndimage as nd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from city import pictures, slim, small
+from city import pictures, slim, small, wild
 from city.drawn import SUN, draw, normals
+from city.forms import Body
 from city.masks import K
 
 PER, MOST = 14.0, 2048  # points of a texture on each meter, and on each of its sides
@@ -199,10 +200,10 @@ def inner(shown: np.ndarray) -> np.ndarray:
 
 
 def dress(
-    cam: Any, q: np.ndarray, colors: np.ndarray, part: np.ndarray, face: np.ndarray, art: np.ndarray
+    cam: Any, q: np.ndarray, colors: np.ndarray, body: Body, face: np.ndarray, art: np.ndarray
 ) -> Model:
     """One body at its place. face: which of its faces each pixel of the drawing shows, else -1."""
-    sheet, of = Sheet(q), surfaces(q, part)
+    sheet, of = Sheet(q), surfaces(q, body.part)
     shown = np.where(face >= 0, of[face], -1)
     y, x = (np.flatnonzero((shown >= 0).any(k)) for k in (1, 0))
     if len(y):  # only around the body: the whole picture would cost a second for each one
@@ -212,7 +213,7 @@ def dress(
     s, ok = seen(cam, p, sheet.out[which], of[which], shown)
     ok &= which >= 0
     to = (cam.at - q.mean((0, 1))) * (1, 0, 1)
-    paint = Paint(sheet, colors, part, to / np.linalg.norm(to))
+    paint = Paint(sheet, colors, body.part, to / np.linalg.norm(to))
     k = art.shape[1] / cam.w
     paint.tex[:] = cv2.remap(art, s[..., 0] * k - 0.5, s[..., 1] * k - 0.5, cv2.INTER_LINEAR)
     light = (0.6 + 0.5 * np.maximum(0, sheet.out @ SUN)) ** 0.6  # the page has its own sun
@@ -224,11 +225,12 @@ def dress(
         of,
         sheet,
         np.where((which >= 0)[..., None], paint.tex, np.median(paint.tex[which >= 0], 0)),
+        body.on,
     )
 
 
-def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray) -> Model:
-    p = q.reshape(-1, 3)
+def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.ndarray) -> Model:
+    p, spots, kind = q.reshape(-1, 3), sheet.spots(), np.repeat(on, 4)
     low, high = p.min(0), p.max(0)
     middle, half = (low + high) / 2, float((high - low).max() / 2)
     key = np.column_stack([np.repeat(of, 4), np.round(p, 2)])
@@ -236,11 +238,22 @@ def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray) -> Mode
     way = np.zeros((at.max() + 1, 3))
     np.add.at(way, at.ravel(), np.repeat(sheet.out, 4, 0))
     way = way[at.ravel()]
+    way /= np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None]
+    spot, crown = spots.reshape(-1, 2), on == wild.LEAVES
+    if crown.any():
+        cards, face, share = wild.twigs(q[crown])
+        here = (
+            np.einsum("nk,nkd->nd", share, a[crown][face]) for a in (way.reshape(-1, 4, 3), spots)
+        )
+        more = cards.reshape(-1, 3), *(np.repeat(a, 4, 0) for a in here)
+        p, way, spot = (np.concatenate(two) for two in zip((p, way, spot), more, strict=True))
+        kind = np.append(kind, np.full(4 * len(cards), wild.TWIG))
     mesh = {
         "P": ((p - middle) / half).astype(np.float32),
         "N": way / np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None],
-        "T": sheet.spots().reshape(-1, 2),
+        "T": spot,
         "X": np.add(np.arange(0, len(p), 4)[:, None], [[0, 1, 2, 0, 2, 3]]).ravel(),
+        "K": kind,
     }
     picture = small.coded(np.clip(tex, 0, 255).astype(np.uint8), ".jpg")
     return Model(slim.write(mesh, picture), middle, half)
@@ -255,5 +268,5 @@ def models(place: Any, painting: Image.Image) -> list[Model]:
     for i, mark in enumerate(place.marks):
         mine = np.flatnonzero(n == i)
         own = np.where((face >= mine[0]) & (face <= mine[-1]), face - mine[0], -1)
-        out.append(dress(place.cam, q[mine], colors[mine], mark["body"].part, own, art))
+        out.append(dress(place.cam, q[mine], colors[mine], mark["body"], own, art))
     return out

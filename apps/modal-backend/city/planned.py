@@ -303,10 +303,12 @@ class Planned:
                     "at": at,
                     "foot": affinity.translate(foot, *at),
                     "high": float(body.q[..., 1].max()),
+                    "turn": math.radians(m["turn"]),
                 }
             )
             taken = join([taken, self.marks[-1]["foot"].buffer(2)])
         self.feet = join([m["foot"] for m in self.marks])
+        self.fronts = join([_front(m) for m in self.marks])
 
     # ---- 4. piers and ships
     def moor(self) -> None:
@@ -517,6 +519,7 @@ class Planned:
                 self.square.buffer(1),
                 self.water.buffer(4),
                 self.feet.buffer(3.5),
+                self.fronts,
                 self.ramparts(4.5),
                 self.green.buffer(0.5),
                 self.steep.buffer(1),
@@ -591,6 +594,7 @@ class Planned:
             self.square.buffer(1),
             self.water.buffer(2),
             self.feet.buffer(4),
+            self.fronts,
         ]
         no, out = grid_of(join([*stop, built.buffer(1.5), self.ramparts(3)]), 1.0), []
         ground = grid_of(self.cam_land(), 1.0)
@@ -764,6 +768,13 @@ def _foot(q: np.ndarray) -> Any:
     """The outline of all that is lower than a door."""
     low = q[q[..., 1].min(1) < 2.5]
     return MultiPoint((low if len(low) else q)[..., [0, 2]].reshape(-1, 2)).convex_hull.buffer(0.2)
+
+
+def _front(m: dict) -> Any:
+    """The open ground before a landmark. From there somebody sees all of it, so a high one needs more."""
+    far = float(np.clip(0.45 * m["high"], 5, 22))
+    foot, way = m["foot"], (far * math.sin(m["turn"]), far * math.cos(m["turn"]))
+    return join([foot, affinity.translate(foot, *way)]).convex_hull
 
 
 def _beside(line: Sequence, by: float) -> list:

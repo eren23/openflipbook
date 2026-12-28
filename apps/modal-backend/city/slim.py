@@ -86,6 +86,7 @@ def _round(a: np.ndarray) -> np.ndarray:
 
 
 def write(mesh: dict, picture: bytes) -> bytes:
+    """K: a small whole number for each point, which the page can read as _kind. Not all models have it."""
     p, n, t, x = (
         mesh["P"].astype(float),
         mesh["N"].astype(float),
@@ -114,6 +115,11 @@ def write(mesh: dict, picture: bytes) -> bytes:
             view["target"] = 34963
         views.append(view)
         data += part + b"\0" * (-len(part) % 4)
+    if "K" in mesh:
+        kinds = np.column_stack([mesh["K"], np.zeros((len(p), 3))]).astype(np.uint8).tobytes()
+        view = {"byteOffset": len(data), "byteLength": len(kinds), "byteStride": 4, "target": 34962}
+        views.append({"buffer": 0, **view})
+        data += kinds
     low, high = (_round((v - mid) / half * 32767).astype(int).tolist() for v in (lo, hi))
     short = {"normalized": True, "count": len(p)}
     j = {
@@ -160,6 +166,10 @@ def write(mesh: dict, picture: bytes) -> bytes:
             {"bufferView": 3, "componentType": 5125, "count": len(x), "type": "SCALAR"},
         ],
     }
+    if "K" in mesh:
+        kind = {"bufferView": 5, "componentType": 5121, "count": len(p), "type": "SCALAR"}
+        j["accessors"].append(kind)
+        j["meshes"][0]["primitives"][0]["attributes"]["_KIND"] = 4
     return pack(j, data)
 
 

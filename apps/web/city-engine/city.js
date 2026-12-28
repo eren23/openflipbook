@@ -155,6 +155,7 @@ const WALLS = lit(G.SOLID_V, G.SOLID_F, { cut: { value: new THREE.Vector2(0, 1) 
   LEAVES = leafy({ value: new THREE.Vector2(0, 1) }),
   SOLID = [WALLS, LEAVES],
   SHADOW = new THREE.ShaderMaterial({ uniforms: U, vertexShader: G.SHADOW_V, fragmentShader: G.SHADOW_F }),
+  TWIGS = new THREE.ShaderMaterial({ uniforms: U, vertexShader: G.TWIG_V, fragmentShader: G.TWIG_F }),
   GROUND = lit(G.GROUND_V, G.GROUND_F);
 const paint = painting({ renderer, scene, U, solid: (m) => isSolid(m) }),
   isSolid = (m) =>
@@ -2240,6 +2241,8 @@ async function body(m) {
   const box = new THREE.Box3().setFromObject(o),
     a = (m.turn * Math.PI) / 180,
     map = o.material.map;
+  if (!o.geometry.attributes._kind)
+    o.geometry.setAttribute("_kind", new THREE.BufferAttribute(new Uint8Array(o.geometry.attributes.position.count), 1)); // all of it is plain
   map.anisotropy = 8;
   const place = new THREE.Matrix4()
       .makeTranslation(m.at[0], m.foot - box.min.y * m.size * m.tall, m.at[1])
@@ -2267,7 +2270,9 @@ async function body(m) {
       scene.add(q);
       return q;
     },
-    q = part(m.clear ? 1 : 0);
+    leafy = o.geometry.attributes._kind.array.includes(6),
+    q = part(m.clear ? 1 : 0, leafy ? { side: THREE.DoubleSide } : {});
+  if (leafy) q.customDepthMaterial = TWIGS;
   q.castShadow = q.receiveShadow = true;
   q.userData.body = true;
   if (m.clear) {
@@ -2461,6 +2466,7 @@ async function start() {
       decks.push(h.steps);
     }
   }
+  for (const m of city.models ?? []) fixed.push(...(m.lamps ?? []));
   for (const b of city.bridges) decks.push({ a: b.from, b: b.to, w: b.wide / 2 - 0.1, y: b.deck });
   for (const [p, q, wide] of city.piers) {
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]),
