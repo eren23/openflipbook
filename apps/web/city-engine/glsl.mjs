@@ -19,6 +19,18 @@ float shade() { vec4 a = vDirectionalShadowCoord[0], b = vDirectionalShadowCoord
   if (e < 1.) s = getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, 1., directionalLightShadows[0].shadowBias, directionalLightShadows[0].shadowRadius, a);
   if (e > 0.) t = getShadow(directionalShadowMap[1], directionalLightShadows[1].shadowMapSize, 1., directionalLightShadows[1].shadowBias, directionalLightShadows[1].shadowRadius, b);
   return mix(s, t, e); }
+uniform vec3 sun0, sunC0, low0, amb0; uniform float bright0, lit0, later; // the light at the hour of the paint. later: 0 at this hour
+vec3 street(vec3 p, vec3 n) { vec3 l = vec3(0.); for (int i = 0; i < 8; i++) { vec3 d = lamps[i].xyz - p; float q = dot(d, d); l += vec3(1., .56, .22) * max(lamps[i].w, 0.) * 2.6 * (max(dot(n, d) / sqrt(q), 0.) * .8 + .2) / (.7 + q); } return l; } // the lamps of the street, all of them on
+vec3 untone(vec3 c, float bright) { // the light that the tone curve (ACES) turns into this color
+  c = clamp(mat3(.643038, .059269, .005962, .311187, .931436, .063929, .045775, .009295, .930118) * c, 0., .97); vec3 b = .0245786 - .432951 * c, a = 1. - .983729 * c;
+  return mat3(1.764741, -.147028, -.036337, -.675778, 1.160252, -.162436, -.088963, -.013224, 1.198773) * ((sqrt(b * b + 4. * a * (.000090537 + .238081 * c)) - b) / (2. * a)) * .6 / bright; }
+vec3 relit(vec3 c, vec3 p, vec3 n) { // paint at another hour: take the light of its own hour away, and give it the light of now. ponytail: a shadow that the painter painted stays, a shadow map of that hour would take it away too
+  if (later < .5) return c; float up = n.y * .5 + .5; vec3 l = street(p, n), then = mix(low0, amb0, up) + sunC0 * max(dot(n, sun0), 0.) + l * lit0, now = mix(low, amb, up) + sunC * max(dot(n, sun), 0.) + l * lit;
+  vec3 o = max(untone(sRGBTransferEOTF(vec4(c, 1.)).rgb, bright0), 0.) * now / then;
+#ifdef TONE_MAPPING
+  o = toneMapping(o);
+#endif
+  return linearToOutputTexel(vec4(o, 1.)).rgb; }
 vec3 light(vec3 p, vec3 n, float ao, float s, float soft, float room) { // room: 1 indoors. There ao is the daylight that comes through the windows
   vec3 l = room > .5 ? vec3(.030, .023, .018) + mix(amb, hor, .4) * ao * 1.9 + sunC * s * max(dot(n, sun), 0.) : mix(low, amb, n.y * .5 + .5) * ao + sunC * s * mix(1., ao, .3) * max(mix(dot(n, sun), .8, soft), 0.);
   for (int i = 0; i < 8; i++) { vec3 d = lamps[i].xyz - p; float q = dot(d, d), w = room > .5 ? max(-lamps[i].w, 0.) * .75 : max(lamps[i].w, 0.) * lit * mix(ao, 1., .5); l += vec3(1., .56, .22) * w * 2.6 * (max(dot(n, d) / sqrt(q), 0.) * .8 + .2) / (.7 + q); }
@@ -54,7 +66,7 @@ vec4 coat(vec3 p, vec3 n, out float thick) {
     float dens = focal.x / q.w * face; vec4 c = textureLod(paints, at, max(0., log2(dens / own))); float here = fits * c.a * smoothstep(.998, .9, rim) * smoothstep(REACH * 1.8, REACH, own / dens), w = here * pow(dens * .01, 6.);
     sum += c.rgb * w; all += w; most = max(most, here); if (here > .5) thick = max(thick, dens); }
   if (mode < .5) most *= coats; float d2; vec4 a = most < .996 ? drawn(p, n, d2) : vec4(0.); if (a.a > .5) thick = max(thick, d2); a.a *= 1. - most; float full = most + a.a; // the painting lies under the plates
-  return vec4(full > 0. ? (a.rgb * a.a + (all > 0. ? sum / all * most : vec3(0.))) / full : vec3(0.), full); }`;
+  return vec4(full > 0. ? (a.rgb * a.a + (all > 0. ? relit(sum / all, p, n) * most : vec3(0.))) / full : vec3(0.), full); }`;
 const DONE = /* glsl */ `
   if (mode > 1.5) gl_FragColor = vec4(gl_FragCoord.w, keep, 0., 1.); else if (mode > .5) gl_FragColor = vec4(gl_FragCoord.w, thick, focal.y * gl_FragCoord.w * max(dot(normalize(vN), normalize(cameraPosition - vW)), 0.), 1.); else { gl_FragColor.rgb = mix(gl_FragColor.rgb, skin.rgb, skin.a); gl_FragColor.a *= mix(1., bare, skin.a); }`;
 const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
@@ -80,7 +92,7 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.;
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
 #endif
-  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }
+  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }
   if (vL == 4.) t.rgb *= pave;
   if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors, and on the mud walls of a dry land
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
@@ -183,9 +195,6 @@ float grain(vec3 w, float l, vec3 x, vec3 y) { vec3 p = along(vW) / 2.6; return 
 float rock(vec3 w, vec3 x, vec3 y) { vec3 p = along(vW) / 2.6; float a = 0., b = 0.; for (int i = 0; i < 2; i++) { float k = i > 0 ? .13 : .47; vec3 q = p * k + .31 * float(i); a = dot(textureGrad(pics, vec3(q.zy, 9.), x.zy * k, y.zy * k).rgb * w.x + textureGrad(pics, vec3(q.xz, 9.), x.xz * k, y.xz * k).rgb * w.y + textureGrad(pics, vec3(q.xy, 9.), x.xy * k, y.xy * k).rgb * w.z, vec3(.333)) / .105; b += a; } return pow(b * .5, 1.9); } /* rough stone without any blocks, in two sizes */
 vec4 twig(vec3 p, vec3 w, vec3 x, vec3 y) { return textureGrad(pics, vec3(p.zy, 13.), x.zy, y.zy) * w.x + textureGrad(pics, vec3(p.xz, 13.), x.xz, y.xz) * w.y + textureGrad(pics, vec3(p.xy, 13.), x.xy, y.xy) * w.z; }
 float bunch(vec3 w, vec3 x, vec3 y) { mat3 m = mat3(.64, .6, -.48, -.768, .48, -.424, -.024, .64, .768); vec4 a = twig(vW / 1.9, w, x * 1.37, y * 1.37), b = twig(m * vW / 1.37 + .37, w, m * x * 1.9, m * y * 1.9); return .4 * (1. - a.a) * (1. - b.a) + 1.28 * dot(a.rgb * (1. - b.a) + b.rgb, vec3(.333)) / .067; }
-vec3 untone(vec3 c) { // the light that the tone curve (ACES) turns into this color: what shines has on the screen the color that the painter gave it
-  c = clamp(mat3(.643038, .059269, .005962, .311187, .931436, .063929, .045775, .009295, .930118) * c, 0., .97); vec3 b = .0245786 - .432951 * c, a = 1. - .983729 * c;
-  return mat3(1.764741, -.147028, -.036337, -.675778, 1.160252, -.162436, -.088963, -.013224, 1.198773) * ((sqrt(b * b + 4. * a * (.000090537 + .238081 * c)) - b) / (2. * a)) * .6 / bright; }
 void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2.6, dy = dFdy(at) / 2.6; float g = glow.a * smoothstep(.93, .985, dot(normalize(t + .002), normalize(glow.rgb))) * smoothstep(.2, .5, max(t.g, max(t.r, t.b)));
   bool gem = clear != 0. && g > .5 && length(vW.xz - ring.xy) > ring.z; lucid = gem ? 1. : 0.; if (clear != 0. && mode < .5 && gem == (clear > 0.)) discard; if (only > .5) { gl_FragColor = vec4(0.); return; } /* crystals are not in the solid part. This comes before the paint: painted points end there */
   ${SKIN} /* read the picture first: the neighbors of a painted pixel need it to find the size of a texture */
@@ -197,7 +206,7 @@ void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2
   if (stuff.x < 0.) { rough = grain(w, 1., dx, dy) / .207; if (wood > .01) rough = mix(rough, mix(grain(w, 3., dx, dy) / .073, grain(q, 2., dx, dy) / .102, slope), wood); } /* brown walls are boards, brown slopes are tiles */
   else { float free = stuff.z > 1.5 ? 1. : stuff.z * smoothstep(.07, .16, abs(n.y)); rough = free > .99 ? rock(w, dx, dy) : mix(mix(grain(q, stuff.x, dx, dy) / usual.x, grain(q, stuff.y, dx, dy) / usual.y, slope), rock(w, dx, dy), free); } /* a castle on a rock: only what stands upright is a wall */
   a *= mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85);
-  float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35) * (clear < 0. ? shine : vec3(1.)), vec3(.95))), c = a * light(vW, n, 1., s, 0., 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
+  float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35) * (clear < 0. ? shine : vec3(1.)), vec3(.95)), bright), c = a * light(vW, n, 1., s, 0., 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
   gl_FragColor = vec4(smog(c, vW), see);${END}${DONE}
   gl_FragColor.rgb *= mix(1., mix(see, 1., .3), lucid * step(mode, .5)); // crystals: they shine more than they hide
   if (mode > .5 && lucid > .5) gl_FragColor.a = .25; // no paint on them

@@ -4,7 +4,7 @@ import { test } from "node:test";
 // files.js reads the address of the page when it loads.
 globalThis.location = { search: "?world=/api/city/city_1/", origin: "http://localhost:3000" };
 globalThis.window = {};
-const { address, folder, inApp, moved } = await import("./files.js");
+const { address, folder, inApp, moved, plates } = await import("./files.js");
 
 test("only a folder of this site can be a city", () => {
   assert.equal(folder("/api/city/city_1"), "/api/city/city_1");
@@ -39,4 +39,20 @@ test("a point of a map finds its place in the picture that was painted after it"
   near(moved(pairs, 0.2, 0.2), [0.3, 0.25]);
   near(moved(pairs, 0.21, 0.2), [0.31, 0.25]);
   near(moved(pairs, 0.5, 0.5), [0.55, 0.475]);
+});
+
+test("a place shows its painted views again when it opens, and opens without them", async () => {
+  const good = { id: "view-a1", at: [1, 2, 3], yaw: 0.5, pitch: 0, fov: 62, w: 1344, h: 768 },
+    answer = (r) => (globalThis.fetch = async (url) => (assert.equal(url, "/api/city/city_1/plates.json"), r));
+  answer(Response.json([good, { ...good, id: "view-b2" }]));
+  assert.deepEqual(
+    (await plates()).map((p) => p.id),
+    ["view-a1", "view-b2"],
+  );
+  answer(Response.json([{ id: "painting" }, good]));
+  assert.deepEqual(await plates(), [good], "a plate that cannot hang does not stop the others");
+  for (const r of [new Response("no", { status: 404 }), new Response("{"), Response.json({ list: [] })]) {
+    answer(r);
+    assert.deepEqual(await plates(), []);
+  }
 });

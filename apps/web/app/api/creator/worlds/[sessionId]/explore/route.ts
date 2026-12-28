@@ -1,3 +1,4 @@
+import { readyPlaces } from "@/lib/city-build";
 import { checkCreatorWrite, creatorRoute, CreatorError, requireCreator } from "@/lib/creator";
 import { getNode } from "@/lib/db";
 import { envFlag } from "@/lib/env-flag";
@@ -20,8 +21,8 @@ export async function GET(_req: Request, { params }: Params) {
     requireExplorer();
     const { sessionId } = await params;
     await requireCreator(sessionId);
-    const map = await getWorldMap(sessionId);
-    return { places: map.entities, canGenerate: Boolean(process.env.MODAL_API_URL) && envFlag("WORLD_IDENTITY_STRICT") };
+    const [map, walks] = await Promise.all([getWorldMap(sessionId), readyPlaces(sessionId)]);
+    return { places: map.entities, walks, canGenerate: Boolean(process.env.MODAL_API_URL) && envFlag("WORLD_IDENTITY_STRICT") };
   });
 }
 

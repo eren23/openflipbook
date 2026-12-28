@@ -12,6 +12,7 @@ function collection(name: string) {
   const find = (q: Document) => [...store(name).values()].filter(row => Object.entries(q).every(([k, v]) => row[k] === v));
   return {
     findOne: async (q: Document) => structuredClone(find(q)[0] ?? null),
+    find: (q: Document) => ({ toArray: async () => structuredClone(find(q)) }),
     insertOne: async (row: Document) => {
       if (store(name).has(row._id)) throw Object.assign(new Error("dup"), { code: 11000 });
       store(name).set(row._id, structuredClone(row));
@@ -47,6 +48,7 @@ vi.mock("sharp", () => ({ default: () => ({ metadata: async () => ({ width: 1376
 import { DELETE, GET, POST } from "@/app/api/sessions/[id]/city/route";
 import { GET as MAP } from "@/app/api/sessions/[id]/city/map/route";
 import { GET as FILE } from "@/app/api/city/[id]/[file]/route";
+import { readyPlaces } from "./city-build";
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const content: Record<string, Buffer> = { "city.json": Buffer.from("{}"), "ground.bin": Buffer.from("ground"), "m0.glb": Buffer.from("model") };
@@ -288,6 +290,14 @@ it("answers 404 for unknown places, files and unfinished places", async () => {
   settleStart(); backend.state = ready(); await read();
   expect((await file(id, "other.json")).status).toBe(404);
   expect((await file("city_nothing", "city.json")).status).toBe(404);
+});
+
+it("lists the finished places of a world for the explorer", async () => {
+  const id = (await start()).body.place.id;
+  expect(await readyPlaces("world")).toEqual({});
+  settleStart(); backend.state = ready(); await read();
+  expect(await readyPlaces("world")).toEqual({ node1: id });
+  expect(await readyPlaces("other")).toEqual({});
 });
 
 it("refuses foreign sessions", async () => {

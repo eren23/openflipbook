@@ -19,10 +19,13 @@ You can also explore your own worlds. Open a world in Play and select **Explore*
 | Action | Cost |
 | --- | --- |
 | Move, zoom, search, open a saved view, mark a place | Free |
+| Walk here in 3D, on a map with a finished [3D place](WALKABLE_PLACES.md) | Free |
 | Create street view, Create district detail, Enter building | One paid picture and its checks |
 
 The button shows an estimate before you select it. New views need `MODAL_API_URL` and `WORLD_IDENTITY_STRICT=true`.
 Without them, the buttons for new views stay disabled.
+
+**Walk here in 3D** replaces **Create street view** on a map with a 3D place. The link opens the place at this landmark.
 
 The app checks each new view before it saves the view. If a view fails the checks, your world does not change. The
 provider can still charge for that picture.

@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
-import type { Db } from "mongodb";
+import type { ClientSession, Db } from "mongodb";
 import sharp from "sharp";
 import { cityBackend, cityBackendJson } from "./city-build-backend";
 import { cityFileKey, cityFileType, copyCityFiles, DamagedFile } from "./city-build-files";
 import {
-  CITY_FILE, MAX_PLACES, parseBuild, parseCapabilities, parseQuote, usd,
-  type CityBuild, type CityCapabilities, type CityFile, type CityPlace, type CityQuote, type CityState, type CityView,
+  CITY_FILE, MAX_PLACES, onWalls, paintFiles, parseBuild, parseCapabilities, parseQuote, usd,
+  type CityBuild, type CityCapabilities, type CityFile, type CityPaint, type CityPlace, type CityQuote, type CityState, type CityView,
 } from "./city-build-types";
 import { CreatorError } from "./creator-error";
 import { getDb, getNode, withDbTransaction, type NodeRow } from "./db";
 import { reserveGenerationSpend } from "./generation-reservation";
 import { isSafeId } from "./ids";
 import { getStoredBytes } from "./r2";
+import { requireOwner } from "./session-owner";
 import { getWorldState } from "./world";
 import { requireWorldRead } from "./world-access";
 
@@ -19,7 +20,26 @@ const COLLECTION = "city_builds";
 // While a start is on its way to the builder, a read does not ask the builder, and nobody can stop the place.
 const START_WINDOW_MS = 90_000;
 
-export interface CityDoc {
+/** The money of one order. */
+interface Charge {
+  /** The amount that the spend ledger holds for the order now. */
+  charged: number;
+  spent_usd: number;
+  ledger_ids: string[];
+}
+
+/** A painted view in the document of its place (city-views.ts). */
+export interface PaintDoc extends CityPaint, Charge {
+  /** The title of its page in Play. */
+  title: string;
+  node_id: string | null;
+  /** Counts the orders. An answer about an old order changes nothing. */
+  attempt: number;
+  ordered_at: Date;
+  created_at: Date;
+}
+
+export interface CityDoc extends Charge {
   _id: string;
   session_id: string;
   node_id: string;
@@ -27,32 +47,36 @@ export interface CityDoc {
   state: CityState;
   step: string;
   done: string[];
-  spent_usd: number;
   expected_usd: string;
   max_usd: number;
   /** Missing in places from before the plans. */
   planned?: boolean;
-  /** The amount that the spend ledger holds for this place now. */
-  charged: number;
-  ledger_ids: string[];
   /** Counts the starts. An answer about an old start changes nothing. */
   attempt: number;
   starting_until: Date | null;
   message: string;
   files: CityFile[];
+  /** The painted views, the last one that somebody asked for at the end. */
+  views?: PaintDoc[];
   created_at: Date;
 }
 
-const builds = (db: Db) => db.collection<CityDoc>(COLLECTION);
-const cents = (value: number) => Math.round(value * 100) / 100;
+export const builds = (db: Db) => db.collection<CityDoc>(COLLECTION);
+export const cents = (value: number) => Math.round(value * 100) / 100;
 // One picture has one place. The id comes from the picture.
-const cityId = (sessionId: string, nodeId: string) => `city_${createHash("sha256").update(`${sessionId}:${nodeId}`).digest("hex").slice(0, 32)}`;
+export const cityId = (sessionId: string, nodeId: string) => `city_${createHash("sha256").update(`${sessionId}:${nodeId}`).digest("hex").slice(0, 32)}`;
 // An uploaded picture has no title of its own. The builder then takes the name that it reads in the picture.
 const titleOf = (node: NodeRow) => (node.page_title === "Uploaded image" ? "" : node.page_title.slice(0, 120));
-const findBuild = async (id: string) => builds(await getDb()).findOne({ _id: id });
+export const findBuild = async (id: string) => builds(await getDb()).findOne({ _id: id });
 
 export const configured = () => Boolean(process.env.MONGODB_URI && process.env.MONGODB_DB);
 export const OFF: CityView = { enabled: false, reason: "Saving is not set up", steps: [], quote: null, place: null };
+
+/** The same owner check as the other writes of Play. */
+export async function ownCity(sessionId: string) {
+  if (!configured()) throw new CreatorError("Saving is not set up", 503);
+  if (!(await requireOwner(sessionId)).ok) throw new CreatorError("This session belongs to another browser", 403);
+}
 
 async function picture(sessionId: string, nodeId: unknown): Promise<NodeRow> {
   const node = isSafeId(nodeId) ? await getNode(nodeId) : null;
@@ -86,18 +110,22 @@ const savedQuote = (doc: CityDoc): CityQuote => ({ expected_usd: doc.expected_us
 
 // --- Money and state -------------------------------------------------------
 
+/** Gives back what an order did not spend. Call it once, in the transaction that writes the end. The result is what the ledger still holds. */
+export async function giveBack(db: Db, session: ClientSession, order: Charge): Promise<number> {
+  const release = cents(order.charged - order.spent_usd);
+  if (release <= 0) return order.charged;
+  const ledger = db.collection<{ _id: string; total: number }>("spend_ledger");
+  for (const ledgerId of order.ledger_ids) await ledger.updateOne({ _id: ledgerId }, { $inc: { total: -release } }, { session });
+  return cents(order.charged - release);
+}
+
 /** Writes a new state. A place that does not run gives back what it did not spend, once. */
 async function settle(id: string, attempt: number, patch: Partial<CityDoc>): Promise<CityDoc> {
   return withDbTransaction(async (db, session) => {
     const doc = (await builds(db).findOne({ _id: id }, { session }))!;
     if (doc.state !== "running" || doc.attempt !== attempt) return doc;
     const next = { ...doc, ...patch, starting_until: null };
-    const release = next.state === "running" ? 0 : cents(next.charged - next.spent_usd);
-    if (release > 0) {
-      const ledger = db.collection<{ _id: string; total: number }>("spend_ledger");
-      for (const ledgerId of next.ledger_ids) await ledger.updateOne({ _id: ledgerId }, { $inc: { total: -release } }, { session });
-      next.charged = cents(next.charged - release);
-    }
+    if (next.state !== "running") next.charged = await giveBack(db, session, next);
     const { _id, ...fields } = next;
     await builds(db).updateOne({ _id }, { $set: fields }, { session });
     return next;
@@ -261,9 +289,19 @@ export async function viewCity(id: string): Promise<CityDoc | null> {
   return doc;
 }
 
+/** The pages of a world that have a finished 3D place: page id -> place id. */
+export async function readyPlaces(sessionId: string): Promise<Record<string, string>> {
+  const places = await builds(await getDb()).find({ session_id: sessionId, state: "ready" }, { projection: { node_id: 1 } }).toArray();
+  return Object.fromEntries(places.map(place => [place.node_id, place._id]));
+}
+
 export async function cityFile(id: string, name: string) {
   const doc = CITY_FILE.test(name) ? await viewCity(id) : null;
-  if (doc?.state !== "ready" || !doc.files.some(f => f.name === name)) return null;
+  if (doc?.state !== "ready") return null;
+  const painted = onWalls(doc.views);
+  // The 3D page asks for this list when it opens. It is no stored file, because the owner can add paint and take it off.
+  if (name === "plates.json") return { bytes: Buffer.from(JSON.stringify(painted.map(v => v.plate))), type: cityFileType(name), changes: true };
+  if (![...doc.files.map(f => f.name), ...painted.flatMap(v => paintFiles(v.id))].includes(name)) return null;
   const stored = await getStoredBytes(cityFileKey(doc.session_id, id, name), AbortSignal.timeout(30_000));
   return stored && { bytes: stored.bytes, type: cityFileType(name) };
 }

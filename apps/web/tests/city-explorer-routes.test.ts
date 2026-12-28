@@ -4,12 +4,13 @@ import type * as Creator from "@/lib/creator";
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(), inspect: vi.fn(), apply: vi.fn(),
-  owner: vi.fn(), saved: vi.fn(), map: vi.fn(), save: vi.fn(), node: vi.fn(),
+  owner: vi.fn(), saved: vi.fn(), map: vi.fn(), save: vi.fn(), node: vi.fn(), walks: vi.fn(),
 }));
 vi.mock("@/lib/world-import", () => ({ readWorldImport: mocks.read, inspectWorldImport: mocks.inspect, applyWorldImport: mocks.apply }));
 vi.mock("@/lib/creator", async original => ({ ...(await original<typeof Creator>()), requireCreator: mocks.owner }));
 vi.mock("@/lib/world-map", () => ({ getWorldMap: mocks.map, upsertEntityGeos: mocks.save }));
 vi.mock("@/lib/db", () => ({ getNode: mocks.node, getDb: vi.fn() }));
+vi.mock("@/lib/city-build", () => ({ readyPlaces: mocks.walks }));
 import { GET, POST as mark } from "@/app/api/creator/worlds/[sessionId]/explore/route";
 import { POST as open } from "@/app/api/creator/starters/[id]/route";
 import { CreatorError } from "@/lib/creator-error";
@@ -31,6 +32,7 @@ beforeEach(() => {
   mocks.owner.mockResolvedValue({ collection: () => ({ findOne: mocks.saved }) });
   mocks.saved.mockResolvedValue({ resume_node_id: "map" });
   mocks.map.mockResolvedValue({ entities: [{ id: "tower" }] });
+  mocks.walks.mockResolvedValue({ map: "city_1" });
   mocks.save.mockImplementation(async (_: string, geos: unknown[]) => ({ entities: geos }));
   mocks.node.mockResolvedValue({ id: "map", session_id: "world", parent_id: null, scene_view: null, image_key: "map.png" });
 });
@@ -77,7 +79,8 @@ it("shows landmarks to the owner and offers generation only with strict identity
   vi.stubEnv("MODAL_API_URL", "http://backend");
   vi.stubEnv("WORLD_IDENTITY_STRICT", "");
   const read = async () => (await GET(new Request("http://localhost"), world)).json();
-  expect(await read()).toEqual({ places: [{ id: "tower" }], canGenerate: false });
+  expect(await read()).toEqual({ places: [{ id: "tower" }], canGenerate: false, walks: { map: "city_1" } });
+  expect(mocks.walks).toHaveBeenCalledWith("world");
   vi.stubEnv("WORLD_IDENTITY_STRICT", "true");
   expect(await read()).toMatchObject({ canGenerate: true });
   vi.stubEnv("MODAL_API_URL", "");

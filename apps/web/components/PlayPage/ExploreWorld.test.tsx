@@ -34,6 +34,7 @@ const city: City = {
   places: [gate, tower],
   selected: "root",
   canGenerate: true,
+  walks: {},
 };
 const press = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const canvas = () => screen.getByRole("region", { name: "Explore view" });
@@ -212,7 +213,7 @@ it("recovers a missing node on resume and uses the selected revision on back nav
   api.resume.mockRejectedValueOnce(new Error("Lost connection"));
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Response.json({ places: city.places, canGenerate: true })),
+    vi.fn(async () => Response.json({ places: city.places, canGenerate: true, walks: { root: "city_1" } })),
   );
   history.replaceState(null, "", "/?node=missing");
   render(<ExploreSession sessionId="world" />);
@@ -221,6 +222,31 @@ it("recovers a missing node on resume and uses the selected revision on back nav
   await screen.findByText(/Could not save your position/);
   press(/Tower street/);
   expect(screen.getByAltText("Tower street")).toBeTruthy();
+  press(/Back to parent/);
+  press(/Locate Clock tower/);
+  expect(screen.getByRole("link", { name: "Walk here in 3D" })).toBeTruthy();
+});
+
+it("walks for free in the 3D place of the open map, and sells no street view there", () => {
+  render(<ExploreWorld initial={{ ...city, pages: [root], places: [tower], walks: { root: "city_1" } }} actions={api} />);
+  press(/Locate Clock tower/);
+  expect(screen.getByRole("link", { name: "Walk here in 3D" }).getAttribute("href")).toBe("/walk/city_1?at=0.3,0.3");
+  expect(screen.queryByRole("button", { name: /Create street view/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Create district detail/ })).toBeTruthy();
+});
+
+it("keeps a saved street view next to the walk", () => {
+  render(<ExploreWorld initial={{ ...city, canGenerate: false, walks: { root: "city_1" } }} actions={api} />);
+  press(/Locate Clock tower/);
+  expect(screen.getByRole("link", { name: "Walk here in 3D" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Open street view/ })).toBeTruthy();
+});
+
+it("has no walk on a page without a 3D place of its own", () => {
+  render(<ExploreWorld initial={{ ...city, pages: [root], places: [tower], walks: { other: "city_2" } }} actions={api} />);
+  press(/Locate Clock tower/);
+  expect(screen.queryByRole("link", { name: "Walk here in 3D" })).toBeNull();
+  expect(screen.getByRole("button", { name: /Create street view/ })).toBeTruthy();
 });
 
 it("explains why a new view is not available", () => {

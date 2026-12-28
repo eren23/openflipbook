@@ -5,7 +5,7 @@ import { clickAtImageFraction, waitForStableImage } from "./helpers";
 // Type a place, press one button, see the price, walk in it. In the mock stack the plan of the place is ready, and its
 // drawing is the painting. The map, the price, the build, the save, the walk page and the flight are the real ones.
 test("a typed place is planned from above, painted, and becomes a place to walk in", async ({ page }) => {
-  test.setTimeout(360_000); // the build and the page without a graphics card are real work
+  test.setTimeout(600_000); // the build and the page without a graphics card are real work
   const places = page.waitForResponse((r) => /\/api\/world\/[^/]+\/extract$/.test(r.url()) && r.ok(), { timeout: 120_000 });
   await page.goto("/play?q=" + encodeURIComponent("a small harbor town"));
   await expect(page.getByText(/This is the plan of "Reed Bank" from straight above/)).toBeVisible({ timeout: 60_000 });
@@ -28,13 +28,42 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await clickAtImageFraction(page, 0.5, 0.5, "right");
   await page.getByRole("button", { name: "Fly there" }).click();
   await expect(page).toHaveURL(/\/walk\/city_[0-9a-f]+\?at=/);
+  await page.setViewportSize({ width: 640, height: 400 }); // CI has no graphics card. A small window is faster.
   const engine = page.frameLocator("iframe").locator("body");
   await expect(engine).toHaveClass(/ready/, { timeout: 90_000 });
   // "above" goes away when the flight from the picture down to the street begins.
   await expect(engine).not.toHaveClass(/above/, { timeout: 30_000 });
+  const flies = () => page.frame({ url: /city-engine/ })?.evaluate("window.city.me.fly");
   // The keys work without a click into the picture first. V lifts you over the roofs.
   await page.keyboard.press("v");
-  await expect.poll(() => page.frame({ url: /city-engine/ })?.evaluate("window.city.me.fly")).toBe(true);
-  await page.getByRole("link", { name: "Back to the picture" }).click();
+  await expect.poll(flies).toBe(true);
+
+  // Paint what you see. The painter of this stack is free. The take, the check, the save and the walls are the real ones.
+  const city = page.url().replace("/walk/", "/api/city/").replace(/\?.*/, "");
+  const plates = async () => (await page.request.get(`${city}/plates.json`)).json();
+  /** How much paint the walls have, as soon as the place is open. */
+  const walls = () =>
+    page.frame({ url: /city-engine/ })?.evaluate('document.body.classList.contains("ready") && window.city.paint.plates.length').catch(() => null);
+  await page.keyboard.press("v");
+  await page.frame({ url: /city-engine/ })?.evaluate("window.city.travel(9)"); // the rest of the flight
+  await page.getByRole("button", { name: "Paint this view · about $0.08" }).click();
+  // The keys still work after a press on the button.
+  await page.keyboard.press("v");
+  await expect.poll(flies).toBe(true);
+  await expect(page.getByText("Painted. It stays on the walls.")).toBeVisible({ timeout: 120_000 });
+  expect(await plates()).toHaveLength(1);
+  expect(await walls()).toBe(1);
+
+  await page.reload();
+  await expect.poll(walls, { timeout: 120_000 }).toBe(1);
+  await page.getByRole("button", { name: "Take the last paint off" }).click();
+  await expect.poll(plates).toEqual([]);
+
+  // The painted view is also a page, one step below the picture.
+  const back = page.getByRole("link", { name: "Back to the picture" });
+  const at = new URL((await back.getAttribute("href"))!, page.url()).searchParams;
+  const { nodes } = await (await page.request.get(`/api/sessions/${at.get("continue")}`)).json();
+  expect(nodes.at(-1)).toMatchObject({ parent_id: at.get("node"), relation: "descend", page_title: expect.stringMatching(/, from the street$|^Street view$/) });
+  await back.click();
   await waitForStableImage(page);
 });
