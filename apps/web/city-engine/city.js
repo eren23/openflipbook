@@ -136,6 +136,7 @@ const U = {
   pitS: { value: new THREE.Vector2() },
   gate: { value: new THREE.Vector4(0, -999, 0, 0) },
   gateS: { value: new THREE.Vector2(0.68, 2.4) },
+  den: { value: new THREE.Vector4(0, 1e9, 0, 0) },
 };
 U.sun.value.normalize();
 const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true, powerPreference: "high-performance" }),
@@ -910,10 +911,13 @@ function push(p, e = BODY) {
   }
   return false;
 }
-const dry = (x, z) =>
+const hollow = (x, z) => indoors(x, z) || decks.some((d) => d.own && onDeck(d, x, z) !== null), // in a hall and in its door. The floors of the builder know nothing about them
+  dry = (x, z) =>
     deck(x, z) !== null ||
+    indoors(x, z) ||
     (!high.shut(x, z) && (water(x, z) < -0.35 || (high.up(x, z) > 0.2 && floor(x, z) > WATER + 0.4))) /* an islet is dry too */,
   free = (x, z) => dry(x, z) && !around(x, z).some((s) => inBox(s, x, z, home && indoors(x, z) ? SLIM : BODY));
+const steps = (x0, z0, x1, z1) => hollow(x0, z0) || hollow(x1, z1) || high.step(x0, z0, x1, z1);
 function move(dx, dz) {
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.12));
   for (let i = 0; i < n; i++) {
@@ -922,7 +926,7 @@ function move(dx, dz) {
       slim = home && (indoors(ox, oz) || Math.hypot(ox - home.x, oz - home.z) < 1.1) ? SLIM : BODY,
       go = (x, z) => {
         const p = { x, z, near: around(x, z) };
-        return (push(p, slim) || !free(ox, oz)) && dry(p.x, p.z) && Math.hypot(p.x - ox, p.z - oz) < 0.4 && high.step(ox, oz, p.x, p.z)
+        return (push(p, slim) || !free(ox, oz)) && dry(p.x, p.z) && Math.hypot(p.x - ox, p.z - oz) < 0.4 && steps(ox, oz, p.x, p.z)
           ? p
           : null;
       },
@@ -999,7 +1003,7 @@ function nearestRoad() {
   for (const r of country.around(me.x, me.z, 400)) try_(r.line, r.wide, r);
   return best;
 }
-const can = (x0, z0, x1, z1) => free(x1, z1) && high.step(x0, z0, x1, z1);
+const can = (x0, z0, x1, z1) => free(x1, z1) && steps(x0, z0, x1, z1);
 function toRoad() {
   // the nearest street, or the way to one around a wall or the water. On an islet without a street: to its far end and back
   const r = nearestRoad(),
@@ -1448,6 +1452,7 @@ function enter(h) {
   U.gateS.value.set(h.thick ? w / 2 + 0.05 : 0.68, h.thick ? tall / 2 + 0.4 : 2.4);
   U.pit.value.set(h.x, h.z, Math.cos(h.a), Math.sin(h.a));
   U.pitS.value.set(h.f / 2 - 0.02, h.d / 2 - 0.02);
+  if (h.thick) U.den.value.set(h.d / 2 - h.thick, h.ground, h.ground + h.levels[0].y1, q.door.m);
   furnish();
   lampsAndSmoke();
 }
@@ -1485,6 +1490,7 @@ function leave() {
   home = null;
   U.pitS.value.set(0, 0);
   U.gate.value.y = -999;
+  U.den.value.y = 1e9;
   for (const s of suns) s.old = true;
 }
 function doors(dt) {
@@ -2454,7 +2460,7 @@ async function start() {
       city.near.has(k) ? city.near.get(k).push(r) : city.near.set(k, [r]);
     }
   }
-  list = makePlaces(city, land);
+  list = makePlaces(city, land, high.up);
   for (const p of list) {
     p.solids.forEach(block);
     if (p.lamps) fixed.push(...p.lamps);

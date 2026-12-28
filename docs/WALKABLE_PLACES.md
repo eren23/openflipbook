@@ -26,7 +26,8 @@ The place shows the picture first. Click a building to land in front of it, or s
 | M | Map |
 | P | Go back to the picture |
 
-To go into a house, walk up to its door.
+To go into a building, walk up to its door. Each house has rooms. Behind the door of a special building is a hall that
+fits it, for example a throne room in a castle or millstones in a mill. People work and eat there during the day.
 
 ## Paint what you see
 
@@ -100,6 +101,8 @@ Play keeps your picture. The page that you walk in shows the new one, and **Fly 
 - The app knows only one picture. The backs of the buildings are invented once, during the build, and then saved.
 - The ground is flat, except for terraces, mountains and hills with buildings. Cliffs at a coast stay low.
 - The builder reads the height of a mountain from its outline. A flat hill becomes too high.
+- A special building has a hall only where the plan or the parts of the building have a door. The 3D model of a picture
+  service has no doors.
 - A small building that the page makes from parts has simple shapes. If the parts do not agree with the outline in the
   picture, the builder keeps the 3D model.
 - Most houses come from a small set of parts. The builder takes their position, size, colors and kind of roof from the

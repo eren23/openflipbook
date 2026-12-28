@@ -494,6 +494,34 @@ export function hall(door, room, more) {
   };
 }
 
+// The hall behind a door of a 3D model, as the builder wrote it (entrances.py). at, a: place and direction of the door. room: the block behind it.
+// The street can be a little higher than the foot of the building. Then the floor is as high as the street, and the door is lower. H: height of the ground outside
+export function chamber({ at: [x, z], a, y, w, high, leaf, room: { at: mid, h, ...body } }, more, H = () => y) {
+  const up = Math.max(0, H(x + Math.cos(a), z + Math.sin(a)) - y);
+  if (high - up < 1.8) return null; // the ground hides it
+  return hall({ x, z, y: y + up, w, high: high - up, leaf, body: { ...body, h: h - up }, mid: { x: mid[0], z: mid[1], a } }, null, more);
+}
+// The way up to the door of a hall and through its wall. H: height of the ground outside. foot: where its steps begin, long: how far they reach
+export function porch(h, H) {
+  const { m, w } = h.holes[0],
+    F = h.flat;
+  let long = 1.2; // at least 1.1 m: the builder closes the ground up to 0.9 m before a wall (SIDE in floors.mjs and one square)
+  for (let i = 0; i < 4; i++) long = clamp((h.ground - H(...global(h, m, h.d / 2 + F + long))) * 2.6 + 0.5, 1.1, 14);
+  const a = global(h, m, h.d / 2 + F + long),
+    foot = H(...a),
+    all = long + F + h.thick + 0.3,
+    [x, z] = global(h, m, h.d / 2 - (h.thick + 0.3) / 2);
+  return {
+    a,
+    b: global(h, m, h.d / 2 - h.thick - 0.3),
+    w: w / 2 + 0.75,
+    long,
+    foot,
+    shut: { x, z, a: h.a, w: w / 2 + 0.75, d: (h.thick + 0.3) / 2 },
+    y: (t) => (t * all < long ? mix(foot, h.ground, (t * all) / long) : h.ground),
+  };
+}
+
 // ---- the country without an end: villages on a loose grid of 900 m, joined by roads
 const V = 900;
 export function site(i, j) {

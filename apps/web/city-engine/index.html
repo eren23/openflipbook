@@ -38,6 +38,7 @@
   #chart { cursor: crosshair; }
   /* inside an app: no start card, only the name and the bar while the city loads */
   .app #card { left: 50%; translate: -50% 0; bottom: 26px; width: min(340px, calc(100vw - 32px)); padding: 16px 20px; cursor: default; } .app h1 { font-size: 24px; } .app #load { height: 30px; margin-top: 10px; font-size: 15px; } .app #intro, .app #go { display: none; } .app #name { top: 58px; }
+  @media (max-width: 640px) { .app #name { top: 88px; } .app #note { top: 146px; } } /* the buttons of the app need more lines on a phone */
 </style>
 </head>
 <body>

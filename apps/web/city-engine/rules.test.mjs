@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { clear, country, global, house, inBox, land, inside, MEAN } from "./rules.mjs";
+import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, onDeck } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { slopes } from "./floors.mjs";
 import { drawBlock, drawHouse, L as L_, mesher, OWN, undyed } from "./mesh.mjs";
@@ -236,7 +236,7 @@ test("each gate of a walled place and each public building stands at a street or
 test("each hall stands inside its own building, and no two halls have the same name", () => {
   const bad = [],
     names = new Set();
-  for (const e of places(city, L))
+  for (const e of places(city, L).filter((e) => !e.body))
     for (const h of e.halls ?? []) {
       if (names.has(h.name)) bad.push("two halls: " + h.name);
       names.add(h.name);
@@ -294,4 +294,47 @@ test("a building that came as parts stands at its place, and nobody walks throug
   const M = mesher();
   got[0].draw(M);
   assert.ok(Math.abs(M.peak() - L.height(x, z) - 4) < 0.01, "its foot can lie below the ground");
+});
+test("a door of a 3D model opens into the block behind it", () => {
+  const [x, z] = city.models[0].at,
+    door = {
+      at: [x + 9, z - 3],
+      a: 0,
+      y: L.height(x, z) + 1.5,
+      w: 2.4,
+      high: 3,
+      color: "#5a4030",
+      room: { at: [x - 1, z], w: 18, d: 20, h: 11 },
+    },
+    model = { name: "White Horn", words: "a tall lighthouse", file: "m1.glb", at: [x, z], r: 12, high: 30, foot: 0, doors: [door] },
+    up = (px, pz) => (px > x + 8 && px < x + 12 ? 1.5 : 0); // a terrace before the door
+  const [e] = places({ ...city, models: [model] }, L, up).filter((e) => e.halls && e.name === "White Horn"),
+    [h] = e.halls;
+  assert.equal(h.hall, "lighthouse");
+  const [u, v] = local({ ...h, x: x - 1, z }, h.x, h.z);
+  assert.ok(Math.abs(u) + h.f / 2 < 9 && Math.abs(v) + h.d / 2 <= 10.01, "the room lies in its block");
+  const at = global(h, h.holes[0].m, h.d / 2);
+  assert.ok(Math.hypot(at[0] - door.at[0], at[1] - door.at[1]) < 0.01, "the door of the room is the painted door");
+  assert.ok(onDeck(h.steps, ...door.at) !== null && Math.abs(h.steps.y(0) - door.y) < 0.1, "a level way from the terrace");
+  assert.ok(onDeck(h.steps, ...global(h, h.holes[0].m, h.d / 2 + 1)) !== null, "it begins before the closed ground at the foot of a wall");
+  assert.ok(
+    clear(...door.at, [], [h.steps]).some((s) => inBox(s, ...door.at, 0)),
+    "it is closed until somebody comes",
+  );
+  assert.equal(chamber({ ...door, room: { ...door.room, w: 3 } }, {}), null, "no room in a small stall");
+  const under = (by) =>
+    places({ ...city, models: [{ ...model, doors: [{ ...door, y: door.y - by }] }] }, L, up).find((e) => e.body)?.halls[0];
+  assert.ok(
+    Math.abs(under(0.2).ground - h.ground) < 0.01,
+    "the street is a little higher than the building: the floor is as high as the street",
+  );
+  assert.ok(
+    Math.abs(under(0.2).ground + under(0.2).holes[0].y1 - (h.ground + h.holes[0].y1) + 0.2) < 0.01,
+    "and the door ends where its frame ends",
+  );
+  assert.equal(under(2), undefined, "a door that lies under the ground stays shut");
+  const hut = { ...model, file: undefined, parts: [{ shape: "body", w: 18, d: 20, h: 11, at: [-1, 0] }] },
+    own = places({ ...city, models: [hut] }, L, up).filter((e) => e.halls && e.name === "White Horn");
+  assert.equal(own.length, 1, "a building that the page draws has its hall itself");
+  assert.ok(!own[0].body && own[0].halls[0].solid.length === 1, "and its wall opens");
 });

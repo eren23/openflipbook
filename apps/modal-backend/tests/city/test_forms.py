@@ -6,7 +6,7 @@ import pytest
 from city import drawn, forms, layout, wild
 from city.fit import Camera
 
-ALL = [*layout.FORMS, *layout.WILD]
+ALL = [*layout.FORMS, *layout.WILD, *layout.FLAT]
 
 
 def one(form: str, **more) -> dict:
@@ -59,4 +59,13 @@ def test_the_sun_reaches_each_side_of_a_ball_that_looks_to_it():
 def test_a_tree_has_leaves_on_a_trunk_of_wood():
     trunk, crown = one("cylinder", size=[2, 2, 8]), one("crown", up=6, size=[12, 12, 9])
     body = forms.whole({"turn": 30, "parts": [trunk, crown, one("cylinder", at=[9, 0])]})
-    assert [set(body.on[body.part == n]) for n in range(3)] == [{wild.BARK}, {wild.LEAVES}, {0}]
+    assert [set(body.on[body.part == n]) for n in range(3)] == [{wild.WOOD}, {wild.LEAVES}, {0}]
+
+
+def test_nobody_looks_through_the_beam_of_a_door():
+    door = {"form": "door", "size": [2, 0.3, 3], "color": "#5a4030", "up": 0, "turn": 0}
+    q, _ = forms.body(door)
+    down = drawn.normals(q)[:, 1] < -0.9
+    beam = q[down & (q[..., 1].max(1) > 2)]
+    assert np.isclose(np.ptp(beam[..., 0]), 2 - 2 * forms.frame(2))
+    assert np.isclose(np.ptp(beam[..., 2]), 0.3)

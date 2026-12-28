@@ -564,6 +564,9 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
         },
       );
     }
+  for (const h of halls.values())
+    if (!places.some((q) => q.house === h))
+      place(h.name, TAGS[h.hall] ?? ["office"], front(h.x, h.z, h.a, h.f, h.d, 2.4, Math.min(h.f * 0.4, 11)), { a: h.a, house: h }); // behind the door of a 3D model
   for (const p of city.places) if (!p.at && p.plot && p.park !== undefined) place(p.name, ["park"], p.plot);
   for (const g of city.gates) {
     const a = Math.atan2(g.out[1], g.out[0]);
@@ -628,7 +631,7 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
           z = z0 + ((n * 0.5698403) % 1) * d;
         if (inside(q.area, x, z) && !hit(x, z) && open(P.x, P.z, x, z)) q.spots.push([x, z]);
       }
-      if (!q.spots.length) q.spots.push([q.x, q.z]);
+      if (!q.spots.length) q.spots.push([P.x, P.z]); // a building stands there: on the street beside it
     }
     return q.spots[i % q.spots.length];
   }

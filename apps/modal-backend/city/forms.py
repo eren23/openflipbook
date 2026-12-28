@@ -107,6 +107,24 @@ def _steps(w: float, d: float, h: float, color: tuple) -> Faces:
     )
 
 
+def frame(w: float) -> float:
+    """How wide the posts and the beam of a door are."""
+    return min(0.35, 0.14 * w)
+
+
+def _door(w: float, d: float, h: float, color: tuple) -> Faces:
+    """The leaf of a door between two posts, under a beam. One half of it lies in the wall."""
+    post, dark = frame(w), tuple(0.6 * v for v in color)
+    inner = w - 2 * post
+    under = np.add(_foot(inner, d), (0, h - post, 0))
+    return join(
+        box(inner, 0.4 * d, 0, h - post, color),
+        box(inner, d, h - post, h, dark),
+        faces([under], dark, (0, h, 0)),
+        *(turned(box(post, d, 0, h, dark), 0, s * (w - post) / 2) for s in (-1, 1)),
+    )
+
+
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     "box": lambda w, d, h, c: box(w, d, 0, h, c),
     "gable": _gable,
@@ -115,6 +133,7 @@ FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     "pyramid": _pyramid,
     "arch": _arch,
     "steps": _steps,
+    "door": _door,
     "cylinder": lambda w, _, h, c: join(
         ring(corners(w), 0, h, 0.5, 0.5, c), ring(corners(w), h, h, 0.5, 0, c)
     ),
@@ -129,14 +148,19 @@ def _foot(w: float, d: float) -> list:
     return [(-w / 2, 0, -d / 2), (w / 2, 0, -d / 2), (w / 2, 0, d / 2), (-w / 2, 0, d / 2)]
 
 
+def size(part: dict) -> list[float]:
+    """Width, depth and height that can be built. A model can answer anything."""
+    return [min(200.0, max(0.3, abs(float(v)))) for v in (*part["size"], 1, 1, 1)[:3]]
+
+
 def body(part: dict) -> Faces:
     """One part, with its foot at height 0. One that hangs above the ground also has a lower side. The wild forms always have it."""
-    w, d, h = (min(200.0, max(0.3, abs(float(v)))) for v in (*part["size"], 1, 1, 1)[:3])
+    w, d, h = size(part)
     form = part["form"] if part["form"] in FORMS else "box"
     got = FORMS[form](w, d, h, rgb(part["color"]))
     if form in ROUNDS:
         got = got[0] * (w, 1, d), got[1]
-    if float(part["up"]) > 0.3 and form not in ("arch", "steps", *wild.FORMS):
+    if float(part["up"]) > 0.3 and form not in ("arch", "steps", "door", *wild.FORMS):
         color = rgb(part["color"])
         low = (
             ring(corners(w), 0, 0, 0.5, 0, color)[0] * (w, 1, d)

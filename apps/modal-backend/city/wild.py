@@ -11,8 +11,8 @@ from city.small import Faces, faces, join
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
-LEAVES, STONE, LIGHT, PLAIN, BARK, TWIG = 1, 2, 3, 4, 5, 6
-SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT}
+LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
+SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD}
 
 
 def _dice(*seed: float) -> np.random.Generator:
@@ -136,5 +136,5 @@ def surface(part: dict, parts: list[dict]) -> int:
         and math.dist(part["at"], p["at"]) < 0.4 * float(p["size"][0])
         for p in parts
     ):
-        return BARK
+        return WOOD
     return SURFACE.get(part["form"], PLAIN if part["form"] in FORMS else 0)

@@ -1,23 +1,68 @@
 // The big things of a world: wall, gates, bridges, quays, boats, squares and landmarks.
 // Each entry of places() has a name, a place, solids (where nobody can walk) and a drawing function.
-import { clamp, dice, ease, global, house, inBox, mix, WATER } from "./rules.mjs";
+import { chamber, dice, ease, global, house, inBox, mix, porch, WATER } from "./rules.mjs";
 import { OWN, barrel, crate, drawHouse, IRON, L, lamp, mat, mesher, PALE, plant, STONE, WOOD } from "./mesh.mjs";
-import { landmark, paint } from "./kinds.mjs";
+import { kindOf, landmark, paint } from "./kinds.mjs";
 import { W, ASH, GREY as PLAIN, GOLD, BRONZE, GLASS, arch, teeth, keep, drum, turret, boat, KETTLE, GLOW, poly, tube } from "./shapes.mjs";
 
-export function places(city, land) {
+export function places(city, land, up = () => 0) {
+  // up: floors above the ground, from the picture of the builder
   const GREY = city.colors?.walls ? { ...paint("stone", city.colors.walls, 0.8), o: OWN.walls } : PLAIN,
     own_ = !!city.colors?.walls,
     TRIM = own_ ? { ...GREY, c: GREY.c.map((v) => v * 1.15) } : STONE,
     PIER = own_ ? { ...GREY, c: GREY.c.map((v) => v * 0.92) } : ASH; // walls, gates and quays
   const list = [],
     H = (x, z) => land.height(x, z),
-    add = (name, x, z, r, draw, solids = []) => {
+    add = (name, x, z, r, draw = () => {}, solids = []) => {
       const e = { name, x, z, r, draw, solids };
       list.push(e);
       return e;
     },
     box = (x, z, a, w, d) => ({ x, z, a, w: w / 2, d: d / 2 });
+  // ---- halls. While the door of a hall is open, its room takes the place of the solid walls. Steps lead up to the door
+  const top = (x, z) => H(x, z) + up(x, z); // of the ground and of the terraces on it
+  const rooms = (m) => {
+    // behind the doors that the builder wrote (entrances.py)
+    const words = `${m.name} ${m.words ?? ""}`.toLowerCase(),
+      more = { name: m.name, hall: kindOf(words, [m.r, m.r, m.high]), clock: /clock|hour|time/.test(words) };
+    return (m.doors ?? []).map((d) => chamber({ ...d, leaf: paint("wood", d.color) }, more, top)).filter(Boolean);
+  };
+  const unlock = (e, halls) => {
+    for (const h of halls) {
+      const pts = Array.from({ length: 63 }, (_, i) =>
+          global(h, ((i % 7) / 6 - 0.5) * (h.f - 0.7), mix(-h.d / 2 + 0.4, h.d / 2 - 0.2, ((i / 7) | 0) / 8)),
+        ),
+        D = h.holes[0],
+        m = D.m,
+        F = h.flat;
+      h.solid = e.solids.filter((s) => pts.some(([x, z]) => inBox(s, x, z, 0)) || inBox(s, ...global(h, m, h.d / 2 - 0.3), 0));
+      const way = porch(h, top),
+        { foot, long: l } = way,
+        n = Math.max(0, Math.round((h.ground - foot) / 0.17));
+      h.steps = { ...way, own: h.solid };
+      if (n) {
+        const draw = e.draw;
+        e.draw = (M) => {
+          draw(M);
+          M.frame(...((p) => [p[0], h.ground, p[1]])(global(h, m, h.d / 2)), h.a);
+          for (let i = 0; i < n; i++)
+            M.box(
+              -D.w / 2 - 0.75,
+              D.w / 2 + 0.75,
+              foot - h.ground - 0.8,
+              -0.025 - (i * (h.ground - foot)) / n,
+              0.01,
+              F + 0.02 + ((i + 1) * l) / n,
+              STONE,
+              "bd",
+              "u",
+              [0.6, 1],
+            );
+        };
+      }
+    }
+    e.halls = halls;
+  };
   // ---- city wall
   const ring = city.ring,
     TALL = ring?.tall ?? 8.6,
@@ -368,6 +413,7 @@ export function places(city, land) {
       o = landmark(p, t.at[0], H(...t.at) + (t.foot ?? 0), t.at[1], t.a, city.colors),
       e = add(p.name, ...t.at, Math.hypot(...t.size) / 2 + 4, o.draw, o.solids);
     Object.assign(e, { lamps: o.lamps, smoke: o.smoke, kind: t.kind ?? o.kind });
+    if (t.doors) unlock(e, rooms(t));
   } // and small things without a name on the map
   // ---- quays: stone down to the water, and a row of stones on the edge
   if (!city.scene?.beach)
@@ -759,55 +805,6 @@ export function places(city, land) {
       [{ x, z, r: R + 0.1 }],
     );
   }
-  // ---- halls. While the door of a hall is open, its room takes the place of the solid walls. Steps lead up to the door
-  const unlock = (e, halls) => {
-    for (const h of halls) {
-      const pts = Array.from({ length: 63 }, (_, i) =>
-          global(h, ((i % 7) / 6 - 0.5) * (h.f - 0.7), mix(-h.d / 2 + 0.4, h.d / 2 - 0.2, ((i / 7) | 0) / 8)),
-        ),
-        D = h.holes[0],
-        m = D.m;
-      h.solid = e.solids.filter((s) => pts.some(([x, z]) => inBox(s, x, z, 0)) || inBox(s, ...global(h, m, h.d / 2 - 0.3), 0));
-      const F = h.flat;
-      let l = 1.2;
-      for (let i = 0; i < 4; i++) l = clamp((h.ground - H(...global(h, m, h.d / 2 + F + l))) * 2.6 + 0.5, 0.6, 14);
-      const foot = H(...global(h, m, h.d / 2 + F + l)),
-        n = Math.max(0, Math.round((h.ground - foot) / 0.17)),
-        a = global(h, m, h.d / 2 + F + l),
-        b = global(h, m, h.d / 2 - h.thick - 0.3),
-        all = l + F + h.thick + 0.3;
-      const [x, z] = global(h, m, h.d / 2 - (h.thick + 0.3) / 2);
-      h.steps = {
-        a,
-        b,
-        w: D.w / 2 + 0.75,
-        own: h.solid,
-        shut: { x, z, a: h.a, w: D.w / 2 + 0.75, d: (h.thick + 0.3) / 2 },
-        y: (t) => (t * all < l ? mix(foot, h.ground, (t * all) / l) : h.ground),
-      };
-      if (n) {
-        const draw = e.draw;
-        e.draw = (M) => {
-          draw(M);
-          M.frame(...((p) => [p[0], h.ground, p[1]])(global(h, m, h.d / 2)), h.a);
-          for (let i = 0; i < n; i++)
-            M.box(
-              -D.w / 2 - 0.75,
-              D.w / 2 + 0.75,
-              foot - h.ground - 0.8,
-              -0.025 - (i * (h.ground - foot)) / n,
-              0.01,
-              F + 0.02 + ((i + 1) * l) / n,
-              STONE,
-              "bd",
-              "u",
-              [0.6, 1],
-            );
-        };
-      }
-    }
-    e.halls = halls;
-  };
   // ---- landmarks
   const P = Object.fromEntries(city.places.map((p) => [p.name, p])),
     S = Math.PI / 2,
@@ -858,5 +855,9 @@ export function places(city, land) {
       Object.assign(e, { lamps: o.lamps, smoke: o.smoke, beams: o.beams, kind: o.kind });
       unlock(e, o.halls);
     }
+  for (const m of city.models ?? []) {
+    const halls = m.parts ? [] : rooms(m); // the page draws 3D models in another way
+    if (halls.length) unlock(Object.assign(add(m.name, ...m.at, m.r), { body: true }), halls);
+  }
   return list;
 }

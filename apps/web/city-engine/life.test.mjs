@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { house, inside, land, near } from "./rules.mjs";
+import { chamber, global, house, inside, land, near } from "./rules.mjs";
 import { ACTS, HOUR, JOBS, life } from "./life.mjs";
 import { GEAR } from "./figures.mjs";
 import { MOVES } from "./body.mjs";
@@ -60,6 +60,24 @@ test("people in a hot, dry land wear long robes and a cloth on the head", () => 
   assert.ok(share({ ...city.scene, dry: 1 }, ["skirt"]) > 0.8 && share({ ...city.scene, dry: 1 }, ["hood", "scarf"]) > 0.95);
   assert.equal(share({ ...city.scene, dry: 1 }, ["brim", "cap", "vane"]), 0);
   assert.ok(share({ ...city.scene, dry: 0 }, ["brim", "cap"]) > 0.1);
+});
+test("people go into the hall of a 3D model", () => {
+  const { a, x, z, d } = homes[0],
+    room = { at: [x, z], w: 14, d: 12, h: 8 },
+    hall = chamber({ at: global(homes[0], 0, d / 2), a, y: L.height(x, z), w: 2, high: 3, room }, { name: "Reed Hall", hall: "temple" }),
+    A = life(city, [...homes, hall], { table: city.life });
+  assert.deepEqual(A.places.find((q) => q.name === "Reed Hall")?.tags, ["temple"]);
+  assert.ok(A.guests.get(hall)?.size > 3);
+});
+test("where something is built on the yard before a shop, people wait on the street beside it", () => {
+  const yard = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")).area,
+    built = (x, z) => inside(yard, x, z),
+    A = life(city, homes, { table: city.life, hit: built }),
+    come = A.people.flatMap((p) =>
+      p.day.filter((e) => e.q.area.every((c, i) => c.join() === yard[i].join())).map((e) => A.state(p, e.t + 0.2)),
+    );
+  assert.ok(come.length > 0);
+  for (const s of come) assert.ok(!built(s.x, s.z), `somebody stands in a wall at ${s.x.toFixed(1)}, ${s.z.toFixed(1)}`);
 });
 test("the same person is at the same place at the same hour", () => {
   const a = start(),

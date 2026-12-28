@@ -82,12 +82,16 @@ void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); vI = K.w / 
   if ((leaf || vL == 11.) && vI < .5) { vec2 g = vW.xz - gate.xz; float c = cos(gate.w), s = sin(gate.w); if (abs(g.x * s - g.y * c) < gateS.x && abs(g.x * c + g.y * s) < .45 && abs(vW.y - gate.y) < gateS.y) gl_Position = vec4(0., 0., 2., 1.); } // the painted door goes away when the real one opens
   #include <shadowmap_vertex>
 }`;
+// While the door of a hall is open, nothing of its building is left in the room and in the way through the wall. den: where the room begins behind the door, its floor, its ceiling, how far the door is from the middle
+const OPEN = /* glsl */ `uniform vec4 pit, gate, den; uniform vec2 pitS, gateS;
+bool open_(vec3 p) { vec2 h = p.xz - pit.xy; float u = h.x * pit.w - h.y * pit.z, v = h.x * pit.z + h.y * pit.w; return p.y > den.y && (v < den.x ? abs(u) < pitS.x && v > -pitS.y && p.y < den.z : v < pitS.y + .5 && abs(u - den.w) < gateS.x - .05 && p.y < 2. * gate.y - den.y + (v < pitS.y + .03 ? .03 : -.02)); }`;
 export const SOLID_F = /* glsl */ `
 ${AIR}
 ${LIGHT}
 ${COAT}
+${OPEN}
 uniform sampler2DArray pics; uniform float dry; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
-void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.;
+void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5 && open_(vW)) discard;
 #ifdef CUT
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
@@ -194,6 +198,7 @@ export const MODEL_F = /* glsl */ `
 #define REACH 3.
 ${AIR}
 ${LIGHT}
+${OPEN}
 ${COAT}
 uniform sampler2DArray pics; uniform sampler2D map; uniform vec4 glow; uniform vec3 gain, shine; uniform float clear, bright, only; uniform vec3 ring; uniform vec4 stuff; uniform vec2 usual; uniform vec3 own_; varying vec3 vW, vN; varying vec2 vT, vQ; flat varying float vK; const float keep = 1.; /* vK: a part that no mason built (wild.py): 1 the inner side of a crown of leaves, 2 natural stone, 3 a lamp, 4 smooth, 5 the bark of a tree, 6 a card with leaves. stuff: the surface of the walls (below 0: by color), of the roofs, how much is rock (0, 1, 2 = all of it), the direction of the walls. usual: how bright the pictures of both surfaces are. own_: the usual color of its walls. clear: above 0 the solid part of a model with see-through crystals, below 0 only its crystals. ring: only what lies farther than z from this point can be see-through. only: 1 writes nothing but the distance */
 vec3 along(vec3 v) { float c = cos(stuff.w), s = sin(stuff.w); return vec3(c * v.x + s * v.z, v.y, c * v.z - s * v.x); } /* boards and blocks run along the walls */
@@ -203,7 +208,7 @@ float rock(vec3 w, vec3 x, vec3 y) { vec3 p = along(vW) / 2.6; float a = 0., b =
 vec4 twig(vec3 p, vec3 w, vec3 x, vec3 y) { return textureGrad(pics, vec3(p.zy, 13.), x.zy, y.zy) * w.x + textureGrad(pics, vec3(p.xz, 13.), x.xz, y.xz) * w.y + textureGrad(pics, vec3(p.xy, 13.), x.xy, y.xy) * w.z; }
 float bunch(vec3 w, vec3 x, vec3 y) { mat3 m = mat3(.64, .6, -.48, -.768, .48, -.424, -.024, .64, .768); vec4 a = twig(vW / 1.9, w, x * 1.37, y * 1.37), b = twig(m * vW / 1.37 + .37, w, m * x * 1.9, m * y * 1.9); return .4 * (1. - a.a) * (1. - b.a) + 1.28 * dot(a.rgb * (1. - b.a) + b.rgb, vec3(.333)) / .067; }
 void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2.6, dy = dFdy(at) / 2.6; bool lantern = vK == 3.; float g = lantern ? 1. : glow.a * smoothstep(.93, .985, dot(normalize(t + .002), normalize(glow.rgb))) * smoothstep(.2, .5, max(t.g, max(t.r, t.b)));
-  bool twig = vK == 6.; vec4 bud = texture(pics, vec3(vQ, 13.)); if (twig) { if (bud.a * (1. + .3 * max(0., log2(max(length(dFdx(vQ)), length(dFdy(vQ))) * 512.))) < .5) discard; t *= clamp(dot(bud.rgb, vec3(.333)) / max(bud.a, .05) / .072, .35, 2.); loose = 1.; } float soft_ = twig || vK == 1. ? .55 : 0.;
+  if (open_(vW)) discard; bool twig = vK == 6.; vec4 bud = texture(pics, vec3(vQ, 13.)); if (twig) { if (bud.a * (1. + .3 * max(0., log2(max(length(dFdx(vQ)), length(dFdy(vQ))) * 512.))) < .5) discard; t *= clamp(dot(bud.rgb, vec3(.333)) / max(bud.a, .05) / .072, .35, 2.); loose = 1.; } float soft_ = twig || vK == 1. ? .55 : 0.;
   bool gem = clear != 0. && g > .5 && length(vW.xz - ring.xy) > ring.z; lucid = gem ? 1. : 0.; if (clear != 0. && mode < .5 && gem == (clear > 0.)) discard; if (only > .5) { gl_FragColor = vec4(0.); return; } /* crystals are not in the solid part. This comes before the paint: painted points end there */
   ${SKIN} /* read the picture first: the neighbors of a painted pixel need it to find the size of a texture */
   vec3 n = normalize(vN), a = t * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5); /* the picture of a model holds painted shadows, and the light here makes its own: lift the painted ones */ float s = soft_ == 0. && dot(n, sun) < 0. ? 0. : shade(), k = lantern ? 1. : glow.a * g, see = 1.;

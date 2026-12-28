@@ -386,6 +386,9 @@ def test_the_step_writes_parts_for_the_page_and_a_body_for_the_floors(folder):
     hall = got["kit"]["parts"][0]
     assert np.allclose(np.add(hall["at"], got["q"][:2]), (12, -9), atol=1)
     assert got["kit"]["walls"] == "timber"
+    (door,) = got["kit"]["doors"]
+    assert np.allclose(np.add(door["at"], got["q"][:2]), (8, -4.5), atol=1)
+    assert abs(door["y"]) < 1 and np.allclose(door["room"]["at"], hall["at"], atol=0.1)
 
 
 @pytest.mark.parametrize("answer", [None, "[]", json.dumps({"parts": HALL[3:4]})])

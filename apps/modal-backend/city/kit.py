@@ -265,14 +265,14 @@ def _rounds(p: dict, parts: list[dict]) -> list[Wall]:
     got = []
     for n, b in enumerate(parts):
         far = np.subtract(p["at"], b["at"])
-        if b["form"] == "cylinder" and np.hypot(*far) > 0.1:
+        if b["form"] in ("cylinder", "dome") and np.hypot(*far) > 0.1:
             out = far / np.hypot(*far)
             wall = b["at"] + out * b["size"][0] / 2
             got.append(Wall(wall, out, 0.0, b["up"], top(b), top(b), n))
     return got
 
 
-def _off(p: dict, w: Wall) -> tuple[float, float]:
+def off(p: dict, w: Wall) -> tuple[float, float]:
     """How far a part lies before a wall, and beside its middle."""
     far = np.subtract(p["at"], w.middle)
     return float(far @ w.out), float(far @ (-w.out[1], w.out[0]))
@@ -286,7 +286,7 @@ def _hidden(at: np.ndarray, high: float, of: int, parts: list[dict]) -> bool:
 
 def _takes(w: Wall, p: dict, parts: list[dict], reach: float = REACH) -> bool:
     """Can this wall carry this door, window or sign?"""
-    before, aside = _off(p, w)
+    before, aside = off(p, w)
     middle = p["up"] + p["size"][2] / 2
     if p["form"] == "box":  # a fence stays where it is
         reach = 0.8 if abs(front(p["turn"]) @ w.out) > 0.9 else 0.0
@@ -297,10 +297,10 @@ def _takes(w: Wall, p: dict, parts: list[dict], reach: float = REACH) -> bool:
     return abs(aside) <= w.half * slim + 0.3 and not _hidden(at, middle, w.of, parts)
 
 
-def _on(w: Wall, p: dict) -> dict:
+def flat_on(w: Wall, p: dict) -> dict:
     """A part flat on a wall, inside its edges."""
     wide, deep, high = p["size"]
-    up, aside = p["up"], _off(p, w)[1]
+    up, aside = p["up"], off(p, w)[1]
     if w.half:
         wide = min(wide, 1.92 * w.half)
         room = w.half - wide / 2
@@ -337,13 +337,13 @@ def _seated(p: dict, parts: list[dict]) -> dict:
     return {**p, "at": at, "up": up} if move < 1.5 else p
 
 
-def _wall(p: dict, parts: list[dict], sides: list[Wall]) -> Wall | None:
+def carrier(p: dict, parts: list[dict], sides: list[Wall]) -> Wall | None:
     """The wall that carries a door, a window or a sign. A window far from all walls belongs to one that looks the same way."""
     way = front(p["turn"])
     good = [s for s in sides + _rounds(p, parts) if _takes(s, p, parts)]
     if not good:
         good = [s for s in sides if way @ s.out > 0.9 and _takes(s, p, parts, 99)]
-    return min(good, key=lambda s: abs(_off(p, s)[0]) - abs(1.5 * way @ s.out), default=None)
+    return min(good, key=lambda s: abs(off(p, s)[0]) - abs(1.5 * way @ s.out), default=None)
 
 
 def _middle(parts: list[dict]) -> np.ndarray:
@@ -353,14 +353,14 @@ def _middle(parts: list[dict]) -> np.ndarray:
     return np.average([p["at"] for p in blocks], 0, size) if blocks else np.zeros(2)
 
 
-def _mount(p: dict, parts: list[dict], sides: list[Wall]) -> dict | None:
+def mount(p: dict, parts: list[dict], sides: list[Wall]) -> dict | None:
     if not (p["form"] in FLAT or thin(p)):
         return p
     w, d, h = p["size"]
     if w < d:
         p = {**p, "size": [d, w, h], "turn": p["turn"] + 90}
-    if wall := _wall(p, parts, sides):
-        return _on(wall, p)
+    if wall := carrier(p, parts, sides):
+        return flat_on(wall, p)
     if p["form"] == "window":
         return None
     away = front(p["turn"]) @ np.subtract(p["at"], _middle(parts)) >= 0
@@ -372,7 +372,7 @@ def mounted(parts: list[dict]) -> list[dict]:
     A window without a wall is left out. A door without one looks away from the middle of the building."""
     parts = [_seated(p, parts) for p in parts]
     sides = walls(parts)
-    return [q for p in parts if (q := _mount(p, parts, sides))]
+    return [q for p in parts if (q := mount(p, parts, sides))]
 
 
 # ---- the shapes of the page

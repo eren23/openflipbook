@@ -148,18 +148,29 @@ def test_a_landmark_wears_the_painting(folder):
 
 
 def test_the_lantern_of_a_tower_shines(folder, walk, place):
-    """Its 3D model says which of its points are glass with a light behind it, and the page gets a lamp there."""
+    """Its 3D model says which of its points are glass with a light behind it (and which are the wood of its door)."""
     i = next(i for i, m in enumerate(place.marks) if m["name"] == "Lantern Tower")
     j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
     at = j["meshes"][0]["primitives"][0]["attributes"]
     kind, p = (accessor(j, data, at[k]) for k in ("_KIND", "POSITION"))
     lit = kind.ravel() == wild.LIGHT
-    assert set(kind.ravel()) == {0, wild.LIGHT}
+    assert set(kind.ravel()) == {0, wild.LIGHT, wild.WOOD}
     assert 0.5 < p[lit, 1].min() < p[lit, 1].max() < p[~lit, 1].max()
     lamps = {m["name"]: m["lamps"] for m in walk["models"] if "lamps" in m}
     assert lamps.keys() == {"Lantern Tower"}
     (x, up, z), mark = lamps["Lantern Tower"][0], place.marks[i]
     assert math.dist((x, z), mark["at"]) < 0.5 and 44 < up - mark["up"] < 50
+
+
+def test_the_page_knows_the_doors_of_the_landmarks(folder):
+    """The castle has only an arch in its plan. The well and the tree have no room."""
+    models = json.loads((folder / "out/city.json").read_text())["models"]
+    got = {m["name"]: m["doors"] for m in models if m.get("doors")}
+    assert got.keys() == {"Leven Castle", "Lantern Tower", "Grain Hall", "Water Mill"}
+    for name, (door,) in got.items():
+        x, z = np.subtract(door["at"], door["room"]["at"])
+        away = x * math.cos(door["a"]) + z * math.sin(door["a"])
+        assert away == pytest.approx(door["room"].get("d", 0) / 2 or 6, abs=0.3), name
 
 
 def test_a_large_tree_has_real_leaves_in_the_painted_colors(folder, place):
@@ -174,7 +185,7 @@ def test_a_large_tree_has_real_leaves_in_the_painted_colors(folder, place):
     crown = p[kind.ravel() == wild.LEAVES] * half
     far = np.linalg.norm(p[cards].mean(1)[:, None] * half - crown[None], axis=2).min(1)
     assert far.max() < 1.5
-    trunk = p[kind.ravel() == wild.BARK]
+    trunk = p[kind.ravel() == wild.WOOD]
     assert p[cards][..., 1].min() > trunk[:, 1].min() + 0.2, "they do not lie on the ground"
 
 

@@ -19,7 +19,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import nearest_points
 
-from city import blocks, forms, pictures, small, woods
+from city import blocks, entrances, forms, pictures, small, woods
 from city.areas import AREAS
 from city.drawn import Ground
 from city.fit import Camera
@@ -283,6 +283,7 @@ class Planned:
         for m in self.plan["landmarks"]:
             if not m["parts"]:
                 continue
+            m = {**m, "parts": entrances.hung(m["parts"])}
             body, want = forms.whole(m), self.xz([m["at"]])[0]
             foot = _foot(body.q)
             near = Point(want).buffer(60 + math.sqrt(foot.area))
@@ -299,6 +300,7 @@ class Planned:
                 {
                     "name": m["name"],
                     "look": m["look"],
+                    "parts": m["parts"],
                     "body": body,
                     "at": at,
                     "foot": affinity.translate(foot, *at),

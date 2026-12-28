@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import binary_fill_holes
 
-from city import kit
+from city import entrances, kit
 from city.fit import Camera, place, workers
 from city.layout import AT, FORMS, NUMBER, complete, many
 from city.masks import K
@@ -344,11 +344,13 @@ class Place:
         colors = kit.painted(
             self.cam, parts, outline(self.dir, i, self.things[str(i)]["box"], size), self.art
         )
+        # its doors as its page and its floors have it: measured from its own place
+        own = {"at": [-q[0], -q[1]], "turn": 0, "up": -q[5], "parts": parts}
         return {
             "model": str(file),
             "q": q,
             "same": round(fit.same, 3),
-            "kit": kit.building(parts, colors, q),
+            "kit": {**kit.building(parts, colors, q), "doors": entrances.of(own)},
         }
 
 

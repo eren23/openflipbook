@@ -46,6 +46,9 @@ WILD = {  # what no mason builds (wild.py)
     "disk": "a round disk that stands upright and looks to the front: a mill wheel, a clock, a round window",
     "ball": "a whole ball",
 }
+FLAT = {
+    "door": "a door or a gate, flat on a wall of a box, a cylinder or a dome, 1.4 to 5 m wide and 2.4 to 6 m high"
+}
 NUMBER = {"type": "number"}
 LONG = {"x, y": 2, "width, depth, height": 3}  # lists that have this many numbers
 MANY, FAR = 400, 2000.0  # no other list is longer than this, and no number is larger
@@ -91,7 +94,7 @@ SCHEMA = words(
         turn=NUMBER,
         parts=many(
             "color",
-            form=one_of([*FORMS, *WILD]),
+            form=one_of([*FORMS, *WILD, *FLAT]),
             at=AT,
             size={"type": "array", "items": NUMBER, "description": "width, depth, height"},
             up=NUMBER,
@@ -138,7 +141,7 @@ Plan in this order
 3. Walls, when the place needs one: the line of its middle. A tower stands at each point of the line. Each gate lies on the line between two points, where a street goes through.
 4. Streets and squares: each gate, square, bridge, pier and landmark lies at a street. All streets hang together. They bend a little, as old streets do. The most important street leads from the main gate or from the harbor to the main landmark. A street climbs a hill in long bends: it needs 5 m of way for each meter up.
 5. Landmarks: 8 to 14, each with another outline against the sky, the main one first. Small special things count too. at: the middle of its foot. turn: 0 = its front looks south to the painter, 90 = east, 180 = north, 270 = west. Most fronts look south, southeast or southwest, so that the painter sees them. It stands on a square or beside a street, never on it, and never in water.
-   parts: 3 to 14 simple bodies that together give its true outline, from large to small. at and turn are counted from the middle of the landmark, before the landmark itself is turned: x to its right side when you look at it from the front as the painter does, y to its back. up: height of the lower side of the part above the ground. A roof lies exactly on the block under it: its up is the up of the block plus the height of the block, and it is as wide as the block. Trees, natural stones, ice, lamps and flags have forms of their own: never build them from blocks. A castle or a palace carries flags.
+   parts: 3 to 14 simple bodies that together give its true outline, from large to small. at and turn are counted from the middle of the landmark, before the landmark itself is turned: x to its right side when you look at it from the front as the painter does, y to its back. up: height of the lower side of the part above the ground. A roof lies exactly on the block under it: its up is the up of the block plus the height of the block, and it is as wide as the block. Trees, natural stones, ice, lamps and flags have forms of their own: never build them from blocks. A castle or a palace carries flags. Each building that people can enter has a door at the foot of its front wall, also when an arch, a porch or stairs lead to it: visitors walk through it into a hall.
 6. Districts: 2 to 6 outlines that fill all land between the streets with ordinary houses. They may lie over streets, squares and landmarks: the houses keep free of them. dense: 0.3 for loose houses with gardens to 1 for closed rows. walls: what most walls of its houses are made of. Mud, clay and lime are plaster. Brick is only burnt red brick.
 7. bridges: one for each place where a street crosses water, with its two ends on land. piers begin on land and end in the water. ships lie in the water.
 
@@ -156,7 +159,7 @@ The forms of the parts: {forms}."""
 
 def question(text: str) -> str:
     return TEXT.format(
-        text=text, forms=". ".join(f"{k}: {v}" for k, v in {**FORMS, **WILD}.items())
+        text=text, forms=". ".join(f"{k}: {v}" for k, v in {**FORMS, **WILD, **FLAT}.items())
     )
 
 

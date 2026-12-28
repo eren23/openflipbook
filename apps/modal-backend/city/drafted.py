@@ -15,7 +15,7 @@ from PIL import Image
 from scipy import ndimage as nd
 from shapely.geometry import LineString, Point, Polygon
 
-from city import blocks, dressed, forms, homes, pictures, rim, small, wild, woods
+from city import blocks, dressed, entrances, forms, homes, pictures, rim, small, wild, woods
 from city.areas import AREAS
 from city.build import Build
 from city.drawn import SUN
@@ -268,6 +268,8 @@ class Drafted(Build):
             lamps = [thing.q[body.part == n] for n in np.unique(body.part[body.on == wild.LIGHT])]
             if lamps:
                 model["lamps"] = [q.mean((0, 1)).round(1).tolist() for q in lamps]
+            if doors := entrances.of(mark):
+                model |= {"doors": doors, "words": mark["look"]}
 
     # ---- water
     def water(self) -> None:
