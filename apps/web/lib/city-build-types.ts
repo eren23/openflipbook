@@ -1,6 +1,6 @@
 // The shapes that the city builder, the city routes and Play share.
 
-export const CITY_FILE = /^[a-z0-9-]{1,40}\.(json|bin|jpg|glb)$/;
+export const CITY_FILE = /^[a-z0-9-]{1,40}\.(json|bin|jpg|png|glb)$/;
 const MAX_FILES = 100;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
@@ -44,15 +44,36 @@ export interface CityView extends CityCapabilities {
   place: CityPlace | null;
 }
 
+/** The camera of a painted view. The 3D page needs no more to put the paint on the walls. */
+export interface CityPlate { id: string; at: number[]; yaw: number; pitch: number; fov: number; w: number; h: number }
+
+/** One view of the walk that a person asked the painter for. */
+export interface CityPaint {
+  id: string;
+  state: "painting" | "painted" | "refused" | "failed";
+  message: string;
+  /** The same view can be asked for again, and nothing is paid twice. */
+  again: boolean;
+  /** The owner took the paint off the walls. Its page in Play stays. */
+  off: boolean;
+  plate: CityPlate | null;
+}
+
+/** The two files of a painted view: the picture, and the distances with the amount of paint. */
+export const paintFiles = (id: string) => [`${id}.jpg`, `${id}.png`];
+
+/** The views whose paint is on the walls. */
+export const onWalls = <T extends CityPaint>(views: T[] = []) => views.filter(v => v.state === "painted" && !v.off);
+
 type Raw = Record<string, unknown>;
-const record = (v: unknown): Raw => v && typeof v === "object" ? v as Raw : {};
+export const record = (v: unknown): Raw => v && typeof v === "object" ? v as Raw : {};
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
-const text = (v: unknown, max = 500): string => typeof v === "string" ? v.slice(0, max) : "";
+export const text = (v: unknown, max = 500): string => typeof v === "string" ? v.slice(0, max) : "";
 const STATES: readonly string[] = ["running", "ready", "failed", "stopped"];
 
 export const usd = (value: number) => value.toFixed(2);
 
-function money(v: unknown): number {
+export function money(v: unknown): number {
   const n = Number(v);
   return typeof v === "string" && Number.isFinite(n) && n >= 0 ? n : 0;
 }
@@ -73,11 +94,11 @@ function validFile(f: Raw): boolean {
     && Number(f.bytes) <= MAX_FILE_BYTES && /^[0-9a-f]{64}$/.test(text(f.sha256));
 }
 
-export function parseFiles(value: unknown): CityFile[] | null {
+export function parseFiles(value: unknown, needed = ["city.json"]): CityFile[] | null {
   const files = list(value).map(record);
   const total = files.reduce((n, f) => n + Number(f.bytes), 0);
   if (files.length > MAX_FILES || !files.every(validFile) || !(total <= MAX_TOTAL_BYTES)) return null;
-  if (!files.some(f => f.name === "city.json")) return null;
+  if (!needed.every(name => files.some(f => f.name === name))) return null;
   return files.map(f => ({ name: text(f.name), bytes: Number(f.bytes), sha256: text(f.sha256) }));
 }
 
