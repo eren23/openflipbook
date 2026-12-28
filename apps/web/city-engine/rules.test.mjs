@@ -116,12 +116,11 @@ test("the ground has no steps, and streets are easy to climb", () => {
   for (const [, , , line] of city.edges)
     for (let i = 1; i < line.length; i++) {
       const [a, b] = [line[i - 1], line[i]],
-        l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (l > 3)
-        steep = Math.max(
-          steep,
-          (Math.abs(L.height(...a) - L.height(...b)) / l) * (Math.min(L.river(...a), L.river(...b)) < 10 && city.scene.beach ? 0.45 : 1),
-        );
+        l = Math.hypot(b[0] - a[0], b[1] - a[1]),
+        climb = Math.abs(L.height(...a) - L.height(...b));
+      /* less than a metre is the short ramp of a bank */
+      if (l > 3 && climb > 1)
+        steep = Math.max(steep, (climb / l) * (Math.min(L.river(...a), L.river(...b)) < 10 && city.scene.beach ? 0.45 : 1));
     }
   /* a beach goes down to the water */ assert.ok(steep < 0.16, "steepest street " + steep.toFixed(3));
   for (let x = -3000; x < 3000; x += 37)

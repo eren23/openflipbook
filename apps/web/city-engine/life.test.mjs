@@ -70,14 +70,18 @@ test("people go into the hall of a 3D model", () => {
   assert.ok(A.guests.get(hall)?.size > 3);
 });
 test("where something is built on the yard before a shop, people wait on the street beside it", () => {
-  const yard = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")).area,
-    built = (x, z) => inside(yard, x, z),
-    A = life(city, homes, { table: city.life, hit: built }),
-    come = A.people.flatMap((p) =>
-      p.day.filter((e) => e.q.area.every((c, i) => c.join() === yard[i].join())).map((e) => A.state(p, e.t + 0.2)),
-    );
-  assert.ok(come.length > 0);
-  for (const s of come) assert.ok(!built(s.x, s.z), `somebody stands in a wall at ${s.x.toFixed(1)}, ${s.z.toFixed(1)}`);
+  const shop = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")),
+    yard = shop.area,
+    street = Math.min(...city.edges.flatMap(([, , , l]) => l.slice(1).map((p, i) => near(shop.x, shop.z, ...l[i], ...p)[0])));
+  /* the second time it also covers the nearest street */
+  for (const built of [(x, z) => inside(yard, x, z), (x, z) => Math.hypot(x - shop.x, z - shop.z) < street + 1]) {
+    const A = life(city, homes, { table: city.life, hit: built }),
+      come = A.people.flatMap((p) =>
+        p.day.filter((e) => e.q.area.every((c, i) => c.join() === yard[i].join())).map((e) => A.state(p, e.t + 0.2)),
+      );
+    assert.ok(come.length > 0);
+    for (const s of come) assert.ok(!built(s.x, s.z), `somebody stands in a wall at ${s.x.toFixed(1)}, ${s.z.toFixed(1)}`);
+  }
 });
 test("the same person is at the same place at the same hour", () => {
   const a = start(),

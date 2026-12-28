@@ -33,7 +33,7 @@ import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { across, facing, hide, inPicture, lookout, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { detour, straight } from "./way.mjs";
-import { apart, fit, groups, usual } from "./tune.mjs";
+import { apart, fit, groups, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, plates, tell, unzip } from "./files.js";
 import * as V from "./views.mjs";
@@ -139,7 +139,13 @@ const U = {
   den: { value: new THREE.Vector4(0, 1e9, 0, 0) },
 };
 U.sun.value.normalize();
-const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true, powerPreference: "high-performance" }),
+// A computer without a graphics card draws with its processor. It gets fewer points and no smooth edges, so that the city still moves
+const slow = (() => {
+  const g = document.createElement("canvas").getContext("webgl2"),
+    name = g?.getExtension("WEBGL_debug_renderer_info");
+  return !!g && /swiftshader|llvmpipe|softpipe|basic render/i.test(g.getParameter(name ? name.UNMASKED_RENDERER_WEBGL : g.RENDERER));
+})();
+const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: !slow, powerPreference: "high-performance" }),
   scene = new THREE.Scene(),
   camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.12, 2600);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -312,17 +318,16 @@ function colors(w, h) {
 }
 async function match(seen) {
   // until city and painting look the same
-  const { width: w, height: h, want } = city.painting,
-    up = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) up.set(seen.subarray(y * w, (y + 1) * w), (h - 1 - y) * w);
-  const of = groups(up),
+  const { width, height, want } = city.painting,
+    { up, w, h, least } = points(seen, width, height),
+    of = groups(up),
     { m, got } = await fit(city, want, async (m) => {
       await pause();
       tuned(m);
       const rgba = colors(w, h);
       return Object.fromEntries(
         Object.keys(of)
-          .filter((n) => of[n].length > 60)
+          .filter((n) => of[n].length > least)
           .map((n) => [n, usual(rgba, of[n])]),
       );
     });
@@ -2085,7 +2090,7 @@ let before = 0,
   tick = 0,
   sky,
   sea;
-const most = +(new URLSearchParams(location.hash.slice(1)).get("most") ?? 3.8e6); // pixels of one picture. The live painter asks for less
+const most = +(new URLSearchParams(location.hash.slice(1)).get("most") ?? (slow ? 4e5 : 3.8e6)); // pixels of one picture. The live painter asks for less
 function resize() {
   const r = Math.min(devicePixelRatio, 2, Math.sqrt(most / (innerWidth * innerHeight)));
   renderer.setPixelRatio(r);

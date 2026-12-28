@@ -84,7 +84,7 @@ void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); vI = K.w / 
 }`;
 // While the door of a hall is open, nothing of its building is left in the room and in the way through the wall. den: where the room begins behind the door, its floor, its ceiling, how far the door is from the middle
 const OPEN = /* glsl */ `uniform vec4 pit, gate, den; uniform vec2 pitS, gateS;
-bool open_(vec3 p) { vec2 h = p.xz - pit.xy; float u = h.x * pit.w - h.y * pit.z, v = h.x * pit.z + h.y * pit.w; return p.y > den.y && (v < den.x ? abs(u) < pitS.x && v > -pitS.y && p.y < den.z : v < pitS.y + .5 && abs(u - den.w) < gateS.x - .05 && p.y < 2. * gate.y - den.y + (v < pitS.y + .03 ? .03 : -.02)); }`;
+bool open_(vec3 p) { if (den.y > 1e8) return false; vec2 h = p.xz - pit.xy; float u = h.x * pit.w - h.y * pit.z, v = h.x * pit.z + h.y * pit.w; return p.y > den.y && (v < den.x ? abs(u) < pitS.x && v > -pitS.y && p.y < den.z : v < pitS.y + .5 && abs(u - den.w) < gateS.x - .05 && p.y < 2. * gate.y - den.y + (v < pitS.y + .03 ? .03 : -.02)); }`;
 export const SOLID_F = /* glsl */ `
 ${AIR}
 ${LIGHT}
@@ -208,7 +208,7 @@ float rock(vec3 w, vec3 x, vec3 y) { vec3 p = along(vW) / 2.6; float a = 0., b =
 vec4 twig(vec3 p, vec3 w, vec3 x, vec3 y) { return textureGrad(pics, vec3(p.zy, 13.), x.zy, y.zy) * w.x + textureGrad(pics, vec3(p.xz, 13.), x.xz, y.xz) * w.y + textureGrad(pics, vec3(p.xy, 13.), x.xy, y.xy) * w.z; }
 float bunch(vec3 w, vec3 x, vec3 y) { mat3 m = mat3(.64, .6, -.48, -.768, .48, -.424, -.024, .64, .768); vec4 a = twig(vW / 1.9, w, x * 1.37, y * 1.37), b = twig(m * vW / 1.37 + .37, w, m * x * 1.9, m * y * 1.9); return .4 * (1. - a.a) * (1. - b.a) + 1.28 * dot(a.rgb * (1. - b.a) + b.rgb, vec3(.333)) / .067; }
 void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2.6, dy = dFdy(at) / 2.6; bool lantern = vK == 3.; float g = lantern ? 1. : glow.a * smoothstep(.93, .985, dot(normalize(t + .002), normalize(glow.rgb))) * smoothstep(.2, .5, max(t.g, max(t.r, t.b)));
-  if (open_(vW)) discard; bool twig = vK == 6.; vec4 bud = texture(pics, vec3(vQ, 13.)); if (twig) { if (bud.a * (1. + .3 * max(0., log2(max(length(dFdx(vQ)), length(dFdy(vQ))) * 512.))) < .5) discard; t *= clamp(dot(bud.rgb, vec3(.333)) / max(bud.a, .05) / .072, .35, 2.); loose = 1.; } float soft_ = twig || vK == 1. ? .55 : 0.;
+  if (open_(vW)) discard; bool twig = vK == 6.; vec2 qx = dFdx(vQ), qy = dFdy(vQ); if (twig) { vec4 bud = textureGrad(pics, vec3(vQ, 13.), qx, qy); if (bud.a * (1. + .3 * max(0., log2(max(length(qx), length(qy)) * 512.))) < .5) discard; t *= clamp(dot(bud.rgb, vec3(.333)) / max(bud.a, .05) / .072, .35, 2.); loose = 1.; } float soft_ = twig || vK == 1. ? .55 : 0.;
   bool gem = clear != 0. && g > .5 && length(vW.xz - ring.xy) > ring.z; lucid = gem ? 1. : 0.; if (clear != 0. && mode < .5 && gem == (clear > 0.)) discard; if (only > .5) { gl_FragColor = vec4(0.); return; } /* crystals are not in the solid part. This comes before the paint: painted points end there */
   ${SKIN} /* read the picture first: the neighbors of a painted pixel need it to find the size of a texture */
   vec3 n = normalize(vN), a = t * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5); /* the picture of a model holds painted shadows, and the light here makes its own: lift the painted ones */ float s = soft_ == 0. && dot(n, sun) < 0. ? 0. : shade(), k = lantern ? 1. : glow.a * g, see = 1.;

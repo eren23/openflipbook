@@ -358,7 +358,7 @@ function net(city, hit) {
               }
             }
     const l = [...all.values()].sort((a, b) => a.d - b.d);
-    return l.slice(0, 6).find((p) => open(x, z, p.x, p.z)) ?? l[0] ?? null;
+    return l.slice(0, 6).find((p) => !hit(p.x, p.z) && open(x, z, p.x, p.z)) ?? l.find((p) => !hit(p.x, p.z)) ?? l[0] ?? null;
   }
   function tree(P, limit, least = 0) {
     // the shortest ways from everywhere around to one point: for each corner the metres to go, and the street to take
