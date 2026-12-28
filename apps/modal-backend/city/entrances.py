@@ -85,17 +85,21 @@ def room(door: dict, parts: list[dict]) -> dict | None:
 
 
 def of(mark: dict) -> list[dict]:
-    """The doors of a landmark that have a room, for the page: places in the world, a: the direction in which the door looks, w and high: its leaf without the frame."""
+    """The doors of a landmark that have a room, for the page: places in the world, a: the direction in which the door looks, w and high: its leaf without the frame.
+    A row of arches is no door, and each room has only one."""
     x, z = mark["at"]
-    whole, out = {"at": [x, -z], "turn": math.degrees(mark["turn"])}, []
+    whole, out, rooms = {"at": [x, -z], "turn": math.degrees(mark["turn"])}, [], []
 
     def world(at: list) -> list[float]:
         east, north = kit.beside(whole, *at)
         return [round(float(east), 2), round(-float(north), 2)]
 
     for p in mark["parts"]:
-        if p["form"] != "door" or not (inside := room(p, mark["parts"])):
+        if p["form"] != "door" or p.get("count", 1) > 1 or not (inside := room(p, mark["parts"])):
             continue
+        if inside["at"] in rooms:
+            continue
+        rooms.append(inside["at"])
         wide, _, high = p["size"]
         edge = forms.frame(wide)
         size = {k: round(float(v), 2) for k, v in inside.items() if k != "at"}

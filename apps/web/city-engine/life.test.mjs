@@ -120,8 +120,7 @@ test("nobody walks through walls or water, and nobody jumps", () => {
     step = Math.max(1, Math.floor(n / 1500));
   let asked = 0;
   const note = (k, p, s) => {
-    bad[k] = (bad[k] ?? 0) + 1;
-    if (process.env.SHOW && bad[k] < 5) console.log(k, p.job, s.act, s.on, s.x.toFixed(1), s.z.toFixed(1), s.e.q.name);
+    (bad[k] ??= []).push(`${p.job}, ${s.act}, ${s.e?.q.name}: ${s.x?.toFixed(1)}, ${s.z?.toFixed(1)}`);
   };
   for (let i = 0; i < n; i += step) {
     const p = l.people[i];
@@ -152,5 +151,6 @@ test("nobody walks through walls or water, and nobody jumps", () => {
   }
   if (process.env.SHOW) console.log(city.name, asked, bad);
   // a small place has few people, and one of them may touch the corner of a house
-  for (const k of Object.keys(bad)) assert.ok(bad[k] <= Math.max(2, asked * 0.001), `${k}: ${bad[k]} of ${asked}`);
+  for (const [k, all] of Object.entries(bad))
+    assert.ok(all.length <= Math.max(2, asked * 0.001), `${k}: ${all.length} of ${asked}, as ${[...new Set(all)].slice(0, 4).join(" | ")}`);
 });

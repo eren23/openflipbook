@@ -90,3 +90,12 @@ def test_the_doors_go_with_their_building():
     (got,) = entrances.carried([door], (100.0, -50.0), 3.0)
     assert got["at"] == [101, -49] and got["y"] == 3.2 and got["room"]["at"] == [101, -52]
     assert got["room"]["w"] == 9 and door["at"] == [1.0, 1.0]
+
+
+def test_a_row_of_arches_is_no_door_and_each_room_has_only_one():
+    """The market hall of the small town has seven arches on each side. They became doors 32 meters wide, all into one hall."""
+    front, back = part("door", [0, -10], [3, 0.3, 4]), part("door", [0, 10], [3, 0.3, 4], turn=180)
+    row, mark = {**front, "count": 7}, {"at": [0, 0], "turn": 0.0, "up": 0}
+    assert entrances.of({**mark, "parts": [HALL, row]}) == []
+    doors = entrances.of({**mark, "parts": [HALL, row, front, back]})
+    assert [d["at"] for d in doors] == [[0, 10]]

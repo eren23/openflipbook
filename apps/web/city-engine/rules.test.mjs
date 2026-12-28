@@ -334,8 +334,9 @@ test("a door of a 3D model opens into the block behind it", () => {
   assert.ok(Math.hypot(at[0] - door.at[0], at[1] - door.at[1]) < 0.01, "the door of the room is the painted door");
   assert.ok(onDeck(h.steps, ...door.at) !== null && Math.abs(h.steps.y(0) - door.y) < 0.1, "a level way from the terrace");
   assert.ok(onDeck(h.steps, ...global(h, h.holes[0].m, h.d / 2 + 1)) !== null, "it begins before the closed ground at the foot of a wall");
+  const behind = global(h, h.holes[0].m, h.d / 2 - 0.1); // the face of the door itself is the edge of the closed part
   assert.ok(
-    clear(...door.at, [], [h.steps]).some((s) => inBox(s, ...door.at, 0)),
+    clear(...behind, [], [h.steps]).some((s) => inBox(s, ...behind, 0)),
     "it is closed until somebody comes",
   );
   assert.equal(chamber({ ...door, room: { ...door.room, w: 3 } }, {}), null, "no room in a small stall");
