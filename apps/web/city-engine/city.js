@@ -1195,6 +1195,7 @@ function sights(m, x, z) {
     [cx, cz] = m.at,
     yaw = Math.atan2(cx - x, z - cz),
     reach = Math.hypot(cx - x, cz - z) + m.r,
+    below = eye < m.foot + 1, // then the edge of its own hill hides its foot
     rays = Array.from({ length: SIGHTS }, () => []),
     put = (k, d, top) => rays[k]?.push([d, (top - eye) / d]);
   const near = new Set(),
@@ -1213,11 +1214,11 @@ function sights(m, x, z) {
     for (let d = 6; d < reach; d += 6) {
       const p = x + dx * d,
         q = z + dz * d;
-      if (Math.hypot(p - cx, q - cz) > m.r) put(k, d, land.height(p, q) + high.up(p, q));
+      if (Math.hypot(p - cx, q - cz) > m.r || (below && free(p, q))) put(k, d, land.height(p, q) + high.up(p, q));
     }
   }
   for (const b of bodies) hide(rays, b.points, [x, eye, z], yaw);
-  return { eye, yaw, rays };
+  return { eye, yaw, below, rays };
 }
 const UP = 0.35,
   half = () => (me.fov * 0.92 * Math.PI) / 360; // how far you look up at most, and how much you see above the middle
@@ -1231,19 +1232,25 @@ function tilt(m, x, z) {
 function front(m) {
   // where to stand before a landmark: the best view of it, large enough and all in your picture, rather on the side that the painter saw
   const [cx, cz] = m.at,
+    doors = m.doors?.flatMap(({ at: [x, z], y, high }) => [0.3, 0.7].map((k) => [x, y + high * k, z])),
     places = [];
   for (let a = -1.4; a <= 1.4; a += 0.1)
     for (let d = m.r * 0.8; d < m.r + 110; d += 5) {
       const x = cx + Math.sin(a) * d,
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !free(x, z)) continue;
-      const { eye, yaw, rays } = sights(m, x, z),
+      const { eye, yaw, below, rays } = sights(m, x, z),
         close = rays.filter((l) => l.some(([d, top]) => d < 8 && top > 0)).length / SIGHTS; // walls right before your eyes
-      places.push({ x, z, a, close, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays) });
+      places.push({ x, z, a, close, below, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays, doors) });
     }
-  const most = Math.max(0.01, ...places.map((p) => p.seen)), // no side shows all of a building, so the best one counts as all
-    cost = ({ a, close, seen, size }) =>
-      (1 - seen / most) * 100 + Math.max(0, 0.6 - size) * 120 + Math.max(0, size - 0.85) * 200 + close * 50 + Math.abs(a) * 26,
+  const [most, low] = ["seen", "foot"].map((k) => Math.max(0.01, ...places.map((p) => p[k]))), // no side shows all of a building, so the best one counts as all
+    cost = ({ a, close, below, seen, foot, size }) =>
+      (1 - seen / most) * 100 +
+      (doors || below ? Math.max(0, 0.75 - foot / low) * 40 : 0) /* you want to see its door, and the top of its hill */ +
+      Math.max(0, 0.6 - size) * 120 +
+      Math.max(0, size - 0.85) * 200 +
+      close * 50 +
+      Math.abs(a) * 26,
     { x, z } = places.sort((p, q) => cost(p) - cost(q))[0] ?? { x: cx, z: cz + m.r };
   return [x, z, Math.atan2(cx - x, z - cz), tilt(m, x, z)];
 }

@@ -83,6 +83,14 @@ test("where something is built on the yard before a shop, people wait on the str
     for (const s of come) assert.ok(!built(s.x, s.z), `somebody stands in a wall at ${s.x.toFixed(1)}, ${s.z.toFixed(1)}`);
   }
 });
+test("many flocks graze on a narrow bank, and no goose stands in the water", () => {
+  const water = (x, z) => wet(x, z) || city.water.some((l) => l.some((p, i) => near(x, z, ...p, ...l[(i + 1) % l.length])[0] < 0.8)),
+    A = life(city, homes, { table: { ...city.life, jobs: { goose: { ...JOBS.goose, from: "quay", many: 4000 } } }, hit: water }),
+    geese = A.people.filter((p) => p.body === "goose"),
+    swim = geese.filter((p) => Array.from({ length: 48 }, (_, i) => A.state(p, i / 2)).some(({ x, z }) => water(x, z)));
+  assert.ok(geese.length > 200);
+  assert.ok(swim.length < 3, `${swim.length} of ${geese.length} geese`);
+});
 test("the same person is at the same place at the same hour", () => {
   const a = start(),
     b = start(),

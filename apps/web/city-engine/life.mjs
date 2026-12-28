@@ -814,8 +814,10 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
       return [h.x + c * v + s * u, h.z + s * v - c * u];
     }
     if (ACTS[act].inside && q.door) return q.door;
-    const p = spot(q, ACTS[act].pair ? n >> 1 : n);
-    return ACTS[act].pair ? [p[0] + Math.cos(a) * 0.48, p[1] + Math.sin(a) * 0.48] : p;
+    const { pair, roam, high } = ACTS[act];
+    let p = spot(q, pair ? n >> 1 : n);
+    for (let i = 1; roam && !high && i < 12 && room(p, roam[0]) < 0.2; i++) p = spot(q, n + i); // whoever walks around there needs room
+    return pair ? [p[0] + Math.cos(a) * 0.48, p[1] + Math.sin(a) * 0.48] : p;
   }
   function room([x, z], most) {
     for (const k of [1, 0.7, 0.45, 0.25]) {
