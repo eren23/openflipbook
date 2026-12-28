@@ -53,7 +53,7 @@ Then **Walk in this place** builds the place from the picture, as for all other 
 | Place | Picture | Walk | Maximum for the walk |
 | --- | --- | --- | --- |
 | Typed, with a plan | about $0.21 | $0.16 | $0.32 |
-| Any other picture | the usual price | $0.90 to $1.50 | $2.00 |
+| Any other picture | the usual price | $1.20 to $1.80 | $2.00 |
 
 The app never spends more than the maximum that it shows. The backend reads the live price before each order. It writes each order to disk before it sends the order. If an answer gets lost, the app counts
 that order as paid. **Go on** can send it one more time, but only inside the same maximum.
@@ -83,6 +83,8 @@ Play keeps your picture. The page that you walk in shows the new one, and **Fly 
 - The app knows only one picture. The backs of the buildings are invented once, during the build, and then saved.
 - The ground is flat, except for terraces, mountains and hills with buildings. Cliffs at a coast stay low.
 - The builder reads the height of a mountain from its outline. A flat hill becomes too high.
+- A small building that the page makes from parts has simple shapes. If the parts do not agree with the outline in the
+  picture, the builder keeps the 3D model.
 - Most houses come from a small set of parts. The builder takes their position, size, colors and kind of roof from the
   picture. The roof is steep or flat.
 - A forest gets its place, its kind of tree and the height of its trees from the picture. The single trees are new.
@@ -106,6 +108,7 @@ for a larger copy of the painting, and the last step. Another picture needs all 
 | Houses | Finds the outline of each house and tree | SAM 3.1 |
 | Models | Makes a 3D model of each special building | SAM 3D, Tripo H3.5 |
 | Place | Finds the camera of the painter and puts all things where the picture shows them | None |
+| Take apart | Lists the walls, roofs, doors and windows of up to 8 small buildings. The page builds them from these parts | Claude Sonnet 5.6 |
 | Build | Makes the ground, mountains, forests, streets, walls and houses, and packs the files | None |
 
 The page that shows the place is `apps/web/city-engine`. It has no code for a single place. It reads the files of the

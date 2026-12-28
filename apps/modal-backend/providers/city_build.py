@@ -269,13 +269,14 @@ def capabilities() -> dict[str, object]:
 
 @router.post("/quote")
 def quote(size: Size) -> dict[str, str | bool]:
-    """What a build usually costs, and the most that it may cost. Measured on real builds: $0.86 to $1.45. A place with a plan only needs a larger copy of its picture."""
+    """What a build usually costs, and the most that it may cost. Measured on real builds: $0.86 to $1.45, and up to 8 questions about small buildings for $0.03 to $0.06 each. A place with a plan only needs a larger copy of its picture."""
     shrink = min(1.0, LONGEST / max(size.width, size.height))
     megapixels = size.width * size.height * shrink**2 / 1e6
     planned = plan_of(size.sha256) is not None
-    usual = ENLARGE_USD * math.ceil(megapixels) if planned else 0.9 + 0.2 * megapixels
+    usual = ENLARGE_USD * math.ceil(megapixels) if planned else 1.25 + 0.2 * megapixels
     most = min(MAX_USD, Decimal(f"{2 * usual:.2f}")) if planned else MAX_USD
-    return {"expected_usd": f"{usual:.2f}", "max_usd": f"{most:.2f}", "planned": planned}
+    expected = min(most, Decimal(f"{usual:.2f}"))
+    return {"expected_usd": f"{expected:.2f}", "max_usd": f"{most:.2f}", "planned": planned}
 
 
 @router.get("/plans/{sign}/map")
