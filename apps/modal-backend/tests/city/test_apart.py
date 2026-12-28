@@ -64,6 +64,16 @@ def test_a_building_is_found_again_at_its_painted_place(tmp_path):
     assert hall["turn"] == pytest.approx(fit.q[2])
 
 
+@pytest.mark.parametrize("off", [(-2, -6), (4, 5)])
+def test_a_wrong_first_place_makes_no_building_taller(tmp_path, off):
+    """A building that stands farther away and is taller covers nearly the same pixels. The first search stopped there, 15% too tall."""
+    want = np.array([12.0, -9.0, 6.0, 1.05, 1.0, 0.0])
+    *_, job = cut(tmp_path, HALL, want)
+    parts = [{**p, "at": np.add(p["at"], off).tolist()} for p in HALL]
+    fit = apart.settle(job, parts, (14.0, -7.0))
+    assert fit.same > 0.96 and fit.q[3] * fit.q[4] == pytest.approx(1.05, rel=0.03)
+
+
 def test_a_stall_that_the_cut_out_does_not_have_spoils_no_fit(tmp_path):
     """The outline of a building often misses a stall beside it. The reader of the picture sees it."""
     want = (12.0, -9.0, 0.0, 1.0, 1.0, 0.0)

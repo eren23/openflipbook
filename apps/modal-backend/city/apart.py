@@ -233,6 +233,10 @@ def settle(job: dict, parts: list[dict], at: Sequence[float]) -> Fit:
     q, low = np.array([*at, 0.0, 1.0, 1.0, 0.0]), float(f.p[:, 1].min())
     look = Look({**job, "points": (f.p, f.colors)})
     _, q = search(look, q, 170)
+    # Farther away and taller covers nearly the same pixels. So once more from here, also with the heights of the answer.
+    _, q = min(
+        (search(look, s, 120) for s in (q, np.array([*q[:4], 1.0, 0.0]))), key=lambda r: r[0]
+    )
     good = np.isin(f.part, inside(look, f, q))
     if good.any() and not good.all():
         look.p, look.col = f.p[good], f.colors[good]
