@@ -9,6 +9,7 @@ import numpy as np
 
 from city import small, wild
 from city.small import Faces, box, faces, join, ring, turned
+from city.wild import rgb
 from city.woods import CROWN, FIR, HIGH, PALM, ROUND, SLIM
 
 TRUNK, DOOR = (112, 88, 66), (74, 58, 48)
@@ -20,14 +21,6 @@ class Body(NamedTuple):
     colors: np.ndarray  # (n, 3)
     part: np.ndarray  # (n,) number of the part that each face belongs to
     on: np.ndarray  # (n,) what it looks like up close (wild.py)
-
-
-def rgb(code: str) -> tuple:
-    c = str(code).lstrip("#")
-    try:
-        return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return (200, 180, 150)
 
 
 def corners(w: float) -> int:

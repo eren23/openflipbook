@@ -43,7 +43,7 @@ WILD = {  # what no mason builds (wild.py)
     "rings": "a round body of steps that get narrower to its top",
     "flag": "a pole with a cloth at its top. width: of the cloth, height: of the pole",
     "lamp": "a glass body with a light in it, that shines by day and by night",
-    "disk": "a round disk that stands upright and looks to the front: a mill wheel, a clock, a round window",
+    "disk": "a round disk that stands upright and looks to the front: a clock, a round window. A dark brown one is a mill wheel with spokes",
     "ball": "a whole ball",
 }
 FLAT = {

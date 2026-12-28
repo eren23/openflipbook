@@ -1,5 +1,6 @@
 """The forms that a plan has for its landmarks: what a mason builds, and what grows, shines or waves."""
 
+import cv2
 import numpy as np
 import pytest
 
@@ -60,6 +61,30 @@ def test_a_tree_has_leaves_on_a_trunk_of_wood():
     trunk, crown = one("cylinder", size=[2, 2, 8]), one("crown", up=6, size=[12, 12, 9])
     body = forms.whole({"turn": 30, "parts": [trunk, crown, one("cylinder", at=[9, 0])]})
     assert [set(body.on[body.part == n]) for n in range(3)] == [{wild.WOOD}, {wild.LEAVES}, {0}]
+
+
+def test_a_brown_disk_is_a_mill_wheel_with_spokes():
+    """The color is all that tells it from a clock or a round window."""
+
+    def hides(q):
+        """The share of its square that hides what stands behind it."""
+        page = np.zeros((200, 200), np.uint8)
+        for f in q[..., :2]:
+            cv2.fillConvexPoly(page, np.int32(np.add(f, (3, 0)) / 6 * 199), 1)
+        return page.mean()
+
+    parts = [one("disk", color=c, size=[6, 1, 6]) for c in ("#5e3f26", "#27456b", "#f2d27a")]
+    wheel, window, clock = (forms.body(p)[0] for p in parts)
+    assert hides(wheel) < 0.6 and min(hides(window), hides(clock)) > 0.75
+    assert np.allclose(np.ptp(wheel.reshape(-1, 3), 0), (6, 6, 1))
+    out = np.cross(wheel[:, 2] - wheel[:, 0], wheel[:, 3] - wheel[:, 1]) / 2
+    assert np.abs(out.sum(0)).max() < 1e-6 * np.linalg.norm(out, axis=1).sum()
+    body = forms.whole({"turn": 0, "parts": parts})
+    assert [set(body.on[body.part == n]) for n in range(3)] == [
+        {wild.WOOD},
+        {wild.PLAIN},
+        {wild.PLAIN},
+    ]
 
 
 def test_nobody_looks_through_the_beam_of_a_door():

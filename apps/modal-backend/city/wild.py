@@ -7,12 +7,26 @@ from itertools import pairwise
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from city.small import Faces, faces, join
+from city.small import Faces, box, faces, join, turned
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
 LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
 SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD}
+
+
+def rgb(code: str) -> tuple:
+    c = str(code).lstrip("#")
+    try:
+        return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return (200, 180, 150)
+
+
+def _wooden(color: Sequence[float]) -> bool:
+    """A dark brown. The planner has one word for a mill wheel, a clock and a round window, so the color tells them apart."""
+    r, g, b = color
+    return 40 < r < 170 and r > g > b and r - b > 30
 
 
 def _dice(*seed: float) -> np.random.Generator:
@@ -104,8 +118,33 @@ def lamp(w: float, d: float, h: float, color: tuple) -> Faces:
     return _filled(_turned([(0, 0), (0.42, 0), (0.5, 1), (0, 1)], 8, color), w, d, h)
 
 
+def _beam(turn: float, wide: float, far: Sequence, low: float, high: float, color: tuple) -> Faces:
+    """A closed box that points away from the axle of a wheel. far: where it begins and ends."""
+    q, c = box(wide, far[1] - far[0], low, high, color)
+    q = np.concatenate([q, q[-1:, ::-1] * (1, 0, 1) + (0, low, 0)])
+    return turned((np.add(q, (0, 0, sum(far) / 2)), np.concatenate([c, c[-1:]])), turn)
+
+
+def _wheel(color: tuple) -> Faces:
+    """Two rims with eight spokes each, boards between them for the water, and an axle."""
+    rims = [
+        _turned([(0.84, a), (1, a), (1, b), (0.84, b), (0.84, a)], 24, color)
+        for a, b in ((0, 0.16), (0.84, 1))
+    ]
+    spokes = [
+        _beam(45 * i, 0.09, (0.05, 0.86), a, a + 0.1, color) for i in range(8) for a in (0.03, 0.87)
+    ]
+    boards = [_beam(22.5 * i + 11, 0.03, (0.8, 0.99), 0.02, 0.98, color) for i in range(16)]
+    return join(
+        *rims,
+        *spokes,
+        *boards,
+        _turned([(0, -0.1), (0.13, -0.1), (0.13, 1.1), (0, 1.1)], 10, color),
+    )
+
+
 def disk(w: float, d: float, h: float, color: tuple) -> Faces:
-    q, c = _turned([(0, 0), (1, 0), (1, 1), (0, 1)], 20, color)
+    q, c = _wheel(color) if _wooden(color) else _turned([(0, 0), (1, 0), (1, 1), (0, 1)], 20, color)
     return _filled((np.stack([q[..., 0], -q[..., 2], q[..., 1]], -1), c), w, d, h)
 
 
@@ -136,5 +175,7 @@ def surface(part: dict, parts: list[dict]) -> int:
         and math.dist(part["at"], p["at"]) < 0.4 * float(p["size"][0])
         for p in parts
     ):
+        return WOOD
+    if part["form"] == "disk" and _wooden(rgb(part["color"])):
         return WOOD
     return SURFACE.get(part["form"], PLAIN if part["form"] in FORMS else 0)
