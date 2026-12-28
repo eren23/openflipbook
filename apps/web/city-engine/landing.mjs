@@ -25,9 +25,9 @@ export function lookout(free, x, z) {
         for (let side = -0.35 * d; side <= 0.35 * d; side += 0.6) if (!clear(d, side)) return false;
         return clear(d, 0);
       };
-    let far = 2,
-      wide = 2;
-    while (far < 60 && clear(far, 0)) far += 2;
+    let far = 0.4,
+      wide = 1;
+    while (far < 60 && clear(far, 0)) far += 0.4; // small steps: a garden wall is thin
     while (wide < 12 && open(wide)) wide++;
     const good = far + 2 * wide - Math.abs(i) * 2;
     if (good > best) {

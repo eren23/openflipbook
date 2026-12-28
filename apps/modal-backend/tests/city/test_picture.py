@@ -1,6 +1,7 @@
 """The rules of the steps that read the painting: masks, outlines, pieces, camera, the choice of models."""
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,8 +9,10 @@ from PIL import Image
 
 from city.areas import AREAS, classes
 from city.body import move, plate
+from city.clean import pointers
 from city.climb import lift, rise
-from city.cutter import carried, matched, same
+from city.cutter import by_color, carried, matched, one, same, trusted, without
+from city.export import Export
 from city.eye import rounds, tilt
 from city.finder import pieces
 from city.fit import Camera
@@ -98,9 +101,61 @@ def test_a_few_changed_pixels_do_not_move_the_lens():
     assert lowest(views, 5 - np.log(views)) == pytest.approx(34)
 
 
+def test_the_map_of_areas_corrects_an_outline_that_shows_only_the_quay():
+    colors = np.zeros((40, 60), int)
+    colors[5:20, 10:40] = AREAS["large"][0]
+    colors[20:35, 5:55] = AREAS["boats"][0]
+    quay = {"box": (5, 20, 55, 35), "m": np.ones((15, 50), bool)}
+    house = {"box": (10, 5, 40, 20), "m": np.ones((15, 30), bool)}
+    assert trusted(quay, house, colors) is house
+    assert trusted(house, house, colors) is house
+    # A map without this building, or with only a corner of it, says nothing.
+    assert trusted(quay, None, colors) is quay
+    assert trusted(quay, {"box": (10, 5, 14, 9), "m": np.ones((4, 4), bool)}, colors) is quay
+
+
+def test_a_hill_without_an_outline_comes_from_the_map_of_areas():
+    a = np.full((100, 200), AREAS["water"][0], np.uint8)
+    a[40:80, 50:150] = AREAS["outside"][0]  # rocks
+    a[30:45, 70:130] = AREAS["green"][0]
+    a[15:32, 90:100] = AREAS["large"][0]  # a tower on top
+    a[85:95, 60:70] = AREAS["outside"][0]  # a small rock in the sea
+    hill = {"kind": "hill", "box": [200, 100, 800, 990]}
+    g = by_color(a, {"things": [hill]}, 0)
+    assert g["box"] == (50, 15, 150, 80) and g["m"].sum() > 4500
+
+
+def test_what_has_an_outline_belongs_to_no_other_thing():
+    a = np.full((40, 60), AREAS["outside"][0], np.uint8)
+    rock = {"box": (10, 5, 20, 30), "m": np.ones((25, 10), bool)}
+    left = without(a, [rock])
+    assert not (left[5:30, 10:20] == AREAS["outside"][0]).any()
+    assert (left[:, 30:] == AREAS["outside"][0]).all() and (a == AREAS["outside"][0]).all()
+
+
+def test_the_glass_of_a_tower_on_a_hill_is_no_water():
+    a = np.full((120, 200), AREAS["water"][0], np.uint8)
+    a[70:110, 20:180] = AREAS["green"][0]
+    tower = {"box": (90, 10, 110, 80), "m": np.ones((70, 20), bool), "score": 0.9}
+    hill = {"box": (20, 60, 180, 118), "m": np.ones((58, 160), bool), "score": 0.9}
+    g = one([tower, hill], a)
+    whole = np.zeros(a.shape, bool)
+    x0, y0, x1, y1 = g["box"]
+    whole[y0:y1, x0:x1] = g["m"]
+    assert whole[10:80, 90:110].all()  # the sea shines through the lamp room: it stays
+    assert not whole[113:, 20:180].any() and not whole[60:66, 30:80].any()  # the sea goes
+
+
 def test_no_outline_at_all():
     box = {"x_min": 0, "y_min": 0, "x_max": 9, "y_max": 9}
     assert matched([3], [box], []) == {}
+    twin = {
+        "x_min": 2,
+        "y_min": 0,
+        "x_max": 12,
+        "y_max": 10,
+    }  # two boats side by side, and the service saw one
+    assert list(matched([3, 4], [box, twin], [{"box": [0, 0, 10, 10]}])) == [3]
 
 
 def test_a_model_takes_the_colors_of_the_painting():
@@ -206,6 +261,39 @@ def test_the_painted_colors_of_the_materials():
         np.allclose(before_ink([235, 215, 178], ink), [225.4, 206.2, 170.7], atol=0.5)
         and before_ink([60, 55, 50], ink).max() < 12
     )
+
+
+def test_the_pointer_line_of_a_label_goes_with_its_label():
+    from PIL import ImageDraw
+
+    town = Image.new("RGB", (1000, 600), (90, 110, 120))
+    pen = ImageDraw.Draw(town)
+    for x in range(40, 960, 60):  # houses with white edges and dark roofs
+        pen.rectangle((x, 380, x + 40, 440), (200, 190, 180), (250, 250, 250))
+        pen.line((x, 380, x + 40, 380), (30, 30, 30), 2)
+    before, after = town.copy(), Image.new("RGB", town.size, (90, 110, 120))
+    after.paste(town, (1, 1))  # a painter never keeps each line at its pixel
+    pen = ImageDraw.Draw(before)
+    pen.line((300, 90, 320, 230), (245, 245, 245), 2)
+    pen.line((323, 250, 330, 300), (245, 245, 245), 2)
+    pen.ellipse((326, 300, 336, 310), (245, 245, 245))
+    m = pointers(before, after)
+    assert m[150, 309] and m[275, 326] and m[305, 331], "both pieces and the dot at the end"
+    assert m[240, 321:324].any(), "also between the pieces, where the line is hard to see"
+    assert m.sum() < 7000 and not m[360:].any(), "nothing else changes"
+
+
+def test_the_sky_and_the_haze_are_not_the_color_of_the_sea():
+    art = np.full((200, 200, 3), (40, 70, 90), np.uint8)
+    art[:, :110] = (60, 90, 105)
+    art[:80] = (190, 200, 205)  # above the place, and the sea far away
+    sea, none = np.ones((400, 400), bool), np.zeros((400, 400), bool)
+    blind = none.copy()
+    blind[:80] = True
+    w = SimpleNamespace(art=art, area=lambda *n: sea, mask=lambda *n: none, blind=blind)
+    w.cam = Camera(30.0, 26.0, 200, 200, 150.0)
+    colors = Export.two(SimpleNamespace(w=w), ("water",))
+    assert np.max(colors) < 115, colors
 
 
 def test_a_rare_color_of_a_body_stays_the_same_color():

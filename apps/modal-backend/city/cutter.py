@@ -79,25 +79,51 @@ def areas(folder: Path, size: tuple[int, int]) -> np.ndarray:
     return classes(result(folder, "areas", "*.png"), size)
 
 
-def by_color(folder: Path, plan: dict, i: int, size: tuple) -> dict | None:
-    """The outline of a thing from the map of areas, for a thing that the mask service missed."""
-    a = areas(folder, size)
+COLORS = {"landmark": ["large"], "bridge": ["bridge"], "hill": ["outside", "green", "large"]}
+
+
+def by_color(a: np.ndarray, plan: dict, i: int) -> dict | None:
+    """The outline of a thing from the map of areas (a), for a thing that the mask service missed."""
+    size = a.shape[::-1]
     t = plan["things"][i]
     x0, y0, x1, y1 = (round(v / 1000 * s) for v, s in zip(t["box"], (*size, *size), strict=True))
     m = np.zeros(a.shape, bool)
-    m[y0:y1, x0:x1] = a[y0:y1, x0:x1] == AREAS["bridge" if t["kind"] == "bridge" else "large"][0]
+    m[y0:y1, x0:x1] = np.isin(a[y0:y1, x0:x1], [AREAS[n][0] for n in COLORS[t["kind"]]])
     n, k = nd.label(nd.binary_closing(m, iterations=2))
     if not k:
         return None
     big = np.bincount(n.ravel())[1:]
     m = (
-        n == 1 + big.argmax()
-        if t["kind"] == "landmark"
-        else np.isin(n, 1 + np.flatnonzero(big > 0.12 * big.max()))
+        np.isin(n, 1 + np.flatnonzero(big > 0.12 * big.max()))
+        if t["kind"] == "bridge"
+        else n == 1 + big.argmax()
     )
     ys, xs = np.flatnonzero(m.any(1)), np.flatnonzero(m.any(0))
     b = (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1)
     return {"box": b, "m": m[b[1] : b[3], b[0] : b[2]], "score": 0.0}
+
+
+def laid(shapes: Iterable[dict], box: Sequence[int]) -> np.ndarray:
+    """All outlines together in this box of the picture."""
+    m = np.zeros((box[3] - box[1], box[2] - box[0]), bool)
+    for g in shapes:
+        x0, y0, x1, y1 = g["box"]
+        m[y0 - box[1] : y1 - box[1], x0 - box[0] : x1 - box[0]] |= g["m"]
+    return m
+
+
+def without(colors: np.ndarray, shapes: Iterable[dict]) -> np.ndarray:
+    """The map of areas without the things that have an outline."""
+    taken = laid(shapes, (0, 0, *colors.shape[::-1]))
+    return np.where(nd.binary_dilation(taken, iterations=3), 255, colors)
+
+
+def trusted(g: dict, c: dict | None, colors: np.ndarray) -> dict:
+    """Two witnesses for one landmark: its outline g, and c from the map of areas. An outline that hardly lies on the color of large buildings
+    shows the quay or the garden before the building. Then the map is right."""
+    x0, y0, x1, y1 = g["box"]
+    on = (colors[y0:y1, x0:x1] == AREAS["large"][0])[g["m"]].mean()
+    return c if c and on < 0.3 and c["m"].sum() > 0.2 * g["m"].sum() else g
 
 
 def carried(things: list, out: Iterable[int]) -> dict:
@@ -127,23 +153,22 @@ def closed(m: np.ndarray, share: float) -> np.ndarray:
 
 
 def one(shapes: list, kinds: np.ndarray) -> dict:
-    """A hill and the things on it as one outline, with the path that goes up between its rocks, without the sea behind it. kinds: the map of areas."""
+    """The things on a hill and the hill (the last one) as one outline, with the path that goes up between its rocks, without the sea behind it.
+    kinds: the map of areas. It can take the glass of a tower for water, so the sea is never cut out of a building."""
     b = [
         min(g["box"][0] for g in shapes),
         min(g["box"][1] for g in shapes),
         max(g["box"][2] for g in shapes),
         max(g["box"][3] for g in shapes),
     ]
-    m = np.zeros((b[3] - b[1], b[2] - b[0]), bool)
-    for g in shapes:
-        x0, y0, x1, y1 = g["box"]
-        m[y0 - b[1] : y1 - b[1], x0 - b[0] : x1 - b[0]] |= g["m"]
+    m = laid(shapes, b)
     here = kinds[b[1] : b[3], b[0] : b[2]]
     path = nd.binary_dilation(here == AREAS["ground"][0], iterations=round(0.012 * m.shape[1]))
     m |= closed(m, 0.05) & path
     m = nd.binary_opening(
         nd.binary_fill_holes(closed(m, 0.018)), iterations=2
     ) & ~nd.binary_dilation(here == AREAS["water"][0], iterations=2)
+    m |= laid(shapes[:-1], b)
     n, _ = nd.label(m)
     return {
         "box": b,
@@ -178,6 +203,8 @@ def matched(want: list, prompts: list, got: list) -> dict:
             )
         ),
     ):
+        if not free:  # the service saw fewer things than the reader
+            break
         b = (p["x_min"], p["y_min"], p["x_max"], p["y_max"])
         k = max(free, key=lambda k: same(b, got[k]["box"]))
         s = same(b, got[k]["box"])
@@ -211,23 +238,22 @@ def cut(folder: Path, orders: Orders) -> tuple[dict, dict]:
         return plan, {}
     want, prompts, got, size = outline(folder, orders, "boxes", plan)
     big = Image.open(folder / "clean-4x.png").convert("RGB")
-    out, shapes = {}, {}
+    out, shapes, colors = {}, {}, areas(folder, size)
     for i, (g, s) in matched(want, prompts, got).items():
+        if plan["things"][i]["kind"] == "landmark":
+            g = trusted(g, by_color(colors, plan, i), colors)
         shapes[i] = g
         save(folder, big, i, g, plan["things"][i]["kind"] != "bridge")
         out[i] = {"box": [int(v) for v in g["box"]], "score": round(g["score"], 2), "same": s}
     for i in set(want) - set(out):
-        g = (
-            by_color(folder, plan, i, size)
-            if plan["things"][i]["kind"] in ("landmark", "bridge")
-            else None
-        )
+        known = plan["things"][i]["kind"] in COLORS
+        g = by_color(without(colors, shapes.values()), plan, i) if known else None
         if g:
             shapes[i] = g
             save(folder, big, i, g, plan["things"][i]["kind"] != "bridge")
             out[i] = {"box": list(g["box"]), "score": 0.0, "same": 0.0}
     for i, more in carried(plan["things"], out).items():
-        g = one([shapes[k] for k in (i, *more)], areas(folder, size))
+        g = one([shapes[k] for k in (i, *more)], colors)
         save(folder, big, i, g, True)
         for k in more:
             del out[k]

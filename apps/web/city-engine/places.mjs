@@ -641,13 +641,18 @@ export function places(city, land) {
     );
   }
   // ---- piers and boats
-  city.piers.forEach(([A, B, wide = 3.4], i) => {
+  city.piers.forEach(([A, B, wide = 3.4, stone], i) => {
     const e = wide / 2;
     const l = Math.hypot(B[0] - A[0], B[1] - A[1]),
       a = Math.atan2(B[1] - A[1], B[0] - A[0]);
     add("Pier", (A[0] + B[0]) / 2, (A[1] + B[1]) / 2, l / 2 + 6, (M) => {
       M.frame(A[0], 0.1, A[1], a);
       const r = dice(A[0], A[1]);
+      if (stone) {
+        M.box(-e, e, -4.5, 0.05, 0, l, PIER, "d", "v", [0.5, 1]);
+        for (const s of [-1, 1]) M.box(s * e - 0.22, s * e + 0.22, -0.3, 0.3, 0, l, TRIM, "d", "v"); // a row of stones on the edge, as on a quay
+        return;
+      }
       M.box(-e, e, -0.12, 0.05, city.piers[i][2] ? 0 : -3, l, PALE, "", "v");
       for (let v = Math.min(1, l / 2); v < l; v += 3.4)
         for (const s of [-1, 1])

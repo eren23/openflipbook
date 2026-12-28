@@ -83,6 +83,15 @@ test("a pier is as wide as the painting shows it", () => {
   assert.ok(wide() < 4.4);
   assert.ok(wide(9) > 8.8 && wide(9) < 10);
 });
+test("a mole of stone has no wood and goes down into the water", () => {
+  const M = mesher(9000);
+  name(island({ piers: [[[88, 0], [120, 0], 7, 1]] }), "Pier")[0].draw(M);
+  const m = M.take(),
+    of = Array.from({ length: m.K.length / 4 }, (_, k) => m.K[k * 4]),
+    y = of.map((_, k) => m.P[k * 3 + 1]);
+  assert.ok(of.length > 0 && of.every((l) => l === L.stone));
+  assert.ok(Math.min(...y) < WATER - 1 && Math.max(...y) > 0.2, "from the ground of the sea up to its edge stones");
+});
 test("a floor can lie higher than 25 m", () => {
   const wide = 40,
     d = new Uint8Array(wide * 40 * 3);

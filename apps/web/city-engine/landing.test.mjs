@@ -24,3 +24,8 @@ test("in the open you look away from the painter, and past the next tree", () =>
   assert.ok(a !== 0 && Math.abs(a) < 0.8, "a small turn: " + a);
   assert.ok(Math.abs(Math.abs(lookout((x, z) => z > -3, 0, 0)) - Math.PI / 2) < 0.4, "not at the wall in front of you");
 });
+test("a thin wall right before you is a wall too", () => {
+  const thin = (x, z) => !(z < -0.8 && z > -1.7 && Math.abs(x) < 6); // a garden wall with the space that your body needs
+  const a = lookout(thin, 0, 0);
+  assert.ok(Math.abs(a) > 1.3, "you do not stand with your nose at it: " + a);
+});

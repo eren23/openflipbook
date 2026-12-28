@@ -3,10 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { clear, country, global, house, inBox, land, inside } from "./rules.mjs";
+import { clear, country, global, house, inBox, land, inside, MEAN } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { slopes } from "./floors.mjs";
-import { drawBlock, mesher } from "./mesh.mjs";
+import { drawBlock, L as L_, mesher, OWN } from "./mesh.mjs";
 import { gunzipSync } from "node:zlib";
 
 // Any built place can be tested: CITY=<folder> node --test rules.test.mjs
@@ -46,6 +46,17 @@ test("a town with flat roofs has no ridge, no dormer and no chimney", () => {
       assert.ok(M.peak() < h.ground + h.top + 0.2, "a low wall around the roof, and nothing above it");
     }
   }
+});
+test("a wooden house has the color that the painter gave it", () => {
+  const wood = { ...city, districts: city.districts.map((d) => ({ ...d, look: { ...d.look, walls: [0, 0, 0, 1, 0], upper: 0 } })) },
+    F = land(wood, rise),
+    M = mesher();
+  drawBlock(M, house(Object.assign([...city.houses[0]], { 12: [242, 234, 222] }), F));
+  const m = M.take(),
+    k = Array.from({ length: m.K.length / 4 }, (_, i) => i).find((i) => m.K[i * 4] === L_.wood);
+  assert.equal(m.K[k * 4 + 3], OWN.house, "the page knows that this wood is painted");
+  const seen = [0, 1, 2].map((i) => (m.C[k * 4 + i] / 255) ** 2 * 8 * MEAN.boards[i]);
+  [0.89, 0.823, 0.73].forEach((v, i) => assert.ok(Math.abs(seen[i] / v - 1) < 0.06, "white boards, not " + seen.map((v) => v.toFixed(2))));
 });
 test("no house stands in the river, and every street part can be reached", () => {
   for (const q of city.houses) assert.ok(!wet(q[0] / 10, q[1] / 10));

@@ -83,9 +83,11 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.;
   float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }
   if (vL == 4.) t.rgb *= pave;
   if (vI > .5 && vL == 0.) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors
-  float wet = vI > .5 ? 0. : rain * smoothstep(-.2, .5, vN.y + .15) * (1. - leaf); int own = int(vI * 255. + .5); vec3 n = normalize(vN), a = t.rgb * vC.rgb * (1. - .42 * wet); if (own > 0 && own < 5) a *= gain[own - 1]; /* a color of the painting: OWN in mesh.mjs */ float s = leaf < .5 && dot(n, sun) < 0. ? 0. : shade();
+  int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
+  bool glass = vL == 10. && vI < .5; if (glass) t.rgb = mix(dot(t.rgb, vec3(.3, .55, .15)) * vec3(.62, .8, 1.), t.rgb, vG > 0. ? smoothstep(.15, .9, lit) : smoothstep(.5, 1., lit)); // the picture shows a lit room. By day a window is dark and shows the sky
+  float wet = vI > .5 ? 0. : rain * smoothstep(-.2, .5, vN.y + .15) * (1. - leaf); vec3 n = normalize(vN), a = t.rgb * vC.rgb * (1. - .42 * wet); if (own > 0 && own < 5) a *= gain[own - 1]; /* a color of the painting: OWN in mesh.mjs */ float s = leaf < .5 && dot(n, sun) < 0. ? 0. : shade();
   vec3 c = a * light(vW, n, vC.a, s, leaf * .55, vI) * mix(vec3(1.), leafs, leaf) + t.rgb * vec3(1., .74, .40) * vG * mix(lit, 1., vI) * 1.35 * mix(smoothstep(late - .015, late + .015, vG), 1., vI); // late at night one window after the other goes dark
-  if (wet > .02) { vec3 v = normalize(vW - cameraPosition), r = reflect(v, n); c += wet * vC.a * (.03 + .5 * pow(1. - max(dot(-v, n), 0.), 4.)) * air(normalize(vec3(r.x, abs(r.y) + .1, r.z))); }
+  float shine = glass ? smoothstep(.02, .08, t.g) : wet * vC.a; if (shine > .02) { vec3 v = normalize(vW - cameraPosition), r = reflect(v, n); c += shine * (.03 + .5 * pow(1. - max(dot(-v, n), 0.), 4.)) * air(normalize(vec3(r.x, abs(r.y) + .1, r.z))); }
   if (vI > .5 && vG > .9) c = vC.rgb * vec3(.66, .36, .13); // fire: not brighter, or the tone curve makes it white
   else if (vI > .5 && vG > .2) c = vC.rgb * vG; // other things that glow
   else if (vI > .5) { c += a * vec3(1., .56, .22) * vH * (1.05 + .07 * sin(time * 9.1) * sin(time * 4.3)); // all candles and fires of the room, then their shine on the floor

@@ -43,6 +43,7 @@ AREA = {
     "fir": "woods",
     "pier": "boats",
     "boat": "boats",
+    "wharf": "boats",
 }
 
 Faces = tuple[np.ndarray, np.ndarray]  # (n, 4, 3) corners and (n, 3) colors, back parts first
@@ -307,6 +308,15 @@ def town() -> list[Thing]:
                 look="wooden pier",
             )
         )
+    out.append(
+        Thing(
+            "pier",
+            (-78, shore(-78) + 16),
+            0,
+            box(7, 38, 0, 1.3, (142, 140, 134)),
+            look="long mole of grey stone blocks with a wooden post",
+        )
+    )
     for x, z, turn in ((-42, 80, 20), (8, 86, 160), (56, 74, -15)):
         out.append(Thing("boat", (x, z), turn, boat(), look="small sailing boat"))
     for z in (-104, -88, -64, -48, -24, -8, 14, 30):
@@ -318,6 +328,7 @@ def town() -> list[Thing]:
                 out.append(Thing("house", at, turn, body))
     for x, z in rng.uniform((58, -56), (102, -16), (16, 2)):
         out.append(Thing("tree", (float(x), float(z)), 0, tree(rng)))
+    out.append(Thing("wharf", (76, shore(76) + 3), 0, box(18, 16, 0, 1.3, (140, 104, 72))))
     return out + forest(rng) + mountains()
 
 
@@ -483,7 +494,7 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "box": box_of(number, i),
         }
         for i, t in enumerate(things, 1)
-        if t.kind not in ("house", "tree", "fir", "mountain")
+        if t.kind not in ("house", "tree", "fir", "mountain", "wharf")
     ]
     size = np.bincount(number.ravel())
 
