@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from _env import env_flag
+from city import HIGH, LAND
 from obs import log
 from providers import decisions, llm, model_router, spend
 from providers import image as image_provider
@@ -561,6 +562,22 @@ async def _apply_arrival_intent(
     return env_flag("WORLD_ARRIVAL_PHYSICAL_REFERENCE"), None
 
 
+def _first_page(body: GenerateBody, ctx: _TapContext) -> bool:
+    """A typed text in world mode. It comes from no other page."""
+    before = (ctx.render_mode, ctx.subject_context, body.parent_title, body.parent_query)
+    return ctx.effective_world_mode and not any(before) and not body.condition_image_urls
+
+
+def _land_prompt(plan: llm.PagePlan) -> str:
+    """The land itself, in the form that people can walk in later (city/)."""
+    style = "the art medium that is named above, with clear edges and natural colors"
+    marks = "\n- ".join(plan.facts)
+    return (
+        f"One real landscape as one picture, {HIGH}\n\n{plan.prompt}\n\n"
+        f"Landmarks:\n- {marks}\n\n{LAND.format(style=style)}"
+    )
+
+
 async def _plan_and_compose(
     body: GenerateBody, ctx: _TapContext, hooks: _TapHooks
 ) -> tuple[llm.PagePlan, str, bool]:
@@ -599,10 +616,12 @@ async def _plan_and_compose(
             parent_query=body.parent_query,
             subject_context=ctx.subject_context,
             world_context=world_context_payload,
-            render_mode=ctx.render_mode or "explainer",
+            render_mode="first_page" if _first_page(body, ctx) else ctx.render_mode or "explainer",
             surroundings=ctx.surroundings,
             label_free=body.suppress_map_labels,
         )
+    if plan.place:
+        return plan, _land_prompt(plan), False
     composed = plan.prompt
     if ctx.style_anchor:
         composed = f"Style: {ctx.style_anchor}\n\n{composed}"
