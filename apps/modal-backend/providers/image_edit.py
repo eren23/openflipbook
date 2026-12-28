@@ -103,6 +103,13 @@ def _edit_args_for(
     return {"prompt": instruction, "image_urls": urls}
 
 
+def _shape_args(aspect_ratio: str | None, image_size: tuple[int, int] | None) -> dict[str, Any]:
+    shape: dict[str, Any] = {} if aspect_ratio is None else {"aspect_ratio": aspect_ratio}
+    if image_size is not None:  # a painting over a drawing: each pixel must stay where it is
+        shape |= {"image_size": {"width": image_size[0], "height": image_size[1]}, "output_format": "png"}
+    return shape
+
+
 async def edit_image(
     image_data_url: str,
     instruction: str,
@@ -114,6 +121,7 @@ async def edit_image(
     context_ref_url: str | None = None,
     aspect_ratio: str | None = None,
     layout_ref_url: str | None = None,
+    image_size: tuple[int, int] | None = None,
 ) -> GeneratedImage:
     from obs import span
     from providers import mock
@@ -139,8 +147,7 @@ async def edit_image(
     if style_ref_url and "kontext" not in model:
         style_fal = await to_fal_url(style_ref_url)
     args = _edit_args_for(model, instruction, image_url, style_fal)
-    if aspect_ratio is not None:
-        args["aspect_ratio"] = aspect_ratio
+    args |= _shape_args(aspect_ratio, image_size)
     if identity_ref_url:
         args["image_urls"].insert(1, await to_fal_url(identity_ref_url))
     if context_ref_url:

@@ -269,6 +269,8 @@ export type GenerateStage =
   | "click_resolved"
   | "planning"
   | "generating_image"
+  | "planning_place" // a typed place: where everything stands, in meters
+  | "painting_place" // the painter works over the drawing of this plan. The next progress frame is the map from above
   | "draft"
   | "verifying";
 

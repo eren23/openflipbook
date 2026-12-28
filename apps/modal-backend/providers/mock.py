@@ -282,9 +282,19 @@ def _click_reply(ctx: _RouteCtx) -> str:
     return json.dumps(payload)
 
 
+TOWN = "a small harbor town"  # the one text that is a place for the planner of the mock stack
+
+
+def _place_plan_reply(_ctx: _RouteCtx) -> str:
+    from pathlib import Path
+
+    return (Path(__file__).parents[1] / "city" / "reed-bank.json").read_text()
+
+
 def _plan_reply(ctx: _RouteCtx) -> str:
     return json.dumps(
         {
+            "place": f"Query: {TOWN}\n" in f"{ctx.user}\n",
             "page_title": f"Mock page: {ctx.user.strip()[:48] or ctx.subject}",
             "prompt": (
                 "A detailed hand-inked illustration of "
@@ -301,6 +311,7 @@ def _static_json(payload: dict[str, Any]) -> Callable[[_RouteCtx], str]:
 
 
 _MOCK_ROUTES: tuple[tuple[Callable[[str], bool], Callable[[_RouteCtx], str]], ...] = (
+    (lambda s: "plan places before somebody paints" in s, _place_plan_reply),
     (lambda s: "content reviewer" in s, _static_json({"allowed": True, "reason": ""})),
     (
         lambda s: "score" in s and ("judge" in s or "rate" in s or "0-10" in s or "10" in s),

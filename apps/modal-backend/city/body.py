@@ -139,7 +139,7 @@ def tint(job: dict) -> tuple:
     k = min(4.0, 420 / max(box[2] - box[0], box[3] - box[1]))
     im, m = paint(cam, place(v, job["q"]), f, col, box, k)
     ref = np.asarray(
-        Image.open(job["cut"]).resize((im.shape[1], im.shape[0]), Image.LANCZOS)
+        Image.open(job["cut"]).resize((im.shape[1], im.shape[0]), Image.Resampling.LANCZOS)
     ).astype(np.float32)
     both = nd.binary_erosion(m & (ref[..., 3] > 200), iterations=2)
     brush = np.ones((round(2.4 * k) | 1,) * 2, np.uint8)

@@ -1750,6 +1750,22 @@ async def _await_view_estimate(
         return None
 
 
+def _planned_places(picture: bytes) -> dict[str, Any] | None:
+    """The answer for a picture that was painted after a plan. Nobody has to look at it: the plan knows each place."""
+    from providers import planned_place
+
+    places = planned_place.places(picture)
+    if places is None:
+        return None
+    usual = {"aliases": [], "facts": [], "state": {}, "confidence": 1.0, "border": None}
+    view: dict[str, object] = {"level": "map", "projection": "oblique", "pitch_deg": -planned_place.TILT, "scale_tier": "city", "confidence": 1.0}
+    return {
+        "result": {"added": [{**usual, **p} for p in places], "updated": []},
+        "view": view,
+        "view_spec": _estimate_view_spec(view),
+    }
+
+
 @fastapi_app.post("/extract-entities")
 async def extract_entities_endpoint(
     req: Request, body: ExtractEntitiesBody
@@ -1763,6 +1779,9 @@ async def extract_entities_endpoint(
     guard = _paid_guard(req, trace_id, body.session_id)
     if guard is not None:
         return guard
+    geo_img_bytes = _decode_extract_image(body.image_data_url)
+    if (planned := _planned_places(geo_img_bytes)) is not None:
+        return JSONResponse({**planned, "trace_id": trace_id}, headers={"X-Trace-Id": trace_id})
     spend.record_vlm_call(body.session_id)
     log(
         "info",
@@ -1774,7 +1793,6 @@ async def extract_entities_endpoint(
         scene_desc_len=len(body.scene_description or ""),
         image_kb=len(body.image_data_url) // 1024,
     )
-    geo_img_bytes = _decode_extract_image(body.image_data_url)
     view_task: _asyncio.Task[ViewEstimate] | None = None
     if geo_img_bytes:
         from providers import view_estimator as _view

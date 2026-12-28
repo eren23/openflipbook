@@ -16,3 +16,10 @@ STEPS: tuple[tuple[str, str, int], ...] = (  # id, text for a person, usual seco
     ("stand", "Placing them where they are painted", 36),
     ("build", "Building the place", 31),
 )
+
+# How a picture has to look so that this package can build it. The app paints a typed place with these words (generate_modes/tap.py), and view.py repaints an old map with them.
+HIGH = "seen from high above at an angle, like from a balloon. The view looks down at about 40 degrees, so that each building shows its roof and its front."
+LAND = """Size: all things have their true size next to each other, as if one could walk from each place to the next one in a few minutes. A symbol becomes the real thing. A castle has walls, towers and a gate, and is five to eight times as high as a house. A town has 20 to 50 separate small houses with visible roofs and fronts, with lanes and a square between them. A harbor has piers and ships. A forest is closed and has very many trees. A mountain is bare rock and higher than the castle.
+Ground: land and water fill the picture up to all four edges. No sky, no horizon, no clouds, no fog, no frame, no paper, no border.
+Style: {style}, in clear daylight.
+Do not write anything: no letters, no labels, no numbers, no banners, no compass, no legend. No people and no monsters."""

@@ -45,12 +45,13 @@ vi.mock("./r2", () => ({
 vi.mock("sharp", () => ({ default: () => ({ metadata: async () => ({ width: 1376, height: 768, format: "jpeg" }) }) }));
 
 import { DELETE, GET, POST } from "@/app/api/sessions/[id]/city/route";
+import { GET as MAP } from "@/app/api/sessions/[id]/city/map/route";
 import { GET as FILE } from "@/app/api/city/[id]/[file]/route";
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const content: Record<string, Buffer> = { "city.json": Buffer.from("{}"), "ground.bin": Buffer.from("ground"), "m0.glb": Buffer.from("model") };
 const goodFiles = () => Object.entries(content).map(([name, b]) => ({ name, bytes: b.length, type: "x/y", sha256: sha(b) }));
-const backend = { enabled: true, state: null as Document | null, calls: [] as { method: string; path: string; body?: Document }[], down: false, reject: 0, served: content };
+const backend = { enabled: true, state: null as Document | null, calls: [] as { method: string; path: string; body?: Document }[], down: false, reject: 0, served: content, plan: false };
 const running = (extra: Document = {}) => ({ state: "running", step: "areas", done: ["read"], spent_usd: "0.10", max_usd: "2.00", message: "", files: [], ...extra });
 const ready = (extra: Document = {}) => running({ state: "ready", spent_usd: "0.90", files: goodFiles(), ...extra });
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
@@ -60,7 +61,8 @@ async function fakeFetch(input: string | URL, init: RequestInit = {}) {
   backend.calls.push({ method, path, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
   if (backend.down) throw new TypeError("fetch failed");
   if (path === "/city/capabilities") return json({ enabled: backend.enabled, reason: backend.enabled ? null : "No key", steps: [{ id: "read", label: "Reading the picture" }] });
-  if (path === "/city/quote") return json({ expected_usd: "1.10", max_usd: "2.00" });
+  if (path === "/city/quote") return json(backend.plan ? { expected_usd: "0.16", max_usd: "0.32", planned: true } : { expected_usd: "1.10", max_usd: "2.00" });
+  if (/^\/city\/plans\/[0-9a-f]{64}\/map$/.test(path)) return backend.plan ? new Response("map from above") : json({}, 404);
   const file = /\/files\/(.+)$/.exec(path)?.[1];
   if (file) return backend.served[file] ? new Response(new Uint8Array(backend.served[file])) : json({}, 500);
   if (method === "PUT") {
@@ -93,7 +95,7 @@ beforeEach(() => {
   memory.node = { id: "node1", session_id: "world", page_title: "Crescent Bay", image_key: "world/a.jpg" };
   memory.files.set("world/a.jpg", Buffer.from("jpeg"));
   memory.entities = [];
-  Object.assign(backend, { enabled: true, state: null, calls: [], down: false, reject: 0, served: content });
+  Object.assign(backend, { enabled: true, state: null, calls: [], down: false, reject: 0, served: content, plan: false });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
   vi.stubEnv("MODAL_API_URL", "http://backend"); vi.stubEnv("MONGODB_URI", "mongodb://x"); vi.stubEnv("MONGODB_DB", "x");
 });
@@ -102,6 +104,28 @@ it("quotes a new picture for free and builds nothing", async () => {
   const { body } = await read();
   expect(body).toMatchObject({ enabled: true, quote: { expected_usd: "1.10", max_usd: "2.00" }, place: null });
   expect(puts()).toHaveLength(0); expect(spent()).toBe(0);
+});
+
+it("asks for the price of exactly this picture, so that a place with a plan costs less", async () => {
+  await read();
+  const picture = memory.files.get(memory.node!.image_key)!;
+  expect(backend.calls.find(c => c.path === "/city/quote")!.body).toEqual({ width: 1376, height: 768, sha256: sha(picture) });
+  backend.plan = true;
+  expect((await read()).body).toMatchObject({ quote: { expected_usd: "0.16", max_usd: "0.32", planned: true }, place: null });
+  await start({ max_usd: "0.32" });
+  expect(spent()).toBe(0.32);
+  // The answer stays the same when the builder has another opinion later.
+  backend.plan = false;
+  expect((await read()).body.quote).toEqual({ expected_usd: "0.16", max_usd: "0.32", planned: true });
+});
+
+it("shows the map from above of a place with a plan", async () => {
+  const map = (node = "node1") => MAP(new Request(`${url}/map?node=${node}`), params);
+  expect((await map()).status).toBe(404);
+  backend.plan = true;
+  const got = await map();
+  expect([got.status, got.headers.get("content-type"), await got.text()]).toEqual([200, "image/jpeg", "map from above"]);
+  expect((await map("other")).status).toBe(404);
 });
 
 it("never starts without a yes, or at another price", async () => {

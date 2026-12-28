@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from _env import env_flag
+from city import HIGH, LAND
 from obs import log
 from providers import decisions, llm, model_router, spend
 from providers import image as image_provider
@@ -355,6 +356,7 @@ class _RenderOutcome:
     strict_grounding: dict[str, Any] | None = None
     strict_final_prompt: str | None = None
     error_event: dict[str, Any] | None = None
+    plan: llm.PagePlan | None = None  # what the picture really shows, when it was planned in meters first
 
 
 def _validate_strict_tap(body: GenerateBody) -> tuple[bytes | None, dict[str, Any] | None]:
@@ -561,6 +563,22 @@ async def _apply_arrival_intent(
     return env_flag("WORLD_ARRIVAL_PHYSICAL_REFERENCE"), None
 
 
+def _first_page(body: GenerateBody, ctx: _TapContext) -> bool:
+    """A typed text in world mode. It comes from no other page."""
+    before = (ctx.render_mode, ctx.subject_context, body.parent_title, body.parent_query)
+    return ctx.effective_world_mode and not any(before) and not body.condition_image_urls
+
+
+def _land_prompt(plan: llm.PagePlan) -> str:
+    """The land itself, in the form that people can walk in later (city/)."""
+    style = "the art medium that is named above, with clear edges and natural colors"
+    marks = "\n- ".join(plan.facts)
+    return (
+        f"One real landscape as one picture, {HIGH}\n\n{plan.prompt}\n\n"
+        f"Landmarks:\n- {marks}\n\n{LAND.format(style=style)}"
+    )
+
+
 async def _plan_and_compose(
     body: GenerateBody, ctx: _TapContext, hooks: _TapHooks
 ) -> tuple[llm.PagePlan, str, bool]:
@@ -599,10 +617,12 @@ async def _plan_and_compose(
             parent_query=body.parent_query,
             subject_context=ctx.subject_context,
             world_context=world_context_payload,
-            render_mode=ctx.render_mode or "explainer",
+            render_mode="first_page" if _first_page(body, ctx) else ctx.render_mode or "explainer",
             surroundings=ctx.surroundings,
             label_free=body.suppress_map_labels,
         )
+    if plan.place:
+        return plan, _land_prompt(plan), False
     composed = plan.prompt
     if ctx.style_anchor:
         composed = f"Style: {ctx.style_anchor}\n\n{composed}"
@@ -670,6 +690,8 @@ def _resolve_view_spec(
 ) -> ViewSpecDict | None:
     from providers.prompt_library import camera as camera_lib
 
+    if _first_page(body, ctx):
+        return None  # a typed place has its own view (_land_prompt), and an explainer page has none
     view_spec = hooks.view_spec_for(
         body,
         ctx.render_mode,
@@ -1476,6 +1498,31 @@ async def _stream_fresh_with_draft(
     out.append(_RenderOutcome(image=await main_task))
 
 
+async def _stream_planned_place(
+    body: GenerateBody,
+    ctx: _TapContext,
+    rp: _RenderPlan,
+    trace_id: str,
+    hooks: _TapHooks,
+    out: list[_RenderOutcome],
+) -> AsyncIterator[bytes]:
+    """A typed place: plan, map from above, painting. If it does not work, `out` stays empty and the usual way goes on."""
+    from providers import planned_place
+
+    if not rp.plan.place or not planned_place.ready(body.image_tier, body.image_model, body.aspect_ratio):
+        return
+    try:
+        yield hooks.sse({"type": "status", "stage": "planning_place", "page_title": rp.plan.page_title}, trace_id)
+        sketch = await planned_place.plan(ctx.query, ctx.style_anchor, body.session_id)
+        yield hooks.sse({"type": "status", "stage": "painting_place", "page_title": sketch.page.page_title}, trace_id)
+        yield await progress_frame(hooks.sse, sketch.above, 0, trace_id)
+        image, orders = await planned_place.paint(sketch)
+    except Exception as exc:
+        log("warn", "tap.planned_place_failed", error=f"{type(exc).__name__}: {exc}")
+        return
+    out.append(_RenderOutcome(image=image, billed_images=orders, plan=sketch.page))
+
+
 def _executed_op(rp: _RenderPlan) -> str:
     if rp.use_continuation:
         return "map_redraw" if rp.submap_redraw else "zoom_continue"
@@ -1582,8 +1629,10 @@ async def _execute_render(
         async for frame in _stream_enter_edit(body, ctx, rp, trace_id, hooks, out):
             yield frame
         return
-    async for frame in _stream_fresh_with_draft(body, ctx, rp, trace_id, hooks, out):
-        yield frame
+    for way in (_stream_planned_place, _stream_fresh_with_draft):
+        if not out:
+            async for frame in way(body, ctx, rp, trace_id, hooks, out):
+                yield frame
 
 
 async def _render_with_evidence(
@@ -1683,6 +1732,8 @@ async def stream_tap(
     if outcome.error_event is not None:
         yield _sse(outcome.error_event, trace_id)
         return
+    if outcome.plan is not None:
+        rp = dataclasses.replace(rp, plan=outcome.plan, composed_prompt=outcome.plan.prompt)
 
     grounding_summary: dict[str, Any] | None = outcome.strict_grounding
     if not body.strict_world and _vlm_grounding_on() and body.expected_layout and not rp.layout_suppressed:

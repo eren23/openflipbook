@@ -187,3 +187,39 @@ def test_capabilities_say_what_is_missing(client, monkeypatch):
     assert client.get("/city/capabilities").json()["enabled"]
     monkeypatch.setenv("CITY_BUILDER", "0")
     assert not client.get("/city/capabilities").json()["enabled"]
+
+
+@pytest.fixture
+def plan(tmp_path):
+    """This picture was painted after a plan."""
+    raw = base64.b64decode(picture().partition(",")[2])
+    folder = tmp_path / "builds" / "plans" / hashlib.sha256(raw).hexdigest()
+    folder.mkdir(parents=True)
+    (folder / "draft.json").write_text('{"plan": 1}')
+    (folder / "above.jpg").write_bytes(b"map")
+    return folder
+
+
+def test_a_picture_with_a_plan_is_built_from_the_plan(client, plan, tmp_path):
+    put(client)
+    until(client, "ready")
+    assert (tmp_path / "builds/one/draft.json").read_text() == '{"plan": 1}'
+    put(client, "two", image=picture("red"))
+    until(client, "ready", "two")
+    assert not (tmp_path / "builds/two/draft.json").exists()
+
+
+def test_a_place_with_a_plan_costs_less(client, plan):
+    size = {"width": 1664, "height": 928}
+    got = client.post("/city/quote", json={**size, "sha256": plan.name}).json()
+    assert got == {"expected_usd": "0.16", "max_usd": "0.32", "planned": True}
+    for other in ({}, {"sha256": "0" * 64}, {"sha256": "../plans"}):
+        got = client.post("/city/quote", json={**size, **other}).json()
+        assert not got["planned"] and float(got["expected_usd"]) > 1
+
+
+def test_the_map_from_above_can_be_seen(client, plan):
+    got = client.get(f"/city/plans/{plan.name}/map")
+    assert got.content == b"map" and got.headers["content-type"] == "image/jpeg"
+    assert client.get(f"/city/plans/{'0' * 64}/map").status_code == 404
+    assert client.get("/city/plans/answers/map").status_code == 422

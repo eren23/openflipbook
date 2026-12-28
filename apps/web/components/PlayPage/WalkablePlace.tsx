@@ -61,7 +61,8 @@ function useCity(sessionId: string, nodeId: string) {
     body: JSON.stringify({ node_id: nodeId, max_usd, confirmed: true }),
   });
   const stop = () => act(url, { method: "DELETE" });
-  return { view, error, busy, build, stop };
+  const map = view?.quote?.planned ? `${base}/map?node=${encodeURIComponent(nodeId)}` : null;
+  return { view, error, busy, build, stop, map };
 }
 
 function Steps({ view, place }: { view: CityView; place: CityPlace }) {
@@ -81,6 +82,9 @@ function Steps({ view, place }: { view: CityView; place: CityPlace }) {
 
 type City = ReturnType<typeof useCity>;
 
+/** A place that was planned before somebody painted it has a map from straight above. */
+const MapLink = ({ city }: { city: City }) => city.map && <a href={city.map} target="_blank" rel="noreferrer" className={BUTTON}>Map from above</a>;
+
 function Offer({ city, onClose }: { city: City; onClose: () => void }) {
   const quote = city.view!.quote;
   const first = useRef<HTMLButtonElement>(null);
@@ -88,10 +92,13 @@ function Offer({ city, onClose }: { city: City; onClose: () => void }) {
   if (!quote) return null;
   return (
     <>
-      <p>Builds this place in 3D from the picture. Works best when the picture shows a whole place from above, at an angle.</p>
+      <p>{quote.planned
+        ? "This place was planned in meters before it was painted. The walk uses the same plan, so each street and building stands where the picture shows it."
+        : "Builds this place in 3D from the picture. Works best when the picture shows a whole place from above, at an angle."}</p>
       <p>About ${quote.expected_usd}. At most ${quote.max_usd}.</p>
       <div className="flex gap-2">
         <button ref={first} type="button" className={BUTTON} disabled={city.busy} onClick={() => void city.build(quote.max_usd)}>Build it</button>
+        <MapLink city={city} />
         <button type="button" className={BUTTON} onClick={onClose}>Not now</button>
       </div>
     </>
@@ -130,7 +137,12 @@ function Panel({ city, onClose }: { city: City; onClose: () => void }) {
   if (!place) return <Offer city={city} onClose={onClose} />;
   if (place.state === "running") return <Progress city={city} place={place} />;
   if (place.state !== "ready") return <Halted city={city} place={place} onClose={onClose} />;
-  return <a href={walkUrl(place.id)} className={`${BUTTON} self-start font-medium`}>Walk in it</a>;
+  return (
+    <div className="flex gap-2">
+      <a href={walkUrl(place.id)} className={`${BUTTON} font-medium`}>Walk in it</a>
+      <MapLink city={city} />
+    </div>
+  );
 }
 
 export function WalkablePlace({ sessionId, nodeId, onBuilt }: Props) {

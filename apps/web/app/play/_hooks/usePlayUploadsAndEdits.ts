@@ -381,6 +381,38 @@ export function unframedQuery(page: Page | null): { unframed?: true } {
   return page?.nodeId ? { unframed: true } : {};
 }
 
+interface TypedQueryArgs {
+  query: string;
+  sessionId: string;
+  page: Page | null;
+  imageTier: ImageTier;
+  loopWire: Partial<GenerateRequestBody>;
+  devModel: string | null;
+  outputLocale: SupportedLocale;
+  styleAnchor: StyleAnchor | null;
+  worldEnabled: boolean;
+  worldDomLabels: boolean;
+}
+
+/** What a typed text asks for, from the toolbar and from an address with ?q=. With the world on, it can be a place to enter. */
+export function typedQuery(args: TypedQueryArgs): ClientGenerateBody {
+  return {
+    query: args.query,
+    aspect_ratio: "16:9",
+    web_search: true,
+    session_id: args.sessionId,
+    current_node_id: args.page?.nodeId ?? "",
+    mode: "query",
+    image_tier: args.imageTier,
+    ...args.loopWire,
+    ...(args.devModel ? { image_model: args.devModel } : {}),
+    output_locale: resolveOutputLocale(args.outputLocale),
+    ...(args.styleAnchor ? { session_style_anchor: args.styleAnchor.style } : {}),
+    ...(args.worldEnabled ? { world_mode: true, ...(args.worldDomLabels ? { suppress_map_labels: true } : {}) } : {}),
+    ...unframedQuery(args.page),
+  };
+}
+
 export function usePlayUploadsAndEdits(opts: UsePlayUploadsAndEditsOptions) {
   const {
     sessionId,
@@ -545,21 +577,7 @@ export function usePlayUploadsAndEdits(opts: UsePlayUploadsAndEditsOptions) {
       e.preventDefault();
       const q = input.trim();
       if (!q) return;
-      void generate({
-        query: q,
-        aspect_ratio: "16:9",
-        web_search: true,
-        session_id: sessionId,
-        current_node_id: page?.nodeId ?? "",
-        mode: "query",
-        image_tier: imageTier,
-        ...loopWire,
-        ...(devModel ? { image_model: devModel } : {}),
-        output_locale: resolveOutputLocale(outputLocale),
-        ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-        ...(worldEnabled && worldDomLabels ? { suppress_map_labels: true } : {}),
-        ...unframedQuery(page),
-      });
+      void generate(typedQuery({ query: q, sessionId, page, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled, worldDomLabels }));
     },
     [
       input,

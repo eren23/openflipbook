@@ -4,7 +4,9 @@ import math
 from collections.abc import Sequence
 
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import nearest_points
+from shapely.strtree import STRtree
 
 
 def corners(h: Sequence[float], grow: float = 0.0) -> list:
@@ -78,3 +80,41 @@ def tidy(houses: list, gap: float = 0.12, least: float = 3.2) -> list:
     for h in keep:
         h.pop("poly")
     return keep
+
+
+def doors(rows: list, way: LineString, reach: float = 9.0, most: float = 14.0) -> list:
+    """Each house gets its door on a side with free ground along the whole front, and with a free line to a way that is near. A house without such a side becomes a yard."""
+    shapes = [Polygon(corners([r["x"], r["z"], r["a"], r["deep"], r["front"]])) for r in rows]
+    tree, gone = STRtree(shapes), set()
+    for i, r in enumerate(rows):
+        best = None
+        for n, k in enumerate((0, 2, 1, 3)):  # front, back, sides
+            a, half, wide = (
+                r["a"] + k * math.pi / 2,
+                (r["deep"], r["front"])[k % 2] / 2,
+                (r["front"], r["deep"])[k % 2],
+            )
+            c = np.array([r["x"], r["z"]]) + np.array([math.cos(a), math.sin(a)]) * (half + 0.95)
+            spot = Polygon(corners([*c, a, 1.8, wide - 0.6]))  # the door is somewhere on the front
+            line = LineString([c, nearest_points(way, Point(c))[0]])
+            cut = sum(
+                line.intersection(shapes[j]).length for j in tree.query(line) if j not in gone
+            )
+            if (
+                line.length < most
+                and cut < 0.2
+                and all(
+                    spot.intersection(shapes[j]).area < 0.1
+                    for j in tree.query(spot)
+                    if j != i and j not in gone
+                )
+            ):
+                best = min(best or (9, 9, 0), (int(line.length > reach), n, k))
+        if best is None and "n" not in r:  # a house that is painted one by one stays in any case
+            gone.add(i)
+        elif best and best[2]:
+            a = r["a"] + best[2] * math.pi / 2
+            r["a"] = math.atan2(math.sin(a), math.cos(a))
+            if best[2] % 2:
+                r["front"], r["deep"], r["ridge"] = r["deep"], r["front"], 1 - r["ridge"]
+    return [r for i, r in enumerate(rows) if i not in gone]

@@ -45,7 +45,8 @@ def slopes(cam: Camera, houses: list, k: float) -> list:
             up = np.cross(s[1] - s[0], s[2] - s[0])
             up *= np.sign(up[1]) / np.linalg.norm(up)
             c = s.mean(0)
-            if up @ (cam.at - c) > 0.25 * np.linalg.norm(cam.at - c):
+            steep = up[1] < 0.98  # a flat roof has no side in the shade
+            if steep and up @ (cam.at - c) > 0.25 * np.linalg.norm(cam.at - c):
                 out.append(
                     (
                         round(np.degrees(np.arctan2(up[2], up[0])) / 45) % 8,

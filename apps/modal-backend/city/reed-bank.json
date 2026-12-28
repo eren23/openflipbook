@@ -1,0 +1,995 @@
+{
+ "idea": "A walled market town keeps the only bridge over a slow river, below an old castle rock. A visitor never forgets the tall lantern tower that guides the river boats home.",
+ "title": "Reed Bank",
+ "intro": "A walled market town keeps the only bridge over a slow river, and its lantern tower never sleeps.",
+ "medium": "gouache with fine ink lines and calm colors",
+ "style": "old town",
+ "street_ground": "stone",
+ "ground": "grass",
+ "zones": [
+  {
+   "kind": "firs",
+   "outline": [
+    [
+     -400,
+     240
+    ],
+    [
+     -210,
+     215
+    ],
+    [
+     -185,
+     120
+    ],
+    [
+     -200,
+     -30
+    ],
+    [
+     -230,
+     -140
+    ],
+    [
+     -400,
+     -180
+    ]
+   ]
+  },
+  {
+   "kind": "garden",
+   "outline": [
+    [
+     58,
+     -84
+    ],
+    [
+     112,
+     -74
+    ],
+    [
+     106,
+     -46
+    ],
+    [
+     60,
+     -50
+    ]
+   ]
+  },
+  {
+   "kind": "field",
+   "outline": [
+    [
+     -120,
+     -190
+    ],
+    [
+     -30,
+     -196
+    ],
+    [
+     -26,
+     -130
+    ],
+    [
+     -118,
+     -128
+    ]
+   ]
+  }
+ ],
+ "waters": [
+  {
+   "name": "River Leven",
+   "kind": "river",
+   "line": [
+    [
+     -400,
+     -20
+    ],
+    [
+     -160,
+     -10
+    ],
+    [
+     -60,
+     8
+    ],
+    [
+     40,
+     -6
+    ],
+    [
+     160,
+     14
+    ],
+    [
+     260,
+     30
+    ]
+   ],
+   "wide": 14
+  },
+  {
+   "name": "Crescent Bay",
+   "kind": "sea",
+   "line": [
+    [
+     205,
+     -300
+    ],
+    [
+     196,
+     -120
+    ],
+    [
+     212,
+     -20
+    ],
+    [
+     204,
+     90
+    ],
+    [
+     240,
+     250
+    ],
+    [
+     250,
+     600
+    ],
+    [
+     400,
+     600
+    ],
+    [
+     400,
+     -300
+    ]
+   ],
+   "wide": 0
+  }
+ ],
+ "hills": [
+  {
+   "name": "Castle Hill",
+   "look": "steep gray rock with some grass",
+   "ground": "rock",
+   "outline": [
+    [
+     -16,
+     104
+    ],
+    [
+     -27,
+     134
+    ],
+    [
+     -54,
+     149
+    ],
+    [
+     -85,
+     144
+    ],
+    [
+     -105,
+     120
+    ],
+    [
+     -105,
+     88
+    ],
+    [
+     -85,
+     64
+    ],
+    [
+     -54,
+     59
+    ],
+    [
+     -27,
+     74
+    ]
+   ],
+   "high": 16,
+   "side": "steep"
+  },
+  {
+   "name": "North Fells",
+   "look": "high bare mountains of gray rock",
+   "ground": "rock",
+   "outline": [
+    [
+     246,
+     360
+    ],
+    [
+     221,
+     425
+    ],
+    [
+     155,
+     469
+    ],
+    [
+     68,
+     479
+    ],
+    [
+     -12,
+     451
+    ],
+    [
+     -60,
+     394
+    ],
+    [
+     -60,
+     326
+    ],
+    [
+     -12,
+     269
+    ],
+    [
+     68,
+     241
+    ],
+    [
+     155,
+     251
+    ],
+    [
+     221,
+     295
+    ]
+   ],
+   "high": 90,
+   "side": "steep"
+  }
+ ],
+ "walls": [
+  {
+   "name": "Town Wall",
+   "look": "gray stone wall with battlements and round towers",
+   "color": "#a8a49a",
+   "line": [
+    [
+     -146,
+     -80
+    ],
+    [
+     -60,
+     -100
+    ],
+    [
+     52,
+     -100
+    ],
+    [
+     132,
+     -75
+    ],
+    [
+     152,
+     20
+    ],
+    [
+     138,
+     110
+    ],
+    [
+     60,
+     156
+    ],
+    [
+     -60,
+     166
+    ],
+    [
+     -132,
+     128
+    ],
+    [
+     -158,
+     24
+    ]
+   ],
+   "closed": true,
+   "high": 8,
+   "gates": [
+    {
+     "name": "South Gate",
+     "at": [
+      0,
+      -100
+     ],
+     "wide": 7
+    },
+    {
+     "name": "East Gate",
+     "at": [
+      152,
+      20
+     ],
+     "wide": 7
+    }
+   ]
+  }
+ ],
+ "streets": [
+  {
+   "name": "Long Street",
+   "line": [
+    [
+     0,
+     -300
+    ],
+    [
+     2,
+     -170
+    ],
+    [
+     0,
+     -100
+    ],
+    [
+     -5,
+     -50
+    ],
+    [
+     3,
+     0
+    ],
+    [
+     0,
+     44
+    ],
+    [
+     6,
+     78
+    ]
+   ],
+   "wide": 9
+  },
+  {
+   "name": "Quay Street",
+   "line": [
+    [
+     -4,
+     -46
+    ],
+    [
+     60,
+     -32
+    ],
+    [
+     118,
+     -22
+    ],
+    [
+     140,
+     8
+    ],
+    [
+     152,
+     20
+    ],
+    [
+     196,
+     34
+    ]
+   ],
+   "wide": 7
+  },
+  {
+   "name": "Castle Road",
+   "line": [
+    [
+     0,
+     46
+    ],
+    [
+     -34,
+     40
+    ],
+    [
+     -86,
+     46
+    ],
+    [
+     -112,
+     74
+    ],
+    [
+     -104,
+     104
+    ],
+    [
+     -74,
+     102
+    ]
+   ],
+   "wide": 6
+  }
+ ],
+ "squares": [
+  {
+   "name": "Market Square",
+   "outline": [
+    [
+     -22,
+     44
+    ],
+    [
+     28,
+     42
+    ],
+    [
+     30,
+     80
+    ],
+    [
+     -18,
+     78
+    ]
+   ]
+  }
+ ],
+ "districts": [
+  {
+   "name": "Upper Town",
+   "look": "tall narrow houses of cream plaster and dark timber",
+   "style": "old town",
+   "walls": "timber beams",
+   "wall_color": "#e6d8bc",
+   "roof_color": "#a8543a",
+   "outline": [
+    [
+     8,
+     20
+    ],
+    [
+     140,
+     30
+    ],
+    [
+     134,
+     104
+    ],
+    [
+     60,
+     148
+    ],
+    [
+     8,
+     140
+    ]
+   ],
+   "floors": 3,
+   "roof": "pitched",
+   "dense": 0.9
+  },
+  {
+   "name": "Lower Town",
+   "look": "low white boat houses with slate roofs",
+   "style": "riverside",
+   "walls": "plaster",
+   "wall_color": "#efeadf",
+   "roof_color": "#61707c",
+   "outline": [
+    [
+     -60,
+     -92
+    ],
+    [
+     50,
+     -92
+    ],
+    [
+     126,
+     -70
+    ],
+    [
+     140,
+     0
+    ],
+    [
+     -60,
+     -6
+    ]
+   ],
+   "floors": 2,
+   "roof": "pitched",
+   "dense": 0.8
+  }
+ ],
+ "landmarks": [
+  {
+   "name": "Leven Castle",
+   "look": "gray stone castle with four round towers and a square keep",
+   "at": [
+    -60,
+    106
+   ],
+   "turn": 0,
+   "parts": [
+    {
+     "color": "#a9a69c",
+     "form": "box",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      34,
+      30,
+      9
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#b3afa4",
+     "form": "box",
+     "at": [
+      0,
+      3
+     ],
+     "size": [
+      14,
+      14,
+      22
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#5f6a75",
+     "form": "pyramid",
+     "at": [
+      0,
+      3
+     ],
+     "size": [
+      15,
+      15,
+      7
+     ],
+     "up": 22,
+     "turn": 0
+    },
+    {
+     "color": "#9f9c92",
+     "form": "cylinder",
+     "at": [
+      -17,
+      -15
+     ],
+     "size": [
+      7,
+      7,
+      15
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#9f9c92",
+     "form": "cylinder",
+     "at": [
+      -17,
+      15
+     ],
+     "size": [
+      7,
+      7,
+      15
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#9f9c92",
+     "form": "cylinder",
+     "at": [
+      17,
+      -15
+     ],
+     "size": [
+      7,
+      7,
+      15
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#9f9c92",
+     "form": "cylinder",
+     "at": [
+      17,
+      15
+     ],
+     "size": [
+      7,
+      7,
+      15
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#5f6a75",
+     "form": "cone",
+     "at": [
+      -17,
+      -15
+     ],
+     "size": [
+      8,
+      8,
+      6
+     ],
+     "up": 15,
+     "turn": 0
+    },
+    {
+     "color": "#5f6a75",
+     "form": "cone",
+     "at": [
+      -17,
+      15
+     ],
+     "size": [
+      8,
+      8,
+      6
+     ],
+     "up": 15,
+     "turn": 0
+    },
+    {
+     "color": "#5f6a75",
+     "form": "cone",
+     "at": [
+      17,
+      -15
+     ],
+     "size": [
+      8,
+      8,
+      6
+     ],
+     "up": 15,
+     "turn": 0
+    },
+    {
+     "color": "#5f6a75",
+     "form": "cone",
+     "at": [
+      17,
+      15
+     ],
+     "size": [
+      8,
+      8,
+      6
+     ],
+     "up": 15,
+     "turn": 0
+    },
+    {
+     "color": "#8d8a80",
+     "form": "arch",
+     "at": [
+      0,
+      -16
+     ],
+     "size": [
+      8,
+      3,
+      7
+     ],
+     "up": 0,
+     "turn": 0
+    }
+   ]
+  },
+  {
+   "name": "Lantern Tower",
+   "look": "tall white tower with a yellow lantern under a red cone",
+   "at": [
+    92,
+    132
+   ],
+   "turn": 0,
+   "parts": [
+    {
+     "color": "#f0ece2",
+     "form": "cylinder",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      12,
+      12,
+      44
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#f2c84b",
+     "form": "cylinder",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      8,
+      8,
+      6
+     ],
+     "up": 44,
+     "turn": 0
+    },
+    {
+     "color": "#b03a2c",
+     "form": "cone",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      11,
+      11,
+      8
+     ],
+     "up": 50,
+     "turn": 0
+    }
+   ]
+  },
+  {
+   "name": "Grain Hall",
+   "look": "long yellow hall with a steep slate roof and a wide stair",
+   "at": [
+    66,
+    66
+   ],
+   "turn": 350,
+   "parts": [
+    {
+     "color": "#e0b95a",
+     "form": "box",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      34,
+      16,
+      9
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#54688a",
+     "form": "gable",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      36,
+      17,
+      8
+     ],
+     "up": 9,
+     "turn": 0
+    },
+    {
+     "color": "#c9c2b2",
+     "form": "steps",
+     "at": [
+      0,
+      -11
+     ],
+     "size": [
+      10,
+      6,
+      1.6
+     ],
+     "up": 0,
+     "turn": 0
+    }
+   ]
+  },
+  {
+   "name": "Old Well",
+   "look": "round stone well under a small wooden roof",
+   "at": [
+    4,
+    60
+   ],
+   "turn": 0,
+   "parts": [
+    {
+     "color": "#a39d90",
+     "form": "cylinder",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      3.4,
+      3.4,
+      1.1
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#7c5a3c",
+     "form": "pyramid",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      4.4,
+      4.4,
+      1.8
+     ],
+     "up": 2.6,
+     "turn": 0
+    }
+   ]
+  },
+  {
+   "name": "Water Mill",
+   "look": "brown timber mill with a wheel at the river",
+   "at": [
+    -96,
+    -34
+   ],
+   "turn": 0,
+   "parts": [
+    {
+     "color": "#94704c",
+     "form": "box",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      14,
+      10,
+      7
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#6d4b34",
+     "form": "gable",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      15,
+      11,
+      5
+     ],
+     "up": 7,
+     "turn": 0
+    },
+    {
+     "color": "#5c4030",
+     "form": "cylinder",
+     "at": [
+      9,
+      0
+     ],
+     "size": [
+      1.5,
+      8,
+      8
+     ],
+     "up": 0,
+     "turn": 0
+    }
+   ]
+  }
+ ],
+ "bridges": [
+  {
+   "name": "Leven Bridge",
+   "ends": [
+    [
+     1,
+     -12
+    ],
+    [
+     3,
+     12
+    ]
+   ],
+   "wide": 9
+  }
+ ],
+ "piers": [
+  {
+   "ends": [
+    [
+     204,
+     36
+    ],
+    [
+     236,
+     40
+    ]
+   ],
+   "wide": 5
+  }
+ ],
+ "ships": [
+  {
+   "at": [
+    232,
+    58
+   ],
+   "turn": 20,
+   "long": 14
+  },
+  {
+   "at": [
+    250,
+    10
+   ],
+   "turn": -40,
+   "long": 10
+  }
+ ],
+ "names": {
+  "first": [
+   "Anka",
+   "Bero",
+   "Cilla",
+   "Dag",
+   "Elin",
+   "Finn",
+   "Gita",
+   "Hauk",
+   "Ivar",
+   "Jorun"
+  ],
+  "last": [
+   "Reed",
+   "Sandby",
+   "Tarn",
+   "Holm",
+   "Kvist",
+   "Strand",
+   "Fell",
+   "Quill"
+  ],
+  "streets": [
+   "Net Lane",
+   "Salt Lane",
+   "Tar Lane",
+   "Bell Lane",
+   "Mill Lane",
+   "Rope Walk"
+  ]
+ },
+ "house_walls": "cream plaster and dark timber",
+ "house_roofs": "red clay tiles and slate"
+}

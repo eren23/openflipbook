@@ -231,7 +231,7 @@ def enlarge(folder: Path, orders: Orders) -> tuple[int, int]:
     im = Image.open(big).convert("RGB")
     for wide, file in ((2576, "city-2k.jpg"),):
         if not (folder / file).exists():
-            im.resize((wide, round(im.height * wide / im.width)), Image.LANCZOS).save(
+            im.resize((wide, round(im.height * wide / im.width)), Image.Resampling.LANCZOS).save(
                 folder / file, quality=93
             )
     return im.size

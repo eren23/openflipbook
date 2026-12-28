@@ -1,0 +1,492 @@
+"""The walk through a planned place. The plan knows where everything stands, so the painting is asked only for the colors.
+
+files() writes what the steps of the usual way would find out, and Drafted builds from the plan.
+"""
+
+import json
+import math
+import shutil
+from functools import cached_property
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage as nd
+from shapely.geometry import LineString, Point, Polygon
+
+from city import blocks, dressed, forms, homes, pictures, rim, small, woods
+from city.areas import AREAS
+from city.build import Build
+from city.fit import Camera
+from city.masks import K
+from city.materials import bright, linear
+from city.painted import CELL, City, join
+from city.planned import FOV, TILT, Planned
+
+OUTSIDE = {
+    "sand": "desert",
+    "forest": "forest",
+    "firs": "forest",
+}  # ground of the plan: what lies around the town
+FOREST = {"forest": "mixed", "firs": "pointed"}
+STEEPEST = 0.6  # meters up on one meter of a way
+
+
+def planned(folder: Path) -> bool:
+    return (Path(folder) / "draft.json").exists()
+
+
+def read(folder: Path) -> Planned:
+    return Planned(json.loads((Path(folder) / "draft.json").read_text()))
+
+
+def main_wall(place: Planned) -> dict | None:
+    """The wall around the town. Others stand in it or beside it."""
+
+    def size(w: dict) -> float:
+        return Polygon(w["line"]).buffer(0).area if w["closed"] else 0.0
+
+    return max(place.walls, key=size, default=None)
+
+
+def _box(own: np.ndarray, numbers: list[int]) -> list[int] | None:
+    """The box around these things, in the thousandths of the picture that the reader uses."""
+    ys, xs = np.nonzero(np.isin(own, numbers))
+    if not len(ys):
+        return None
+    h, w = own.shape
+    at = (xs.min() / w, ys.min() / h, (xs.max() + 1) / w, (ys.max() + 1) / h)
+    return [round(1000 * float(v)) for v in at]
+
+
+def _around(cam: Camera, shape: Any, up: float = 0) -> list[int]:
+    """The box around a piece of ground."""
+    c = np.array(shape.convex_hull.exterior.coords)
+    s = cam.see(np.column_stack([c[:, 0], np.full(len(c), up), c[:, 1]]))[:, :2] / (cam.w, cam.h)
+    return [round(1000 * float(v)) for v in np.clip([*s.min(0), *s.max(0)], 0, 1)]
+
+
+def things(place: Planned, own: np.ndarray) -> list[dict]:
+    """The list that a vision model would write about the painting (reader.py), from the plan. The landmarks come first."""
+    named: dict = {}
+    for i, t in enumerate(place.things):
+        named.setdefault((t.kind, t.name), []).append(i)
+    out: list[dict] = []
+
+    def add(
+        kind: str, box: list | None, name: str = "", look: str = "", style: str = "none"
+    ) -> None:
+        more = {"like": "none", "front": "down", "call": ""}
+        out.append(
+            {
+                "kind": kind,
+                "name": name,
+                "look": look,
+                "style": style,
+                **more,
+                "box": box or [0, 0, 1, 1],
+            }
+        )
+
+    for i, m in enumerate(place.marks):
+        add("landmark", _box(own, [i]), m["name"], m["look"])
+    wall = main_wall(place)
+    if wall:
+        shape = "round" if wall["round"] else "square"
+        for x, z, _, side, _ in wall["towers"]:
+            foot = Point(x, z).buffer(side / 2)
+            add(
+                "wall tower",
+                _around(place.cam, foot, float(place.height(x, z))),
+                look=f"{shape} tower",
+            )
+        for g in wall["gates"]:
+            add("gate", _box(own, named.get(("wall", g["name"]), [])), g["name"], wall["look"])
+    for b in place.bridges:
+        add("bridge", _box(own, named.get(("bridge", b["name"]), [])), b["name"], "stone bridge")
+    for s in place.squares:
+        add("square", _around(place.cam, s["shape"]), s["name"], "paved square")
+    for d in place.parts:
+        add("district", _around(place.cam, d["shape"], 3), d["name"], d["look"], d["style"])
+    return out
+
+
+def about(place: Planned) -> dict:
+    """What the reader says about the whole picture, from the plan."""
+    p, wall = place.plan, main_wall(place)
+    kinds = [z["kind"] for z in p["zones"]]
+    trees = next((k for k in kinds if k in FOREST), None)
+    water = {w["kind"] for w in p["waters"]}
+    roofs = [d["roof"] for d in place.parts]
+    first, last = (place.parts[0], place.parts[-1]) if place.parts else ({}, {})
+    return {
+        "title": p["title"],
+        "intro": p["intro"],
+        "wall": wall["look"] if wall else "none",
+        "water": "blue water" if water else "none",
+        "house_walls": p.get("house_walls") or first.get("look", ""),
+        "house_roofs": p.get("house_roofs") or last.get("look", ""),
+        "streets": p.get("street_ground", "stone"),
+        "view": "at an angle",
+        "drawn": "painting",
+        "wall_kind": "none"
+        if wall is None
+        else "closed ring"
+        if wall["closed"]
+        else "wall with open sides",
+        "wall_top": "battlements" if wall and "battlement" in wall["look"].lower() else "plain",
+        "water_kind": "none" if not water else "river" if water == {"river"} else "sea",
+        "style": p.get("style", "old town"),
+        "floors": round(float(np.mean([d["floors"] for d in place.parts] or [2]))),
+        "roof_shape": "pitched" if roofs.count("pitched") * 2 >= len(roofs) else "flat",
+        "street_ground": p.get("street_ground", "stone"),
+        "outside": OUTSIDE.get(p["ground"]) or ("forest" if trees else "fields"),
+        "inside": [0, 0, 1000, 1000],
+        "tree_shape": "palms" if "palms" in kinds else "round",
+        "forest_shape": FOREST.get(trees, "none"),
+        "sun_from": "left",
+        "hour": 13,
+    }
+
+
+def files(folder: Path) -> None:
+    """The painting is there. Writes the plan in the form of the reader, the areas, the camera and the 3D models."""
+    folder = Path(folder)
+    shutil.copy(folder / "city-4x.png", folder / "clean-4x.png")
+    place = read(folder)
+    label, own = pictures.areas(place, K)
+    code = np.zeros((10, 3), np.uint8)
+    for n, color, *_ in AREAS.values():
+        code[n] = forms.rgb(color)
+    (folder / "orders" / "areas").mkdir(parents=True, exist_ok=True)
+    (folder / "orders" / "areas" / "areas.png").write_bytes(small.coded(code[label]))
+    camera = {
+        "tilt": TILT,
+        "fov": FOV,
+        "width": place.cam.w,
+        "height": place.cam.h,
+        "distance": place.distance,
+    }
+    (folder / "camera.json").write_text(json.dumps({"camera": camera}))
+    (folder / "slim").mkdir(exist_ok=True)
+    marks = []
+    for i, m in enumerate(dressed.models(place, Image.open(folder / "clean-4x.png"))):
+        file = folder / "slim" / f"m{i}.glb"
+        file.write_bytes(m.glb)
+        foot = float(place.things[i].q[..., 1].min())
+        marks.append(
+            {
+                "i": i,
+                "model": str(file),
+                "q": [float(m.middle[0]), float(m.middle[2]), 0, m.half, 1, foot],
+            }
+        )
+    (folder / "marks.json").write_text(json.dumps(marks))
+    (folder / "things.json").write_text("{}")
+    plan = {"things": things(place, own), "circles": [], "houses": [], "trees": [], "mountains": []}
+    names = place.plan["names"]
+    (folder / "plan.json").write_text(
+        json.dumps({**plan, "place": about(place), "names": names}, indent=1)
+    )
+
+
+class Sketch(City):
+    """A painted place whose drawing is known: which pixel shows which thing."""
+
+    def __init__(self, folder: Path | str, place: Planned):
+        super().__init__(folder)
+        self.known = place
+        self.own = pictures.areas(place, K)[1]
+
+    @cached_property
+    def bodies(self) -> np.ndarray:
+        return (self.own >= 0) & (self.own < len(self.known.marks))
+
+    def shown(self, mark: dict) -> np.ndarray:
+        return self.own == mark["i"]
+
+    def shadow(self) -> tuple[np.ndarray, np.ndarray]:
+        return self.bodies, self.grid(self.known.feet)
+
+
+class Drafted(Build):
+    sink = 0.1  # the plan says how high a landmark stands
+
+    def __init__(self, folder: Path | str):
+        super().__init__(folder)
+        self.place = read(Path(folder))
+        self.w = Sketch(folder, self.place)
+
+    # ---- the wall and the land
+    def ring(self) -> tuple:
+        wall = main_wall(self.place)
+        if wall is None:
+            return super().ring()
+        line = np.array(wall["line"])
+        return (
+            line,
+            [] if wall["closed"] else [len(line) - 1],
+            wall["high"],
+            wall["thick"],
+            wall["towers"],
+        )
+
+    def passages(self) -> list:
+        """The page makes the opening smaller than its number: 0.72 of it."""
+        wall = main_wall(self.place)
+        gates = wall["gates"] if wall else []
+        return [{**g, "wide": g["wide"] / 0.72, "high": 1.15 * wall["high"]} for g in gates]
+
+    def mountains(self) -> None:
+        w = self.w
+        w.lift(self.place.height(w.gx, w.gz))
+        self.peaks = [True] if w.rise.max() > 0.3 else []
+        self.say("the highest ground is", round(float(w.rise.max())), "m high")
+
+    def rises(self, zero: list, shape: tuple, cell: float) -> np.ndarray:
+        x, z = np.meshgrid(
+            np.arange(shape[1]) * cell + zero[0], np.arange(shape[0]) * cell + zero[1]
+        )
+        return self.place.height(x, z)
+
+    def easy(self) -> np.ndarray:
+        return np.hypot(*np.gradient(nd.uniform_filter(self.w.rise, 5), CELL)) < STEEPEST
+
+    # ---- water
+    def water(self) -> None:
+        w, p = self.w, self.place
+        self.part_wall(p.water)
+        self.brook = self.isles = np.zeros(w.shape, bool)
+        wide = [float(v["wide"]) for v in p.plan["waters"] if v["kind"] == "river"]
+        self.wide = max(wide, default=30.0)
+        got = [
+            rim.beyond(w, shape.intersection(self.land), usual, kind)
+            for shape, usual, kind in ((p.still, 30.0, "sea"), (p.rivers, self.wide, "river"))
+            if not shape.is_empty
+        ]
+        self.water_ = join(got).simplify(0.3).buffer(0)
+        self.wet = w.grid(self.water_)
+
+    def bridges(self) -> None:
+        self.spans = [b for b in self.place.bridges if self.land.contains(LineString(b["line"]))]
+        self.over = join(
+            [
+                LineString(b["line"]).buffer(b["wide"] / 2 + 0.6, cap_style="flat")
+                for b in self.spans
+            ]
+        )
+
+    # ---- the ground
+    def ground(self) -> None:
+        w, p = self.w, self.place
+        self.seen_ground = self.visible()
+        free = self.gin & ~self.wet & ~self.under
+
+        def zones(*kinds: str) -> np.ndarray:
+            return w.grid(join([z["shape"] for z in p.zones if z["kind"] in kinds])) & free
+
+        self.squares = [
+            {"name": s["name"], "shape": max(blocks.pieces(shape), key=lambda q: q.area)}
+            for s in p.squares
+            if (shape := s["shape"].intersection(self.inside)).area > 20
+        ]
+        forest = [t for t in p.trees if t[4]]
+        size = float(np.mean([t[2] * woods.HIGH[t[3]] for t in forest])) if forest else 9.0
+        self.tree = 6.4 / 0.85, size
+        self.woods = zones("forest", "firs")
+        town = join(
+            [
+                *(Polygon(k["line"]).buffer(0) for k in p.walls if k["closed"]),
+                *(d["shape"] for d in p.parts),
+                p.square,
+            ]
+        )
+        around = p.plan["ground"] in ("grass", "forest", "garden")
+        self.out = self.woods | (free & ~w.grid(town))
+        self.green = zones("garden", "palms", "grass") & ~w.grid(p.street, 0.5)
+        self.lawns = self.woods | (self.out & ~self.green & free if around else self.woods)
+        self.crag = (self.slope() > 0.5) & free & ~self.woods
+        streets = w.place["street_ground"] == "sand or earth"
+        self.sand = ~self.green & ~self.lawns & (streets | self.out)
+        self.meadow, self.fields = self.country()
+
+    def slope(self) -> np.ndarray:
+        return np.hypot(*np.gradient(self.w.rise, CELL))
+
+    def country(self) -> tuple:
+        """The usual color of the open land, and the fields of the plan as the page draws them: middle, half sizes, turn, color."""
+        w, art = self.w, self.w.top(np.repeat(np.repeat(self.w.art, K, 0), K, 1))
+        seen = self.seen_ground
+        meadow = bright(art[seen & self.out], 0.4, (132, 148, 96))
+        fields = []
+        for z in self.place.zones:
+            shape = z["shape"].intersection(self.land.buffer(-3)).difference(self.water_.buffer(5))
+            if z["kind"] != "field" or shape.area < 100:
+                continue
+            q = np.array(shape.minimum_rotated_rectangle.exterior.coords)[:3]
+            (a, b), (x, y) = q[1] - q[0], shape.centroid.coords[0]
+            size = 0.42 * np.linalg.norm(np.diff(q, axis=0), axis=1)
+            tint = linear(bright(art[seen & w.grid(shape)], 0.4)) / linear(meadow)
+            row = [x, y, *size]
+            fields.append(
+                [
+                    *(round(float(v), 1) for v in row),
+                    round(math.atan2(b, a), 2),
+                    tint.round(3).tolist(),
+                ]
+            )
+        return meadow, fields
+
+    # ---- houses
+    def districts(self) -> None:
+        w = self.w
+        self.parts = [{"name": w.name, "look": w.place["style"], "box": None, "area": 0}]
+        self.parts += [
+            {
+                "name": d["name"] or w.name,
+                "look": d["style"],
+                "own": (d["roof"] != "pitched", d["walls"]),
+            }
+            for d in self.place.parts
+        ]
+
+    def homes(self) -> None:
+        p = self.place
+        first = len(p.things) - len(p.trees) - len(p.rows)
+        self.which = np.where(
+            (self.w.own >= first) & (self.w.own < first + len(p.rows)), self.w.own - first + 1, 0
+        )
+        self.seen_by = np.bincount(self.which.ravel(), minlength=len(p.rows) + 1)
+        self.rows = [
+            self.home(n, r)
+            for n, r in enumerate(p.rows, 1)
+            if self.land.contains(Point(r["x"], r["z"]))
+        ]
+        self.built = join(
+            [
+                Polygon(homes.corners([r["x"], r["z"], r["a"], r["deep"], r["front"]]))
+                for r in self.rows
+            ]
+        )
+        self.say(len(self.rows), "houses of the plan")
+
+    def home(self, n: int, r: dict) -> dict:
+        d = self.place.parts[r["part"]]
+        row = {**r, "n": n, "part": r["part"] + 1, "ridge": 1}
+        seen = self.seen_by[n] > 60  # else other houses hide it
+        roof, wall = self.inside_outline(row) if seen else (None, None)
+        plain = [
+            [round(min(255, v * r["light"])) for v in forms.rgb(d[k])]
+            for k in ("roof_color", "wall_color")
+        ]
+        return {**row, "roof": roof or plain[0], "wall": wall or plain[1]}
+
+    # ---- small things
+    def small(self) -> None:
+        p, here = self.place, self.land.buffer(-1)
+        self.things = [t for t in (*self.walls(), *self.domes()) if here.contains(Point(t["at"]))]
+        self.fence = np.zeros(self.w.shape, bool)
+        trees = [t for t in p.trees if here.contains(Point(t[:2]))]
+        self.trees = [t[:4] for t in trees if not t[4]]
+        self.forest = [t[:4] for t in trees if t[4]]
+        self.seen_trees = self.trees[:]
+        self.piers = [
+            [*(np.round(e, 1).tolist() for e in q["line"]), round(q["wide"], 1)]
+            for q in p.piers
+            if here.contains(LineString(q["line"]))
+        ]
+        self.boats = [
+            [
+                round(s["at"][0], 1),
+                round(s["at"][1], 1),
+                round(-math.radians(s["turn"]), 2),
+                round(s["long"] / 8.8, 2),
+                2,
+            ]
+            for s in p.ships
+            if here.contains(Point(s["at"]))
+        ]
+
+    def walls(self) -> list:
+        """All walls but the main one, in pieces."""
+        out, first = [], main_wall(self.place)
+        for w in self.place.walls:
+            if w is first:
+                continue
+            stuff = {"on": "stone", "color": w["color"]}
+            body = {
+                "shape": "body",
+                "at": [0, 0],
+                "h": w["high"],
+                "rows": 0,
+                "trim": False,
+                "wall": stuff,
+                "lid": stuff,
+            }
+            for piece in self.place.pieces(w):
+                a, b = np.array(piece.coords[0]), np.array(piece.coords[-1])
+                turn, long = math.atan2(*(b - a)[::-1]) + math.pi / 2, round(piece.length, 1)
+                part = {**body, "w": long, "d": w["thick"]}
+                out.append(
+                    _small("garden wall", (a + b) / 2, turn, [long, w["thick"], w["high"]], part)
+                )
+            for x, z, a, side, tall in w["towers"]:
+                part = {**body, "w": side, "d": side, "h": tall} | (
+                    {"sides": 16, "r": side / 2} if w["round"] else {}
+                )
+                out.append(_small("garden wall", (x, z), a, [side, side, tall], part))
+        return out
+
+    def domes(self) -> list:
+        """The domes on the flat roofs of ordinary houses."""
+        out = []
+        for r in self.rows:
+            if r["roof"] is not None and self.place.rows[r["n"] - 1]["roof"] == "dome":
+                size = 0.36 * min(r["front"], r["deep"])
+                part = {
+                    "shape": "dome",
+                    "at": [0, 0],
+                    "r": size,
+                    "h": size,
+                    "y": r["eave"],
+                    "color": _code(r["roof"]),
+                }
+                out.append(
+                    _small("dome", (r["x"], r["z"]), r["a"], [2 * size, 2 * size, size], part)
+                )
+        return out
+
+    # ---- streets
+    def streets(self, names: list) -> list:
+        """The streets of the plan with their names. Then the other long ways get one."""
+        out, lines = [], []
+        for s in self.place.streets:
+            line = s["line"].intersection(self.land)
+            if s["name"] and line.length > 10:
+                line = max(blocks.pieces(line, "LineString"), key=lambda q: q.length)
+                points = [[round(float(v), 1) for v in q] for q in line.segmentize(12).coords]
+                out.append({"name": s["name"], "line": points, "wide": round(s["wide"], 1)})
+                lines.append(line.buffer(9))
+        known, free = join(lines), [n for n in names if n not in {s["name"] for s in out}]
+        more = super().streets([str(i) for i in range(len(self.edges))])
+        more = [
+            s
+            for s in more
+            if (q := LineString(s["line"])).difference(known).length > 0.7 * q.length
+        ]
+        return out + [{**s, "name": n} for s, n in zip(more, free, strict=False)]
+
+
+def _code(color: Any) -> str:
+    return "#" + "".join(f"{int(v):02x}" for v in color)
+
+
+def _small(kind: str, at: Any, turn: float, size: list, part: dict) -> dict:
+    return {
+        "kind": kind,
+        "at": [round(float(v), 1) for v in at],
+        "a": round(float(turn), 4),
+        "size": [round(float(v), 1) for v in size],
+        "parts": [{k: round(v, 2) if isinstance(v, float) else v for k, v in part.items()}],
+    }

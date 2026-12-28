@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from city import HIGH, LAND
 from city.clean import MODEL
 from city.orders import OrderError, Orders, png, result
 
@@ -36,13 +37,10 @@ FORM = {
     "required": ["kind"],
     "properties": {"kind": {"type": "string", "enum": list(KINDS)}},
 }
-TEXT = """This picture shows a place or a land. Paint it again as one real landscape: the same place, seen from high above at an angle, like from a balloon. The view looks down at about 40 degrees, so that each building shows its roof and its front.
+TEXT = f"""This picture shows a place or a land. Paint it again as one real landscape: the same place, {HIGH}
 
 Position: each place stays where it is in this picture. What is left stays left, and what is at the top stays at the top. The coast, rivers, roads and bridges keep their course.
-Size: all things have their true size next to each other, as if one could walk from each place to the next one in a few minutes. A symbol becomes the real thing. A castle has walls, towers and a gate, and is five to eight times as high as a house. A town has 20 to 50 separate small houses with visible roofs and fronts, with lanes and a square between them. A harbor has piers and ships. A forest is closed and has very many trees. A mountain is bare rock and higher than the castle.
-Ground: land and water fill the picture up to all four edges. No sky, no horizon, no clouds, no fog, no frame, no paper, no border.
-Style: the same way of drawing and the same colors as in this picture, in clear daylight.
-Do not write anything: no letters, no labels, no numbers, no banners, no compass, no legend. No people and no monsters."""
+{LAND.format(style="the same way of drawing and the same colors as in this picture")}"""
 NAMED = "\n\nThese places are known by name. Each one must be there, at its position, and easy to recognize:\n"
 
 

@@ -94,3 +94,18 @@ it("links to the ready place and tells Play about it", async () => {
   expect(screen.getByRole("link", { name: "Walk in it" }).getAttribute("href")).toBe("/walk/city_1");
   expect(onBuilt).toHaveBeenLastCalledWith({ nodeId: "node1", cityId: "city_1" });
 });
+
+it("says that a place has a plan, and shows its map from above, before and after the build", async () => {
+  const quote = { expected_usd: "0.16", max_usd: "0.32", planned: true };
+  current = view({ quote });
+  await show();
+  await click("Walk in this place");
+  expect(screen.getByText(/planned in meters before it was painted/)).toBeTruthy();
+  const map = () => screen.getByRole("link", { name: "Map from above" }).getAttribute("href");
+  expect(map()).toBe("/api/sessions/world/city/map?node=node1");
+  await click("Build it");
+  current = view({ quote, place: place({ state: "ready" }) });
+  await wait(4_000);
+  expect(screen.getByRole("link", { name: "Walk in it" })).toBeTruthy();
+  expect(map()).toBe("/api/sessions/world/city/map?node=node1");
+});

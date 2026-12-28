@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -39,8 +40,10 @@ PACKAGES = ("numpy", "scipy", "shapely", "skimage", "cv2")
 KEYS = ("FAL_KEY", "OPENROUTER_API_KEY")
 TYPES = {"json": "application/json", "bin": "application/octet-stream", "jpg": "image/jpeg", "glb": "model/gltf-binary"}
 FILE = re.compile(r"[a-z0-9-]{1,40}\.(json|bin|jpg|glb)")
+SIGN = re.compile(r"^[0-9a-f]{64}$")
 LONGEST = 2048  # points of the longer side. A larger picture costs more and shows no more
 MAX_USD = Decimal("2.00")
+ENLARGE_USD = 0.08  # for each started megapixel of the picture
 
 BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
 Share = Annotated[float, Field(ge=0, le=1)]
@@ -63,12 +66,28 @@ def _why_off() -> str | None:
     return None
 
 
+def able() -> bool:
+    """This server can plan and build places. In the free test stack too, where no key is needed."""
+    return _why_off() is None and not missing_packages()
+
+
 # --- The folder of a place --------------------------------------------------
 
 
 def _folder(build_id: str) -> Path:
     root = Path(os.environ.get("CITY_BUILDS_DIR") or HERE / ".city-builds")
     return root / build_id
+
+
+def plans() -> Path:
+    """The plans of the places that were planned before somebody painted them (planned_place.py)."""
+    return _folder("plans")
+
+
+def plan_of(sign: str) -> Path | None:
+    """The plan of the picture with this SHA-256."""
+    folder = plans() / sign
+    return folder if SIGN.fullmatch(sign) and (folder / "draft.json").exists() else None
 
 
 def _known(build_id: str) -> Path:
@@ -171,6 +190,7 @@ class Order(BaseModel):
 class Size(BaseModel):
     width: int = Field(ge=1, le=20_000)
     height: int = Field(ge=1, le=20_000)
+    sha256: str = Field(default="", max_length=64)
 
 
 def _picture(value: str) -> tuple[Image.Image, str]:
@@ -206,6 +226,8 @@ def _write_job(folder: Path, image: Image.Image, sign: str, body: Order) -> None
     if not (folder / "city.png").exists():
         image.save(folder / "city.png")
     (folder / "picture.sha256").write_text(sign)
+    if plan := plan_of(sign):
+        shutil.copy(plan / "draft.json", folder)
     job = {
         "id": folder.name,
         "name": body.name.strip(),
@@ -246,11 +268,22 @@ def capabilities() -> dict[str, object]:
 
 
 @router.post("/quote")
-def quote(size: Size) -> dict[str, str]:
-    """What a build usually costs, and the most that it may cost. Measured on real builds: $0.86 to $1.45."""
+def quote(size: Size) -> dict[str, str | bool]:
+    """What a build usually costs, and the most that it may cost. Measured on real builds: $0.86 to $1.45. A place with a plan only needs a larger copy of its picture."""
     shrink = min(1.0, LONGEST / max(size.width, size.height))
     megapixels = size.width * size.height * shrink**2 / 1e6
-    return {"expected_usd": f"{0.9 + 0.2 * megapixels:.2f}", "max_usd": f"{MAX_USD:.2f}"}
+    planned = plan_of(size.sha256) is not None
+    usual = ENLARGE_USD * math.ceil(megapixels) if planned else 0.9 + 0.2 * megapixels
+    most = min(MAX_USD, Decimal(f"{2 * usual:.2f}")) if planned else MAX_USD
+    return {"expected_usd": f"{usual:.2f}", "max_usd": f"{most:.2f}", "planned": planned}
+
+
+@router.get("/plans/{sign}/map")
+def map_from_above(sign: Annotated[str, InPath(pattern=SIGN.pattern)]) -> FileResponse:
+    plan = plan_of(sign)
+    if not plan:
+        raise HTTPException(404, "This picture has no plan.")
+    return FileResponse(plan / "above.jpg", media_type="image/jpeg")
 
 
 @router.put("/builds/{build_id}", status_code=202)

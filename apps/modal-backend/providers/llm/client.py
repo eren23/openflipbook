@@ -653,7 +653,8 @@ async def _create_with_retry(
     Gemini/OpenRouter web-search path; one flaky upstream request shouldn't fail
     the whole generation. Retries timeouts / rate-limits / connection / 5xx with
     backoff; re-raises anything else (incl. BadRequestError) immediately so the
-    tier-downgrade ladder still works.
+    tier-downgrade ladder still works. A call with its own `timeout` is a long
+    paid answer: when it comes too late, it is not asked for again.
     """
     last: Exception | None = None
     for attempt in range(max_retries + 1):
@@ -661,7 +662,8 @@ async def _create_with_retry(
             return await client.chat.completions.create(**kwargs)
         except _TRANSIENT_LLM_ERRORS as err:
             last = err
-            if attempt == max_retries:
+            too_late = "timeout" in kwargs and isinstance(err, APITimeoutError)
+            if attempt == max_retries or too_late:
                 break
             delay = base_delay * (2**attempt)
             _llm._safe_log(
@@ -724,8 +726,11 @@ async def _run_json_rung(
     schema: dict[str, Any] | None,
     schema_name: str,
     extra_body: dict[str, Any] | None,
+    timeout_s: float | None = None,
 ) -> tuple[dict[str, Any], Any]:
     kw = _rung_kwargs(rung, schema, schema_name)
+    if timeout_s is not None:
+        kw["timeout"] = timeout_s
     call_messages = (
         _with_json_hint(messages, _JSON_ONLY_HINT) if rung == "prompt" else messages
     )
@@ -764,6 +769,7 @@ async def _complete_json(
     extra_body: dict[str, Any] | None = None,
     span_ctx: dict[str, Any] | None = None,
     response_sink: list[Any] | None = None,
+    timeout_s: float | None = None,
 ) -> dict[str, Any]:
     """Issue a chat completion and return parsed JSON, degrading gracefully.
 
@@ -784,6 +790,7 @@ async def _complete_json(
     `response_sink`, when provided, receives the final raw response object so a
     caller that needs more than the parsed JSON (e.g. the planner reading
     OpenRouter citation annotations) can reach it without changing the return.
+    `timeout_s` replaces LLM_REQUEST_TIMEOUT_S for one long answer.
     """
     client = _llm._client()
     tier, attempts = _plan_tier_attempts(model, schema)
@@ -804,6 +811,7 @@ async def _complete_json(
                 schema=schema,
                 schema_name=schema_name,
                 extra_body=eb,
+                timeout_s=timeout_s,
             )
             _record_completion_meta(span_ctx, response_sink, response)
             return parsed

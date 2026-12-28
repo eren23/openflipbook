@@ -57,9 +57,9 @@ def find(folder: Path, orders: Orders, key: str, what: str, across: int) -> list
         f = folder / "tiles" / f"{across}-{n}.jpg"
         if not f.exists():
             piece = big.crop(b)
-            piece.resize((SIDE, round(SIDE * piece.height / piece.width)), Image.LANCZOS).save(
-                f, quality=92
-            )
+            piece.resize(
+                (SIDE, round(SIDE * piece.height / piece.width)), Image.Resampling.LANCZOS
+            ).save(f, quality=92)
         orders.order(
             f"{key}-{n}",
             "fal-ai/sam-3-1/image",

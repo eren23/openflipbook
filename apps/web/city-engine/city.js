@@ -31,8 +31,8 @@ import { clock, light, SKIES, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { FLAT, floors, slopes } from "./floors.mjs";
-import { facing, lookout } from "./landing.mjs";
-import { apart, better, first, groups, linear, usual } from "./tune.mjs";
+import { ahead, facing, LEAST, lookout } from "./landing.mjs";
+import { apart, fit, groups, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
 
@@ -94,6 +94,7 @@ const U = {
   mead: v3(1, 1, 1),
   crag: v3(0.3, 0.27, 0.23),
   peaks: { value: 0 },
+  dry: { value: 0 },
   puffs: v3(1, 1, 1),
   soft: v3(1, 1, 1),
   leafs: v3(1, 1, 1),
@@ -289,7 +290,8 @@ async function match(seen) {
     up = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) up.set(seen.subarray(y * w, (y + 1) * w), (h - 1 - y) * w);
   const of = groups(up),
-    look_ = (m) => {
+    { m, got } = await fit(city, want, async (m) => {
+      await pause();
       tuned(m);
       const rgba = colors(w, h);
       return Object.fromEntries(
@@ -297,19 +299,8 @@ async function match(seen) {
           .filter((n) => of[n].length > 60)
           .map((n) => [n, usual(rgba, of[n])]),
       );
-    };
-  let m = first(city);
-  if (want.water) {
-    const c = linear(want.water),
-      top = Math.max(...c);
-    m.hold = c.map((v) => v / top);
-  }
-  let got = look_(m);
-  for (let r = 0; r < 6; r++) {
-    m = better(m, want, got, city);
-    got = look_(m);
-    await pause();
-  }
+    });
+  tuned(m);
   stats.apart = apart(want, got);
   stats.got = got;
   resize();
@@ -1173,8 +1164,13 @@ function front(m) {
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !free(x, z)) continue;
       const lost = Math.max(0, m.high - land.height(x, z) - EYE - d * Math.tan(UP + half())); // metres of its top that you cannot see
+      const near = LEAST - ahead(free, x, z, -a); // right before its wall you see only the wall
       const w =
-        sight(x, z, cx + Math.sin(a) * m.r * 0.7, cz + Math.cos(a) * m.r * 0.7) * 9 + Math.abs(d - far) + Math.abs(a) * 26 + lost * 3;
+        sight(x, z, cx + Math.sin(a) * m.r * 0.7, cz + Math.cos(a) * m.r * 0.7) * 9 +
+        Math.abs(d - far) +
+        Math.abs(a) * 26 +
+        lost * 3 +
+        near * 6;
       if (w < low) {
         low = w;
         best = [x, z];
@@ -2218,6 +2214,7 @@ async function start() {
     U.beach.value = q.beach ?? 0;
     U.cobble.value = q.cobbles ?? 1;
     U.rocks.value = q.rocks ?? 0;
+    U.dry.value = q.dry ?? 0;
     U.damp.value = q.damp ?? 1;
     if (q.paving) U.pave.value.fromArray(tint(q.paving).map((c, i) => c / [0.12, 0.11, 0.1][i]));
     if (q.meadow) U.mead.value.fromArray(q.meadow);

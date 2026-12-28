@@ -36,6 +36,7 @@ class PagePlan:
     prompt: str
     facts: list[str]
     sources: list[Citation]
+    place: bool = False  # a typed place: its picture is the land itself, and `facts` are its landmarks
 
 
 PLAN_SCHEMA: dict[str, Any] = {
@@ -47,6 +48,30 @@ PLAN_SCHEMA: dict[str, Any] = {
     },
     "required": ["page_title", "prompt"],
 }
+FIRST_PAGE_SCHEMA: dict[str, Any] = {
+    **PLAN_SCHEMA,
+    "properties": {"place": {"type": "boolean"}, **PLAN_SCHEMA["properties"]},
+    "required": ["place", *PLAN_SCHEMA["required"]],
+}
+_FIRST_PAGE = (
+    "First decide if the query names or describes a PLACE that one could visit: a "
+    "town, harbor, castle, island, valley, kingdom, park, station or planet. A "
+    "question, a process, a thing, a person, an event or an idea is no place, also "
+    "when a place is mentioned in it. Add the key `place` (true or false) to the "
+    "JSON.\n"
+    "If `place` is true, design no explainer page. Design the land itself, seen "
+    "from high above, because people will walk in it later. prompt: <=150 words: "
+    "its 6 to 10 landmarks and where each one stands in the picture (left, middle, "
+    "right, back, front), the roads, coast or river that connect them, the "
+    "material and color of the walls and roofs of its ordinary houses, the season, "
+    "and one art medium. A landmark is a building or a natural thing that stands "
+    "still. Each one is there once and looks different from the others. A large "
+    "land like a kingdom or a planet becomes one compact land with one town, so "
+    "that one can walk from each landmark to the next one. A well-known place "
+    "keeps what makes it recognizable. No creatures, no persons and no lettering. "
+    "facts: the landmarks, each as `name: what it looks like, in <=10 words`.\n"
+    "If `place` is false: "
+)
 
 
 def _spatial_anchor_clause(render_mode: str | None, surroundings: str | None) -> str:
@@ -154,6 +179,7 @@ _PLAN_USER_CLOSERS: dict[str, str] = {
         "Draw the containing frame with the source as a small central "
         "sub-region. Keep the same art medium; readable at 1280x720."
     ),
+    "first_page": "Design the first picture.",
 }
 _DEFAULT_PLAN_USER_CLOSER = (
     "Design the illustrated page. Keep the layout readable at 1280x720."
@@ -211,7 +237,8 @@ def _build_plan_system_prompt(
     world_context: list[dict[str, Any]] | None,
     surroundings: str | None,
 ) -> str:
-    system_parts = [_render_base_instruction(rmode, label_free=label_free)]
+    base = _render_base_instruction(rmode, label_free=label_free)
+    system_parts = [_FIRST_PAGE + base if rmode == "first_page" else base]
     domain_clause = _domain_lock_clause(parent_title, parent_query, subject_context)
     if domain_clause:
         system_parts.append(domain_clause)
@@ -360,7 +387,7 @@ async def plan_page(
                 _system_message(system),
                 {"role": "user", "content": user},
             ],
-            schema=PLAN_SCHEMA,
+            schema=FIRST_PAGE_SCHEMA if rmode == "first_page" else PLAN_SCHEMA,
             schema_name="page_plan",
             temperature=0.7,
             # 900 was sized for gemini-3-flash-preview; 3.7-flash pretty-prints
@@ -380,7 +407,13 @@ async def plan_page(
         else []
     )
     sources = _extract_citations(response_sink[0]) if response_sink else []
-    return PagePlan(page_title=page_title, prompt=prompt, facts=facts, sources=sources)
+    return PagePlan(
+        page_title=page_title,
+        prompt=prompt,
+        facts=facts,
+        sources=sources,
+        place=rmode == "first_page" and parsed.get("place") is True,
+    )
 
 
 def _world_size_hint(entry: dict[str, Any]) -> str:

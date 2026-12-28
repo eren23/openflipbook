@@ -12,6 +12,8 @@ export type WaterfallStage =
   | "click_resolved"
   | "planning"
   | "generating_image"
+  | "planning_place"
+  | "painting_place"
   | "draft"
   | "verifying"
   | "final"

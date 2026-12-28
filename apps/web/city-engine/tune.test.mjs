@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEAN } from "./rules.mjs";
-import { apart, better, BRIGHT, DARK, first, groups, LEAVES, linear, MEADOW, painted, undo, usual } from "./tune.mjs";
+import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, MEADOW, painted, undo, usual } from "./tune.mjs";
 
 const curve = (v) => {
   const y = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081),
@@ -35,11 +35,7 @@ const page = (m, city = CITY) => {
     1: at([0.2, 0.2, 0.2], m.bodies[1], 0.7),
   };
 };
-const run = (want, city = CITY, rounds = 6) => {
-  let m = first(city);
-  for (let r = 0; r < rounds; r++) m = better(m, want, page(m, city), city);
-  return m;
-};
+const run = async (want, city = CITY, show = page) => (await fit(city, want, (m) => show(m, city))).m;
 
 test("the tone curve and its way back belong together", () => {
   for (const c of [
@@ -49,7 +45,7 @@ test("the tone curve and its way back belong together", () => {
   ])
     undo(c).forEach((v, i) => assert.ok(Math.abs(curve(v) - c[i]) < 0.6));
 });
-test("the city gets the colors of the painting", () => {
+test("the city gets the colors of the painting", async () => {
   const want = {
       walls: [178, 160, 130],
       roofs: [170, 105, 70],
@@ -60,21 +56,35 @@ test("the city gets the colors of the painting", () => {
       0: [150, 130, 105],
       1: [120, 118, 112],
     },
-    m = run(want);
+    m = await run(want);
   assert.ok(apart(want, page(m)) < 6, "still " + apart(want, page(m)));
 });
-test("what nobody measured keeps its usual color, and a body that nobody saw gets the brightness of the others", () => {
-  const m = run({ walls: [178, 160, 130], roofs: [170, 105, 70], 0: [150, 130, 105], 1: [120, 118, 112] });
+test("what nobody measured keeps its usual color, and a body that nobody saw gets the brightness of the others", async () => {
+  const m = await run({ walls: [178, 160, 130], roofs: [170, 105, 70], 0: [150, 130, 105], 1: [120, 118, 112] });
   for (const n of ["sand", "meadow", "green", "flags", "water"]) assert.deepEqual(m[n], [1, 1, 1], n);
   const mid = (b) => Math.exp(b.reduce((s, v) => s + Math.log(v), 0) / 3),
     [a, b, c] = m.bodies.map(mid);
   assert.ok(c > 0.5 * Math.min(a, b) && c < 2 * Math.max(a, b), [a, b, c].join(" "));
   assert.ok(m.light > 0.05 && m.light < 3, "light " + m.light);
 });
-test("pale roofs on paper are not brighter than their picture can be", () => {
+test("pale roofs on paper are not brighter than their picture can be", async () => {
   const city = { ...CITY, houses: CITY.houses.map((h) => [...h.slice(0, 11), [230, 210, 170], [235, 220, 185]]) },
-    m = run({ roofs: [228, 208, 168] }, city);
+    m = await run({ roofs: [228, 208, 168] }, city);
   assert.ok(Math.max(...linear([230, 210, 170]).map((v, i) => (v / MEAN.tiles[i]) * m.roofs[i])) < 1.61);
+});
+test("a material that the page does not show at its points keeps its usual color, and the others still get theirs", async () => {
+  const want = { walls: [178, 160, 130], roofs: [170, 105, 70], leaves: [114, 125, 73], flags: [233, 218, 190], paving: [160, 145, 120] },
+    show = (m, city) => ({ ...page(m, city), leaves: [160, 180, 101], flags: [226, 209, 165] }), // sand between palms, and people on a square
+    m = await run(want, CITY, show);
+  assert.deepEqual(
+    [m.leaves, m.flags],
+    [
+      [1, 1, 1],
+      [1, 1, 1],
+    ],
+  );
+  const got = page(m);
+  for (const n of ["walls", "roofs", "paving"]) want[n].forEach((v, i) => assert.ok(Math.abs(v - got[n][i]) < 8, n + " " + got[n]));
 });
 test("points belong to their material, and the usual color is the one of the brighter part", () => {
   const seen = Uint8Array.from([0, 1, 1, 1, 1, 2, DARK, BRIGHT, 7, 9, LEAVES, MEADOW]),

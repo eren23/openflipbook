@@ -51,7 +51,9 @@ def pointers(before: Image.Image, after: Image.Image) -> np.ndarray:
 
 def mixed(old: Image.Image, new: Image.Image, share: np.ndarray) -> Image.Image:
     """The new picture where share is 1."""
-    a, b = (np.asarray(p, np.float32) for p in (old, new.resize(old.size, Image.LANCZOS)))
+    a, b = (
+        np.asarray(p, np.float32) for p in (old, new.resize(old.size, Image.Resampling.LANCZOS))
+    )
     out = a + (b - a) * np.minimum(1, share)[..., None]
     return Image.fromarray(out.clip(0, 255).astype(np.uint8))
 
@@ -80,7 +82,9 @@ def clean(folder: Path, orders: Orders) -> float:
     )
     got = Image.open(result(folder, "clean", "*.png")).convert("RGB")
     done = mixed(big, got, m)
-    lines = Image.fromarray(pointers(done.resize(got.size, Image.LANCZOS), got)).convert("L")
-    done = mixed(done, got, np.asarray(lines.resize(big.size, Image.BILINEAR)) / 255)
+    lines = Image.fromarray(pointers(done.resize(got.size, Image.Resampling.LANCZOS), got)).convert(
+        "L"
+    )
+    done = mixed(done, got, np.asarray(lines.resize(big.size, Image.Resampling.BILINEAR)) / 255)
     done.save(folder / "clean-4x.png")
     return float((m > 0.5).mean())

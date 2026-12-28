@@ -1,6 +1,7 @@
 // Where you stand and what you look at after a tap on the ground.
 const ROOM = 14, // metres to the wall that you look at
-  LEAST = 8; // nearer than this you would only see stone
+  LEAST = 8; // nearer than this you only see stone
+export { LEAST };
 
 // Before the landmark at [mx, mz]: the place and the turn of your head, or null without room. You go back from its wall, straight away from it
 export function facing(free, step, x, z, mx, mz) {
@@ -12,6 +13,13 @@ export function facing(free, step, x, z, mx, mz) {
   while (wall < ROOM && clear(wall, wall + 1)) wall++;
   while (wall + back < ROOM && clear(-back, -back - 1)) back++;
   return wall + back < LEAST ? null : [...at(-back), a];
+}
+
+// Metres of free ground in the direction of your eyes. Nobody counts farther than LEAST
+export function ahead(free, x, z, yaw) {
+  let d = 0;
+  while (d < LEAST && free(x + Math.sin(yaw) * (d + 0.5), z - Math.cos(yaw) * (d + 0.5))) d += 0.5;
+  return d;
 }
 
 // Elsewhere you look along the longest free view, if possible away from the painter, and not into the next tree

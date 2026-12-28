@@ -113,7 +113,7 @@ import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
 import { usePlayGenerate } from "@/app/play/_hooks/usePlayGenerate";
 import { usePlayImageInteractions } from "@/app/play/_hooks/usePlayImageInteractions";
 import { usePlayPrecompute } from "@/app/play/_hooks/usePlayPrecompute";
-import { usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUploadsAndEdits";
+import { typedQuery, usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUploadsAndEdits";
 import { usePlayWorldActions } from "@/app/play/_hooks/usePlayWorldActions";
 
 export default function PlayPage() {
@@ -1072,20 +1072,8 @@ export default function PlayPage() {
     const q = params.get("q")?.trim();
     if (!q) return;
     autoSubmittedRef.current = true;
-    void generate({
-      query: q,
-      aspect_ratio: "16:9",
-      web_search: true,
-      session_id: sessionId,
-      current_node_id: "",
-      mode: "query",
-      image_tier: imageTier,
-      ...loopWire,
-      ...(devModel ? { image_model: devModel } : {}),
-      output_locale: resolveOutputLocale(outputLocale),
-      ...(styleAnchor ? { session_style_anchor: styleAnchor.style } : {}),
-    });
-  }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor]);
+    void generate(typedQuery({ query: q, sessionId, page: null, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled, worldDomLabels }));
+  }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled, worldDomLabels]);
 
   // The owner's way out of a failed check: lift the mark and save that on the page.
   const waiveCheck = useCallback(() => {
@@ -1746,7 +1734,7 @@ export default function PlayPage() {
                 />
               )}
 
-            {phase === "generating" && <GeneratingBanner statusMsg={statusMsg} />}
+            {phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
 
             {phase === "ready" &&
               localizeStatus?.status === "failed" &&
@@ -1801,7 +1789,8 @@ export default function PlayPage() {
                 style={editFormStyle}
               />
             ) : (
-              <TapHint text={t.tapHint} />
+              // While a page is made, a tap does nothing, and the banner needs this room.
+              phase !== "generating" && <TapHint text={t.tapHint} />
             )}
           </div>
             {/* On phones, wrapped controls must not cover the tappable map.

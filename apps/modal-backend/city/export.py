@@ -88,6 +88,7 @@ class Export:
             "haze": 1.0,
             "mist": hexa(far),
             "fields": 30,
+            "dry": int(place["outside"] == "desert"),
         }
         a, b = self.two(("water",))
         if np.abs(a - b).mean() > 9:
@@ -243,10 +244,11 @@ class Export:
             return [[round(float(x), 1), round(float(y), 1)] for x, y in pts]
 
         scene, walls = self.scene()
-        c, usual = w.data["camera"], np.median([r["roof"] for r in self.rows if r["roof"]], 0)
+        c, usual = w.data["camera"], self.usual()
 
-        def calm(v):
-            return v and [int(k) for k in (usual * (np.maximum(v, 1) / usual) ** 0.7).round()]
+        def calm(v, part):
+            u = usual.get(part, usual[None])
+            return v and [int(k) for k in (u * (np.maximum(v, 1) / u) ** 0.7).round()]
 
         def line(r):
             return [
@@ -261,7 +263,7 @@ class Export:
                 r["ridge"],
                 round(r["eave"] * 100),
                 round(r["rise"] * 100),
-                calm(r["roof"]),
+                calm(r["roof"], r["part"]),
                 r["wall"],
             ]
 
@@ -284,10 +286,10 @@ class Export:
 
         styles = json.loads(Path(__file__).with_name("styles.json").read_text())
 
-        def style(n):
-            return walls_of(
-                {**styles["plain"], **styles.get(n, styles["old town"])}, w.place["house_walls"]
-            ) | ({"pitch": [0, 0], "flat": True} if w.flat else {})
+        def style(n, flat=w.flat, words=w.place["house_walls"]):
+            return walls_of({**styles["plain"], **styles.get(n, styles["old town"])}, words) | (
+                {"pitch": [0, 0], "flat": True} if flat else {}
+            )
 
         names = w.plan.get("names", {})
 
@@ -299,7 +301,10 @@ class Export:
             "ground": frame,
             "hills": [],
             "districts": [
-                {"name": p["name"], "look": {**style(p["look"]), "bright": 0, "thatch": 0}}
+                {
+                    "name": p["name"],
+                    "look": {**style(p["look"], *p.get("own", ())), "bright": 0, "thatch": 0},
+                }
                 for p in self.parts
             ],
             "country": style("country"),
@@ -347,7 +352,7 @@ class Export:
             "piers": self.piers,
             "boats": self.boats,
             "sails": [],
-            "streets": streets(self.nodes, self.edges, names.get("streets", [])),
+            "streets": self.streets(names.get("streets", [])),
             "squares": [
                 {"name": s["name"], "line": r1(s["shape"].exterior.coords[:-1])}
                 for s in self.squares
@@ -387,10 +392,10 @@ class Export:
             "painting": {k: c[k] for k in ("tilt", "fov", "width", "height", "distance")},
             "moved": view.moved(w.places, w.plan["things"]),
         }
-        w.big.resize((w.w * 3, w.h * 3), Image.LANCZOS).save(
+        w.big.resize((w.w * 3, w.h * 3), Image.Resampling.LANCZOS).save(
             out / "painting.jpg", quality=88, optimize=True
         )
-        floor, art = self.floor(flags), np.asarray(w.big.resize(w.size, Image.BOX))
+        floor, art = self.floor(flags), np.asarray(w.big.resize(w.size, Image.Resampling.BOX))
         data["painting"]["want"], seen = wanted(
             w.cam,
             art,
@@ -404,6 +409,18 @@ class Export:
         (out / "city.json").write_text(json.dumps(data, separators=(",", ":")))
         return data
 
+    def usual(self) -> dict:
+        """The usual color of the roofs, for each district with enough houses, and for the whole place."""
+        got: dict = {None: [r["roof"] for r in self.rows if r["roof"]]}
+        for r in self.rows:
+            if r["roof"]:
+                got.setdefault(r["part"], []).append(r["roof"])
+        return {k: np.median(v, 0) for k, v in got.items() if k is None or len(v) > 5}
+
+    def streets(self, names: list) -> list:
+        """The streets that have a name."""
+        return streets(self.nodes, self.edges, names)
+
     def terrain(self, out: Path) -> dict | None:
         """The heights of the mountains, for the painted land and for the land around it. The page adds them to its ground."""
         if not self.peaks:
@@ -414,14 +431,17 @@ class Export:
             math.ceil((b + hills.ROOM - a) / cell)
             for a, b in zip(zero[::-1], (z1, x1), strict=True)
         )
+        _raw(out / "terrain.bin", np.round(self.rises(zero, shape, cell) * 10).astype("<i2"))
+        return {"x": zero[0], "z": zero[1], "cell": cell, "step": 0.1, "wide": shape[1]}
+
+    def rises(self, zero: list, shape: tuple, cell: float) -> np.ndarray:
+        """Meters above the flat ground for each point of this grid."""
         more = hills.behind(self.land, self.peaks, np.random.default_rng(self.dice))
         level = self.w.shapes(self.level | self.under | self.fence, smooth=0.5, least=4)
         keep = join([level, self.water_, self.built, self.over, self.way.buffer(3)])
         rise = hills.heights(zero, shape, cell, [*self.peaks, *more], self.dice)
         fine = raster(keep, np.subtract(zero, cell / 2), (shape[0] * 4, shape[1] * 4), cell / 4)
-        rise = hills.flat(rise, fine.reshape(shape[0], 4, shape[1], 4).any((1, 3)), cell)
-        _raw(out / "terrain.bin", np.round(rise * 10).astype("<i2"))
-        return {"x": zero[0], "z": zero[1], "cell": cell, "step": 0.1, "wide": shape[1]}
+        return hills.flat(rise, fine.reshape(shape[0], 4, shape[1], 4).any((1, 3)), cell)
 
     def floors(self) -> np.ndarray:
         """Heights above the ground of the page. At a beach the ground goes down, and an islet stands in the water."""

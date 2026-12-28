@@ -1,0 +1,183 @@
+"""The bodies of a planned place, made of four-cornered faces in meters: what the painter's drawing shows, and what a visitor can walk around."""
+
+import math
+from collections.abc import Callable
+from itertools import pairwise
+from typing import NamedTuple
+
+import numpy as np
+
+from city import small
+from city.small import Faces, box, faces, join, ring, turned
+from city.woods import CROWN, FIR, HIGH, PALM, ROUND, SLIM
+
+TRUNK, DOOR = (112, 88, 66), (74, 58, 48)
+LEAVES = {ROUND: (112, 142, 76), SLIM: (78, 106, 72), PALM: (118, 146, 78), FIR: (72, 106, 80)}
+
+
+class Body(NamedTuple):
+    q: np.ndarray  # (n, 4, 3) corners
+    colors: np.ndarray  # (n, 3)
+    part: np.ndarray  # (n,) number of the part that each face belongs to
+
+
+def rgb(code: str) -> tuple:
+    c = str(code).lstrip("#")
+    try:
+        return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return (200, 180, 150)
+
+
+def _round(w: float) -> int:
+    """Corners of a round body."""
+    return 10 if w < 6 else 16 if w < 14 else 24
+
+
+def _gable(w: float, d: float, h: float, color: tuple) -> Faces:
+    turn, x, z = (0, w / 2, d / 2) if w >= d else (90, d / 2, w / 2)
+    ends = [[(s, 0, -z), (s, 0, z), (s, h, 0), (s, h, 0)] for s in (-x, x)]
+    sides = [[(-x, 0, s), (x, 0, s), (x, h, 0), (-x, h, 0)] for s in (-z, z)]
+    return turned(faces(ends + sides, color, (0, h / 3, 0)), turn)
+
+
+def _pyramid(w: float, d: float, h: float, color: tuple) -> Faces:
+    c = _foot(w, d)
+    top = (0, h, 0)
+    return faces(
+        [(a, b, top, top) for a, b in zip(c, c[1:] + c[:1], strict=True)], color, (0, h / 4, 0)
+    )
+
+
+def _arch(w: float, d: float, h: float, color: tuple) -> Faces:
+    r = min(0.3 * w, 0.42 * h)  # half of the opening
+    low = max(0.0, 0.86 * h - r)  # where its round part begins
+    a = np.linspace(0, math.pi, 9)
+    x, y = -r * np.cos(a), low + r * np.sin(a)
+    side = w / 2 - r
+    over, under = [], []
+    for i in range(8):
+        for z in (-d / 2, d / 2):
+            over.append([(x[i], y[i], z), (x[i + 1], y[i + 1], z), (x[i + 1], h, z), (x[i], h, z)])
+        ends = ((x[i], y[i]), (x[i + 1], y[i + 1]))
+        under.append([(*ends[k], s * d / 2) for k, s in ((0, -1), (1, -1), (1, 1), (0, 1))])
+    q, c = faces(under, color, (0, low, 0))
+    return join(
+        *(turned(box(side, d, 0, h, color), 0, s * (w - side) / 2) for s in (-1, 1)),
+        faces(over, color, (0, 0.9 * h, 0)),
+        (q[:, ::-1], c),  # these look into the opening
+        faces([[(-r, h, -d / 2), (r, h, -d / 2), (r, h, d / 2), (-r, h, d / 2)]], color, (0, 0, 0)),
+    )
+
+
+def _steps(w: float, d: float, h: float, color: tuple) -> Faces:
+    n = int(np.clip(round(h / 0.28), 2, 36))
+    up, deep = h / n, d / n
+    return join(
+        *(
+            turned(box(w, d - i * deep, i * up, (i + 1) * up, color), 0, 0, -i * deep / 2)
+            for i in range(n)
+        )
+    )
+
+
+FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
+    "box": lambda w, d, h, c: box(w, d, 0, h, c),
+    "gable": _gable,
+    "pyramid": _pyramid,
+    "arch": _arch,
+    "steps": _steps,
+    "cylinder": lambda w, _, h, c: join(
+        ring(_round(w), 0, h, 0.5, 0.5, c), ring(_round(w), h, h, 0.5, 0, c)
+    ),
+    "cone": lambda w, _, h, c: ring(_round(w), 0, h, 0.5, 0, c),
+    "dome": lambda w, _, h, c: small.dome(_round(w), 0, h, 0.5, c),
+}
+ROUNDS = ("cylinder", "cone", "dome")
+
+
+def _foot(w: float, d: float) -> list:
+    return [(-w / 2, 0, -d / 2), (w / 2, 0, -d / 2), (w / 2, 0, d / 2), (-w / 2, 0, d / 2)]
+
+
+def body(part: dict) -> Faces:
+    """One part, with its foot at height 0. One that hangs above the ground also has a lower side."""
+    w, d, h = (min(200.0, max(0.3, abs(float(v)))) for v in (*part["size"], 1, 1, 1)[:3])
+    form = part["form"] if part["form"] in FORMS else "box"
+    got = FORMS[form](w, d, h, rgb(part["color"]))
+    if form in ROUNDS:
+        got = got[0] * (w, 1, d), got[1]
+    if float(part["up"]) > 0.3 and form not in ("arch", "steps"):
+        color = rgb(part["color"])
+        low = (
+            ring(_round(w), 0, 0, 0.5, 0, color)[0] * (w, 1, d)
+            if form in ROUNDS
+            else np.array([_foot(w, d)])
+        )
+        got = join(got, faces(low, color, (0, 1, 0)))
+    return got
+
+
+def whole(mark: dict) -> Body:
+    """All parts of a landmark, turned, with its foot at height 0 around (0, 0)."""
+    got, part = [], []
+    for n, p in enumerate(mark["parts"]):
+        x, y = (*p["at"], 0, 0)[:2]
+        q, c = body(p)
+        one = np.add(_turn(q, float(p["turn"] or 0)), (x, max(0.0, float(p["up"])), -y))
+        got.append((one, c))
+        part.append(np.full(len(q), n))
+    q, c = join(*got)
+    return Body(_turn(q, float(mark["turn"])), c, np.concatenate(part))
+
+
+def _turn(q: np.ndarray, turn: float) -> np.ndarray:
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    x, z = q[..., 0], q[..., 2]
+    return np.stack([x * c + z * s, q[..., 1], z * c - x * s], -1)
+
+
+def slab(a: tuple, b: tuple, wide: float, low: float, high: float, color: tuple) -> Faces:
+    """A long box between two places on the ground: x, z."""
+    turn = -math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+    return turned(
+        box(math.dist(a, b), wide, low, high, color), turn, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    )
+
+
+def tower(side: float, high: float, color: tuple, rounded: bool) -> Faces:
+    if not rounded:
+        return box(side, side, 0, high, color)
+    return join(
+        ring(16, 0, high, side / 2, side / 2, color), ring(16, high, high, side / 2, 0, color)
+    )
+
+
+def gate(wide: float, thick: float, high: float, color: tuple) -> Faces:
+    return _arch(wide, thick, high, color)
+
+
+def house(row: dict, wall: tuple, roof: tuple) -> Faces:
+    """A plain house with a door. The painter gives it its windows."""
+    w, d, high = row["front"], row["deep"], row["eave"]
+    door = small.panes([(0, 0)], 1.3, 2.2, d / 2 + 0.05, DOOR)
+    if row["roof"] == "pitched":
+        return join(small.gable(w, d, high, row["rise"] * d / 2, wall, roof), door)
+    flat = join(box(w, d, 0, high, wall), box(w - 0.8, d - 0.8, high, high + 0.02, roof), door)
+    if row["roof"] == "dome":
+        r = 0.36 * min(w, d)
+        q, c = small.dome(10, 0, r, r, roof)
+        return join(flat, (np.add(q, (0, high, 0)), c))
+    return flat
+
+
+def grown(kind: int, size: float) -> Faces:
+    """A tree as the page draws it: its crown is a pile of rings (woods.CROWN)."""
+    high, color = HIGH[kind] * size, LEAVES[kind]
+    rings = [(y * high, r * high) for y, r in CROWN[kind]]
+    n = 7 if kind != ROUND else 9
+    low = max(0.0, rings[0][0] - 0.12 * high)
+    crown = [(low, 0.55 * rings[0][1]), *rings, (high, 0)]
+    trunk = ring(5, 0, rings[0][0] + 0.02, 0.035 * high + 0.1, 0.03 * high + 0.08, TRUNK)
+    sides = [ring(n, a, b, r, s, color) for (a, r), (b, s) in pairwise(crown)]
+    return join(trunk, *sides)

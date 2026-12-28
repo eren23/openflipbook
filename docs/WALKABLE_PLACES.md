@@ -1,13 +1,14 @@
 # Walk in a place
 
-Play can build a 3D place from one of its own pictures. You can walk in this place. The painting stays the source: from
-far away the place looks like the picture, and each building stands where the picture shows it.
+Play can build a 3D place from one of its own pictures. You can walk in this place. From far away the place looks like
+the picture, and each building stands where the picture shows it.
 
 ## Use it
 
-1. Type a place in Play and wait for the picture.
+1. Type a place in Play, for example "a desert city". The app shows a map from straight above first, and then the picture.
 2. Select **Walk in this place** below the picture. The app shows the usual price and the maximum price.
-3. Select **Build it**. A build usually takes 8 to 15 minutes. You can use Play or close the tab during the build.
+3. Select **Build it**. A place that you typed takes about one minute. Another picture takes 8 to 15 minutes. You can use
+   Play or close the tab during the build.
 4. Select **Walk in it**.
 
 To fly to one place, right-click it in the picture and select **Fly there**. This works for each point of the picture
@@ -27,10 +28,34 @@ The place shows the picture first. Click a building to land in front of it, or s
 
 To go into a house, walk up to its door.
 
+## A typed place has a plan first
+
+The app does not let a painter invent the place. It works in this order:
+
+1. **Plan.** A language model writes the place as numbers in meters: land, water, hills, walls, streets, squares and
+   districts, and each special building with its position, size and height.
+2. **Check.** The app moves buildings out of the water, away from streets and away from each other. It connects each
+   special building to a street.
+3. **Map from above.** The app draws the plan from straight above. You see this map while the painter works.
+4. **Drawing.** The app draws the same plan at an angle, with each house, tree and wall.
+5. **Painting.** An image model paints over this drawing. The app compares the painting with the drawing. If things moved,
+   the app orders the painting one more time.
+6. **Walk.** The 3D place comes from the same plan. So nothing has to be guessed from the picture.
+
+The app also knows each special building in the picture from the plan. It does not have to look for them.
+
+A plan needs the settings of the builder (see below) and the usual picture shape 16:9. The **Fast** preset and an image
+model of your own choice have no plan. If a step fails, or if both paintings moved things, the picture still arrives.
+Then **Walk in this place** builds the place from the picture, as for all other pictures.
+
 ## Price
 
-One place usually costs $0.90 to $1.50. The app never spends more than the maximum that it shows. The backend reads the
-live price before each order. It writes each order to disk before it sends the order. If an answer gets lost, the app counts
+| Place | Picture | Walk | Maximum for the walk |
+| --- | --- | --- | --- |
+| Typed, with a plan | about $0.21 | $0.16 | $0.32 |
+| Any other picture | the usual price | $0.90 to $1.50 | $2.00 |
+
+The app never spends more than the maximum that it shows. The backend reads the live price before each order. It writes each order to disk before it sends the order. If an answer gets lost, the app counts
 that order as paid. **Go on** can send it one more time, but only inside the same maximum.
 
 You can stop a build. **Go on** continues it later. The app keeps the finished steps and does not pay for them again.
@@ -40,7 +65,7 @@ while the build runs, and the real cost after that.
 
 ## Which pictures work
 
-The builder needs one whole place, painted from above at an angle. A model looks at the picture first. If the picture is a
+This part is about pictures without a plan. The builder needs one whole place, painted from above at an angle. A model looks at the picture first. If the picture is a
 map or shows the place in another way, the builder orders one new picture. The new picture shows the same place as a
 landscape, with the same things at the same positions. This order costs about $0.08 and is part of the maximum price.
 Play keeps your picture. The page that you walk in shows the new one, and **Fly there** finds the same place in it.
@@ -68,7 +93,8 @@ Play keeps your picture. The page that you walk in shows the new one, and **Fly 
 ## How it works
 
 The builder is the Python package `apps/modal-backend/city`. It runs as its own process: `python -m city <folder>`.
-Each step writes a file. A second run does only the steps that have no file.
+Each step writes a file. A second run does only the steps that have no file. A place with a plan needs only one order,
+for a larger copy of the painting, and the last step. Another picture needs all steps:
 
 | Step | What it does | Model |
 | --- | --- | --- |
@@ -85,6 +111,10 @@ Each step writes a file. A second run does only the steps that have no file.
 The page that shows the place is `apps/web/city-engine`. It has no code for a single place. It reads the files of the
 place, and it makes the houses, rooms, people, light and sound in the browser.
 
+`apps/modal-backend/providers/planned_place.py` plans and paints a typed place. `python -m city.sketch <folder>` draws the
+plan and checks the painting. The plan stays in the work folder of the builder, in `plans/`. The name of its folder is the
+SHA-256 of the picture.
+
 `apps/modal-backend/providers/city_build.py` starts, stops and reports builds. `apps/web/lib/city-build.ts` asks for
 consent, reserves the money, and copies the finished files to the picture store.
 
@@ -93,19 +123,24 @@ consent, reserves the money, and copies the finished files to the picture store.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CITY_DAILY_CAP_USD` | `4` | Limit for all builds of one day |
-| `CITY_BUILDER` | on | `0` hides the button and refuses new builds |
-| `CITY_BUILDS_DIR` | `apps/modal-backend/.city-builds` | Work folder of the backend. Keep it, because it holds the paid answers |
+| `CITY_BUILDER` | on | `0` hides the button and refuses new builds. Typed places get no plan |
+| `CITY_BUILDS_DIR` | `apps/modal-backend/.city-builds` | Work folder of the backend. Keep it, because it holds the plans and the paid answers |
+| `PLAN_PLACES_FIRST` | on | `false` paints typed places from the text alone |
+| `PLACE_PLANNER_MODEL` | `anthropic/claude-sonnet-5.6` | Writes the plan |
+| `PLACE_PAINTER_MODEL` | `google/nano-banana-3/edit` | Paints over the drawing |
 
 A local backend needs the packages in `apps/modal-backend/requirements-city.txt`. The Docker image has them.
 
 ## Test it without keys
 
-`make demo-mock` starts the app without keys. Its builder does the real steps with a small made-up harbor town
-(`apps/modal-backend/city/small.py`). The answers of the models are ready, so nothing is sent and nothing costs money.
+`make demo-mock` starts the app without keys. Type `a small harbor town` in Play. This place has a ready plan
+(`apps/modal-backend/city/reed-bank.json`), and its drawing is also the painting. For another picture, the builder does
+all steps with a small made-up town (`apps/modal-backend/city/small.py`). The answers of the models are ready, so nothing
+is sent and nothing costs money.
 
 ```bash
 cd apps/modal-backend
-pytest tests/city tests/test_city_build.py       # the builder: the measures of the small town are known
+pytest tests/city tests/test_city_build.py tests/test_planned_place.py   # the measures of both towns are known
 python -m city.mock .city-builds/small           # makes the small town
 pnpm --filter @openflipbook/web test:city        # the page that shows the place
 ```

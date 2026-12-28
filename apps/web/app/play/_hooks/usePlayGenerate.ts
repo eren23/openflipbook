@@ -4,6 +4,8 @@ import type {
   Citation,
   GenerateEvent,
   GenerateFinalEvent,
+  GenerateProgressEvent,
+  GenerateStage,
   GenerateStatusEvent,
   SceneView,
 } from "@openflipbook/config";
@@ -65,6 +67,12 @@ export interface UsePlayGenerateOptions {
   setLocalizeStatus: Dispatch<SetStateAction<LocalizeStatus | null>>;
 }
 
+const STAGE_TEXT: Partial<Record<GenerateStage, (title?: string) => string>> = {
+  planning: () => "Planning page…",
+  planning_place: (title = "your place") => `Planning "${title}" from above: land, streets and buildings. This takes about 90 seconds…`,
+  painting_place: (title = "your place") => `This is the plan of "${title}" from straight above. Now it gets painted…`,
+};
+
 function formatStatusMessage(
   evt: GenerateStatusEvent,
   body: ClientGenerateBody,
@@ -73,7 +81,8 @@ function formatStatusMessage(
   if (evt.stage === "click_resolved" && evt.subject) {
     return `Exploring "${evt.subject}"…`;
   }
-  if (evt.stage === "planning") return "Planning page…";
+  const text = STAGE_TEXT[evt.stage];
+  if (text) return text(evt.page_title);
   if (evt.stage === "generating_image") {
     const proNote =
       body.image_tier === "pro" ? " (pro model — usually 2–3 min)" : "";
@@ -359,6 +368,8 @@ interface StreamRunState {
   completed: boolean;
   errorReported: boolean;
   lastTitle: string;
+  /** The map of a planned place is on the screen until its painting arrives. */
+  planned: boolean;
 }
 
 function handleErrorEvent(
@@ -384,6 +395,27 @@ function handleErrorEvent(
   throw new Error(evt.message);
 }
 
+/** A draft while the picture is made. The map of a planned place is no blurred draft: it is sharp, and it is a page of its own. */
+function showDraft(
+  evt: GenerateProgressEvent,
+  body: ClientGenerateBody,
+  strict: boolean,
+  traceId: string,
+  state: StreamRunState,
+  opts: UsePlayGenerateOptions,
+): void {
+  if (strict || (SPATIAL_TRANSITIONS_ENABLED && !state.planned)) return;
+  opts.setProgressiveDraft(!state.planned);
+  hudEmit("sse:progress", { trace_id: traceId, t: nowMs() });
+  opts.setPage((prev) => ({
+    nodeId: state.planned ? null : prev?.nodeId ?? null,
+    sessionId: body.session_id,
+    query: body.query,
+    title: state.lastTitle,
+    imageDataUrl: `data:image/jpeg;base64,${evt.jpeg_b64}`,
+  }));
+}
+
 async function processSseEvent(
   evt: GenerateEvent,
   body: ClientGenerateBody,
@@ -404,19 +436,14 @@ async function processSseEvent(
     });
     const msg = formatStatusMessage(evt, body, strict);
     if (msg) opts.setStatusMsg(msg);
+    if (evt.stage === "painting_place") {
+      state.planned = true;
+      state.lastTitle = evt.page_title ?? state.lastTitle;
+    }
     return;
   }
   if (evt.type === "progress") {
-    if (strict || SPATIAL_TRANSITIONS_ENABLED) return;
-    opts.setProgressiveDraft(true);
-    hudEmit("sse:progress", { trace_id: traceId, t: nowMs() });
-    opts.setPage((prev) => ({
-      nodeId: prev?.nodeId ?? null,
-      sessionId: body.session_id,
-      query: body.query,
-      title: state.lastTitle,
-      imageDataUrl: `data:image/jpeg;base64,${evt.jpeg_b64}`,
-    }));
+    showDraft(evt, body, strict, traceId, state, opts);
     return;
   }
   if (evt.type === "final") {
@@ -472,6 +499,7 @@ async function executeGenerateRequest(
     completed: false,
     errorReported: false,
     lastTitle: body.query,
+    planned: false,
   };
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
@@ -500,6 +528,7 @@ async function executeGenerateRequest(
     opts.setStatusMsg(null);
   } catch (err) {
     if (isStale()) return;
+    if (runState.planned) opts.setPage(sourcePage);
     reportGenerateFailure(err as Error, strict, runState.errorReported, traceId, opts);
   }
 }
