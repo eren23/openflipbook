@@ -109,7 +109,8 @@ SCHEMA = words(
     house_walls=TEXT_,
     house_roofs=TEXT_,
 )
-TEXT = """You plan places that do not exist yet. A painter paints this place exactly after your plan, and then people walk through it. So plan it like a real place, as a map from straight above, with each position in meters.
+WHO = "You plan places before somebody paints them."
+TEXT = """A painter paints this place exactly after your plan, and then people walk through it. So plan it like a real place, as a map from straight above, with each position in meters.
 
 The place: {text}
 
@@ -138,7 +139,7 @@ house_walls, house_roofs: material and color of the usual house, at most 8 words
 medium: how the picture is painted, at most 14 words. When the text above says it, it stays so.
 title: the name of the place, 1 to 3 words. intro: one sentence of at most 22 words that makes a visitor curious.
 names: for the people and streets of this place. first: 30 first names. last: 24 family names. streets: 20 more names of streets.
-All names are your own: from no book, film or game. Each name says what the thing is, for example "Heron Gate".
+When the text above names a thing, it keeps this name. A place that people know keeps its landmarks, their names and what makes them recognizable. All other names are your own. Each of these says what the thing is, for example "Heron Gate".
 
 The forms of the parts: {forms}."""
 
@@ -154,8 +155,11 @@ def complete(value: Any, shape: dict = SCHEMA) -> Any:
         had = value if isinstance(value, dict) else {}
         return {k: complete(had.get(k), one) for k, one in shape["properties"].items()}
     if kind == "array":
-        had, long = value if isinstance(value, list) else [], LONG.get(shape.get("description", ""))
-        out = [complete(v, shape["items"]) for v in had[: long or MANY]]
+        rows, long = (
+            value if isinstance(value, list) else [],
+            LONG.get(shape.get("description", "")),
+        )
+        out = [complete(v, shape["items"]) for v in rows[: long or MANY]]
         return out + [0.0] * ((long or 0) - len(out))
     if kind == "number":
         number = isinstance(value, int | float) and math.isfinite(value)

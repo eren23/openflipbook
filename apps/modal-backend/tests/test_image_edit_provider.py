@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import struct
 import zlib
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -187,3 +188,14 @@ def test_every_edit_tier_names_an_endpoint_that_takes_the_source_image() -> None
     for tier, slug in image_edit.EDIT_TIER_MODELS.items():
         assert slug.endswith("/edit") or "kontext" in slug, (tier, slug)
     assert image_edit._resolve_edit_model(None, None) == "fal-ai/nano-banana-pro/edit"
+
+
+async def test_a_painting_can_have_the_exact_size_of_its_drawing(monkeypatch):
+    order = AsyncMock(return_value={"images": [{"url": "https://example.com/a.png"}]})
+    monkeypatch.setattr(image_edit, "_ensure_fal_key", lambda: None)
+    monkeypatch.setattr(image_edit, "to_fal_url", AsyncMock(return_value="https://example.com/drawing.png"))
+    monkeypatch.setattr(image_edit, "_fal_subscribe", order)
+    monkeypatch.setattr(image_edit, "_fetch_image_bytes", AsyncMock(return_value=(b"png", "image/png")))
+    await image_edit.edit_image("data:image/png;base64,AA==", "Paint it", model_override="google/nano-banana-3/edit", image_size=(1664, 928))
+    sent = order.await_args.args[1]
+    assert sent["image_size"] == {"width": 1664, "height": 928} and sent["output_format"] == "png"

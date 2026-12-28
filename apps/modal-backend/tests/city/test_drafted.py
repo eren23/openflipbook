@@ -10,7 +10,7 @@ from PIL import Image
 from shapely.geometry import LineString, Point
 
 import city
-from city import pictures, steps
+from city import mock, pictures
 from city.fit import load
 from city.planned import Planned, draft
 
@@ -27,12 +27,10 @@ def folder(tmp_path_factory) -> Path:
     picture, owner = pictures.view(place)
     first = next(i for i, m in enumerate(place.marks) if m["name"] == "Leven Castle")
     picture = np.where((owner == first)[..., None], np.uint8(STONE), picture)
-    im = Image.fromarray(picture)
-    im.save(at / "city.png")
-    im.resize((im.width * 4, im.height * 4), Image.Resampling.BICUBIC).save(at / "city-4x.png")
+    Image.fromarray(picture).save(at / "city.png")
     (at / "draft.json").write_text(json.dumps(plan))
     (at / "job.json").write_text(json.dumps({"name": "Reed Bank", "max_usd": "0", "places": []}))
-    assert steps.run(at, http=None) == 0
+    assert mock.run(at) == 0
     return at
 
 

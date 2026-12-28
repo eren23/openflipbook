@@ -392,10 +392,10 @@ class Export:
             "painting": {k: c[k] for k in ("tilt", "fov", "width", "height", "distance")},
             "moved": view.moved(w.places, w.plan["things"]),
         }
-        w.big.resize((w.w * 3, w.h * 3), Image.LANCZOS).save(
+        w.big.resize((w.w * 3, w.h * 3), Image.Resampling.LANCZOS).save(
             out / "painting.jpg", quality=88, optimize=True
         )
-        floor, art = self.floor(flags), np.asarray(w.big.resize(w.size, Image.BOX))
+        floor, art = self.floor(flags), np.asarray(w.big.resize(w.size, Image.Resampling.BOX))
         data["painting"]["want"], seen = wanted(
             w.cam,
             art,

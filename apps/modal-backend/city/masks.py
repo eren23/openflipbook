@@ -37,7 +37,7 @@ def read(
     for i, m in enumerate(a.get("masks") or []):
         im = Image.open(home / Path(m["file_name"]).name).convert("L")
         w, h = im.size
-        g = np.asarray(im.resize((round(w * scale), round(h * scale)), Image.BOX)) > 127
+        g = np.asarray(im.resize((round(w * scale), round(h * scale)), Image.Resampling.BOX)) > 127
         n, k = ndimage.label(g)
         if not k:
             continue
@@ -68,7 +68,7 @@ def common(a: dict, b: dict) -> int:
 
 def merge(objects: list[dict], same: float = 0.55) -> list[dict]:
     """Whole masks first, then the cut ones that show something new. A mask that only joins two others goes away."""
-    keep = []
+    keep: list[dict] = []
     for o in sorted(objects, key=lambda o: (o["cut"], -o["score"])):
         o["n"] = int(o["m"].sum())
         if o["n"] < 30 or any(common(o, k) > same * min(o["n"], k["n"]) for k in keep):

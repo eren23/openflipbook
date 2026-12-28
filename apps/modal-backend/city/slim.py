@@ -167,7 +167,7 @@ def _jpeg(picture: bytes, size: int) -> bytes:
     im = Image.open(io.BytesIO(picture)).convert("RGB")
     k = min(1.0, size / max(im.size))
     if k < 1:
-        im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+        im = im.resize((round(im.width * k), round(im.height * k)), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=88, optimize=True)
     return out.getvalue()

@@ -128,7 +128,7 @@ class City:
         self.size = (self.w * K, self.h * K)
         clean = self.dir / "clean-4x.png"
         self.big = Image.open(clean if clean.exists() else self.dir / "city.png").convert("RGB")
-        self.art = np.asarray(self.big.resize((self.w, self.h), Image.BOX))
+        self.art = np.asarray(self.big.resize((self.w, self.h), Image.Resampling.BOX))
         self.label = classes(result(self.dir, "areas", "*.png"), self.size)
         self.inner = self.inside()
         self.blind = blind(
@@ -210,7 +210,7 @@ class City:
         alpha = (
             Image.open(self.dir / "cut" / f"{i}.png")
             .getchannel("A")
-            .resize((x1 - x0, y1 - y0), Image.BOX)
+            .resize((x1 - x0, y1 - y0), Image.Resampling.BOX)
         )
         m[y0:y1, x0:x1] = np.asarray(alpha) > 127
         return m

@@ -37,7 +37,9 @@ def target(cut: Image.Image, side: int) -> tuple[np.ndarray, np.ndarray]:
     """The cut-out in a small size: colors and outline."""
     k = side / max(cut.size)
     a = np.asarray(
-        cut.resize((max(8, round(cut.width * k)), max(8, round(cut.height * k))), Image.LANCZOS)
+        cut.resize(
+            (max(8, round(cut.width * k)), max(8, round(cut.height * k))), Image.Resampling.LANCZOS
+        )
     ).astype(float)
     return a[..., :3], a[..., 3] > 127
 

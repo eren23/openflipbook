@@ -22,7 +22,7 @@ def frame(cut: Image.Image, share: float = 0.86, least: int = 768, most: int = 1
     """The thing in the middle of a square, with some air around it. Small ones are enlarged."""
     side = max(cut.size) / share
     k = min(most, max(least, side)) / side
-    im = cut.resize((round(cut.width * k), round(cut.height * k)), Image.LANCZOS)
+    im = cut.resize((round(cut.width * k), round(cut.height * k)), Image.Resampling.LANCZOS)
     s = round(side * k)
     out = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     out.paste(im, ((s - im.width) // 2, (s - im.height) // 2))

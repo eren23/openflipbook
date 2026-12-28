@@ -57,6 +57,7 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 | Operation | fal calls | OpenRouter calls | ≈ cost | the calls |
 |---|---|---|---|---|
 | **Fresh map** | 1 × $0.0675 | 4 | **$0.08** | plan + extract + detect + view |
+| **Typed place** | 1 × ~$0.08 | 2 | **$0.21** | plan + a plan in meters ($0.12). A second painting (+$0.08) only when the first one moved things |
 | **Enter (1 attempt)** | 1 × $0.035 | 9 | **$0.05** | click + plan + **4 judges** + 3 extraction |
 | **Enter (2 attempts)** | 2 × $0.035 | 13 | **$0.09** | + 1 edit + **4 more judges** |
 | **Street view (1 attempt)** | 1 × ~$0.08 | 9 | **$0.10** | the same calls as an enter, with the street model |
@@ -65,6 +66,7 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 | **Mask edit (2 attempts)** | 2 × ~$0.10 | 7 | **$0.21** | + 1 inpaint + **2 more judges** |
 | **Judged whole-image edit** | 1 × $0.15 | 5 | **$0.16** | polish + 2 judges + 2 extraction |
 | **Walk in this place (one build)** | 30 to 50 | 2 | **$0.90 to $1.50**, at most $2.00 | reading, areas, letters, outlines, 3D models. See [WALKABLE_PLACES.md](WALKABLE_PLACES.md) |
+| **Walk in a typed place that has a plan** | 1 | 0 | **$0.16**, at most $0.32 | a larger copy of the painting |
 | **Extraction (after EVERY final)** | 0 | 1–3 | **~$0.006** | extract (+ detect + view if geo) |
 
 **A full demo run** (map + 1 mask edit + 2 enters, ~1.5 attempts each) ≈

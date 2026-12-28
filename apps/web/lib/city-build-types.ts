@@ -9,7 +9,12 @@ export const MAX_PLACES = 60;
 export type CityState = "running" | "ready" | "failed" | "stopped";
 export interface CityStep { id: string; label: string }
 export interface CityFile { name: string; bytes: number; sha256: string }
-export interface CityQuote { expected_usd: string; max_usd: string }
+export interface CityQuote {
+  expected_usd: string;
+  max_usd: string;
+  /** The place was planned in meters before somebody painted it. It has a map from above. */
+  planned: boolean;
+}
 export interface CityCapabilities { enabled: boolean; reason: string | null; steps: CityStep[] }
 
 /** The state of a build, as the builder reports it. */
@@ -60,7 +65,7 @@ export function parseCapabilities(value: unknown): CityCapabilities {
 
 export function parseQuote(value: unknown): CityQuote | null {
   const raw = record(value), expected = money(raw.expected_usd), max = money(raw.max_usd);
-  return max > 0 && max <= 10 ? { expected_usd: usd(expected), max_usd: usd(max) } : null;
+  return max > 0 && max <= 10 ? { expected_usd: usd(expected), max_usd: usd(max), planned: raw.planned === true } : null;
 }
 
 function validFile(f: Raw): boolean {

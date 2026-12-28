@@ -28,10 +28,18 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(high).toBeCloseTo(0.31, 2);
   });
 
-  it("balanced fresh map ≈ $0.16, never looped", () => {
+  it("balanced fresh page ≈ $0.16, or $0.21 for a typed place, never looped", () => {
     const { low, high } = projectCost(BALANCED, "query");
     expect(low).toBeCloseTo(0.16, 2);
-    expect(high).toBe(low);
+    expect(high).toBeCloseTo(0.21, 2);
+    expect(projectCost({ ...BALANCED, maxAttempts: 4 }, "query").high).toBe(high);
+  });
+
+  it("a quick draft gets no plan, and the pro price already covers one", () => {
+    for (const bundle of [FAST, QUALITY]) {
+      const { low, high } = projectCost(bundle, "query");
+      expect(high).toBe(low);
+    }
   });
 
   it("fast un-judged tap ≈ $0.04–0.05 — the Fast preset's whole point", () => {

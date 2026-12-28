@@ -105,7 +105,7 @@ class Look:
         whole = Image.new("RGBA", (int(w * k), int(h * k)))
         cut = Image.open(job["cut"]).resize(
             (max(1, round((box[2] - box[0]) * k)), max(1, round((box[3] - box[1]) * k))),
-            Image.LANCZOS,
+            Image.Resampling.LANCZOS,
         )
         whole.paste(cut, (round(pad * k), round(pad * k)))
         a = np.asarray(whole).astype(float)

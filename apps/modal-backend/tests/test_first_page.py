@@ -46,12 +46,15 @@ async def test_a_typed_place_is_painted_as_the_land_itself(monkeypatch: pytest.M
     assert mode == "first_page"
     assert "from high above" in prompt and "No sky, no horizon" in prompt
     assert "A harbor town at a bay" in prompt and "Reed Bank" in prompt
-    assert "Labels to include" not in prompt
+    assert "Labels to include" not in prompt and "top-down" not in prompt
 
 
 async def test_a_question_stays_an_explainer_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app sends each typed text in world mode. A question gets exactly the page that it gets without this mode."""
     _, prompt = await _page(monkeypatch, BOILER, query="how do boilers work")
     assert "Labels to include:\n- Drum" in prompt and "No sky" not in prompt
+    _, classic = await _page(monkeypatch, BOILER, query="how do boilers work", world_mode=False)
+    assert prompt == classic
 
 
 @pytest.mark.parametrize("more", [{"world_mode": False}, {"parent_title": "The Coast"}])

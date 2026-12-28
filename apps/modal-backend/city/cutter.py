@@ -46,7 +46,7 @@ def outline(folder: Path, orders: Orders, name: str, plan: dict, kinds: tuple = 
     if not half.exists():
         im = Image.open(folder / "clean-4x.png")
         half.parent.mkdir(exist_ok=True)
-        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(half, quality=94)
+        im.resize((im.width // 2, im.height // 2), Image.Resampling.LANCZOS).save(half, quality=94)
     size = Image.open(half).size
     want, prompts = boxes(plan, size, kinds)
     orders.order(
@@ -182,7 +182,7 @@ def save(folder: Path, big: Image.Image, i: int, g: dict, solid: bool) -> None:
     x0, y0, x1, y1 = g["box"]
     m = nd.binary_fill_holes(np.pad(g["m"], 1))[1:-1, 1:-1] if solid else g["m"]
     alpha = Image.fromarray(m.astype(np.uint8) * 255).resize(
-        (2 * (x1 - x0), 2 * (y1 - y0)), Image.BICUBIC
+        (2 * (x1 - x0), 2 * (y1 - y0)), Image.Resampling.BICUBIC
     )
     piece = big.crop((2 * x0, 2 * y0, 2 * x1, 2 * y1)).convert("RGBA")
     piece.putalpha(alpha)

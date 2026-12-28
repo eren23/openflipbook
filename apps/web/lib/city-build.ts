@@ -30,6 +30,8 @@ export interface CityDoc {
   spent_usd: number;
   expected_usd: string;
   max_usd: number;
+  /** Missing in places from before the plans. */
+  planned?: boolean;
   /** The amount that the spend ledger holds for this place now. */
   charged: number;
   ledger_ids: string[];
@@ -58,6 +60,9 @@ async function picture(sessionId: string, nodeId: unknown): Promise<NodeRow> {
   return node;
 }
 
+/** The sign of a picture. The builder knows a plan by the sign of its picture. */
+const signOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
 async function pictureBytes(node: NodeRow) {
   const stored = await getStoredBytes(node.image_key);
   if (!stored) throw new CreatorError("The saved picture is not available", 503);
@@ -70,11 +75,14 @@ async function capabilities(): Promise<CityCapabilities> {
 }
 
 async function quoteFor(node: NodeRow): Promise<CityQuote> {
-  const { width, height } = await sharp(await pictureBytes(node)).metadata();
-  const quote = parseQuote(await cityBackendJson("quote", { method: "POST", body: JSON.stringify({ width, height }) }));
+  const bytes = await pictureBytes(node);
+  const { width, height } = await sharp(bytes).metadata();
+  const quote = parseQuote(await cityBackendJson("quote", { method: "POST", body: JSON.stringify({ width, height, sha256: signOf(bytes) }) }));
   if (!quote) throw new CreatorError("The builder gave no price", 503);
   return quote;
 }
+
+const savedQuote = (doc: CityDoc): CityQuote => ({ expected_usd: doc.expected_usd, max_usd: usd(doc.max_usd), planned: doc.planned === true });
 
 // --- Money and state -------------------------------------------------------
 
@@ -139,9 +147,9 @@ export async function readCity(sessionId: string, nodeId: unknown): Promise<City
   const found = await findBuild(cityId(sessionId, node.id));
   const doc = found && await reconcile(found);
   // A ready place needs no builder.
-  if (doc?.state === "ready") return { enabled: true, reason: null, steps: [], quote: null, place: wire(doc) };
+  if (doc?.state === "ready") return { enabled: true, reason: null, steps: [], quote: savedQuote(doc), place: wire(doc) };
   const able = await capabilities();
-  if (doc) return { ...able, quote: { expected_usd: doc.expected_usd, max_usd: usd(doc.max_usd) }, place: wire(doc) };
+  if (doc) return { ...able, quote: savedQuote(doc), place: wire(doc) };
   return { ...able, quote: able.enabled ? await quoteFor(node) : null, place: null };
 }
 
@@ -163,7 +171,7 @@ function nextDoc(node: NodeRow, quote: CityQuote, old: CityDoc | null, ledgerIds
   const max = old?.max_usd ?? Number(quote.max_usd);
   return {
     _id: cityId(node.session_id, node.id), session_id: node.session_id, node_id: node.id, name: titleOf(node),
-    step: "", done: [], spent_usd: 0, expected_usd: quote.expected_usd, files: [], created_at: new Date(),
+    step: "", done: [], spent_usd: 0, expected_usd: quote.expected_usd, planned: quote.planned, files: [], created_at: new Date(),
     ...old,
     state: "running", message: "", max_usd: max, charged: max, ledger_ids: ledgerIds,
     attempt: (old?.attempt ?? 0) + 1, starting_until: new Date(Date.now() + START_WINDOW_MS),
@@ -215,7 +223,7 @@ export async function startCity(sessionId: string, input: Record<string, unknown
   const node = await picture(sessionId, input.node_id);
   if (!(await capabilities()).enabled) throw new CreatorError("Building is not available now", 503);
   const old = await findBuild(cityId(sessionId, node.id));
-  const quote = old ? { expected_usd: old.expected_usd, max_usd: usd(old.max_usd) } : await quoteFor(node);
+  const quote = old ? savedQuote(old) : await quoteFor(node);
   if (Number(input.max_usd) !== Number(quote.max_usd)) throw new CreatorError("The price changed. Look at it again.", 409);
   // Read the picture before the reservation, so that a failure here costs nothing.
   const body = await order(node);
@@ -234,6 +242,13 @@ export async function stopCity(sessionId: string, nodeId: unknown) {
   if (!response.ok && response.status !== 404) throw new CreatorError("Could not stop. Try again.", 503);
   const build = response.ok ? parseBuild(await response.json().catch(() => null)) : null;
   return { place: wire(await settle(doc._id, doc.attempt, { state: "stopped", message: "Stopped.", spent_usd: build?.spent_usd ?? doc.spent_usd })) };
+}
+
+/** The map from above of a place that was planned before somebody painted it, or null. */
+export async function cityMap(sessionId: string, nodeId: unknown) {
+  const sign = signOf(await pictureBytes(await picture(sessionId, nodeId)));
+  const response = await cityBackend(`plans/${sign}/map`);
+  return response.ok ? { bytes: Buffer.from(await response.arrayBuffer()), type: "image/jpeg" } : null;
 }
 
 // --- Finished places -------------------------------------------------------
