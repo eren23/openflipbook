@@ -28,6 +28,23 @@ The place shows the picture first. Click a building to land in front of it, or s
 
 To go into a house, walk up to its door.
 
+## Paint what you see
+
+1. Walk to a view that you like.
+2. Select **Paint this view**. The button shows the usual price, about $0.08. The maximum is $0.20, if the painter needs a
+   second try.
+3. Walk on while the painter works. The page tells you when the paint is on the walls.
+
+The painter gets your view and paints exactly these walls. The app compares the painting with the 3D place. It refuses a
+painting that moved a wall. Then nothing changes, and the page tells you why.
+
+The paint stays on the walls. You see it from each side, and also when you open the place again. The painting is also a
+new page in Play, one step below the picture.
+
+**Take the last paint off** removes the newest paint from the walls. The page in Play stays, and you do not get money back.
+
+Only the browser that owns the world shows these buttons. The app paints one view of a place at a time.
+
 ## A typed place has a plan first
 
 The app does not let a painter invent the place. It works in this order:
@@ -60,8 +77,8 @@ that order as paid. **Go on** can send it one more time, but only inside the sam
 
 You can stop a build. **Go on** continues it later. The app keeps the finished steps and does not pay for them again.
 
-`CITY_DAILY_CAP_USD` limits the sum of all builds in one day. The default is $4. The app counts the maximum of a build
-while the build runs, and the real cost after that.
+`CITY_DAILY_CAP_USD` limits the sum of all builds and painted views in one day. The default is $4. The app counts the
+maximum of a build or a view while it runs, and the real cost after that.
 
 ## Which pictures work
 
@@ -119,14 +136,15 @@ plan and checks the painting. The plan stays in the work folder of the builder, 
 SHA-256 of the picture.
 
 `apps/modal-backend/providers/city_build.py` starts, stops and reports builds. `apps/web/lib/city-build.ts` asks for
-consent, reserves the money, and copies the finished files to the picture store.
+consent, reserves the money, and copies the finished files to the picture store. `apps/web/lib/city-views.ts` does the same
+for a painted view, and `python -m city.plate <folder>` paints and checks it.
 
 ## Settings
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CITY_DAILY_CAP_USD` | `4` | Limit for all builds of one day |
-| `CITY_BUILDER` | on | `0` hides the button and refuses new builds. Typed places get no plan |
+| `CITY_DAILY_CAP_USD` | `4` | Limit for all builds and painted views of one day |
+| `CITY_BUILDER` | on | `0` hides the buttons and refuses new builds and painted views. Typed places get no plan |
 | `CITY_BUILDS_DIR` | `apps/modal-backend/.city-builds` | Work folder of the backend. Keep it, because it holds the plans and the paid answers |
 | `PLAN_PLACES_FIRST` | on | `false` paints typed places from the text alone |
 | `PLACE_PLANNER_MODEL` | `anthropic/claude-sonnet-5.6` | Writes the plan |
@@ -139,7 +157,7 @@ A local backend needs the packages in `apps/modal-backend/requirements-city.txt`
 `make demo-mock` starts the app without keys. Type `a small harbor town` in Play. This place has a ready plan
 (`apps/modal-backend/city/reed-bank.json`), and its drawing is also the painting. For another picture, the builder does
 all steps with a small made-up town (`apps/modal-backend/city/small.py`). The answers of the models are ready, so nothing
-is sent and nothing costs money.
+is sent and nothing costs money. **Paint this view** also works: a small program draws the brush strokes.
 
 ```bash
 cd apps/modal-backend
