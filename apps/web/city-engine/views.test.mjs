@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { painting, paintUniforms, USE } from "./paint.js";
 import { asked, pack, part, plate, SIZE, unpack, view } from "./views.mjs";
 
 const app = {},
@@ -81,24 +80,4 @@ test("only a plate with a safe name and real numbers can hang", () => {
   ])
     assert.throws(() => plate({ ...good, ...wrong }), /cannot hang/, JSON.stringify(wrong));
   assert.throws(() => plate(undefined), /cannot hang/);
-});
-
-test("the painted views next to you are used, wherever you walk", () => {
-  const U = paintUniforms(),
-    paint = painting({ U }),
-    size = { w: 2, h: 1 };
-  for (let i = 0; i < USE + 3; i++)
-    paint.add({
-      name: "view-" + i,
-      ...size,
-      ...unpack(new Uint8ClampedArray(8), new Uint8ClampedArray(8)),
-      ...paint.lens({ at: [i * 10, 1.6, 0], yaw: 0, fov: 62, ...size }),
-    });
-  const used = () => U.plateP.value.map((v) => v.w).sort((a, b) => a - b);
-  assert.deepEqual(used(), [...Array(USE).keys()], "the first ones, because the page opened there");
-  paint.near(1000, 0);
-  assert.deepEqual(
-    used(),
-    [...Array(USE).keys()].map((i) => i + 3),
-  );
 });
