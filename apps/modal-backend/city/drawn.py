@@ -45,6 +45,7 @@ class Sheet:
             cv2.fillConvexPoly(m, corners, 1, cv2.LINE_8, 4)
             (x, y), a, gx, gy = flat
             v = a + gx * (np.arange(x0, x1) + 0.5 - x) + gy * (np.arange(y0, y1)[:, None] + 0.5 - y)
+            v = np.clip(v, near[i].min(), near[i].max())  # a steep face ends at its edge
             old = self.near[y0:y1, x0:x1]
             new = (m > 0) & (v > old)
             old[new] = v[new]

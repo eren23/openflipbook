@@ -73,6 +73,31 @@ test("how much of a landmark is in your picture", () => {
     "a tree right before your left eye hides one half",
   );
 });
+test("from below the edge of its hill you see most of it, but not where it stands on the ground", () => {
+  const see = (top) =>
+    inPicture(
+      wall,
+      [0, 1.65, 60],
+      0,
+      0.1,
+      0.5,
+      open.map(() => [[30, top]]),
+    );
+  assert.equal(see(-0.05).foot, 1);
+  assert.equal(see(0.02).foot, 0);
+  assert.ok(see(0.02).seen > 0.75, "" + see(0.02).seen);
+  const door = (x) =>
+    inPicture(
+      wall,
+      [0, 1.65, 60],
+      0,
+      0.1,
+      0.5,
+      open.map((_, k) => (k < SIGHTS / 2 ? [[30, 1]] : [])),
+      [[x, 2, 0]],
+    ).foot;
+  assert.deepEqual([door(-10), door(10)], [0, 1], "a house stands before the left half: there is no way in to see");
+});
 test("how large it is in your picture", () => {
   const size = (points, z) => inPicture(points, [0, 1.65, z], 0, 0.1, 0.5, open).size,
     mast = wall.map(([x, y, z]) => [x / 60, y * 5, z]); // 1 m wide and 50 m high

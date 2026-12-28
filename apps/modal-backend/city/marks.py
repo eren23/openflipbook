@@ -3,7 +3,7 @@
 import numpy as np
 from scipy import ndimage as nd
 
-from city import relief
+from city import entrances, relief
 from city.fit import load, place
 from city.painted import CELL, City
 
@@ -39,6 +39,7 @@ def landmarks(w: City, most: float = 2.1) -> tuple:
         under |= nd.binary_closing(g, iterations=4)
         r = np.quantile(np.hypot(P[:, 0] - q[0], P[:, 2] - q[1]), 0.99)
         size = {"size": float(f"{q[3]:.5g}"), "tall": round(q[4], 4)}
+        doors = entrances.carried((m["kit"] or {}).get("doors", []), q[:2], base + q[5])
         models.append(
             {
                 "name": m["name"],
@@ -49,6 +50,7 @@ def landmarks(w: City, most: float = 2.1) -> tuple:
                 "foot": round(q[5], 2),
                 "r": round(float(r), 1),
                 "high": round(float(P[:, 1].max()), 1),
+                **({"doors": doors} if doors else {}),
             }
         )
         m["q"] = q

@@ -32,6 +32,15 @@ export const undo = (c) =>
     return (-q + Math.sqrt(Math.max(q * q - 4 * p * r, 0))) / (2 * p);
   }); // the light before the tone curve of the page, about right for colors in the middle
 
+export function points(seen, width, height, most = 4e5) {
+  // which material each point shows, the lowest row first. A quarter of the points of a large picture gives the same usual colors, and the page opens sooner
+  const k = Math.max(1, Math.round(Math.sqrt((width * height) / most))),
+    w = Math.floor(width / k),
+    h = Math.floor(height / k),
+    up = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) up[(h - 1 - y) * w + x] = seen[(y * k + (k >> 1)) * width + x * k + (k >> 1)];
+  return { up, w, h, least: 60 / (k * k) }; // least: a material with fewer points does not count
+}
 export function groups(seen) {
   // the points of each material: {name or number of the body: [points]}
   const out = {},

@@ -7,8 +7,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from city import small
+from city import small, wild
 from city.small import Faces, box, faces, join, ring, turned
+from city.wild import rgb
 from city.woods import CROWN, FIR, HIGH, PALM, ROUND, SLIM
 
 TRUNK, DOOR = (112, 88, 66), (74, 58, 48)
@@ -19,14 +20,7 @@ class Body(NamedTuple):
     q: np.ndarray  # (n, 4, 3) corners
     colors: np.ndarray  # (n, 3)
     part: np.ndarray  # (n,) number of the part that each face belongs to
-
-
-def rgb(code: str) -> tuple:
-    c = str(code).lstrip("#")
-    try:
-        return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return (200, 180, 150)
+    on: np.ndarray  # (n,) what it looks like up close (wild.py)
 
 
 def corners(w: float) -> int:
@@ -106,6 +100,24 @@ def _steps(w: float, d: float, h: float, color: tuple) -> Faces:
     )
 
 
+def frame(w: float) -> float:
+    """How wide the posts and the beam of a door are."""
+    return min(0.35, 0.14 * w)
+
+
+def _door(w: float, d: float, h: float, color: tuple) -> Faces:
+    """The leaf of a door between two posts, under a beam. One half of it lies in the wall."""
+    post, dark = frame(w), tuple(0.6 * v for v in color)
+    inner = w - 2 * post
+    under = np.add(_foot(inner, d), (0, h - post, 0))
+    return join(
+        box(inner, 0.4 * d, 0, h - post, color),
+        box(inner, d, h - post, h, dark),
+        faces([under], dark, (0, h, 0)),
+        *(turned(box(post, d, 0, h, dark), 0, s * (w - post) / 2) for s in (-1, 1)),
+    )
+
+
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     "box": lambda w, d, h, c: box(w, d, 0, h, c),
     "gable": _gable,
@@ -114,11 +126,13 @@ FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     "pyramid": _pyramid,
     "arch": _arch,
     "steps": _steps,
+    "door": _door,
     "cylinder": lambda w, _, h, c: join(
         ring(corners(w), 0, h, 0.5, 0.5, c), ring(corners(w), h, h, 0.5, 0, c)
     ),
     "cone": lambda w, _, h, c: ring(corners(w), 0, h, 0.5, 0, c),
     "dome": lambda w, _, h, c: small.dome(corners(w), 0, h, 0.5, c),
+    **wild.FORMS,
 }
 ROUNDS = ("cylinder", "cone", "dome")
 
@@ -127,14 +141,19 @@ def _foot(w: float, d: float) -> list:
     return [(-w / 2, 0, -d / 2), (w / 2, 0, -d / 2), (w / 2, 0, d / 2), (-w / 2, 0, d / 2)]
 
 
+def size(part: dict) -> list[float]:
+    """Width, depth and height that can be built. A model can answer anything."""
+    return [min(200.0, max(0.3, abs(float(v)))) for v in (*part["size"], 1, 1, 1)[:3]]
+
+
 def body(part: dict) -> Faces:
-    """One part, with its foot at height 0. One that hangs above the ground also has a lower side."""
-    w, d, h = (min(200.0, max(0.3, abs(float(v)))) for v in (*part["size"], 1, 1, 1)[:3])
+    """One part, with its foot at height 0. One that hangs above the ground also has a lower side. The wild forms always have it."""
+    w, d, h = size(part)
     form = part["form"] if part["form"] in FORMS else "box"
     got = FORMS[form](w, d, h, rgb(part["color"]))
     if form in ROUNDS:
         got = got[0] * (w, 1, d), got[1]
-    if float(part["up"]) > 0.3 and form not in ("arch", "steps"):
+    if float(part["up"]) > 0.3 and form not in ("arch", "steps", "door", *wild.FORMS):
         color = rgb(part["color"])
         low = (
             ring(corners(w), 0, 0, 0.5, 0, color)[0] * (w, 1, d)
@@ -147,15 +166,16 @@ def body(part: dict) -> Faces:
 
 def whole(mark: dict) -> Body:
     """All parts of a landmark, turned, with its foot at height 0 around (0, 0)."""
-    got, part = [], []
+    got, part, on = [], [], []
     for n, p in enumerate(mark["parts"]):
         x, y = (*p["at"], 0, 0)[:2]
         q, c = body(p)
         one = np.add(_turn(q, float(p["turn"] or 0)), (x, max(0.0, float(p["up"])), -y))
         got.append((one, c))
         part.append(np.full(len(q), n))
+        on.append(np.full(len(q), wild.surface(p, mark["parts"])))
     q, c = join(*got)
-    return Body(_turn(q, float(mark["turn"])), c, np.concatenate(part))
+    return Body(_turn(q, float(mark["turn"])), c, np.concatenate(part), np.concatenate(on))
 
 
 def _turn(q: np.ndarray, turn: float) -> np.ndarray:

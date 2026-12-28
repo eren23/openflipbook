@@ -31,7 +31,7 @@ from city.ways import cliffs, connected, ends_free, extend, graph
 
 STOREY = 2.65
 SKINS = {
-    "wood": ("timber", "wood", "log", "plank", "board"),
+    "wood": ("timber", "wood", "log", "plank", "board", "stick", "twig"),
     "brick": ("brick",),
     "plaster": ("plaster", "stucco", "white", "cream", "clay", "mud", "color"),
     "stone": ("stone", "marble", "granite", "castle", "fort"),
@@ -73,6 +73,14 @@ def skin(thing: dict, place: dict, on: Sequence[str] = ()) -> tuple[str, str, in
     )
 
 
+def usual(colors: np.ndarray, size: np.ndarray) -> np.ndarray:
+    """The color in the middle. Each triangle counts as much as its size: a small flag can have more of them than a wall."""
+    order = np.argsort(colors, axis=0)
+    seen = np.cumsum(size[order], axis=0)
+    at = (seen < seen[-1:] / 2).sum(0)
+    return np.take_along_axis(colors, order, 0)[at, range(colors.shape[1])]
+
+
 def walls_turn(path: Path | str, turn: float) -> tuple[float, str]:
     """The direction of most of its walls, from 0 to a right angle: the blocks and boards of its surface run along them. And their usual color."""
     v, f, color = load(path)
@@ -84,9 +92,8 @@ def walls_turn(path: Path | str, turn: float) -> tuple[float, str]:
         n[m, 0] * math.cos(t) + n[m, 2] * math.sin(t),
         n[m, 2] * math.cos(t) - n[m, 0] * math.sin(t),
     )
-    return round(float(np.angle((size[m] * np.exp(4j * np.arctan2(z, x))).sum()) / 4), 3), hexa(
-        np.median(color[f[m][:, 0]], 0)
-    )
+    way = float(np.angle((size[m] * np.exp(4j * np.arctan2(z, x))).sum()) / 4)
+    return round(way, 3), hexa(usual(color[f[m][:, 0]], size[m]) if m.any() else np.ones(3) * 255)
 
 
 class Build(Export):

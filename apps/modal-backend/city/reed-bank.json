@@ -696,6 +696,21 @@
      ],
      "up": 0,
      "turn": 0
+    },
+    {
+     "color": "#b03a2c",
+     "form": "flag",
+     "at": [
+      0,
+      3
+     ],
+     "size": [
+      6,
+      1,
+      9
+     ],
+     "up": 28,
+     "turn": 0
     }
    ]
   },
@@ -725,7 +740,7 @@
     },
     {
      "color": "#f2c84b",
-     "form": "cylinder",
+     "form": "lamp",
      "at": [
       0,
       0
@@ -751,6 +766,21 @@
       8
      ],
      "up": 50,
+     "turn": 0
+    },
+    {
+     "color": "#5a4030",
+     "form": "door",
+     "at": [
+      0,
+      -6
+     ],
+     "size": [
+      1.6,
+      0.3,
+      2.8
+     ],
+     "up": 0,
      "turn": 0
     }
    ]
@@ -807,6 +837,21 @@
       1.6
      ],
      "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#5a4030",
+     "form": "door",
+     "at": [
+      0,
+      -8
+     ],
+     "size": [
+      3.4,
+      0.3,
+      4.2
+     ],
+     "up": 1.6,
      "turn": 0
     }
    ]
@@ -893,15 +938,101 @@
     },
     {
      "color": "#5c4030",
-     "form": "cylinder",
+     "form": "disk",
      "at": [
-      9,
+      7.8,
       0
      ],
      "size": [
-      1.5,
       8,
+      1.5,
       8
+     ],
+     "up": 0,
+     "turn": 90
+    },
+    {
+     "color": "#5a4030",
+     "form": "door",
+     "at": [
+      -2,
+      -5
+     ],
+     "size": [
+      2.2,
+      0.3,
+      2.8
+     ],
+     "up": 0,
+     "turn": 0
+    }
+   ]
+  },
+  {
+   "name": "Old Linden",
+   "look": "very old linden tree with a wide crown, two mossy stones below it",
+   "at": [
+    24,
+    40
+   ],
+   "turn": 0,
+   "parts": [
+    {
+     "color": "#6b5138",
+     "form": "cylinder",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      1.8,
+      1.8,
+      6
+     ],
+     "up": 0,
+     "turn": 0
+    },
+    {
+     "color": "#7f9a4c",
+     "form": "crown",
+     "at": [
+      0,
+      0
+     ],
+     "size": [
+      13,
+      12,
+      10
+     ],
+     "up": 3.6,
+     "turn": 0
+    },
+    {
+     "color": "#8f8b83",
+     "form": "rock",
+     "at": [
+      4,
+      -5
+     ],
+     "size": [
+      3,
+      2,
+      1.4
+     ],
+     "up": 0,
+     "turn": 20
+    },
+    {
+     "color": "#99948a",
+     "form": "rock",
+     "at": [
+      -4.5,
+      -4
+     ],
+     "size": [
+      2,
+      1.8,
+      2.6
      ],
      "up": 0,
      "turn": 0

@@ -29,7 +29,7 @@ from providers.llm.client import _llm_provider, _reasoning_extra, _text_model
 COMMAND = [sys.executable, "-m", "city.sketch"]
 MOVED = 3  # its exit code when the painter did not keep the positions
 PLANNER, PAINTER = "anthropic/claude-sonnet-5.6", "google/nano-banana-3/edit"
-PLAN_USD = 0.12  # measured: one plan with 11 landmarks and 5 districts
+PLAN_USD = 0.16  # measured: one plan with 13 landmarks and 5 districts
 PLAN_S, DRAW_S = 240.0, 120.0  # the longest wait. Usual are 80 s and 7 s
 LEFT_S = 3600  # a work folder of this age belongs to nobody any more
 SIZE, TILT = (1664, 928), 38.0  # the drawing in pixels, and how far the painter looks down (city/planned.py)

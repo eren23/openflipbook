@@ -131,6 +131,7 @@ def test_the_surface_of_a_model_comes_from_the_words():
             ("plaster", "slate", 0),
         ),
         ("small building", "green bronze hippo on stone pedestal", (), ("cloth", "cloth", 0)),
+        ("landmark", "domed lodge of brown sticks, stone chimney", (), ("wood", "tiles", 0)),
         ("hill", "chain of grey rocky peaks", (), ("plaster", "tiles", 2)),
     ):
         assert build.skin({"kind": kind, "look": look}, place, on) == want, look

@@ -137,6 +137,14 @@ jobs:
           source .venv/bin/activate
           python -m city.mock .city-builds/small
           node --test ../web/city-engine/*.test.mjs
+      - name: Keep the small place, so that a failure can be repeated with it
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: small-place
+          path: apps/modal-backend/.city-builds/small
+          include-hidden-files: true
+          retention-days: 7
 
   e2e-mock-variants:
     strategy:

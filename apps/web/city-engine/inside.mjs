@@ -539,9 +539,8 @@ export function rooms(h, shut) {
       line = X * 0.54,
       two = X > 5.6 && !(P.whole && !P.mid && line - 1.45 < THINGS[P.rows[0]]?.[0]);
     F.plan = P;
-    F.sky =
-      P.sky &&
-      (P.sky === true ? [U0, U1, V0, F.v1] : [c - P.sky / 2, c + P.sky / 2, (V0 + F.v1) / 2 - P.sky / 2, (V0 + F.v1) / 2 + P.sky / 2]);
+    const lit = Math.min(P.sky, 0.6 * (U1 - U0), 0.6 * (F.v1 - V0)) / 2; // a small room keeps its ceiling
+    F.sky = P.sky && (P.sky === true ? [U0, U1, V0, F.v1] : [c - lit, c + lit, (V0 + F.v1) / 2 - lit, (V0 + F.v1) / 2 + lit]);
     const put = (wish, u, v, turn, wide = 0, deep = 0) => {
       const [kind, what] = wish.split(":"),
         [w0, o0, high0] = THINGS[kind],

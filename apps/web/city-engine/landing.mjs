@@ -75,24 +75,33 @@ export function hide(rays, points, [x, y, z], yaw) {
 }
 
 // How you see a landmark. seen: the share of it that is in your picture with nothing before it. You know it by its towers and roofs, so its top counts twice as much as its foot.
+// foot: the same for its doors, or for its lowest fifth. From below the edge of its hill you see its towers, but not the way in.
 // size: how much of the width or the height of your picture it takes, more than 1 when you stand too near.
 // points: on its surface. up: how much you see above the middle of the picture. rays: what stands on each line of sight, as metres and how steep you look up to its top
-export function inPicture(points, [x, y, z], yaw, pitch, up, rays) {
+export function inPicture(points, [x, y, z], yaw, pitch, up, rays, doors) {
   const range = (l) => [l.reduce((a, b) => Math.min(a, b)), l.reduce((a, b) => Math.max(a, b))],
-    sides = points.map(([p, , s]) => turned(Math.atan2(p - x, z - s) - yaw)),
-    slopes = points.map(([p, q, s]) => (q - y) / Math.hypot(p - x, s - z)),
-    [foot, top] = range(points.map((p) => p[1])),
-    [left, right] = range(sides),
-    [low, high] = range(slopes).map(Math.atan);
-  let sum = 0,
-    seen = 0;
-  points.forEach(([p, q, s], i) => {
-    const w = 1 + (q - foot) / (top - foot || 1),
-      d = Math.hypot(p - x, s - z) - 2; // the wall that it is on does not hide it
-    sum += w;
-    if (Math.abs(Math.atan(slopes[i]) - pitch) < up && rays[line(sides[i])]?.every(([far, t]) => far > d || t < slopes[i])) seen += w;
-  });
-  return { seen: seen / sum, size: Math.max((right - left) / (2 * SIDE), (high - low) / (2 * up)) };
+    side = ([p, , s]) => turned(Math.atan2(p - x, z - s) - yaw),
+    slope = ([p, q, s]) => (q - y) / Math.hypot(p - x, s - z),
+    [base, top] = range(points.map((p) => p[1])),
+    [left, right] = range(points.map(side)),
+    [low, high] = range(points.map(slope)).map(Math.atan),
+    share = (list) => {
+      let sum = 0,
+        seen = 0;
+      for (const p of list) {
+        const w = 1 + (p[1] - base) / (top - base || 1),
+          d = Math.hypot(p[0] - x, p[2] - z) - 2, // the wall that it is on does not hide it
+          t = slope(p);
+        sum += w;
+        if (Math.abs(Math.atan(t) - pitch) < up && rays[line(side(p))]?.every(([far, k]) => far > d || k < t)) seen += w;
+      }
+      return seen / sum;
+    };
+  return {
+    seen: share(points),
+    foot: share(doors ?? points.filter(([, q]) => q <= base + 0.2 * (top - base))),
+    size: Math.max((right - left) / (2 * SIDE), (high - low) / (2 * up)),
+  };
 }
 
 // Elsewhere you look along the longest free view, if possible away from the painter, and not into the next tree

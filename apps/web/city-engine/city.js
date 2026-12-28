@@ -33,7 +33,7 @@ import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { across, facing, hide, inPicture, lookout, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { detour, straight } from "./way.mjs";
-import { apart, fit, groups, usual } from "./tune.mjs";
+import { apart, fit, groups, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, plates, tell, unzip } from "./files.js";
 import * as V from "./views.mjs";
@@ -136,9 +136,16 @@ const U = {
   pitS: { value: new THREE.Vector2() },
   gate: { value: new THREE.Vector4(0, -999, 0, 0) },
   gateS: { value: new THREE.Vector2(0.68, 2.4) },
+  den: { value: new THREE.Vector4(0, 1e9, 0, 0) },
 };
 U.sun.value.normalize();
-const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true, powerPreference: "high-performance" }),
+// A computer without a graphics card draws with its processor. It gets fewer points and no smooth edges, so that the city still moves
+const slow = (() => {
+  const g = document.createElement("canvas").getContext("webgl2"),
+    name = g?.getExtension("WEBGL_debug_renderer_info");
+  return !!g && /swiftshader|llvmpipe|softpipe|basic render/i.test(g.getParameter(name ? name.UNMASKED_RENDERER_WEBGL : g.RENDERER));
+})();
+const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: !slow, powerPreference: "high-performance" }),
   scene = new THREE.Scene(),
   camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.12, 2600);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -155,6 +162,7 @@ const WALLS = lit(G.SOLID_V, G.SOLID_F, { cut: { value: new THREE.Vector2(0, 1) 
   LEAVES = leafy({ value: new THREE.Vector2(0, 1) }),
   SOLID = [WALLS, LEAVES],
   SHADOW = new THREE.ShaderMaterial({ uniforms: U, vertexShader: G.SHADOW_V, fragmentShader: G.SHADOW_F }),
+  TWIGS = new THREE.ShaderMaterial({ uniforms: U, vertexShader: G.TWIG_V, fragmentShader: G.TWIG_F }),
   GROUND = lit(G.GROUND_V, G.GROUND_F);
 const paint = painting({ renderer, scene, U, solid: (m) => isSolid(m) }),
   isSolid = (m) =>
@@ -310,17 +318,16 @@ function colors(w, h) {
 }
 async function match(seen) {
   // until city and painting look the same
-  const { width: w, height: h, want } = city.painting,
-    up = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) up.set(seen.subarray(y * w, (y + 1) * w), (h - 1 - y) * w);
-  const of = groups(up),
+  const { width, height, want } = city.painting,
+    { up, w, h, least } = points(seen, width, height),
+    of = groups(up),
     { m, got } = await fit(city, want, async (m) => {
       await pause();
       tuned(m);
       const rgba = colors(w, h);
       return Object.fromEntries(
         Object.keys(of)
-          .filter((n) => of[n].length > 60)
+          .filter((n) => of[n].length > least)
           .map((n) => [n, usual(rgba, of[n])]),
       );
     });
@@ -909,10 +916,13 @@ function push(p, e = BODY) {
   }
   return false;
 }
-const dry = (x, z) =>
+const hollow = (x, z) => indoors(x, z) || decks.some((d) => d.own && onDeck(d, x, z) !== null), // in a hall and in its door. The floors of the builder know nothing about them
+  dry = (x, z) =>
     deck(x, z) !== null ||
+    indoors(x, z) ||
     (!high.shut(x, z) && (water(x, z) < -0.35 || (high.up(x, z) > 0.2 && floor(x, z) > WATER + 0.4))) /* an islet is dry too */,
   free = (x, z) => dry(x, z) && !around(x, z).some((s) => inBox(s, x, z, home && indoors(x, z) ? SLIM : BODY));
+const steps = (x0, z0, x1, z1) => hollow(x0, z0) || hollow(x1, z1) || high.step(x0, z0, x1, z1);
 function move(dx, dz) {
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.12));
   for (let i = 0; i < n; i++) {
@@ -921,7 +931,7 @@ function move(dx, dz) {
       slim = home && (indoors(ox, oz) || Math.hypot(ox - home.x, oz - home.z) < 1.1) ? SLIM : BODY,
       go = (x, z) => {
         const p = { x, z, near: around(x, z) };
-        return (push(p, slim) || !free(ox, oz)) && dry(p.x, p.z) && Math.hypot(p.x - ox, p.z - oz) < 0.4 && high.step(ox, oz, p.x, p.z)
+        return (push(p, slim) || !free(ox, oz)) && dry(p.x, p.z) && Math.hypot(p.x - ox, p.z - oz) < 0.4 && steps(ox, oz, p.x, p.z)
           ? p
           : null;
       },
@@ -998,7 +1008,7 @@ function nearestRoad() {
   for (const r of country.around(me.x, me.z, 400)) try_(r.line, r.wide, r);
   return best;
 }
-const can = (x0, z0, x1, z1) => free(x1, z1) && high.step(x0, z0, x1, z1);
+const can = (x0, z0, x1, z1) => free(x1, z1) && steps(x0, z0, x1, z1);
 function toRoad() {
   // the nearest street, or the way to one around a wall or the water. On an islet without a street: to its far end and back
   const r = nearestRoad(),
@@ -1185,6 +1195,7 @@ function sights(m, x, z) {
     [cx, cz] = m.at,
     yaw = Math.atan2(cx - x, z - cz),
     reach = Math.hypot(cx - x, cz - z) + m.r,
+    below = eye < m.foot + 1, // then the edge of its own hill hides its foot
     rays = Array.from({ length: SIGHTS }, () => []),
     put = (k, d, top) => rays[k]?.push([d, (top - eye) / d]);
   const near = new Set(),
@@ -1203,11 +1214,11 @@ function sights(m, x, z) {
     for (let d = 6; d < reach; d += 6) {
       const p = x + dx * d,
         q = z + dz * d;
-      if (Math.hypot(p - cx, q - cz) > m.r) put(k, d, land.height(p, q) + high.up(p, q));
+      if (Math.hypot(p - cx, q - cz) > m.r || (below && free(p, q))) put(k, d, land.height(p, q) + high.up(p, q));
     }
   }
   for (const b of bodies) hide(rays, b.points, [x, eye, z], yaw);
-  return { eye, yaw, rays };
+  return { eye, yaw, below, rays };
 }
 const UP = 0.35,
   half = () => (me.fov * 0.92 * Math.PI) / 360; // how far you look up at most, and how much you see above the middle
@@ -1221,19 +1232,25 @@ function tilt(m, x, z) {
 function front(m) {
   // where to stand before a landmark: the best view of it, large enough and all in your picture, rather on the side that the painter saw
   const [cx, cz] = m.at,
+    doors = m.doors?.flatMap(({ at: [x, z], y, high }) => [0.3, 0.7].map((k) => [x, y + high * k, z])),
     places = [];
   for (let a = -1.4; a <= 1.4; a += 0.1)
     for (let d = m.r * 0.8; d < m.r + 110; d += 5) {
       const x = cx + Math.sin(a) * d,
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !free(x, z)) continue;
-      const { eye, yaw, rays } = sights(m, x, z),
+      const { eye, yaw, below, rays } = sights(m, x, z),
         close = rays.filter((l) => l.some(([d, top]) => d < 8 && top > 0)).length / SIGHTS; // walls right before your eyes
-      places.push({ x, z, a, close, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays) });
+      places.push({ x, z, a, close, below, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays, doors) });
     }
-  const most = Math.max(0.01, ...places.map((p) => p.seen)), // no side shows all of a building, so the best one counts as all
-    cost = ({ a, close, seen, size }) =>
-      (1 - seen / most) * 100 + Math.max(0, 0.6 - size) * 120 + Math.max(0, size - 0.85) * 200 + close * 50 + Math.abs(a) * 26,
+  const [most, low] = ["seen", "foot"].map((k) => Math.max(0.01, ...places.map((p) => p[k]))), // no side shows all of a building, so the best one counts as all
+    cost = ({ a, close, below, seen, foot, size }) =>
+      (1 - seen / most) * 100 +
+      (doors || below ? Math.max(0, 0.75 - foot / low) * 40 : 0) /* you want to see its door, and the top of its hill */ +
+      Math.max(0, 0.6 - size) * 120 +
+      Math.max(0, size - 0.85) * 200 +
+      close * 50 +
+      Math.abs(a) * 26,
     { x, z } = places.sort((p, q) => cost(p) - cost(q))[0] ?? { x: cx, z: cz + m.r };
   return [x, z, Math.atan2(cx - x, z - cz), tilt(m, x, z)];
 }
@@ -1447,6 +1464,7 @@ function enter(h) {
   U.gateS.value.set(h.thick ? w / 2 + 0.05 : 0.68, h.thick ? tall / 2 + 0.4 : 2.4);
   U.pit.value.set(h.x, h.z, Math.cos(h.a), Math.sin(h.a));
   U.pitS.value.set(h.f / 2 - 0.02, h.d / 2 - 0.02);
+  if (h.thick) U.den.value.set(h.d / 2 - h.thick, h.ground, h.ground + h.levels[0].y1, q.door.m);
   furnish();
   lampsAndSmoke();
 }
@@ -1484,6 +1502,7 @@ function leave() {
   home = null;
   U.pitS.value.set(0, 0);
   U.gate.value.y = -999;
+  U.den.value.y = 1e9;
   for (const s of suns) s.old = true;
 }
 function doors(dt) {
@@ -2078,7 +2097,7 @@ let before = 0,
   tick = 0,
   sky,
   sea;
-const most = +(new URLSearchParams(location.hash.slice(1)).get("most") ?? 3.8e6); // pixels of one picture. The live painter asks for less
+const most = +(new URLSearchParams(location.hash.slice(1)).get("most") ?? (slow ? 4e5 : 3.8e6)); // pixels of one picture. The live painter asks for less
 function resize() {
   const r = Math.min(devicePixelRatio, 2, Math.sqrt(most / (innerWidth * innerHeight)));
   renderer.setPixelRatio(r);
@@ -2240,6 +2259,16 @@ async function body(m) {
   const box = new THREE.Box3().setFromObject(o),
     a = (m.turn * Math.PI) / 180,
     map = o.material.map;
+  if (!o.geometry.attributes._kind) {
+    const one = [0, ...[1, 3, 5].map((i) => parseInt((m.skin?.[4] ?? "#ffffff").slice(i, i + 2), 16))]; // all of it is plain, and its walls have one color
+    o.geometry.setAttribute(
+      "_kind",
+      new THREE.BufferAttribute(
+        Uint8Array.from({ length: 4 * o.geometry.attributes.position.count }, (_, i) => one[i % 4]),
+        4,
+      ),
+    );
+  }
   map.anisotropy = 8;
   const place = new THREE.Matrix4()
       .makeTranslation(m.at[0], m.foot - box.min.y * m.size * m.tall, m.at[1])
@@ -2257,7 +2286,6 @@ async function body(m) {
     usual: {
       value: new THREE.Vector2(...[m.skin?.[0] ?? "stone", m.skin?.[1] ?? "tiles"].map((k) => MEAN[k].reduce((s, v) => s + v / 3, 0))),
     },
-    own_: { value: new THREE.Vector3(...tint(m.skin?.[4] ?? "#ffffff")) },
   };
   const part = (clear, more, only = 0) => {
       const q = new THREE.Mesh(o.geometry, lit(G.MODEL_V, G.MODEL_F, { ...own, clear: { value: clear }, only: { value: only } }, more));
@@ -2267,7 +2295,10 @@ async function body(m) {
       scene.add(q);
       return q;
     },
-    q = part(m.clear ? 1 : 0);
+    kinds = o.geometry.attributes._kind,
+    leafy = Array.from({ length: kinds.count }, (_, i) => kinds.getX(i)).includes(6),
+    q = part(m.clear ? 1 : 0, leafy ? { side: THREE.DoubleSide } : {});
+  if (leafy) q.customDepthMaterial = TWIGS;
   q.castShadow = q.receiveShadow = true;
   q.userData.body = true;
   if (m.clear) {
@@ -2449,7 +2480,7 @@ async function start() {
       city.near.has(k) ? city.near.get(k).push(r) : city.near.set(k, [r]);
     }
   }
-  list = makePlaces(city, land);
+  list = makePlaces(city, land, high.up);
   for (const p of list) {
     p.solids.forEach(block);
     if (p.lamps) fixed.push(...p.lamps);
@@ -2461,6 +2492,7 @@ async function start() {
       decks.push(h.steps);
     }
   }
+  for (const m of city.models ?? []) fixed.push(...(m.lamps ?? []));
   for (const b of city.bridges) decks.push({ a: b.from, b: b.to, w: b.wide / 2 - 0.1, y: b.deck });
   for (const [p, q, wide] of city.piers) {
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]),

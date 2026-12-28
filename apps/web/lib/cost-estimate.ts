@@ -35,8 +35,8 @@ const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
 // up in COUNT, not dollars.
 const VLM_CALL = 0.0015;
-// A typed place gets a plan in meters ($0.12) and another painter (~$0.08).
-const PLANNED_PLACE_PRICE = 0.2;
+// A typed place gets a plan in meters ($0.16) and another painter (~$0.08).
+const PLANNED_PLACE_PRICE = 0.24;
 
 // Per-operation call counts (docs/COSTS.md "What each operation costs").
 const TAP_VLM_FIRST = 9; // click + plan + 4 judges + 3 extraction

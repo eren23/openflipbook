@@ -82,12 +82,16 @@ void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); vI = K.w / 
   if ((leaf || vL == 11.) && vI < .5) { vec2 g = vW.xz - gate.xz; float c = cos(gate.w), s = sin(gate.w); if (abs(g.x * s - g.y * c) < gateS.x && abs(g.x * c + g.y * s) < .45 && abs(vW.y - gate.y) < gateS.y) gl_Position = vec4(0., 0., 2., 1.); } // the painted door goes away when the real one opens
   #include <shadowmap_vertex>
 }`;
+// While the door of a hall is open, nothing of its building is left in the room and in the way through the wall. den: where the room begins behind the door, its floor, its ceiling, how far the door is from the middle
+const OPEN = /* glsl */ `uniform vec4 pit, gate, den; uniform vec2 pitS, gateS;
+bool open_(vec3 p) { if (den.y > 1e8) return false; vec2 h = p.xz - pit.xy; float u = h.x * pit.w - h.y * pit.z, v = h.x * pit.z + h.y * pit.w; return p.y > den.y && (v < den.x ? abs(u) < pitS.x && v > -pitS.y && p.y < den.z : v < pitS.y + .5 && abs(u - den.w) < gateS.x - .05 && p.y < 2. * gate.y - den.y + (v < pitS.y + .03 ? .03 : -.02)); }`;
 export const SOLID_F = /* glsl */ `
 ${AIR}
 ${LIGHT}
 ${COAT}
+${OPEN}
 uniform sampler2DArray pics; uniform float dry; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
-void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.;
+void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5 && open_(vW)) discard;
 #ifdef CUT
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
@@ -174,12 +178,19 @@ void main() { if (mode > 1.5) { gl_FragColor = vec4(gl_FragCoord.w, 1., 0., 1.);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, skin.rgb, skin.a); gl_FragColor.a = mix(1., bare, skin.a);
 }`;
 
+const CARD = "vec2((gl_VertexID & 3) == 1 || (gl_VertexID & 3) == 2, (gl_VertexID & 3) > 1)"; // the corner of a card with leaves: the points of a model come in fours
+// The shadow of a model with leaves: the sun shines through between them
+export const TWIG_V = /* glsl */ `attribute float _kind; uniform float time; varying vec2 vQ; flat varying float vK;
+${SWAY}
+void main() { vec4 p = modelMatrix * vec4(position, 1.); if (_kind == 6.) p.xyz += sway(p.xyz, .4); vQ = ${CARD}; vK = _kind; gl_Position = projectionMatrix * viewMatrix * p; }`;
+export const TWIG_F = /* glsl */ `uniform sampler2DArray pics; varying vec2 vQ; flat varying float vK; void main() { float a = texture(pics, vec3(vQ, 13.)).a; if (vK == 6. && a < .5) discard; gl_FragColor = vec4(1.); }`;
 // A landmark that came as a 3D model with its own picture. glow: the color that shines, shine: what match.py measured for it
 export const MODEL_V = /* glsl */ `
 #include <common>
 #include <shadowmap_pars_vertex>
-varying vec3 vW, vN; varying vec2 vT;
-void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); vec3 transformedNormal = normalize(normalMatrix * normal); vec4 mvPosition = viewMatrix * worldPosition; vW = worldPosition.xyz; vN = normalize(mat3(modelMatrix) * normal); vT = uv; gl_Position = projectionMatrix * mvPosition;
+attribute vec4 _kind; varying vec3 vW, vN; varying vec2 vT, vQ; flat varying float vK; flat varying vec3 vO; uniform float time;
+${SWAY}
+void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); if (_kind.x == 6.) worldPosition.xyz += sway(worldPosition.xyz, .4); vQ = ${CARD}; vec3 transformedNormal = normalize(normalMatrix * normal); vec4 mvPosition = viewMatrix * worldPosition; vW = worldPosition.xyz; vN = normalize(mat3(modelMatrix) * normal); vT = uv; vK = _kind.x; vO = pow(_kind.yzw / 255., vec3(2.2)); gl_Position = projectionMatrix * mvPosition;
   #include <shadowmap_vertex>
 }`;
 export const MODEL_F = /* glsl */ `
@@ -187,26 +198,29 @@ export const MODEL_F = /* glsl */ `
 #define REACH 3.
 ${AIR}
 ${LIGHT}
+${OPEN}
 ${COAT}
-uniform sampler2DArray pics; uniform sampler2D map; uniform vec4 glow; uniform vec3 gain, shine; uniform float clear, bright, only; uniform vec3 ring; uniform vec4 stuff; uniform vec2 usual; uniform vec3 own_; varying vec3 vW, vN; varying vec2 vT; const float keep = 1.; /* stuff: the surface of the walls (below 0: by color), of the roofs, how much is rock (0, 1, 2 = all of it), the direction of the walls. usual: how bright the pictures of both surfaces are. own_: the usual color of its walls. clear: above 0 the solid part of a model with see-through crystals, below 0 only its crystals. ring: only what lies farther than z from this point can be see-through. only: 1 writes nothing but the distance */
+uniform sampler2DArray pics; uniform sampler2D map; uniform vec4 glow; uniform vec3 gain, shine; uniform float clear, bright, only; uniform vec3 ring; uniform vec4 stuff; uniform vec2 usual; varying vec3 vW, vN; varying vec2 vT, vQ; flat varying float vK; flat varying vec3 vO; const float keep = 1.; /* vK: a part that no mason built (wild.py): 1 the inner side of a crown of leaves, 2 natural stone, 3 a lamp, 4 smooth, 5 the bark of a tree, 6 a card with leaves. stuff: the surface of the walls (below 0: by color), of the roofs, how much is rock (0, 1, 2 = all of it), the direction of the walls. usual: how bright the pictures of both surfaces are. vO: the usual color of the walls of this part. clear: above 0 the solid part of a model with see-through crystals, below 0 only its crystals. ring: only what lies farther than z from this point can be see-through. only: 1 writes nothing but the distance */
 vec3 along(vec3 v) { float c = cos(stuff.w), s = sin(stuff.w); return vec3(c * v.x + s * v.z, v.y, c * v.z - s * v.x); } /* boards and blocks run along the walls */
 float grain(vec3 w, float l, vec3 x, vec3 y) { vec3 p = along(vW) / 2.6; return dot(textureGrad(pics, vec3(p.zy, l), x.zy, y.zy).rgb * w.x + textureGrad(pics, vec3(p.xz, l), x.xz, y.xz).rgb * w.y + textureGrad(pics, vec3(p.xy, l), x.xy, y.xy).rgb * w.z, vec3(.333)); }
 /* small bunches of leaves with dark gaps between them, 1 on average. Two layers that do not fit together hide the edges of the tile */
 float rock(vec3 w, vec3 x, vec3 y) { vec3 p = along(vW) / 2.6; float a = 0., b = 0.; for (int i = 0; i < 2; i++) { float k = i > 0 ? .13 : .47; vec3 q = p * k + .31 * float(i); a = dot(textureGrad(pics, vec3(q.zy, 9.), x.zy * k, y.zy * k).rgb * w.x + textureGrad(pics, vec3(q.xz, 9.), x.xz * k, y.xz * k).rgb * w.y + textureGrad(pics, vec3(q.xy, 9.), x.xy * k, y.xy * k).rgb * w.z, vec3(.333)) / .105; b += a; } return pow(b * .5, 1.9); } /* rough stone without any blocks, in two sizes */
 vec4 twig(vec3 p, vec3 w, vec3 x, vec3 y) { return textureGrad(pics, vec3(p.zy, 13.), x.zy, y.zy) * w.x + textureGrad(pics, vec3(p.xz, 13.), x.xz, y.xz) * w.y + textureGrad(pics, vec3(p.xy, 13.), x.xy, y.xy) * w.z; }
 float bunch(vec3 w, vec3 x, vec3 y) { mat3 m = mat3(.64, .6, -.48, -.768, .48, -.424, -.024, .64, .768); vec4 a = twig(vW / 1.9, w, x * 1.37, y * 1.37), b = twig(m * vW / 1.37 + .37, w, m * x * 1.9, m * y * 1.9); return .4 * (1. - a.a) * (1. - b.a) + 1.28 * dot(a.rgb * (1. - b.a) + b.rgb, vec3(.333)) / .067; }
-void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2.6, dy = dFdy(at) / 2.6; float g = glow.a * smoothstep(.93, .985, dot(normalize(t + .002), normalize(glow.rgb))) * smoothstep(.2, .5, max(t.g, max(t.r, t.b)));
+void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2.6, dy = dFdy(at) / 2.6; bool lantern = vK == 3.; float g = lantern ? 1. : glow.a * smoothstep(.93, .985, dot(normalize(t + .002), normalize(glow.rgb))) * smoothstep(.2, .5, max(t.g, max(t.r, t.b)));
+  if (open_(vW)) discard; bool twig = vK == 6.; vec2 qx = dFdx(vQ), qy = dFdy(vQ); if (twig) { vec4 bud = textureGrad(pics, vec3(vQ, 13.), qx, qy); if (bud.a * (1. + .3 * max(0., log2(max(length(qx), length(qy)) * 512.))) < .5) discard; t *= clamp(dot(bud.rgb, vec3(.333)) / max(bud.a, .05) / .072, .35, 2.); loose = 1.; } float soft_ = twig || vK == 1. ? .55 : 0.;
   bool gem = clear != 0. && g > .5 && length(vW.xz - ring.xy) > ring.z; lucid = gem ? 1. : 0.; if (clear != 0. && mode < .5 && gem == (clear > 0.)) discard; if (only > .5) { gl_FragColor = vec4(0.); return; } /* crystals are not in the solid part. This comes before the paint: painted points end there */
   ${SKIN} /* read the picture first: the neighbors of a painted pixel need it to find the size of a texture */
-  vec3 n = normalize(vN), a = t * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5); /* the picture of a model holds painted shadows, and the light here makes its own: lift the painted ones */ float s = dot(n, sun) < 0. ? 0. : shade(), k = glow.a * g, see = 1.;
+  vec3 n = normalize(vN), a = t * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5); /* the picture of a model holds painted shadows, and the light here makes its own: lift the painted ones */ float s = soft_ == 0. && dot(n, sun) < 0. ? 0. : shade(), k = lantern ? 1. : glow.a * g, see = 1.;
   if (clear < 0. && mode < .5) see = mix(min(1., -clear * mix(.55, 1.4, smoothstep(.2, .85, max(t.g, t.b)))), 1., pow(1. - abs(dot(n, normalize(cameraPosition - vW))), 2.));
-  vec3 w = pow(abs(along(n)), vec3(4.)); w /= w.x + w.y + w.z; float close = 1. - smoothstep(.02, .09, length(vW - cameraPosition) / focal.y), leaf = smoothstep(1.02, 1.2, t.g / max(max(t.r, t.b * 1.2), .004)), glass = smoothstep(1.7, 2.6, t.b / max(t.r, .004)); // one point of its picture is about 10 cm wide: where a point of the screen covers less, it gets the grain of stone or leaves
-  if (stuff.x >= 0. && stuff.z < .5) { float even = .6 * close * (1. - k) * (1. - glass) * (1. - leaf) * (1. - smoothstep(.2, .45, n.y)), one = dot(t, vec3(.3, .55, .15)) / max(dot(own_, vec3(.3, .55, .15)), .004); a = mix(a, own_ * one * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5), even); } /* up close a wall has one color. The spots of other colors come from the service */
+  vec3 w = pow(abs(along(n)), vec3(4.)); w /= w.x + w.y + w.z; float close = 1. - smoothstep(.02, .09, length(vW - cameraPosition) / focal.y), leaf = vK > 0. ? float(vK == 1.) : smoothstep(1.02, 1.2, t.g / max(max(t.r, t.b * 1.2), .004)), glass = vK > 0. ? float(vK == 3. || vK == 4. || twig) : smoothstep(1.7, 2.6, t.b / max(t.r, .004)); // one point of its picture is about 10 cm wide: where a point of the screen covers less, it gets the grain of stone or leaves
+  if (vK == 0. && stuff.x >= 0. && stuff.z < .5) { float even = .6 * close * (1. - k) * (1. - glass) * (1. - leaf) * (1. - smoothstep(.2, .45, n.y)), one = dot(t, vec3(.3, .55, .15)) / max(dot(vO, vec3(.3, .55, .15)), .004); a = mix(a, vO * one * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5), even); } /* up close a wall has one color. The spots of other colors come from the service or the painter */
   float wood = smoothstep(2.4, 3.6, t.r / max(t.b, .004)) * bare, slope = smoothstep(.2, .45, n.y) * (1. - smoothstep(.93, .99, n.y)), rough; vec3 q = w * w * w; q /= q.x + q.y + q.z;
-  if (stuff.x < 0.) { rough = grain(w, 1., dx, dy) / .207; if (wood > .01) rough = mix(rough, mix(grain(w, 3., dx, dy) / .073, grain(q, 2., dx, dy) / .102, slope), wood); } /* brown walls are boards, brown slopes are tiles */
+  if (vK > 0.) rough = vK == 5. ? grain(w, 3., dx, dy) / .073 : rock(w, dx, dy);
+  else if (stuff.x < 0.) { rough = grain(w, 1., dx, dy) / .207; if (wood > .01) rough = mix(rough, mix(grain(w, 3., dx, dy) / .073, grain(q, 2., dx, dy) / .102, slope), wood); } /* brown walls are boards, brown slopes are tiles */
   else { float free = stuff.z > 1.5 ? 1. : stuff.z * smoothstep(.07, .16, abs(n.y)); rough = free > .99 ? rock(w, dx, dy) : mix(mix(grain(q, stuff.x, dx, dy) / usual.x, grain(q, stuff.y, dx, dy) / usual.y, slope), rock(w, dx, dy), free); } /* a castle on a rock: only what stands upright is a wall */
   a *= mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85);
-  float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35) * (clear < 0. ? shine : vec3(1.)), vec3(.95)), bright), c = a * light(vW, n, 1., s, 0., 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
+  float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35 * glow.a) * (clear < 0. ? shine : vec3(1.)), vec3(.95)), bright), c = a * light(vW, n, 1., s, soft_, 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
   gl_FragColor = vec4(smog(c, vW), see);${END}${DONE}
   gl_FragColor.rgb *= mix(1., mix(see, 1., .3), lucid * step(mode, .5)); // crystals: they shine more than they hide
   if (mode > .5 && lucid > .5) gl_FragColor.a = .25; // no paint on them

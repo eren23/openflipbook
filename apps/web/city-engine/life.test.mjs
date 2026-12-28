@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { house, inside, land, near } from "./rules.mjs";
+import { chamber, global, house, inside, land, near } from "./rules.mjs";
 import { ACTS, HOUR, JOBS, life } from "./life.mjs";
 import { GEAR } from "./figures.mjs";
 import { MOVES } from "./body.mjs";
@@ -61,6 +61,36 @@ test("people in a hot, dry land wear long robes and a cloth on the head", () => 
   assert.equal(share({ ...city.scene, dry: 1 }, ["brim", "cap", "vane"]), 0);
   assert.ok(share({ ...city.scene, dry: 0 }, ["brim", "cap"]) > 0.1);
 });
+test("people go into the hall of a 3D model", () => {
+  const { a, x, z, d } = homes[0],
+    room = { at: [x, z], w: 14, d: 12, h: 8 },
+    hall = chamber({ at: global(homes[0], 0, d / 2), a, y: L.height(x, z), w: 2, high: 3, room }, { name: "Reed Hall", hall: "temple" }),
+    A = life(city, [...homes, hall], { table: city.life });
+  assert.deepEqual(A.places.find((q) => q.name === "Reed Hall")?.tags, ["temple"]);
+  assert.ok(A.guests.get(hall)?.size > 3);
+});
+test("where something is built on the yard before a shop, people wait on the street beside it", () => {
+  const shop = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")),
+    yard = shop.area,
+    street = Math.min(...city.edges.flatMap(([, , , l]) => l.slice(1).map((p, i) => near(shop.x, shop.z, ...l[i], ...p)[0])));
+  /* the second time it also covers the nearest street */
+  for (const built of [(x, z) => inside(yard, x, z), (x, z) => Math.hypot(x - shop.x, z - shop.z) < street + 1]) {
+    const A = life(city, homes, { table: city.life, hit: built }),
+      come = A.people.flatMap((p) =>
+        p.day.filter((e) => e.q.area.every((c, i) => c.join() === yard[i].join())).map((e) => A.state(p, e.t + 0.2)),
+      );
+    assert.ok(come.length > 0);
+    for (const s of come) assert.ok(!built(s.x, s.z), `somebody stands in a wall at ${s.x.toFixed(1)}, ${s.z.toFixed(1)}`);
+  }
+});
+test("many flocks graze on a narrow bank, and no goose stands in the water", () => {
+  const water = (x, z) => wet(x, z) || city.water.some((l) => l.some((p, i) => near(x, z, ...p, ...l[(i + 1) % l.length])[0] < 0.8)),
+    A = life(city, homes, { table: { ...city.life, jobs: { goose: { ...JOBS.goose, from: "quay", many: 4000 } } }, hit: water }),
+    geese = A.people.filter((p) => p.body === "goose"),
+    swim = geese.filter((p) => Array.from({ length: 48 }, (_, i) => A.state(p, i / 2)).some(({ x, z }) => water(x, z)));
+  assert.ok(geese.length > 200);
+  assert.ok(swim.length < 3, `${swim.length} of ${geese.length} geese`);
+});
 test("the same person is at the same place at the same hour", () => {
   const a = start(),
     b = start(),
@@ -102,8 +132,7 @@ test("nobody walks through walls or water, and nobody jumps", () => {
     step = Math.max(1, Math.floor(n / 1500));
   let asked = 0;
   const note = (k, p, s) => {
-    bad[k] = (bad[k] ?? 0) + 1;
-    if (process.env.SHOW && bad[k] < 5) console.log(k, p.job, s.act, s.on, s.x.toFixed(1), s.z.toFixed(1), s.e.q.name);
+    (bad[k] ??= []).push(`${p.job}, ${s.act}, ${s.e?.q.name}: ${s.x?.toFixed(1)}, ${s.z?.toFixed(1)}`);
   };
   for (let i = 0; i < n; i += step) {
     const p = l.people[i];
@@ -134,5 +163,6 @@ test("nobody walks through walls or water, and nobody jumps", () => {
   }
   if (process.env.SHOW) console.log(city.name, asked, bad);
   // a small place has few people, and one of them may touch the corner of a house
-  for (const k of Object.keys(bad)) assert.ok(bad[k] <= Math.max(2, asked * 0.001), `${k}: ${bad[k]} of ${asked}`);
+  for (const [k, all] of Object.entries(bad))
+    assert.ok(all.length <= Math.max(2, asked * 0.001), `${k}: ${all.length} of ${asked}, as ${[...new Set(all)].slice(0, 4).join(" | ")}`);
 });

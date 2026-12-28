@@ -11,9 +11,9 @@ from PIL import Image
 from shapely.geometry import LineString, Point
 
 import city
-from city import drawn, forms, mock, pictures
+from city import drawn, forms, mock, pictures, wild
 from city.areas import AREAS
-from city.fit import load
+from city.fit import accessor, load, unpack
 from city.materials import linear
 from city.planned import GROUNDS, Planned, draft
 from city.wanted import BRIGHT, DARK
@@ -105,8 +105,9 @@ def test_it_asks_nobody(folder):
 def test_each_landmark_stands_where_the_plan_has_it(walk, place):
     got = {m["name"]: m["at"] for m in walk["models"]}
     assert got.keys() == {m["name"] for m in place.marks}
-    for m in place.marks:
-        assert math.dist(got[m["name"]], m["foot"].envelope.centroid.coords[0]) < 1.5, m["name"]
+    for m, thing in zip(place.marks, place.things, strict=False):
+        middle = (thing.q.min((0, 1)) + thing.q.max((0, 1))) / 2
+        assert math.dist(got[m["name"]], middle[[0, 2]]) < 1.5, m["name"]
 
 
 def test_all_houses_are_the_houses_of_the_plan(walk, place):
@@ -144,6 +145,62 @@ def test_a_landmark_wears_the_painting(folder):
             assert np.quantile(away, 0.95) < 0.05
         else:
             assert np.median(away) > 0.05, names[m["i"]]
+
+
+def test_the_lantern_of_a_tower_shines(folder, walk, place):
+    """Its 3D model says which of its points are glass with a light behind it (and which are the wood of its door)."""
+    i = next(i for i, m in enumerate(place.marks) if m["name"] == "Lantern Tower")
+    j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
+    at = j["meshes"][0]["primitives"][0]["attributes"]
+    kind, p = (accessor(j, data, at[k]) for k in ("_KIND", "POSITION"))
+    kind = kind[:, 0]
+    lit = kind == wild.LIGHT
+    assert set(kind) == {0, wild.LIGHT, wild.WOOD}
+    assert 0.5 < p[lit, 1].min() < p[lit, 1].max() < p[~lit, 1].max()
+    lamps = {m["name"]: m["lamps"] for m in walk["models"] if "lamps" in m}
+    assert lamps.keys() == {"Lantern Tower"}
+    (x, up, z), mark = lamps["Lantern Tower"][0], place.marks[i]
+    assert math.dist((x, z), mark["at"]) < 0.5 and 44 < up - mark["up"] < 50
+
+
+def test_each_wall_knows_the_usual_color_of_its_part(folder, place):
+    """Up close the page gives a wall one color. A white tower can be red above, and a brown hall can have green flags."""
+    q, colors, n = pictures.faces(place.things)
+    for i, m in enumerate(place.marks):
+        want = np.full((sum(n == i), 3), STONE) if m["name"] == "Leven Castle" else colors[n == i]
+        walls = np.abs(drawn.normals(q[n == i])[:, 1]) < 0.45
+        j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
+        got = accessor(j, data, j["meshes"][0]["primitives"][0]["attributes"]["_KIND"])[:, 1:]
+        share = got[: 4 * len(want) : 4][walls] / np.maximum(want[walls], 8)
+        assert (share.max(1) / share.min(1)).max() < 1.3, m["name"]
+
+
+def test_the_page_knows_the_doors_of_the_landmarks(folder):
+    """The castle has only an arch in its plan. The well and the tree have no room."""
+    models = json.loads((folder / "out/city.json").read_text())["models"]
+    got = {m["name"]: m["doors"] for m in models if m.get("doors")}
+    assert got.keys() == {"Leven Castle", "Lantern Tower", "Grain Hall", "Water Mill"}
+    for name, (door,) in got.items():
+        x, z = np.subtract(door["at"], door["room"]["at"])
+        away = x * math.cos(door["a"]) + z * math.sin(door["a"])
+        assert away == pytest.approx(door["room"].get("d", 0) / 2 or 6, abs=0.3), name
+
+
+def test_a_large_tree_has_real_leaves_in_the_painted_colors(folder, place):
+    """The painter sees its crown as a cloud. In the walk bunches of leaves stand on this cloud, each in the color of its place."""
+    i = next(i for i, m in enumerate(place.marks) if m["name"] == "Old Linden")
+    j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
+    at, half = j["meshes"][0]["primitives"][0]["attributes"], place.marks[i]["high"] / 2
+    kind, p, spot = (accessor(j, data, at[k]) for k in ("_KIND", "POSITION", "TEXCOORD_0"))
+    kind = kind[:, 0]
+    cards = np.flatnonzero(kind == wild.TWIG).reshape(-1, 4)
+    assert 200 < len(cards) < 1000 and (np.diff(cards, axis=1) == 1).all() and cards[0, 0] % 4 == 0
+    assert (spot[cards] == spot[cards][:, :1]).all(), "one card has one color"
+    crown = p[kind == wild.LEAVES] * half
+    far = np.linalg.norm(p[cards].mean(1)[:, None] * half - crown[None], axis=2).min(1)
+    assert far.max() < 1.5
+    trunk = p[kind == wild.WOOD]
+    assert p[cards][..., 1].min() > trunk[:, 1].min() + 0.2, "they do not lie on the ground"
 
 
 def spread(houses: list, rows: list, color: int) -> float:

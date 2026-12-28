@@ -358,7 +358,7 @@ function net(city, hit) {
               }
             }
     const l = [...all.values()].sort((a, b) => a.d - b.d);
-    return l.slice(0, 6).find((p) => open(x, z, p.x, p.z)) ?? l[0] ?? null;
+    return l.slice(0, 6).find((p) => !hit(p.x, p.z) && open(x, z, p.x, p.z)) ?? l.find((p) => !hit(p.x, p.z)) ?? l[0] ?? null;
   }
   function tree(P, limit, least = 0) {
     // the shortest ways from everywhere around to one point: for each corner the metres to go, and the street to take
@@ -564,6 +564,9 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
         },
       );
     }
+  for (const h of halls.values())
+    if (!places.some((q) => q.house === h))
+      place(h.name, TAGS[h.hall] ?? ["office"], front(h.x, h.z, h.a, h.f, h.d, 2.4, Math.min(h.f * 0.4, 11)), { a: h.a, house: h }); // behind the door of a 3D model
   for (const p of city.places) if (!p.at && p.plot && p.park !== undefined) place(p.name, ["park"], p.plot);
   for (const g of city.gates) {
     const a = Math.atan2(g.out[1], g.out[0]);
@@ -628,7 +631,7 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
           z = z0 + ((n * 0.5698403) % 1) * d;
         if (inside(q.area, x, z) && !hit(x, z) && open(P.x, P.z, x, z)) q.spots.push([x, z]);
       }
-      if (!q.spots.length) q.spots.push([q.x, q.z]);
+      if (!q.spots.length) q.spots.push([P.x, P.z]); // a building stands there: on the street beside it
     }
     return q.spots[i % q.spots.length];
   }
@@ -811,8 +814,10 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
       return [h.x + c * v + s * u, h.z + s * v - c * u];
     }
     if (ACTS[act].inside && q.door) return q.door;
-    const p = spot(q, ACTS[act].pair ? n >> 1 : n);
-    return ACTS[act].pair ? [p[0] + Math.cos(a) * 0.48, p[1] + Math.sin(a) * 0.48] : p;
+    const { pair, roam, high } = ACTS[act];
+    let p = spot(q, pair ? n >> 1 : n);
+    for (let i = 1; roam && !high && i < 12 && room(p, roam[0]) < 0.2; i++) p = spot(q, n + i); // whoever walks around there needs room
+    return pair ? [p[0] + Math.cos(a) * 0.48, p[1] + Math.sin(a) * 0.48] : p;
   }
   function room([x, z], most) {
     for (const k of [1, 0.7, 0.45, 0.25]) {
