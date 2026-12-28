@@ -70,7 +70,7 @@ Then **Walk in this place** builds the place from the picture, as for all other 
 
 | Place | Picture | Walk | Maximum for the walk |
 | --- | --- | --- | --- |
-| Typed, with a plan | about $0.21 | $0.16 | $0.32 |
+| Typed, with a plan | about $0.25 | $0.16 | $0.32 |
 | Any other picture | the usual price | $1.20 to $1.80 | $2.00 |
 
 The app never spends more than the maximum that it shows. The backend reads the live price before each order. It writes each order to disk before it sends the order. If an answer gets lost, the app counts

@@ -57,7 +57,7 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 | Operation | fal calls | OpenRouter calls | ≈ cost | the calls |
 |---|---|---|---|---|
 | **Fresh map** | 1 × $0.0675 | 4 | **$0.08** | plan + extract + detect + view |
-| **Typed place** | 1 × ~$0.08 | 2 | **$0.21** | plan + a plan in meters ($0.12). A second painting (+$0.08) only when the first one moved things |
+| **Typed place** | 1 × ~$0.08 | 2 | **$0.25** | plan + a plan in meters ($0.16). A second painting (+$0.08) only when the first one moved things |
 | **Enter (1 attempt)** | 1 × $0.035 | 9 | **$0.05** | click + plan + **4 judges** + 3 extraction |
 | **Enter (2 attempts)** | 2 × $0.035 | 13 | **$0.09** | + 1 edit + **4 more judges** |
 | **Street view (1 attempt)** | 1 × ~$0.08 | 9 | **$0.10** | the same calls as an enter, with the street model |

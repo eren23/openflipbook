@@ -101,7 +101,7 @@ async def test_a_typed_place_is_planned_first_and_then_painted_over_its_drawing(
     assert picture(events) == b"jpeg of paint" and kept(stage, b"jpeg of paint")
     assert (final["page_title"], final["final_prompt"]) == ("Reed Bank", "A town at a river")
     assert not stage.fresh.await_count
-    assert final["session_spend_estimate"] == pytest.approx(0.12 + 0.08 + 0.02)
+    assert final["session_spend_estimate"] == pytest.approx(0.16 + 0.08 + 0.02)
 
 
 async def test_the_style_that_a_person_chose_reaches_the_planner(stage: SimpleNamespace) -> None:
@@ -114,7 +114,7 @@ async def test_a_painter_that_moves_things_paints_once_more(stage: SimpleNamespa
     stage.edit.side_effect = [bad, good]
     events = await type_place()
     assert picture(events) == b"jpeg of paint" and kept(stage, b"jpeg of paint")
-    assert events[-1]["session_spend_estimate"] == pytest.approx(0.12 + 2 * 0.08 + 0.02)
+    assert events[-1]["session_spend_estimate"] == pytest.approx(0.16 + 2 * 0.08 + 0.02)
 
 
 async def test_a_painting_that_does_not_fit_the_plan_is_shown_but_has_no_plan(stage: SimpleNamespace) -> None:
