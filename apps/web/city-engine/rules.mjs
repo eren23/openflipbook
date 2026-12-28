@@ -515,7 +515,8 @@ export function country(city, land) {
     seen = (x, z) => own && inside(own.area, x, z); // the land that the painting shows: its houses, fields and trees stand where the painter put them, and no others
   const level = (x, z, w = 0, h = 0) =>
     Math.max(...[-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => land.rise(x + i * w, z + j * h)))) < 0.5; // no mountain here
-  const free = (s) => land.outside(s.x, s.z) > 190 && land.river(s.x, s.z) > 95 && level(s.x, s.z),
+  const dry = city.scene?.dry; // a desert
+  const free = (s) => !dry && land.outside(s.x, s.z) > 190 && land.river(s.x, s.z) > 95 && level(s.x, s.z),
     wet = (a, b) => {
       for (let t = 0; t <= 1; t += 0.04) {
         const at = [mix(a.x, b.x, t), mix(a.z, b.z, t)];
@@ -716,7 +717,7 @@ export function country(city, land) {
     }
     const forest = beside(mx, mz),
       wood = forest ? 2 : Math.sin(mx / 430 + 1) + Math.sin(mz / 370 - 2) + Math.sin((mx + mz) / 690); // woods, fields and meadows change over a few hundred metres
-    if (wood < 0.7)
+    if (wood < 0.7 && !dry)
       for (let i = 0; i < 2; i++)
         for (let j = 0; j < 2; j++) {
           const x = x0 + (S * (i + 0.5)) / 2,
@@ -736,7 +737,7 @@ export function country(city, land) {
           )
             fields.push({ x, z, w, h, a, kind });
         }
-    const many = forest ? (S * S) / forest.apart ** 2 : wood > 0.9 ? (S * S) / 46 : (S * S) / 620;
+    const many = forest ? (S * S) / forest.apart ** 2 : dry ? 0 : wood > 0.9 ? (S * S) / 46 : (S * S) / 620;
     for (let i = 0; i < many; i++) {
       const x = x0 + r() * S,
         z = z0 + r() * S,

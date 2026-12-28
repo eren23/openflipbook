@@ -263,6 +263,17 @@ def test_the_painted_colors_of_the_materials():
     )
 
 
+def test_a_flat_roof_has_no_side_in_the_shade():
+    cam = Camera(30.0, 26.0, 400, 240, 150.0)
+    rows = [
+        [x, z, a, 9, 7, 5, 0.0]
+        for a, x0 in ((0.7, -30), (-0.7, 6))
+        for x in range(x0, x0 + 30, 12)
+        for z in range(-30, 31, 12)
+    ]
+    assert slopes(cam, rows, 2) == []
+
+
 def test_the_pointer_line_of_a_label_goes_with_its_label():
     from PIL import ImageDraw
 

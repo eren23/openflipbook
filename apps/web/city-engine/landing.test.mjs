@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { facing, lookout } from "./landing.mjs";
+import { ahead, facing, lookout } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -17,6 +17,11 @@ test("a high floor is a wall too, and without room there is no such view", () =>
     facing((x, z) => z > 5 && z < 9, flat, 0, 7, 0, 0),
     null,
   );
+});
+test("right at a wall there is little free ground ahead", () => {
+  const wall = (x, z) => z > -2;
+  assert.ok(Math.abs(ahead(wall, 0, 0, 0) - 2) < 0.6, "2 m to the wall in the north");
+  assert.equal(ahead(wall, 0, 0, Math.PI), 8, "nobody counts farther than this");
 });
 test("in the open you look away from the painter, and past the next tree", () => {
   assert.equal(lookout(flat, 0, 0), 0);

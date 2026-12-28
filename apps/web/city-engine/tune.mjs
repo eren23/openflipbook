@@ -65,7 +65,7 @@ export function usual(rgba, points, part = 0.4) {
     return v;
   });
 }
-export function first(city) {
+function first(city) {
   return {
     ...Object.fromEntries(GROUND.map((n) => [n, [1, 1, 1]])),
     plaster: [0.62, 0.62, 0.62],
@@ -75,7 +75,7 @@ export function first(city) {
   };
 }
 
-export function better(m, want, got, city) {
+function better(m, want, got, city) {
   // one step: m with corrected colors. The other light of the shade is measured on the roofs
   const ratio = Object.fromEntries(
       Object.keys(want)
@@ -148,6 +148,38 @@ function daylight(m, want, city, measured) {
   m.bodies = m.bodies.map((b) => b.map((v) => v / one));
   m.light *= one;
   return m;
+}
+const ROUNDS = 6;
+export async function fit(city, want, show) {
+  // until city and painting look the same. show(m): the colors that the page shows with the numbers m
+  let m = first(city);
+  if (want.water) {
+    const c = linear(want.water),
+      top = Math.max(...c);
+    m.hold = c.map((v) => v / top);
+  }
+  const past = [{ m, got: await show(m) }];
+  for (let r = 0; r < ROUNDS; r++) {
+    m = better(m, want, past[r].got, city);
+    past.push({ m, got: await show(m) });
+  }
+  const { got } = past[ROUNDS];
+  m = structuredClone(m);
+  for (const n of GROUND)
+    if (want[n] && got[n] && lost(n, want, past[ROUNDS / 2], past[ROUNDS])) {
+      m[n] = [1, 1, 1];
+      delete got[n];
+    }
+  return { m, got };
+}
+function lost(n, want, a, b) {
+  // still far away, and it does not follow its corrections: the page shows something else at its points, a palm for example, or people on a square
+  const seen = undo(b.got[n]),
+    before = undo(a.got[n]),
+    far = Math.max(...undo(want[n]).map((v, i) => Math.abs(Math.log(v / seen[i])))),
+    step = each((i) => Math.log((b.m[n][i] * b.m.light) / (a.m[n][i] * a.m.light))),
+    dot = (f) => step.reduce((s, v, i) => s + v * f(i), 0);
+  return far > 0.12 && dot((i) => Math.log(seen[i] / before[i])) < 0.3 * dot((i) => step[i]);
 }
 export const apart = (want, got) => {
   const l = Object.keys(want)

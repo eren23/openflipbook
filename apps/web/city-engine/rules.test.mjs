@@ -129,6 +129,15 @@ test("the country is the same from every side, has roads from each gate and dry 
       }
   assert.ok(sea || homes > 100, homes + " homes");
 });
+test("around a city in a desert there is sand: roads leave its gates, but there are no fields, trees or villages", () => {
+  const C = country({ ...city, painted: undefined, forest: undefined, scene: { ...city.scene, rocks: 0, dry: 1 } }, L);
+  for (let i = -20; i < 20; i++)
+    for (let j = -20; j < 20; j++) {
+      const { houses, trees, fields } = C.cell(i, j, 128);
+      assert.deepEqual([houses, trees, fields], [[], [], []]);
+    }
+  assert.equal(C.gates.length, city.edge ? 0 : city.gates.length);
+});
 test("a forest at the edge of the picture goes on behind it", () => {
   const { edge, kinds, trees } = city.forest,
     C = country(city, L),
