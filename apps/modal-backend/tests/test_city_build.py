@@ -4,6 +4,8 @@ import base64
 import hashlib
 import io
 import json
+import os
+import signal
 import sys
 import time
 
@@ -27,6 +29,18 @@ out = folder / "out"; out.mkdir(exist_ok=True); (out / "m0.glb").write_bytes(b"g
 state("ready", done=["read", "shape"])
 """
 
+PAINTER = """
+import json, pathlib, sys, time
+folder = pathlib.Path(sys.argv[1]); runs = folder / "runs"; runs.open("a").write("x")
+if folder.name == "view-slow": time.sleep(60)
+if folder.name == "view-dead" and runs.read_text() == "x": sys.exit(1)
+late = folder.name == "view-late" and runs.read_text() == "x"
+if not late:
+    for kind in ("jpg", "png"): (folder.parent.parent / "out" / f"{folder.name}.{kind}").write_bytes(kind.encode())
+more = {"message": "", "tries": 1, "spent_usd": "0.07", "numbers": {"still": 1, "well": 1, "mended": 0}}
+(folder / "answer.json").write_text(json.dumps({"state": "failed" if late else "painted", "again": late, **more}))
+"""
+
 
 def picture(color="green", size=(800, 600), kind="JPEG"):
     out = io.BytesIO()
@@ -39,6 +53,9 @@ def client(tmp_path, monkeypatch):
     stand_in = tmp_path / "stand_in.py"
     stand_in.write_text(STAND_IN)
     monkeypatch.setattr(city_build, "COMMAND", [sys.executable, str(stand_in)])
+    painter = tmp_path / "painter.py"
+    painter.write_text(PAINTER)
+    monkeypatch.setattr(city_build, "VIEW_COMMAND", [sys.executable, str(painter)])
     monkeypatch.setattr(city_build, "missing_packages", list)
     monkeypatch.setenv("CITY_BUILDS_DIR", str(tmp_path / "builds"))
     for key in ("FAL_KEY", "OPENROUTER_API_KEY"):
@@ -51,6 +68,8 @@ def client(tmp_path, monkeypatch):
         yield c
         for folder in (tmp_path / "builds").glob("*"):
             c.delete(f"/city/builds/{folder.name}")
+        for pid in (tmp_path / "builds").glob("*/views/view-slow/pid"):
+            os.killpg(int(pid.read_text()), signal.SIGKILL)
 
 
 def put(client, build_id="one", **more):
@@ -226,3 +245,97 @@ def test_the_map_from_above_can_be_seen(client, plan):
     assert got.content == b"map" and got.headers["content-type"] == "image/jpeg"
     assert client.get(f"/city/plans/{'0' * 64}/map").status_code == 404
     assert client.get("/city/plans/answers/map").status_code == 422
+
+
+# --- Painted views --------------------------------------------------------------
+
+SEEN = picture(size=(1344, 768), kind="PNG")
+CAMERA = {"at": [1.5, 2.0, -3.25], "yaw": 0.5, "pitch": 0.1, "fov": 62.0, "w": 1344, "h": 768}
+VIEW = {
+    **CAMERA,
+    "shows": [{"model": 0, "name": "Castle Hill", "share": 0.2, "box": [0.1, 0, 0.5, 0.6]}],
+    **{n: SEEN for n in ("full", "bare", "depth")},
+    "max_usd": "0.20",
+}
+
+
+@pytest.fixture
+def ready(client):
+    put(client)
+    until(client, "ready")
+    return client
+
+
+def paint(client, view="view-a", build="one", **more):
+    return client.put(f"/city/builds/{build}/views/{view}", json={**VIEW, **more})
+
+
+def test_a_painted_view_comes_with_its_camera_and_its_files(ready, tmp_path):
+    got = paint(ready).json()
+    assert (got["id"], got["state"], got["spent_usd"]) == ("view-a", "painted", "0.07")
+    assert got["plate"] == {"id": "view-a", **CAMERA}
+    files = {f["name"]: f["type"] for f in got["files"]}
+    assert files == {"view-a.jpg": "image/jpeg", "view-a.png": "image/png"}
+    assert ready.get("/city/builds/one/files/view-a.png").content == b"png"
+    take = json.loads((tmp_path / "builds/one/views/view-a/take.json").read_text())
+    assert take["shows"][0]["model"] == 0 and take["max_usd"] == "0.20" and "full" not in take
+    with Image.open(tmp_path / "builds/one/views/view-a/depth.png") as image:
+        assert image.size == (1344, 768) and image.format == "PNG"
+    names = {f["name"] for f in ready.get("/city/builds/one").json()["files"]}
+    assert names == {"city.json", "m0.glb"}, "the files of the build stay the files of the build"
+
+
+def test_the_same_view_is_never_ordered_twice(ready, tmp_path):
+    first = paint(ready).json()
+    assert paint(ready).json() == first
+    assert ready.get("/city/builds/one/views/view-a").json() == first
+    assert (tmp_path / "builds/one/views/view-a/runs").read_text() == "x"
+
+
+def test_a_view_in_work_is_told_and_not_started_again(ready, tmp_path, monkeypatch):
+    monkeypatch.setattr(city_build, "VIEW_WAIT_S", 0.2)
+    for _ in range(2):
+        got = paint(ready, "view-slow").json()
+        assert got["state"] == "working" and got["files"] == [] and got["plate"] is None
+    assert (tmp_path / "builds/one/views/view-slow/runs").read_text() == "x"
+
+
+@pytest.mark.parametrize("view", ["view-dead", "view-late"])
+def test_what_can_still_come_is_asked_for_again(ready, view):
+    first = paint(ready, view).json()
+    assert first["state"] == "failed" and first["again"]
+    assert paint(ready, view).json()["state"] == "painted"
+
+
+def test_only_a_ready_place_can_be_painted(client, tmp_path):
+    assert paint(client).status_code == 404
+    put(client, name="Slow")
+    assert paint(client).status_code == 409
+    client.delete("/city/builds/one")
+    assert paint(client).status_code == 409
+    assert client.get("/city/builds/one/views/view-a").status_code == 404
+    assert not (tmp_path / "builds/one/views").exists()
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"view": "painting"},
+        {"view": "view-A"},
+        {"full": picture(size=(800, 600), kind="PNG")},
+        {"depth": picture(size=(1344, 768))},
+        {"w": 640},
+        {"at": [1, 2]},
+        {"yaw": "NaN"},
+        {"max_usd": "0.31"},
+        {"shows": [{"model": -1, "share": 0.1, "box": [0, 0, 1, 1]}]},
+    ],
+)
+def test_a_wrong_view_is_refused_before_it_costs(ready, tmp_path, more):
+    assert paint(ready, **more).status_code in (400, 422)
+    assert not (tmp_path / "builds/one/views").exists()
+
+
+def test_a_view_has_a_price_too(client):
+    got = client.get("/city/capabilities").json()["view"]
+    assert got == {"expected_usd": "0.08", "max_usd": "0.20"}

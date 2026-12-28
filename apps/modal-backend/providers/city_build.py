@@ -22,7 +22,7 @@ import threading
 from decimal import Decimal
 from importlib.util import find_spec
 from pathlib import Path
-from typing import IO, Annotated, Any
+from typing import IO, Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi import Path as InPath
@@ -35,17 +35,22 @@ from _env import env_flag
 router = APIRouter(prefix="/city")
 HERE = Path(__file__).resolve().parents[1]
 COMMAND = [sys.executable, "-m", "city"]
+VIEW_COMMAND = [sys.executable, "-m", "city.plate"]  # paints one view of a place
 MOCK_COMMAND = [sys.executable, "-m", "city.mock"]
 PACKAGES = ("numpy", "scipy", "shapely", "skimage", "cv2")
 KEYS = ("FAL_KEY", "OPENROUTER_API_KEY")
-TYPES = {"json": "application/json", "bin": "application/octet-stream", "jpg": "image/jpeg", "glb": "model/gltf-binary"}
-FILE = re.compile(r"[a-z0-9-]{1,40}\.(json|bin|jpg|glb)")
+TYPES = {"json": "application/json", "bin": "application/octet-stream", "jpg": "image/jpeg", "png": "image/png", "glb": "model/gltf-binary"}
+FILE = re.compile(r"[a-z0-9-]{1,40}\.(json|bin|jpg|png|glb)")
 SIGN = re.compile(r"^[0-9a-f]{64}$")
 LONGEST = 2048  # points of the longer side. A larger picture costs more and shows no more
 MAX_USD = Decimal("2.00")
 ENLARGE_USD = 0.08  # for each started megapixel of the picture
+VIEW_USD, VIEW_MAX_USD = Decimal("0.08"), Decimal("0.20")  # a painted view usually, and with a second try
+VIEW_SIZE = (1344, 768)  # the page keeps all painted views in one texture (views.mjs)
+VIEW_WAIT_S = 100  # a call waits so long for the painter. Then the same call can ask again
 
 BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
+ViewId = Annotated[str, InPath(pattern=r"^view-[a-z0-9-]{1,35}$")]  # a file name too, and no other file begins like this
 Share = Annotated[float, Field(ge=0, le=1)]
 _starting = threading.Lock()
 
@@ -123,8 +128,10 @@ def _alive(folder: Path) -> bool:
     return lock is None
 
 
-def _files(out: Path) -> list[dict[str, Any]]:
-    found = [p for p in sorted(out.glob("*")) if FILE.fullmatch(p.name)]
+def _files(out: Path, view: str = "") -> list[dict[str, Any]]:
+    """The files of a build, or of one painted view of it."""
+    names = f"{view}.*" if view else "*"
+    found = [p for p in sorted(out.glob(names)) if FILE.fullmatch(p.name) and (view or not p.stem.startswith("view-"))]
     return [
         {
             "name": p.name,
@@ -244,7 +251,12 @@ def _launch(folder: Path) -> None:
     before = _read(folder / "state.json")
     fresh = {"state": "running", "step": "", "done": [], "spent_usd": "0.00", **before}
     (folder / "state.json").write_text(json.dumps({**fresh, "state": "running", "message": ""}))
-    command = MOCK_COMMAND if env_flag("MOCK_PROVIDERS") else COMMAND
+    _run(folder, COMMAND, lock)
+
+
+def _run(folder: Path, command: list[str], lock: IO[str]) -> None:
+    if env_flag("MOCK_PROVIDERS"):
+        command = MOCK_COMMAND
     with lock, (folder / "log.txt").open("a") as log:
         # The process takes over the lock. Its own group makes it possible to stop its workers too.
         builder = subprocess.Popen(
@@ -264,7 +276,8 @@ def capabilities() -> dict[str, object]:
     from city import STEPS
 
     reason = _why_off()
-    return {"enabled": reason is None, "reason": reason, "steps": [{"id": s[0], "label": s[1]} for s in STEPS]}
+    view = {"expected_usd": f"{VIEW_USD}", "max_usd": f"{VIEW_MAX_USD}"}
+    return {"enabled": reason is None, "reason": reason, "steps": [{"id": s[0], "label": s[1]} for s in STEPS], "view": view}
 
 
 @router.post("/quote")
@@ -330,9 +343,108 @@ def stop(build_id: BuildId) -> dict[str, Any]:
     return _state(folder)
 
 
-def _wait_for_end(folder: Path) -> None:
+def _wait_for_end(folder: Path, seconds: float = 5) -> None:
     pause = threading.Event()
-    for _ in range(math.ceil(5 / 0.05)):
+    for _ in range(math.ceil(seconds / 0.05)):
         if not _alive(folder):
             return
         pause.wait(0.05)
+
+
+# --- Painted views ----------------------------------------------------------
+
+
+Number = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class Shown(BaseModel):
+    """A landmark in a view: its number in city.json, its share of the picture, and the box around it."""
+
+    model: int = Field(ge=0)
+    share: Share
+    box: tuple[Share, Share, Share, Share]
+
+
+class Camera(BaseModel):
+    at: tuple[Number, Number, Number]
+    yaw: Number
+    pitch: Number
+    fov: float = Field(gt=5, lt=150)
+    w: Literal[1344]
+    h: Literal[768]
+
+
+class View(Camera):
+    """What the page sends as "view" (views.mjs), and the limit in dollars."""
+
+    shows: list[Shown] = Field(max_length=200)
+    full: str = Field(max_length=16_000_000)
+    bare: str = Field(max_length=16_000_000)
+    depth: str = Field(max_length=16_000_000)
+    max_usd: Decimal = Field(gt=0, le=VIEW_MAX_USD, allow_inf_nan=False)
+
+
+def _write_view(folder: Path, body: View) -> None:
+    pictures = {}
+    for name in ("full", "bare", "depth"):
+        value = getattr(body, name)
+        if not value.startswith("data:image/png;"):  # another kind loses the numbers
+            raise HTTPException(400, "The pictures of a view are PNG files.")
+        pictures[name], _ = _picture(value)
+        if pictures[name].size != VIEW_SIZE:
+            raise HTTPException(400, f"The pictures of a view have {VIEW_SIZE[0]} x {VIEW_SIZE[1]} points.")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, image in pictures.items():
+        image.save(folder / f"{name}.png")
+    take = body.model_dump(mode="json", exclude=set(pictures))
+    (folder / "take.json").write_text(json.dumps({**take, "max_usd": f"{body.max_usd:.2f}"}))
+
+
+def _view(folder: Path) -> dict[str, Any]:
+    alive = _alive(folder)  # before the answer is read: the painter writes it, then it ends
+    gone = {"state": "failed", "again": True, "message": "The painter stopped. Ask for the same view again."}
+    got = {"state": "working", "again": False, "message": ""} if alive else _read(folder / "answer.json") or gone
+    painted = got["state"] == "painted"
+    camera = {k: v for k, v in _read(folder / "take.json").items() if k in Camera.model_fields}
+    return {
+        "id": folder.name,
+        "tries": 0,
+        "numbers": None,
+        "spent_usd": f"{_spent(folder):.2f}",
+        **got,
+        "plate": {"id": folder.name, **camera} if painted else None,
+        "files": _files(folder.parent.parent / "out", folder.name) if painted else [],
+    }
+
+
+def _start_view(place: Path, folder: Path, body: View) -> None:
+    if reason := _why_off():
+        raise HTTPException(503, reason)
+    if _alive(place) or _read(place / "state.json").get("state") != "ready":
+        raise HTTPException(409, "This place is not ready. Build it first.")
+    if not (folder / "take.json").exists():
+        _write_view(folder, body)
+    if lock := _try_lock(folder):
+        (folder / "answer.json").unlink(missing_ok=True)
+        _run(folder, VIEW_COMMAND, lock)
+
+
+@router.put("/builds/{build_id}/views/{view_id}")
+def paint_view(build_id: BuildId, view_id: ViewId, body: View) -> dict[str, Any]:
+    """Paints what a person sees in a place. The same view id gives the saved answer: nothing is ordered twice. While the painter works, or when `again` is true, the same call asks again."""
+    place = _known(build_id)
+    folder = place / "views" / view_id
+    with _starting:
+        known = (folder / "take.json").exists() and _view(folder)
+        if not known or known["again"]:
+            _start_view(place, folder, body)
+    _wait_for_end(folder, VIEW_WAIT_S)
+    return _view(folder)
+
+
+@router.get("/builds/{build_id}/views/{view_id}")
+def read_view(build_id: BuildId, view_id: ViewId) -> dict[str, Any]:
+    folder = _known(build_id) / "views" / view_id
+    if not (folder / "take.json").exists():
+        raise HTTPException(404, "This view is not known.")
+    return _view(folder)
