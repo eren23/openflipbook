@@ -1,7 +1,9 @@
 import type { Metadata, Route } from "next";
-import { WalkFrame } from "@/components/PlayPage/WalkFrame";
-import { viewCity } from "@/lib/city-build";
+import { WalkFrame, type PaintOffer } from "@/components/PlayPage/WalkFrame";
+import { viewCity, type CityDoc } from "@/lib/city-build";
+import { paintPrice, paintsOf } from "@/lib/city-views";
 import { playNodeUrl } from "@/lib/play-url";
+import { verifyOwnerReadonly } from "@/lib/session-owner";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +16,14 @@ const POINT = /^(0|1|0\.\d{1,6}),(0|1|0\.\d{1,6})$/;
 
 // A place that this browser may not see looks the same as a missing place.
 const find = async (id: string) => viewCity(id).catch(() => null);
+
+/** What the owner needs to paint views. Everybody else sees the walk without the button. */
+async function paintOffer(doc: CityDoc): Promise<PaintOffer | undefined> {
+  const price = (await verifyOwnerReadonly(doc.session_id)).ok && await paintPrice();
+  if (!price) return;
+  const url = `/api/sessions/${encodeURIComponent(doc.session_id)}/city/views?node=${encodeURIComponent(doc.node_id)}`;
+  return { url, expected_usd: price.expected_usd, max_usd: price.max_usd, views: paintsOf(doc) };
+}
 
 export async function generateMetadata({ params }: Pick<Props, "params">): Promise<Metadata> {
   return { title: (await find((await params).id))?.name || "Walk" };
@@ -35,10 +45,8 @@ export default async function WalkPage({ params, searchParams }: Props) {
   const target = typeof at === "string" && POINT.test(at) ? `&at=${at}` : "";
   return (
     <main className="fixed inset-0 bg-black">
-      <WalkFrame src={`/city-engine/index.html?world=/api/city/${doc._id}${target}`} title={doc.name || "Walk"} />
-      <a href={playNodeUrl(doc.session_id, doc.node_id)} className="absolute left-2 top-2 rounded-full bg-black/70 px-3 py-1 text-xs text-white hover:bg-black">
-        Back to the picture
-      </a>
+      <WalkFrame src={`/city-engine/index.html?world=/api/city/${doc._id}${target}`} title={doc.name || "Walk"}
+        back={playNodeUrl(doc.session_id, doc.node_id)} paint={await paintOffer(doc)} />
     </main>
   );
 }
