@@ -121,6 +121,13 @@ const U = {
   hor: v3(0.66, 0.7, 0.72),
   low: v3(0.3, 0.24, 0.17),
   amb: v3(0.44, 0.53, 0.68),
+  sun0: v3(-0.6, 0.4, 0.69),
+  sunC0: v3(3.3, 2.38, 1.46),
+  low0: v3(0.3, 0.24, 0.17),
+  amb0: v3(0.44, 0.53, 0.68),
+  bright0: { value: 1.02 },
+  lit0: { value: 1 },
+  later: { value: 0 },
   lamps: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -99, 0, 0)) },
   pics: { value: null },
   plan: { value: null },
@@ -241,11 +248,23 @@ function hour(dt, jump = false) {
   U.rain.value = air.now[1];
   renderer.toneMappingExposure = U.bright.value = q.bright;
   if (rain) rain.visible = air.now[1] > 0.02;
-  U.coats.value = hourly() * (art ? ease(0.3, 0.85, trip.k) : 1);
+  U.later.value = +(Math.abs(air.T - painted()[0]) > 0.01 || Math.max(...air.now) > 0.01);
+  U.coats.value = (1 - Math.max(air.now[1], air.now[2])) * (art ? ease(0.3, 0.85, trip.k) : 1); // no paint in rain and smog
   /* painted views belong to the street, from the painter's place you see the painting */ if (art)
     art.strength(hourly() * (1 - ease(0.6, 1, trip.k)));
   /* it carries its own light, so in the street the city has only its own paint */ beams.visible = U.night.value > 0.02 || !loaded;
   for (const q of beams.children) q.rotation.y = -U.time.value * 0.42 + q.position.x;
+}
+// The light of the hour that all painted views belong to: a clear hour of the first day. With it the paint finds its color at every other hour (relit in glsl.mjs)
+const painted = () => [city.scene.hour ?? 17, 0];
+function stamp() {
+  const { T, pick, now } = air;
+  [air.T, air.pick] = painted();
+  hour(0, true);
+  for (const n of ["sun", "sunC", "low", "amb"]) U[n + "0"].value.copy(U[n].value);
+  [U.bright0.value, U.lit0.value] = [U.bright.value, U.lit.value];
+  Object.assign(air, { T, pick, now });
+  hour(0);
 }
 // The colors of the painting. They are numbers for the graphics card, so the page can correct them in a moment
 let tone = {};
@@ -267,6 +286,7 @@ function tuned(m) {
   for (const [k, i] of Object.entries(OWN)) U.gain.value[i - 1].copy(by(k === "house" ? "plaster" : k));
   if (m.hold) U.hold.value.set(...m.hold, 1);
   bodies.forEach((b, i) => b.gain?.set(...[m.bodies?.[i] ?? 1, 0, 0].flat().slice(0, 3)));
+  stamp();
   hour(0, true);
 }
 function colors(w, h) {
@@ -2172,7 +2192,6 @@ function lighted(T, pick, now) {
   aim(true);
   draw();
 }
-const painted = () => [city.scene.hour ?? 17, 0]; // painted walls belong to one hour of the first day, which is clear. At another hour you do not see them
 function take({ id }) {
   if (home || above() || trip.go) throw Error("Go into the street first.");
   const keep = [air.T, air.pick, air.now];
@@ -2625,6 +2644,7 @@ async function start() {
     await say(0.95, "Painting the walls");
     await coat(p).catch(() => console.warn(`the painted view ${p.id} did not arrive`)); // the place opens without it
   }
+  stamp();
   hour(0, true);
   await say(1, "Ready");
   await pause();
