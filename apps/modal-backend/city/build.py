@@ -8,6 +8,7 @@ import math
 import random
 import time
 from collections.abc import Sequence
+from functools import cached_property
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -405,7 +406,9 @@ class Build(Export):
             return nd.gaussian_filter(m[near].astype(float), 0.7 / CELL) > 0.5
 
         self.tree = woods.usual(w)
-        self.woods = woods.ground(w, self.tree[1]) & self.gin & ~self.wet & ~self.under
+        quay = np.any([q[0] for q in self.quays], 0)  # moss on its stones is no lawn
+        hard = self.wet | self.under | quay
+        self.woods = woods.ground(w, self.tree[1]) & self.gin & ~hard
         self.out = self.woods | self.gin & (
             ~w.grid(self.wall)
             if len(self.towers)
@@ -419,9 +422,7 @@ class Build(Export):
         )  # it has its own color
         if not wild and "paper" not in place["drawn"]:
             green |= most(self.grassy() & (label < 2))
-        self.green = nd.binary_opening(
-            green & self.gin & ~self.wet & ~self.under & ~self.woods, iterations=1
-        )
+        self.green = nd.binary_opening(green & self.gin & ~hard & ~self.woods, iterations=1)
         self.sand = (
             ~self.green
             & ~self.lawns
@@ -904,7 +905,8 @@ class Build(Export):
             free, seed = self.woods & ~stop & ~self.foot, self.rng.getrandbits(32)
             there = self.trees + self.forest
             self.forest += woods.plant(w, free, self.tree, there, seed)
-        self.boats, self.piers = self.fleet()
+        self.piers = self.decks()
+        self.boats = self.fleet()
         self.say(
             len(self.trees),
             "trees and",
@@ -1018,37 +1020,38 @@ class Build(Export):
                     }
                 )
 
-    def fleet(self) -> tuple[list, list]:
-        """Ships and piers, each where its outline lies on the water."""
+    def decks(self) -> list:
+        """The piers as flat pieces: start, end, width, and 1 if they are of stone. Each one begins on the land when the land is near."""
+        w, ground, out = self.w, self.land.difference(self.water_), []
+
+        def reach(p: np.ndarray, way: np.ndarray) -> np.ndarray:
+            far = (s for s in np.arange(0, 7, 0.5) if ground.contains(Point(p + way * s)))
+            return p + way * (next(far, -1.2) + 1.2)
+
+        for quay, stone, named_ in self.quays:
+            at = np.argwhere(quay)[:, ::-1] * CELL + CELL / 2 + w.zero
+            for a, b, wide in land.decks(at, least=16 if named_ else 40):
+                if wide < 1.4 or math.dist(a, b) < 3:
+                    continue
+                here = LineString([a, b]).buffer(wide / 2, cap_style="flat")
+                dry = here.intersection(self.water_).area < 0.4 * here.area
+                if dry if stone else not named_ and here.distance(self.water_) > 4:
+                    continue  # stone on dry land is a paved quay and needs no deck
+                d = (b - a) / math.dist(a, b)
+                if not (ground.contains(Point(a)) or ground.contains(Point(b))):
+                    a, b = reach(a, -d), reach(b, d)
+                ends = a.round(1).tolist(), b.round(1).tolist()
+                out.append([*ends, round(max(wide, 2.2), 1), *([1] if stone else [])])
+        return out
+
+    def fleet(self) -> list:
+        """Ships, each where its outline lies on the water, beside the piers and not in them."""
         w = self.w
-        ground = self.land.difference(self.water_)
-        shore, inner, piers, boats = (
+        shore, inner, boats = (
             self.water_.intersection(self.land).boundary,
             self.water_.buffer(-1.0),
             [],
-            [],
         )
-        for i in w.numbers("pier"):
-            at = np.argwhere(w.top(self.shape_of(i), 0.6) & ~self.shut)
-            for a, b, wide in land.decks(at[:, ::-1] * CELL + CELL / 2 + w.zero):
-                if wide < 1.4 or math.dist(a, b) < 3:
-                    continue
-                d = (b - a) / math.dist(a, b)
-                if not (
-                    ground.contains(Point(a)) or ground.contains(Point(b))
-                ):  # it begins on the land, when the land is near
-                    more = {
-                        k: next(
-                            (s for s in np.arange(0, 7, 0.5) if ground.contains(Point(p + e * s))),
-                            None,
-                        )
-                        for k, p, e in ((0, a, -d), (1, b, d))
-                    }
-                    a, b = (
-                        a - d * (more[0] + 1.2 if more[0] is not None else 0),
-                        b + d * (more[1] + 1.2 if more[1] is not None else 0),
-                    )
-                piers.append([a.round(1).tolist(), b.round(1).tolist(), round(max(wide, 2.2), 1)])
         for i in w.numbers("boat"):
             y, x = np.nonzero(self.shape_of(i))
             if not len(y):
@@ -1062,7 +1065,7 @@ class Build(Export):
                 continue
             turn, solid = (
                 math.atan2(d[1], d[0]),
-                [LineString([a, b]).buffer(wide / 2 + 0.4) for a, b, wide in piers]
+                [LineString([a, b]).buffer(wide / 2 + 0.4) for a, b, wide, *_ in self.piers]
                 + [
                     Polygon(homes.corners([q[0], q[1], q[2], 8.8 * q[3], 2.5 * q[3]]))
                     for q in boats
@@ -1093,7 +1096,21 @@ class Build(Export):
             boats.append(
                 [*c.round(1).tolist(), round(math.atan2(d[1], d[0]), 2), round(size, 2), mast]
             )
-        return boats, piers
+        return boats
+
+    @cached_property
+    def quays(self) -> list[tuple[np.ndarray, bool, bool]]:
+        """The ground squares of each pier, if it is of stone, and if somebody named it. The last one is what the map of areas shows as boats and piers and nobody named, like the wharf before a building."""
+        w, got = self.w, []
+        known = w.bodies.copy()
+        for i in w.numbers("pier", "boat"):
+            m, t = self.shape_of(i), w.plan["things"][i]
+            known |= m
+            if t["kind"] == "pier":
+                got.append((m, named(t["look"], SKINS) in ("stone", "brick"), True))
+        rest = w.ships & ~nd.binary_dilation(known, iterations=3)
+        got.append((nd.binary_opening(rest, iterations=4), False, False))
+        return [(w.top(m, 0.6) & ~self.shut, stone, named) for m, stone, named in got]
 
     def shape_of(self, i: int) -> np.ndarray:
         """Work pixels of a ship or a pier: its outline, else the area of its box."""
@@ -1128,7 +1145,7 @@ class Build(Export):
             )
             for b in self.spans
         ]
-        joints += [LineString([a, b]).buffer(wide / 2 - 0.5) for a, b, wide in self.piers]
+        joints += [LineString([a, b]).buffer(wide / 2 - 0.5) for a, b, wide, *_ in self.piers]
         room = w.grid(join(joints)) | (self.free & ~cliffs(self.high))
         nodes, edges = graph(land.lanes(w, room))
         deep = nd.distance_transform_edt(room) * CELL

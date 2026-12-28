@@ -127,9 +127,12 @@ class Export:
         )
 
     def two(self, names: Sequence[str]) -> tuple:
-        """The two colors of an area of the painting: the one that lies more at its edge first. Without the thin lines of a pen."""
+        """The two colors of an area of the painting: the one that lies more at its edge first. Without the thin lines of a pen, and not from far away, where the air is painted too."""
         w = self.w
-        m = w.area(*names)[::K, ::K]
+        m = (w.area(*names) & ~w.blind)[::K, ::K]
+        y, x = np.nonzero(m)
+        far = np.linalg.norm(w.cam.ground(x, y) - w.cam.at, axis=-1)
+        m[y, x] = far < 1.5 * (far.min() if len(far) else 0)
         m &= ~nd.binary_dilation(w.mask("bridge", "boats")[::K, ::K], iterations=4)
         deep = nd.distance_transform_edt(m)
         c = np.dstack(
@@ -143,7 +146,7 @@ class Export:
             return (bright(c),) * 2
         way = np.linalg.eigh(np.cov(c.T))[1][:, -1]
         s = (c - c.mean(0)) @ way
-        a, b = s < np.quantile(s, 0.4), s > np.quantile(s, 0.6)
+        a, b = s <= np.quantile(s, 0.4), s >= np.quantile(s, 0.6)
         first, second = np.median(c[a], 0), np.median(c[b], 0)
         return (first, second) if far[a].mean() <= far[b].mean() else (second, first)
 

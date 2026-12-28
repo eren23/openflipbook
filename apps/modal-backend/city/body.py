@@ -199,7 +199,7 @@ def bodies(folder: Path) -> None:
             }
         )
     with workers() as pool:
-        got = pool.map(tint, jobs, chunksize=1)
+        got = list(pool.map(tint, jobs))
     for i, a, b, said, _ in got:
         print(f"{i:3d} color {a} -> {b} | {said}")
     sheet = Image.new("RGB", (3 * 560, 210 * max(1, -(-len(got) // 3))), (120, 120, 120))

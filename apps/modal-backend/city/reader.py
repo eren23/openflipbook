@@ -26,7 +26,7 @@ KINDS = {
     "park": "a lawn, a garden or a group of trees with a clear edge",
     "hill": "a hill, rock or cliff with buildings on it, or a rock in the water",
     "boat": "each boat or ship",
-    "pier": "each pier or jetty",
+    "pier": "each pier, jetty, wharf, mole or breakwater, also the one that a building stands on",
     "district": "a part of the town that has a name in the picture, or whose houses look clearly different from the others (color, density, state)",
     "village": "a group of houses outside the city wall",
     "field": "fields or farm land",
@@ -156,7 +156,7 @@ Kinds of things:
     + """
 
 For each thing:
-- box: tight around the visible part of the thing itself, without its label. left, top, right, bottom, as whole numbers from 0 to 1000 of the width and the height of the picture.
+- box: tight around the visible part of the thing itself, without its label. The box of a building holds the building alone, not the wharf, quay, terrace or garden that it stands on. left, top, right, bottom, as whole numbers from 0 to 1000 of the width and the height of the picture.
 - name: the name that is written for it in the picture, in normal upper and lower case, else an empty string. For lettering: the text itself.
 - look: shape, material and colors in at most 12 words, without the name.
 - like: the usual kind of building that is nearest to it, for landmarks and small buildings, else "none".

@@ -31,6 +31,7 @@ import { clock, light, SKIES, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { FLAT, floors, slopes } from "./floors.mjs";
+import { facing, lookout } from "./landing.mjs";
 import { apart, better, first, groups, linear, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
@@ -1193,20 +1194,16 @@ function visit(p) {
   if (m) return arrive(m);
   if (!p) return city.start;
   const [x, z] = stand(p[0], p[2]);
-  let yaw = 0,
-    open = -1e9;
-  for (let i = -15; i <= 16; i++) {
-    // the way that you look: along the longest free view, if possible away from the painter
-    const a = (i * Math.PI) / 16,
-      turn = Math.abs(i) * 2;
-    let d = 2;
-    while (d < 60 && free(x + Math.sin(a) * d, z - Math.cos(a) * d)) d += 2;
-    if (d - turn > open) {
-      open = d - turn;
-      yaw = a;
-    }
-  }
-  return [x, z, yaw];
+  return beside(x, z) ?? [x, z, lookout(free, x, z)];
+}
+function beside(x, z) {
+  // right beside a landmark you look at it
+  const far = (m) => Math.hypot(m.at[0] - x, m.at[1] - z) - m.r,
+    m = targets()
+      .filter((q) => far(q) < 18 && !sight(x, z, mix(q.at[0], x, 0.3), mix(q.at[1], z, 0.3)))
+      .sort((a, b) => far(a) - far(b))[0],
+    at = m && facing(free, high.step, x, z, ...m.at);
+  return at && [...at, tilt(m, at[0], at[1])];
 }
 function descend(at) {
   go(...at);

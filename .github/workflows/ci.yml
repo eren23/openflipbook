@@ -222,7 +222,10 @@ jobs:
         run: pnpm e2e
       - name: Backend/web logs on failure
         if: failure()
-        run: docker compose logs --tail 100 backend web
+        # The builder of a walkable place writes its own log next to its files.
+        run: |
+          docker compose logs --tail 100 backend web
+          docker compose exec -T backend sh -c 'tail -n 40 .city-builds/*/log.txt' || true
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4

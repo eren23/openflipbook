@@ -177,7 +177,7 @@ def misfits(data: dict, jobs: list, views: Sequence[float], look: Callable) -> l
     size = data["camera"]["width"], data["camera"]["height"]
     tries = [{**data["camera"], "fov": v, "tilt": tilt(size, data["angles"], v)} for v in views]
     with workers() as pool:
-        got = iter(pool.map(look, [{**j, "camera": c} for c in tries for j in jobs], chunksize=2))
+        got = pool.map(look, [{**j, "camera": c} for c in tries for j in jobs], chunksize=2)
     sums = []
     for c in tries:
         best: dict[int, float] = {}
@@ -262,7 +262,7 @@ def stand(folder: Path) -> tuple[dict, list]:
     data["camera"] = camera
     jobs = [{**j, "camera": camera} for j in jobs]
     with workers() as pool:
-        got = pool.map(settle, jobs, chunksize=1)
+        got = list(pool.map(settle, jobs))
     best = {}
     for g in sorted(got, key=lambda g: (g["i"], _rank(g), g["loss"])):
         first_ = g["i"] not in best

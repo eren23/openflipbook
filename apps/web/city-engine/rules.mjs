@@ -218,6 +218,7 @@ export const MEAN = {
   stone: [0.277, 0.204, 0.14],
   tiles: [0.173, 0.083, 0.049],
   wood: [0.104, 0.069, 0.046],
+  boards: [0.54, 0.54, 0.54], // painted wood: only the grain is left of the picture (glsl.mjs)
   brick: [0.243, 0.084, 0.046],
   slate: [0.102, 0.114, 0.142],
   cloth: [0.636, 0.568, 0.449],

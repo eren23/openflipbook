@@ -144,6 +144,23 @@ def test_the_houses_and_the_sea_are_there(built):
     assert city["water"] and city["boats"] and city["piers"]
 
 
+def test_a_mole_is_of_stone_and_a_wharf_needs_no_name(built):
+    city = read(built, "out/city.json")
+
+    def near(x, z):
+        got = []
+        for a, b, wide, *stone in city["piers"]:
+            middle, _ = drawn(built, np.add(a, b) / 2)
+            if np.linalg.norm(middle - (x, z)) < 12:
+                got.append((wide, stone))
+        return got
+
+    assert [s for _, s in near(-78, small.shore(-78) + 16)] == [[1]], city["piers"]
+    assert [s for _, s in near(-18, small.shore(-18) + 17)] == [[]], city["piers"]
+    ((wide, stone),) = near(76, small.shore(76) + 6)
+    assert wide > 6 and not stone, city["piers"]
+
+
 def test_people_and_streets_have_names_of_this_place(built):
     city, names = read(built, "out/city.json"), read(built, "plan.json")["names"]
     assert city["life"]["names"] == {"first": names["first"], "last": names["last"]}

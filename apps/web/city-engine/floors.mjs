@@ -1,6 +1,7 @@
 // Floors above the ground and places that are closed, read from a picture: red is the height in steps (green up to 127 is its high part), green above 127 says closed, blue above 127 says that it is a hill and no landmark, and 64 that a visitor may arrive on this wild ground. No drawing here.
 const TALL = 0.9,
-  STEEP = 1.35; // you climb stairs of 0.6 m on each 0.5 m, and no wall
+  STEEP = 1.35, // you climb stairs of 0.6 m on each 0.5 m, and no wall
+  SIDE = 0.3; // metres from your middle to your shoulder: nobody walks with an arm in a wall
 export function floors(info, data, wide) {
   // info: { x, z, cell, step }, data: three numbers for each point
   const H = Float32Array.from({ length: data.length / 3 }, (_, k) => data[k * 3] + (data[k * 3 + 1] > 127 ? 0 : data[k * 3 + 1] * 256)),
@@ -22,11 +23,12 @@ export function floors(info, data, wide) {
       s = at(i + 1, j + 1);
     return ((p * (1 - u) + q * u) * (1 - v) + (r * (1 - u) + s * u) * v) * info.step;
   };
-  const shut = (x, z) => {
-    const i = Math.floor((x - info.x) / info.cell),
-      j = Math.floor((z - info.z) / info.cell);
-    return on(i, j) && data[put(i, j) + 1] > 127;
-  };
+  const closed = (x, z) => {
+      const i = Math.floor((x - info.x) / info.cell),
+        j = Math.floor((z - info.z) / info.cell);
+      return on(i, j) && data[put(i, j) + 1] > 127;
+    },
+    shut = (x, z) => closed(x, z) || closed(x + SIDE, z) || closed(x - SIDE, z) || closed(x, z + SIDE) || closed(x, z - SIDE);
   const made = (x, z) => {
     const i = Math.floor((x - info.x) / info.cell),
       j = Math.floor((z - info.z) / info.cell);

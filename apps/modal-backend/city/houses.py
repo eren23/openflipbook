@@ -209,4 +209,4 @@ def fit_all(
         _job(cam, k, o.get("id", i), o, label, margin) | {"flat": flat} for i, o in enumerate(items)
     ]
     with workers() as pool:
-        return pool.map(fit, jobs, chunksize=4)
+        return list(pool.map(fit, jobs, chunksize=4))

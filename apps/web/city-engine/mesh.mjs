@@ -1,6 +1,6 @@
 // Shapes. Turns the plans of rules.mjs into triangles: a simple house for the distance, a full house for the street in front of you.
 // No drawing library here, so that Node can build, count and time everything.
-import { dice, dyed, MEAN, mix, sides } from "./rules.mjs";
+import { dice, dyed, MEAN, mix, sides, WALL } from "./rules.mjs";
 export { MEAN };
 
 export const L = {
@@ -601,10 +601,11 @@ const tileOf = (h, m = 1) => {
     o: roof.color ? OWN.roofs : 0,
   });
 };
+const PAINTED = { stone: "stone", brick: "brick", planks: "boards" }; // what lies under the color of the painting
 const skinOf = (h, w) => {
   const dark = h.look.dark,
     own = { o: OWN.house };
-  if (h.paint && (w === "stone" || w === "brick")) return M_(L[w], dyed(w, h.paint, 0.97 + (h.seed % 7) / 100), own);
+  if (h.paint && PAINTED[w]) return M_(WALL[w], dyed(PAINTED[w], h.paint, 0.97 + (h.seed % 7) / 100), own);
   return w === "timber" || w === "plaster"
     ? M_(L.plaster, h.tone, own)
     : w === "stone"

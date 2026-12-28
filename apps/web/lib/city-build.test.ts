@@ -121,6 +121,12 @@ it("starts one place for each picture and reserves the most once", async () => {
   expect(puts()[0]!.body!.image).toMatch(/^data:image\/jpeg;base64,/);
 });
 
+it("lets the builder name an uploaded picture", async () => {
+  memory.node = { ...memory.node, page_title: "Uploaded image" };
+  await start();
+  expect(puts()[0]!.body!.name).toBe("");
+});
+
 it("sends the saved places of this picture, with real boxes only, at most 60", async () => {
   const place = (i: number, box: object | null, kind = "place") => ({ id: `ent_${i}`, kind, name: `Place ${i}`, appearance_bboxes: box ? { node1: box } : {} });
   const box = { x_pct: 0.5, y_pct: 0.1, w_pct: 0.25, h_pct: 0.25 };
@@ -284,6 +290,8 @@ it("is off without a builder", async () => {
 
 it("refuses to start over the daily cap", async () => {
   vi.stubEnv("CITY_DAILY_CAP_USD", "1");
-  expect((await start()).status).toBe(429);
+  const answer = await start();
+  expect(answer.status).toBe(429);
+  expect(answer.body.error).toContain("$1 a day (CITY_DAILY_CAP_USD)"); // or nobody knows which limit to raise
   expect(puts()).toHaveLength(0);
 });
