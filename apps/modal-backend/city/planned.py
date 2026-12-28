@@ -48,6 +48,7 @@ STOREY, LARGE = (
 SPANNED = 60.0  # meters of water that a street can cross on a bridge
 CLIMB, BANK = 0.2, 1.1  # meters up on each meter of a street, and of the bank beside it
 HOUSE_SLOPE = 0.3
+HOLD = 0.55  # meters up on one meter: grass grows on this, and snow stays on more
 LANE = 2.5  # meters: people walk where it is this wide
 PLANTS = {  # ground: meters between the trees, what grows there, its size, and if it is a closed forest
     "forest": (6.4, (woods.ROUND, woods.ROUND, woods.FIR), (1.2, 1.9), True),
@@ -617,18 +618,23 @@ class Planned:
 
     # ---- 9. the ground from above
     def paint(self) -> None:
-        """Its colors, and its kinds of area (areas.py)."""
+        """Its colors, its kinds of area (areas.py), and how much of each place is bare rock (255: all)."""
         size = (round(SPAN[1] * SCALE), round(SPAN[0] * SCALE))
         p, kinds = np.zeros((*size, 3), np.uint8), np.zeros(size, np.uint8)
+        bare, hold = np.zeros(size, np.uint8), np.full(size, HOLD, np.float32)
         p[:] = land = np.array(forms.rgb(GROUNDS[self.plan["ground"]]))
         for h in self.plan["hills"]:
             _fill(p, self.area(h["outline"]), forms.rgb(GROUNDS[h["ground"]]))
+            _fill(bare, self.area(h["outline"]), 255 * (h["ground"] == "rock"))
+            _fill(hold, self.area(h["outline"]), HOLD + 0.4 * (h["ground"] == "snow"))
         for z in self.zones:
             _fill(p, z["shape"], forms.rgb(GROUNDS[z["kind"]]))
             _fill(kinds, z["shape"], KIND[WOODS.get(z["kind"], "outside")])
-        steep = np.clip((np.hypot(*np.gradient(self.rise, STEP)) - 0.55) / 0.3, 0, 1)
-        rock = cv2.resize(steep.astype(np.float32), size[::-1])[..., None]
+            _fill(bare, z["shape"], 0)
+        steep = np.hypot(*np.gradient(self.rise, STEP)).astype(np.float32)
+        rock = np.clip((cv2.resize(steep, size[::-1]) - hold) / 0.3, 0, 1)[..., None]
         p[:] = p * (1 - rock) + np.array(forms.rgb(GROUNDS["rock"])) * rock
+        bare = np.maximum(bare, (rock[..., 0] * 255).astype(np.uint8))
         town = join([d["shape"] for d in self.parts])
         town = town.difference(join([self.water, self.green, self.steep]))
         for shape, color in (
@@ -638,9 +644,11 @@ class Planned:
         ):
             _fill(p, shape, color)
             _fill(kinds, shape, KIND["ground"])
+            _fill(bare, shape, 0)
         _fill(p, self.water, WATER)
         _fill(kinds, self.water, KIND["water"])
-        self.ground, self.kinds = Ground(ZERO, STEP, self.rise, p, SCALE), kinds
+        self.ground = Ground(ZERO, STEP, self.rise, p, SCALE)
+        self.kinds, self.bare = kinds, bare
 
     # ---- 10. all bodies, for the drawing
     def bodies(self) -> list:

@@ -44,8 +44,8 @@ export function weather(T) {
     k = ease(3.5, 4, T - i * 4);
   return at(i).map((v, j) => mix(v, at(i + 1)[j], k));
 }
-export function light(T, [cloud, rain, smog] = [0, 0, 0]) {
-  // T: hours since the first midnight
+export function light(T, [cloud, rain, smog] = [0, 0, 0], turn = 0) {
+  // T: hours since the first midnight. turn: see turned()
   const h = ((T % 24) + 24) % 24,
     i = DAY.findIndex((d) => d[0] > h),
     a = DAY[i - 1],
@@ -54,7 +54,7 @@ export function light(T, [cloud, rain, smog] = [0, 0, 0]) {
     moon = h < 5.7 || h > 19.7,
     n = moon ? (((h + 12) % 24) - 12.7) / 5.2 + 0.1 : 0,
     s = moon ? n : (h - 12.5) / 6.5,
-    side = s * (moon ? 0.95 : 1.047),
+    side = s * (moon ? 0.95 : 1.047) + turn,
     up = moon ? 0.24 + 0.62 * Math.cos(clamp(s, -1, 1) * 1.5) : 0.89 * Math.cos((clamp(s, -1, 1) * Math.PI) / 2);
   const grey = (c, k, d) => {
       const g = (c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15) * d;
@@ -88,6 +88,11 @@ export function light(T, [cloud, rain, smog] = [0, 0, 0]) {
             ? mix(0.93, 0, (h - 5) / 1.5)
             : 0,
   };
+}
+export function turned(hour, [x, , z]) {
+  // how far the path of the sun turns, so that at the hour of the painting it shines from where the painter has it
+  const q = light(hour).sun;
+  return Math.atan2(q[0], q[2]) - Math.atan2(x, z);
 }
 const NUMBER = ["twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"];
 export function clock(T) {

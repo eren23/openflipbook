@@ -93,6 +93,7 @@ class Build(Export):
     """One city on its way from the painting to the page. Each step reads what the steps before it wrote."""
 
     sink = 2.1  # meters that a landmark can go down
+    hidden = 256.0  # meters that the colors of the painting reach into land that it does not show
 
     def __init__(self, folder: Path | str):
         self.w = City(folder)
@@ -342,14 +343,25 @@ class Build(Export):
         )
 
     # ---- 4. what the open ground is made of
+    def shown(self) -> np.ndarray:
+        """The pixels of the painting that show the color of open ground."""
+        return self.w.area("outside", "ground", "green")
+
+    def drawn(self, at: np.ndarray) -> np.ndarray:
+        """The colors that a drawing has at these places (x, y, z). A painted map has no drawing: all the same."""
+        return np.ones(at.shape)
+
+    def bare(self, at: np.ndarray) -> np.ndarray:
+        """How much of these places (x, y, z) is rock without grass, 0 to 1. A painted map does not tell it, so all high land is rock."""
+        return hills.ease(0.5, 3.0, at[..., 1])
+
     def visible(self) -> np.ndarray:
         """The squares of the ground that the painting shows, without the shade beside a house."""
         w = self.w
-        label = w.top(w.label)
         beside = w.top(
             nd.binary_dilation(w.area("houses", "large", "wall"), iterations=2 * K)
         )  # the painted shadow of a house is not the color of the ground
-        seen = self.gin & ~self.wet & ~self.under & ~beside & np.isin(label, (0, 1, 7))
+        seen = self.gin & ~self.wet & ~self.under & ~beside & w.top(self.shown())
         if self.peaks:
             high, (u, v, _) = w.rise > 1.5, w.pixels()
             shown = np.zeros(w.size[::-1], bool)
@@ -654,15 +666,15 @@ class Build(Export):
         wall = m & sun & ~nd.binary_dilation(top, iterations=2 * k)
         return tuple(
             bright(c[k], part).round().astype(int).tolist() if k.sum() > 30 else None
-            for k, part in ((m & nd.binary_erosion(top), 0.45), (wall, 0.7))
+            for k, part in ((m & sun & nd.binary_erosion(top), 0.45), (wall, 0.7))
         )
 
     def sunny(self, box: tuple) -> np.ndarray:
-        """Where in this part of the picture the walls stand in the sun. A painting alone does not tell it, so all of them count."""
+        """Where in this part of the picture the houses stand in the sun. A painting alone does not tell it, so all of them count."""
         return np.ones(self.which[box].shape, bool)
 
     def lit(self) -> np.ndarray | None:
-        """The sun on each house wall in the picture (drawn.View), if anybody knows it."""
+        """How much of the sun falls on the ground in the picture, if anybody knows it. No number: no ground."""
         return None
 
     def color(self, r: dict, up: float, size: float, front: bool = False) -> list | None:

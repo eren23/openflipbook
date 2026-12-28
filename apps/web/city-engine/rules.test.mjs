@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { clear, country, global, house, inBox, land, inside, MEAN } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { slopes } from "./floors.mjs";
-import { drawBlock, drawHouse, L as L_, mesher, OWN } from "./mesh.mjs";
+import { drawBlock, drawHouse, L as L_, mesher, OWN, undyed } from "./mesh.mjs";
 import { gunzipSync } from "node:zlib";
 
 // Any built place can be tested: CITY=<folder> node --test rules.test.mjs
@@ -81,8 +81,17 @@ test("a wooden house has the color that the painter gave it", () => {
   const m = M.take(),
     k = Array.from({ length: m.K.length / 4 }, (_, i) => i).find((i) => m.K[i * 4] === L_.wood);
   assert.equal(m.K[k * 4 + 3], OWN.house, "the page knows that this wood is painted");
-  const seen = [0, 1, 2].map((i) => (m.C[k * 4 + i] / 255) ** 2 * 8 * MEAN.boards[i]);
+  const seen = [0, 1, 2].map((i) => undyed(m.C[k * 4 + i]) * MEAN.boards[i]);
   [0.89, 0.823, 0.73].forEach((v, i) => assert.ok(Math.abs(seen[i] / v - 1) < 0.06, "white boards, not " + seen.map((v) => v.toFixed(2))));
+});
+test("snow on a roof of dark tiles is as white as in the painting", () => {
+  const M = mesher();
+  drawBlock(M, house(Object.assign([...city.houses[0]], { 7: 1, 11: [218, 224, 229] }), L));
+  const m = M.take(),
+    k = Array.from({ length: m.K.length / 4 }, (_, i) => i).find((i) => m.K[i * 4 + 3] === OWN.roofs),
+    name = Object.keys(L_).find((n) => L_[n] === m.K[k * 4]),
+    [r, g, b] = [0, 1, 2].map((i) => undyed(m.C[k * 4 + i]) * MEAN[name][i]);
+  assert.ok(Math.abs(g / r - 1.06) < 0.09 && Math.abs(b / r - 1.12) < 0.09, `${name}: ${[r, g, b].map((v) => v.toFixed(2))}`);
 });
 test("no house stands in the river, and every street part can be reached", () => {
   for (const q of city.houses) assert.ok(!wet(q[0] / 10, q[1] / 10));

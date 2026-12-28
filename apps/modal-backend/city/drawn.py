@@ -20,7 +20,7 @@ class View(NamedTuple):
     picture: np.ndarray  # (h, w, 3)
     face: np.ndarray  # the number of the face at each pixel, -1: the ground
     at: np.ndarray  # (h, w, 3) the place in the world that each pixel shows
-    sun: np.ndarray  # (h, w) sun on each wall. 0: in a shadow, less: looks away, nan: no wall
+    light: np.ndarray  # (h, w) how much of the sun falls there, 0: in the shade
 
 
 class Sheet:
@@ -155,10 +155,9 @@ def draw(cam: Camera, ground: Ground, q: np.ndarray, colors: np.ndarray) -> View
     way /= np.linalg.norm(way, axis=-1, keepdims=True)
     way[~land] = out[face[~land] + len(hills)]
     picture[~land] = colors[face[~land]]
-    turned = way @ SUN
-    light = np.maximum(0, turned) * _shadow(
+    light = np.maximum(0, way @ SUN) * _shadow(
         both, at + 0.9 * way
     )  # a little outside: no face shades itself
     picture *= (0.6 + 0.5 * light)[..., None]
-    sun = np.where(~land & (np.abs(way[..., 1]) < 0.3), light + np.minimum(0, turned), np.nan)
-    return View(np.clip(picture, 0, 255).astype(np.uint8), np.where(land, -1, face), at, sun)
+    picture = np.clip(picture, 0, 255).astype(np.uint8)
+    return View(picture, np.where(land, -1, face), at, light)

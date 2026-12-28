@@ -54,6 +54,7 @@ import {
 } from "@/hooks/useWander";
 import { BranchBeacons } from "@/components/PlayPage/BranchBeacons";
 import { GeneratingBanner } from "@/components/PlayPage/GeneratingBanner";
+import { WaitingTime } from "@/components/PlayPage/WaitingTime";
 import { Quickbar } from "@/components/PlayPage/Quickbar";
 import { HelpOverlay } from "@/components/PlayPage/HelpOverlay";
 import { CodexPanel } from "@/components/PlayPage/CodexPanel";
@@ -2018,7 +2019,10 @@ export default function PlayPage() {
       ) : (
         <div className="flex h-[60dvh] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--color-ink)]/30 text-center opacity-70">
           {phase === "generating" ? (
-            <p>{statusMsg ?? "Generating first page..."}</p>
+            <>
+              <p>{statusMsg ?? "Generating first page..."}</p>
+              <WaitingTime />
+            </>
           ) : (
             <>
               <p>Type something above to begin.</p>

@@ -11,7 +11,7 @@ export const NAMES = ["", "walls", "roofs", "paving", "green", "sand", "water"],
   BRIGHT = 251,
   SHADED = 248,
   SUNNY = 249,
-  FIRST = 7; // numbers in the picture "seen". 7 and more: the 3D bodies. DARK and BRIGHT: roofs in the shade and in the sun. SHADED and SUNNY: the same for house walls, where all roofs are flat
+  FIRST = 7; // numbers in the picture "seen". 7 and more: the 3D bodies. DARK and BRIGHT: roofs in the shade and in the sun. SHADED and SUNNY: ground in a shadow and beside it
 const GROUND = ["walls", "roofs", "paving", "green", "sand", "water", "leaves", "meadow", "flags", "crag"],
   OTHER = { [LEAVES]: "leaves", [MEADOW]: "meadow", [FLAGS]: "flags", [CRAG]: "crag", [SHADED]: "dark", [SUNNY]: "bright" },
   clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
@@ -78,7 +78,7 @@ function first(city) {
 }
 
 function better(m, want, got, city) {
-  // one step: m with corrected colors. The other light of the shade is measured on the roofs
+  // one step: m with corrected colors. The other light of the shade is measured where the painting shows the same ground, or the same roofs, in the sun and in the shade
   const ratio = Object.fromEntries(
       Object.keys(want)
         .filter((n) => got[n])
@@ -93,8 +93,8 @@ function better(m, want, got, city) {
   if (soft.length < 3) soft = each(() => soft[0]);
   if (want.dark && got.dark && got.bright) {
     const part = (d, b) => {
-        const x = undo(d),
-          y = undo(b);
+        const x = linear(d),
+          y = linear(b);
         return each((i) => x[i] / Math.max(y[i] - x[i], 1e-3));
       },
       a = part(want.dark, want.bright),
@@ -135,18 +135,22 @@ function daylight(m, want, city, measured) {
   if (!measured.includes(on)) return m;
   {
     const own = linear(on === "walls" ? p.wall : p.roofs),
-      house = linear(p.house),
       share = on === "walls" ? 0.8 : 1.35,
       a = undo(want[on]),
-      b = undo(p.house);
-    m.plaster = each(() => clamp(median(each((i) => (b[i] * own[i] * share * m[on][i]) / (house[i] * a[i]))), 0.05, 9));
-  } // house walls are too small to measure from far away. The light on them is the light on the city wall, or a bit less than on the roofs
+      like = (c) => {
+        const wall = linear(c),
+          b = undo(c);
+        return each(() => clamp(median(each((i) => (b[i] * own[i] * share * m[on][i]) / (wall[i] * a[i]))), 0.05, 9));
+      };
+    m.plaster = like(p.house);
+    if (on === "roofs") m.walls = like(p.wall);
+  } // house walls are too small to measure from far away. The light on them is the light on the city wall, or a bit less than on the roofs. A city wall that nobody could measure gets the same light
   const most = (color, mean, gain) => Math.max(...linear(color).map((v, i) => (v / mean[i]) * gain[i])),
     one = Math.max(
       gmean(m.roofs) / 0.9,
       Math.max(most(p.roofs, MEAN.tiles, m.roofs), measured.includes("walls") ? 0.8 * most(p.wall, MEAN.stone, m.walls) : 0) / 1.6,
     ); // pale roofs and walls, as on paper, need more light
-  for (const n of [...measured, "plaster"]) m[n] = m[n].map((v) => v / one);
+  for (const n of new Set([...measured, "plaster", "walls"])) m[n] = m[n].map((v) => v / one);
   m.bodies = m.bodies.map((b) => b.map((v) => v / one));
   m.light *= one;
   return m;
@@ -155,6 +159,14 @@ const ROUNDS = 6;
 export async function fit(city, want, show) {
   // until city and painting look the same. show(m): the colors that the page shows with the numbers m
   let m = first(city);
+  const here = { ...want }; // without what the page does not show at its points: it never answers, and would pull the light along with it
+  const drop = (a, b) => {
+    for (const n of GROUND)
+      if (here[n] && b.got[n] && lost(n, want, a, b)) {
+        delete here[n];
+        m = { ...m, [n]: [1, 1, 1] };
+      }
+  };
   if (want.water) {
     const c = linear(want.water),
       top = Math.max(...c);
@@ -162,17 +174,12 @@ export async function fit(city, want, show) {
   }
   const past = [{ m, got: await show(m) }];
   for (let r = 0; r < ROUNDS; r++) {
-    m = better(m, want, past[r].got, city);
+    if (r === ROUNDS / 2) drop(past[0], past[r]);
+    m = better(m, here, past[r].got, city);
     past.push({ m, got: await show(m) });
   }
-  const { got } = past[ROUNDS];
-  m = structuredClone(m);
-  for (const n of GROUND)
-    if (want[n] && got[n] && lost(n, want, past[ROUNDS / 2], past[ROUNDS])) {
-      m[n] = [1, 1, 1];
-      delete got[n];
-    }
-  return { m, got };
+  drop(past[ROUNDS / 2], past[ROUNDS]);
+  return { m, got: Object.fromEntries(Object.entries(past[ROUNDS].got).filter(([n]) => here[n] || !want[n])) };
 }
 function lost(n, want, a, b) {
   // still far away, and it does not follow its corrections: the page shows something else at its points, a palm for example, or people on a square

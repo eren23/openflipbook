@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { floors, slopes } from "./floors.mjs";
+import { colored, floors, slopes } from "./floors.mjs";
 test("stairs can be climbed, a wall and a closed place cannot", () => {
   const wide = 40,
     d = new Uint8Array(wide * 40 * 3),
@@ -54,4 +54,13 @@ test("the map of heights gives the ground between its numbers, and nothing outsi
   assert.equal(up(100, -100), 0);
   assert.equal(up(0, 0), 0);
   assert.equal(up(1e5, 1e5), 0);
+});
+test("the ground of a city from before keeps its colors", () => {
+  const light = (v) => (v / 128) ** 3; // what the page makes of a number
+  const now = colored([128, 64, 255, 45, 128, 200], 2); // before: the color itself, 128 is the usual one
+  assert.equal(now.length, 8);
+  [1, 0.5, 1.99].forEach((v, i) => assert.ok(Math.abs(light(now[i]) - v) < 0.03, `${light(now[i])} for ${v}`));
+  assert.ok(Math.abs(light(now[4]) - 45 / 128) < 0.02);
+  const own = [128, 64, 255, 45, 128, 200]; // today: its third root
+  assert.deepEqual([...colored(own, { wide: 2 })], [128, 64, 255, 0, 45, 128, 200, 0]);
 });
