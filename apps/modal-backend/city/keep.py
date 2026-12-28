@@ -97,8 +97,8 @@ def things(near: np.ndarray, jump: float = 0.004) -> np.ndarray:
     return n[tuple(next_to)]
 
 
-def lost(bad: np.ndarray, thing: np.ndarray, share: float = 0.3) -> np.ndarray:
-    """A thing with much wrong paint on it loses all its paint. Half a tree is worse than none."""
+def lost(bad: np.ndarray, thing: np.ndarray, share: float = 0.5) -> np.ndarray:
+    """A thing that is more than half wrong loses all its paint. With less, the 3D view fills the wrong places in the light of the paint (mend)."""
     n = thing.ravel()
     part = np.bincount(n, bad.ravel()) / np.maximum(np.bincount(n), 1)
     return (part > share)[thing]
@@ -172,6 +172,13 @@ def clean(mask: np.ndarray, edge: float = 5) -> np.ndarray:
     m |= (np.bincount(n.ravel())[n] < 60) & (n > 0)
     near = nd.distance_transform_edt(np.pad(m, 1, constant_values=True))[1:-1, 1:-1]
     return np.clip((near - edge * 0.4) / (edge * 0.6), 0, 1)
+
+
+def behind(near: np.ndarray, r: int = 3, jump: float = 0.015) -> np.ndarray:
+    """The points right behind the edge of a nearer thing. The painter draws the outline of the thing over them, and from another place it would be a line on the wall behind. near: 1 / distance. On a flat face it changes evenly, so the nearest and the farthest neighbor cancel out."""
+    window = 2 * r + 1
+    ends = nd.maximum_filter(near, window) + nd.minimum_filter(near, window)
+    return ends - 2 * near > jump * near
 
 
 def wrong(fixed: np.ndarray, ok: np.ndarray) -> list[str]:

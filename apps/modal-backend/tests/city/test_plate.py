@@ -245,12 +245,26 @@ def test_a_small_place_that_is_taken_back_leaves_no_mark_on_the_wall(ask):
     assert plate.paint(look, got)[170, 90, 2] == 255
 
 
-def test_a_thing_with_much_wrong_paint_loses_all_of_it():
+def test_a_thing_loses_its_paint_when_more_than_half_of_it_is_wrong():
     thing = np.repeat([[0] * 10 + [1] * 10], 20, axis=0)
     bad = np.zeros((20, 20), bool)
-    bad[:2, :10] = bad[:8, 10:] = True
+    bad[:8, :10] = bad[:12, 10:] = True
     gone = keep.lost(bad, thing)
     assert gone[:, 10:].all() and not gone[:, :10].any()
+
+
+def test_the_outline_of_a_thing_does_not_lie_on_the_wall_behind_it(ask):
+    """A painter draws an outline over both sides of an edge. From another place it would be a line on the wall behind."""
+    near = np.full((H, W), 1 / 20)
+    near[100:200, 200:300] = 1 / 10
+    behind = keep.behind(near)
+    assert behind[150, 198] and behind[150, 301] and not behind[150, 201] and not behind[150, 100]
+    street = np.linspace(1 / 40, 1 / 4, H)[:, None] * np.ones(W)
+    assert not keep.behind(street)[4:-4].any(), "the ground comes nearer evenly"
+    look = plate.load(ask())._replace(near=near)
+    got = plate.Checked(1, 1, 0, look.fixed, np.zeros((H, W), bool))
+    much = plate.paint(look, got)[150, :, 2]
+    assert much[198] == 0 and much[201] == much[100] == 255
 
 
 def test_the_paint_gets_the_light_of_the_city():

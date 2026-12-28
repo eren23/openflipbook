@@ -251,7 +251,7 @@ def picture(look: Look, painted: np.ndarray, got: Checked) -> np.ndarray:
 
 def paint(look: Look, got: Checked) -> np.ndarray:
     """The numbers for the walls: the distances of the page, and how much of the paint counts. A small place that was taken back counts too, or the wall would show a spot in another light."""
-    much = keep.clean(look.fixed & ~got.lost) * look.mark(WALL, HIDDEN)
+    much = keep.clean(look.fixed & ~got.lost) * look.mark(WALL, HIDDEN) * ~keep.behind(look.near)
     return np.dstack([look.depth[..., :2], np.round(much * 255).astype(np.uint8)])
 
 
