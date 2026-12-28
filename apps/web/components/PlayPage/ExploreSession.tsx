@@ -9,13 +9,13 @@ import ExploreWorld from "./ExploreWorld";
 async function load(id: string, node: string | null, signal: AbortSignal): Promise<City> {
   // This request checks the owner. Its error is clearer than a failed read of the saved views.
   const response = await fetch("/api/creator/worlds/" + encodeURIComponent(id) + "/explore", { signal, cache: "no-store" });
-  const { places, canGenerate, error } = await response.json().catch(() => ({}));
+  const { places, canGenerate, walks, error } = await response.json().catch(() => ({}));
   if (!response.ok || !places) throw new Error(error || "Could not open this world. Please try again.");
   const session = await loadCreatorSession(id, node, signal);
   const pages = session.history.items;
   const selected = pages.find(p => p.nodeId === node)?.nodeId ?? pages.find(p => !p.parentId)?.nodeId ?? session.page.nodeId!;
   if (node !== selected) history.replaceState(null, "", exploreUrl(id, selected));
-  return { pages, places, selected, canGenerate };
+  return { pages, places, selected, canGenerate, walks };
 }
 
 export default function ExploreSession({ sessionId }: { sessionId: string }) {

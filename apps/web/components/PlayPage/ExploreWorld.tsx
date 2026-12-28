@@ -7,7 +7,7 @@ import { projectCost } from "@/lib/cost-estimate";
 import { readCamera, type Camera } from "@/lib/explore-camera";
 import { center, landmarks, mapFrame, savedView, type City, type Landmark, type Destination } from "@/lib/exploration";
 import type { Page } from "@/lib/session-pages";
-import { exploreUrl, playNodeUrl } from "@/lib/play-url";
+import { exploreUrl, playNodeUrl, walkUrl } from "@/lib/play-url";
 import ExploreCanvas from "./ExploreCanvas";
 import "./explore.css";
 
@@ -71,11 +71,16 @@ const savedLabels = { scene: "Open street view", interior: "Enter building", map
 function DestinationActions({ page, city, item, open, create }: {
   page: Page; city: City; item: Landmark; open: Visit; create: Create;
 }) {
-  const kinds: Destination[] = mapFrame(page) ? ["scene", "map"] : ["interior"];
-  const options = kinds.map(kind => ({ kind, saved: savedView(city.pages, page, item.geo.id, kind) }));
+  const map = mapFrame(page), at = center(item.box);
+  const walk = map && city.walks[page.nodeId!];
+  const kinds: Destination[] = map ? ["scene", "map"] : ["interior"];
+  // A finished 3D place shows each street for free. So nobody has to buy a street view there.
+  const options = kinds.map(kind => ({ kind, saved: savedView(city.pages, page, item.geo.id, kind) }))
+    .filter(o => o.saved || o.kind !== "scene" || !walk);
   const enabled = city.canGenerate && !page.sceneOutdated;
   return <section className="city-feature" aria-label="Selected place">
     <strong>{item.geo.label}</strong>{item.geo.visual !== item.geo.label && <p>{item.geo.visual}</p>}
+    {walk && <a className="city-primary" href={walkUrl(walk, { x_pct: at.x, y_pct: at.y })}>Walk here in 3D</a>}
     {options.map(({ kind, saved }) => saved ?
       <button key={kind} className="city-primary" onClick={() => open(saved)}>{savedLabels[kind]} <span>Saved</span></button> :
       <button key={kind} className="city-action" disabled={!enabled} onClick={() => create(item, kind)}>

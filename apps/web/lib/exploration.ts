@@ -9,7 +9,11 @@ import { findRevisitTarget } from "./world-mode";
 
 export type Destination = "map" | "scene" | "interior";
 export type Landmark = { geo: WorldEntityGeo; box: EntityBBox };
-export type City = { pages: Page[]; places: WorldEntityGeo[]; selected: string; canGenerate: boolean };
+export type City = {
+  pages: Page[]; places: WorldEntityGeo[]; selected: string; canGenerate: boolean;
+  /** The pages that have a finished 3D place: page id -> place id. */
+  walks: Record<string, string>;
+};
 
 export function mapFrame(page: Pick<Page, "sceneView" | "parentId">): MapCrop | null {
   if (page.sceneView?.level === "map") return page.sceneView.map_crop ?? MAP_IMAGE_FRAME;

@@ -289,6 +289,12 @@ export async function viewCity(id: string): Promise<CityDoc | null> {
   return doc;
 }
 
+/** The pages of a world that have a finished 3D place: page id -> place id. */
+export async function readyPlaces(sessionId: string): Promise<Record<string, string>> {
+  const places = await builds(await getDb()).find({ session_id: sessionId, state: "ready" }, { projection: { node_id: 1 } }).toArray();
+  return Object.fromEntries(places.map(place => [place.node_id, place._id]));
+}
+
 export async function cityFile(id: string, name: string) {
   const doc = CITY_FILE.test(name) ? await viewCity(id) : null;
   if (doc?.state !== "ready") return null;
