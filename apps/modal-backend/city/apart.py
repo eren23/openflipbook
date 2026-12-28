@@ -359,8 +359,11 @@ def apart(folder: Path, orders: Orders) -> None:
         fits = [pool.submit(settle, p.job(i), parts, p.foot(i)) for i, parts in todo]
     out = {}
     for (i, parts), found in zip(todo, fits, strict=True):
-        fit = found.result()
-        print(f"{i}: {len(parts)} parts, same outline {fit.same:.2f}", flush=True)
-        if fit.same >= GOOD:
-            out[str(i)] = p.built(i, parts, fit)
+        try:
+            fit = found.result()
+            print(f"{i}: {len(parts)} parts, same outline {fit.same:.2f}", flush=True)
+            if fit.same >= GOOD:
+                out[str(i)] = p.built(i, parts, fit)
+        except (ArithmeticError, LookupError, ValueError, cv2.error) as e:
+            print(f"{i}: keeps its model: {e!r}", flush=True)  # the place is paid for already
     (p.dir / "apart.json").write_text(json.dumps(out, indent=1))

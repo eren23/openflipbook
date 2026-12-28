@@ -57,7 +57,8 @@ def row(p: dict) -> list[dict]:
     w, d, h = (min(200.0, max(0.1, abs(v))) for v in p["size"])
     if p["form"] == "gable" and min(w, d) < 1:
         return []
-    p = {**p, "count": n, "size": [w, d, h]}
+    color = hexa(forms.rgb(p["color"]))  # the page knows only codes, and an answer can say "red"
+    p = {**p, "count": n, "size": [w, d, h], "color": color}
     if p["form"] == "goods" and p["on"] in ("stone", "brick", "metal"):
         p["form"] = "box"
     if n == 1 or p["form"] in ROWS:

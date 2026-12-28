@@ -289,6 +289,9 @@ def test_an_answer_that_nobody_can_build_is_left_out():
     got = apart.read(json.dumps({"parts": [good, flat, "?", odd]}))
     assert [p["what"] for p in got] == ["hall", "shed"]
     assert got[1]["count"] == 1 and got[1]["at"] == [0, 0] and got[1]["on"] in apart.SURFACES
+    odd = [{**good, "color": c} for c in ("red", "", "#12", "#D8B27A")]
+    codes = [p["color"] for p in apart.read(json.dumps({"parts": odd}))]
+    assert codes == ["#c8b496"] * 3 + ["#d8b27a"], "the page knows only codes"
 
 
 def test_small_buildings_are_asked_for_first_and_equal_ones_once():
@@ -378,4 +381,13 @@ def test_the_step_writes_parts_for_the_page_and_a_body_for_the_floors(folder):
 @pytest.mark.parametrize("answer", [None, "[]", json.dumps({"parts": HALL[3:4]})])
 def test_without_a_good_answer_the_old_body_stays(folder, answer):
     apart.apart(folder, Answers(answer))
+    assert json.loads((folder / "apart.json").read_text()) == {}
+
+
+def test_a_building_that_stops_the_program_costs_no_paid_place(folder, monkeypatch):
+    def broken(*_):
+        raise ValueError("an answer that nobody thought of")
+
+    monkeypatch.setattr(apart.Place, "built", broken)
+    apart.apart(folder, Answers(json.dumps({"parts": HALL})))
     assert json.loads((folder / "apart.json").read_text()) == {}
