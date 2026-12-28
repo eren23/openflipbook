@@ -71,3 +71,10 @@ export function slopes({ x: x0, z: z0, cell, step, wide }, bytes) {
     return ((H[n] * (1 - u) + H[n + 1] * u) * (1 - v) + (H[n + wide] * (1 - u) + H[n + wide + 1] * u) * v) * step;
   };
 }
+
+// The painted colors of the ground as a picture with four numbers for each point. A city from before has the color itself, today it is the third root of it: snow on brown land is 6 times its usual color
+export const colored = (rgb, { wide }) =>
+  Uint8Array.from({ length: (rgb.length / 3) * 4 }, (_, i) => {
+    const v = rgb[(i >> 2) * 3 + (i & 3)];
+    return (i & 3) > 2 ? 0 : wide ? v : Math.round(128 * Math.cbrt(v / 128));
+  });

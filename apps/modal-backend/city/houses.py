@@ -42,14 +42,15 @@ def hull(p: np.ndarray) -> list:
 
 
 def corners(q: Sequence[float], over: float = 0.0) -> np.ndarray:
-    """q = x, z, turn of the ridge, length along the ridge, depth, height of the walls, rise of the roof for each meter of half depth.
+    """q = x, z, turn of the ridge, length along the ridge, depth, height of the walls, rise of the roof for each meter of half depth, and the height of the ground if it stands on a hill.
     Returns ground (4), top of the walls (4), edge of the roof (4), ridge (2)."""
-    x, z, a, long, deep, e, k = q
+    x, z, a, long, deep, e, k, *hill = q
+    up = hill[0] if hill else 0.0
     c, s = math.cos(a), math.sin(a)
     r = deep / 2 * k
 
     def at(u, v, y):
-        return x + c * u - s * v, y, z + s * u + c * v
+        return x + c * u - s * v, up + y, z + s * u + c * v
 
     f = ((-1, -1), (1, -1), (1, 1), (-1, 1))
     lo = e - over * k

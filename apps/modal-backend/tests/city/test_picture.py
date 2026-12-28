@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from city.areas import AREAS, classes
 from city.body import move, plate
@@ -20,7 +20,7 @@ from city.masks import K, common, merge
 from city.painted import blind
 from city.shaper import choose
 from city.stand import lowest
-from city.wanted import BRIGHT, DARK, before_ink, slopes, wanted
+from city.wanted import BRIGHT, DARK, SHADED, SUNNY, before_ink, slopes, wanted
 
 
 def test_masks_that_overlap_become_one():
@@ -261,6 +261,63 @@ def test_the_painted_colors_of_the_materials():
         np.allclose(before_ink([235, 215, 178], ink), [225.4, 206.2, 170.7], atol=0.5)
         and before_ink([60, 55, 50], ink).max() < 12
     )
+
+
+def test_the_light_of_the_shade_comes_from_roofs_of_one_color():
+    """Red roofs with a side in the sun and one in the shade. More roofs are white or blue, and all of these lie in the sun."""
+    cam, k = Camera(30.0, 26.0, 400, 240, 150.0), 2
+    red, white, blue = 1, 2, 3
+    streets = {  # x: district, turn of its houses, their length
+        -54: (red, -0.7, 7),
+        -42: (red, 0.7, 7),
+        -30: (white, 0.7, 8),
+        -18: (white, 0.7, 8),
+        -6: (white, 0.7, 8),
+        7: (blue, 0.7, 9),
+        20: (blue, 0.7, 9),
+        33: (blue, -0.7, 9),
+        46: (blue, -0.7, 9),
+    }
+    paint = {
+        red: [(200, 110, 80), (90, 40, 30)],
+        white: [(250, 250, 250)] * 2,
+        blue: [(84, 115, 156), (80, 110, 150)],
+    }
+    rows, parts = [], []
+    pic, lab = np.full((480, 800, 3), 120.0), np.full((480, 800), 5, np.uint8)
+    for x, (part, a, long) in streets.items():
+        street = [[x, z, a, long, 6, 5, 1.0] for z in range(-52, 36, 7)]
+        rows, parts = rows + street, parts + [part] * len(street)
+        for turn, q in slopes(cam, street, k):
+            im = Image.new("1", (800, 480))
+            ImageDraw.Draw(im).polygon(q, fill=1)
+            pic[np.asarray(im)], lab[np.asarray(im)] = paint[part][turn == 1], 2
+    want, seen = wanted(cam, pic, lab, lab, rows, k, parts=parts)
+    assert want["dark"] == [90, 40, 30] and want["bright"] == [200, 110, 80]
+    assert (pic[::k, ::k][seen == BRIGHT] == (200, 110, 80)).all()
+
+
+def test_the_light_of_the_shade_comes_from_the_shadows_on_the_ground():
+    """A roof that looks away from the sun still gets a little of it, a shadow on the ground gets none. Only a drawing tells where they are."""
+    cam, k = Camera(30.0, 26.0, 400, 240, 150.0), 2
+    rows = [
+        [x, z, a, 7, 6, 5, 1.0] for x, a in ((-50, -0.7), (-38, 0.7)) for z in range(-52, 36, 7)
+    ]
+    pic, lab = np.full((480, 800, 3), (120.0, 150.0, 60.0)), np.full((480, 800), 4, np.uint8)
+    for turn, q in slopes(cam, rows, k):
+        im = Image.new("1", (800, 480))
+        ImageDraw.Draw(im).polygon(q, fill=1)
+        pic[np.asarray(im)], lab[np.asarray(im)] = ((200, 110, 80), (90, 40, 30))[turn == 1], 2
+    light = np.where(lab == 4, 0.66, np.nan)
+    lab[:, 500:], pic[:, 500:] = 3, (190, 180, 140)  # a street, with the shadow of a wall
+    light[100:400, 600:650], pic[100:400, 600:650] = 0.0, (115, 115, 85)
+    light[20:40, 420:440], pic[20:40, 420:440] = 0.0, (60, 75, 30)  # a small one on the grass
+    want, seen = wanted(cam, pic, lab, lab, rows, k, light=light)
+    assert want["dark"] == [115, 115, 85] and want["bright"] == [190, 180, 140]
+    assert (pic[::k, ::k][seen == SHADED] == (115, 115, 85)).all()
+    assert (pic[::k, ::k][seen == SUNNY] == (190, 180, 140)).all()
+    assert min((seen == n).sum() for n in (SHADED, SUNNY, 3)) > 1000
+    assert not np.isin(seen, (DARK, BRIGHT)).any()
 
 
 def test_a_flat_roof_has_no_side_in_the_shade():

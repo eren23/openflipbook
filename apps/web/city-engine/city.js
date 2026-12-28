@@ -27,10 +27,10 @@ import { HOUR, life } from "./life.mjs";
 import { prepare, sound } from "./sound.js";
 import { crowd } from "./crowd.js";
 import { painting, paintUniforms, nearest } from "./paint.js";
-import { clock, light, SKIES, weather } from "./day.mjs";
+import { clock, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
-import { FLAT, floors, slopes } from "./floors.mjs";
+import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { ahead, facing, inWay, LEAST, lookout, shown, whole } from "./landing.mjs";
 import { apart, fit, groups, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -84,6 +84,8 @@ const U = {
   beach: { value: 0 },
   cobble: { value: 1 },
   tint: { value: still1(128) },
+  around: { value: still1(128) },
+  aroundAt: { value: new THREE.Vector4(0, 0, 1, 1) },
   wave: v3(0.115, 0.098, 0.048),
   wave2: v3(0.115, 0.098, 0.048),
   hold: { value: new THREE.Vector4(1, 1, 1, 0) },
@@ -200,14 +202,14 @@ function aim(force) {
 }
 
 // ---- the hour and the weather. A day takes 48 minutes
-const air = { T: 17, rate: 1, pick: 0, now: [0, 0, 0], haze: 1, names: Object.keys(SKIES) }; // pick: 0 the weather of the hour, or a sky that you chose
+const air = { T: 17, turn: 0, rate: 1, pick: 0, now: [0, 0, 0], haze: 1, names: Object.keys(SKIES) }; // pick: 0 the weather of the hour, or a sky that you chose
 const hourly = () => clamp(1.7 - Math.abs(((air.T - (city.scene.hour ?? 17) + 36) % 24) - 12) / 1.4, 0, 1) * (1 - Math.max(...air.now)); // the painting is one hour of one clear day
 function hour(dt, jump = false) {
   air.T += (dt * air.rate) / HOUR;
   const want = air.pick ? SKIES[air.names[air.pick - 1]] : weather(air.T),
     k = jump ? 1 : 1 - Math.exp(-dt * 0.3 * Math.sqrt(air.rate));
   air.now = air.now.map((v, i) => v + (want[i] - v) * k);
-  const q = light(air.T, air.now);
+  const q = light(air.T, air.now, air.turn);
   U.sun.value.set(...q.sun).normalize();
   for (const n of ["sunC", "top", "hor", "low", "amb"]) U[n].value.set(...q[n]);
   if (city?.scene.sky || tone.light) {
@@ -2264,6 +2266,7 @@ async function start() {
     }
     air.haze = q.haze ?? 1;
     air.T = q.hour ?? 17;
+    if (q.sun) air.turn = turned(air.T, q.sun);
   }
   {
     const t = new THREE.DataTexture(new Uint8Array(city.ground[2] * city.ground[3] * 4), city.ground[2], city.ground[3]);
@@ -2278,19 +2281,20 @@ async function start() {
     U.plan.value = t;
   }
   if (city.tint) {
-    const rgb = await unzip("tint.bin"),
-      w = city.tint,
-      h = rgb.length / 3 / w,
-      four = new Uint8Array(w * h * 4);
-    for (let i = 0; i < w * h; i++) {
-      four[i * 4] = rgb[i * 3];
-      four[i * 4 + 1] = rgb[i * 3 + 1];
-      four[i * 4 + 2] = rgb[i * 3 + 2];
+    const colors = (four, w) => {
+        const t = new THREE.DataTexture(four, w, four.length / 4 / w);
+        t.magFilter = t.minFilter = THREE.LinearFilter;
+        t.needsUpdate = true;
+        return t;
+      },
+      T = city.terrain;
+    U.tint.value = colors(colored(await unzip("tint.bin"), city.tint), city.tint.wide ?? city.tint);
+    if (T && city.tint.wide) {
+      const four = await unzip("land.bin");
+      U.around.value = colors(four, T.wide);
+      U.aroundAt.value.set(T.x - T.cell / 2, T.z - T.cell / 2, T.wide * T.cell, (four.length / 4 / T.wide) * T.cell);
+      U.peaks.value = 2;
     }
-    const t = new THREE.DataTexture(four, w, h);
-    t.magFilter = t.minFilter = THREE.LinearFilter;
-    t.needsUpdate = true;
-    U.tint.value = t;
   } // the painted colors of the ground
   if (city.relief) high = floors(city.relief, await unzip("relief.bin"), city.relief.wide);
   const painted = city.painting ? await still() : null;

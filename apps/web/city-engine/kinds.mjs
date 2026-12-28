@@ -50,7 +50,7 @@ export const tint = (color) => linear(WORDS[color] ?? color);
 export const paint = (layer, color, k = 1) =>
   mat(
     L[layer],
-    linear(WORDS[color] ?? color).map((v, i) => Math.min(8, (v / MEAN[layer][i]) * k)),
+    linear(WORDS[color] ?? color).map((v, i) => (v / MEAN[layer][i]) * k),
   );
 const soft = (m, k = 0.3) => {
   const g = m.c[0] * 0.3 + m.c[1] * 0.59 + m.c[2] * 0.11;

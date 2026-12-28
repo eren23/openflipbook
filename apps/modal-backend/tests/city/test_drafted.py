@@ -1,5 +1,6 @@
 """The walk through a planned place. The plan knows all positions, so nothing is guessed from the painting and nobody is asked or paid."""
 
+import gzip
 import json
 import math
 from pathlib import Path
@@ -10,18 +11,41 @@ from PIL import Image
 from shapely.geometry import LineString, Point
 
 import city
-from city import mock, pictures
+from city import drawn, forms, mock, pictures
+from city.areas import AREAS
 from city.fit import load
-from city.planned import Planned, draft
+from city.materials import linear
+from city.planned import GROUNDS, Planned, draft
+from city.wanted import BRIGHT, DARK
 
 PLAN = json.loads((Path(city.__file__).parent / "reed-bank.json").read_text())
+HORN = {  # so far away that the painting ends before it
+    "name": "White Horn",
+    "look": "a summit under deep snow",
+    "ground": "snow",
+    "outline": [[-330, 480], [-220, 480], [-200, 540], [-230, 610], [-320, 610], [-350, 540]],
+    "high": 60,
+    "side": "steep",
+}
+PLAN["hills"].append(HORN)
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
+SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the meadow
+DRIFT = (160, -60)
 
 
 MUD = "#c2794e"
+MOUND = {
+    "name": "Old Mound",
+    "look": "the rubble of older towns",
+    "ground": "sand",
+    "outline": [[0, -125], [150, -100], [185, 20], [165, 130], [60, 185], [0, 185]],
+    "high": 14,
+    "side": "steep",
+}
 DRY = {
     **PLAN,
     "ground": "sand",
+    "hills": [MOUND],
     "street_ground": "sand or earth",
     "districts": [
         {**d, "roof": "flat", "walls": "brick", "wall_color": MUD} for d in PLAN["districts"]
@@ -30,12 +54,15 @@ DRY = {
 
 
 def built(at: Path, plan: dict) -> Path:
-    """The usual steps, for the drawing itself as the painting. Only the castle has another color there."""
+    """The usual steps, for the drawing itself as the painting. Only the castle has another color there, and some land lies under snow."""
     (at / "orders").mkdir(parents=True)
     place = Planned(plan := draft(plan))
     picture, owner = pictures.view(place)
     first = next(i for i, m in enumerate(place.marks) if m["name"] == "Leven Castle")
     picture = np.where((owner == first)[..., None], np.uint8(STONE), picture)
+    x, y, z = np.moveaxis(pictures.areas(place, 1)[2].at, 2, 0)
+    white = (np.hypot(x - DRIFT[0], z - DRIFT[1]) < 15) | ((z < -220) & (y > 3) & (x > 90))
+    picture[(owner < 0) & white] = SNOW
     Image.fromarray(picture).save(at / "city.png")
     (at / "draft.json").write_text(json.dumps(plan))
     (at / "job.json").write_text(json.dumps({"name": "Reed Bank", "max_usd": "0", "places": []}))
@@ -52,8 +79,11 @@ def folder(tmp_path_factory) -> Path:
 def desert(tmp_path_factory) -> dict:
     """The same town, built of mud in a dry land."""
     at = built(tmp_path_factory.mktemp("place") / "dry-bank", DRY)
-    plan = Planned(json.loads((at / "draft.json").read_text()))
-    return {**json.loads((at / "out/city.json").read_text()), "rows": plan.rows}
+    plan, walk = (json.loads((at / f).read_text()) for f in ("draft.json", "out/city.json"))
+    shape = walk["painting"]["height"], walk["painting"]["width"]
+    seen = np.frombuffer(gzip.decompress((at / "out/seen.bin").read_bytes()), np.uint8)
+    place = Planned(plan)
+    return {**walk, "place": place, "rows": place.rows, "seen": seen.reshape(shape)}
 
 
 @pytest.fixture(scope="module")
@@ -116,22 +146,120 @@ def test_a_landmark_wears_the_painting(folder):
             assert np.median(away) > 0.05, names[m["i"]]
 
 
+def spread(houses: list, rows: list, color: int) -> float:
+    """How much brighter the brightest houses are than the darkest, without the dice of the plan."""
+    at = np.array([[r["x"], r["z"]] for r in rows])
+    light = [
+        rows[np.linalg.norm(at - np.array(h[:2]) / 10, axis=1).argmin()]["light"] for h in houses
+    ]
+    low, high = np.quantile(np.array([sum(h[color]) for h in houses]) / light, [0.03, 0.97])
+    return high / low
+
+
 def test_a_dark_lane_does_not_make_its_houses_dark(desert):
     """Half of the walls stand in the shade of the drawing. All houses are of the same mud. Only the dice of the plan and the turn to the sun make some a bit lighter."""
-    at = np.array([[r["x"], r["z"]] for r in desert["rows"]])
-    light = [
-        desert["rows"][np.linalg.norm(at - np.array(h[:2]) / 10, axis=1).argmin()]["light"]
-        for h in desert["houses"]
-    ]
-    bright = np.array([sum(h[12]) for h in desert["houses"]]) / light
-    low, high = np.quantile(bright, [0.03, 0.97])
-    assert high / low < 1.35
+    assert spread(desert["houses"], desert["rows"], 12) < 1.35
+
+
+def test_a_roof_that_looks_away_from_the_sun_has_the_tiles_of_the_others(walk, place):
+    for n in (1, 2):
+        assert spread([h for h in walk["houses"] if h[6] == n], place.rows, 11) < 1.35
+
+
+def land(folder: Path, walk: dict, far: bool = False) -> tuple:
+    """x and z of the points of the ground, and their numbers. far: on the grid of the mountains."""
+    at, wide, name = walk["ground"], walk["tint"]["wide"], "tint.bin"
+    x0, z0, cell, n = at[0] + 1, at[1] + 1, 2, 3
+    if far:
+        (x0, z0, cell, wide), n, name = (
+            (walk["terrain"][k] for k in ("x", "z", "cell", "wide")),
+            4,
+            "land.bin",
+        )
+    rows = np.frombuffer(gzip.decompress((folder / "out" / name).read_bytes()), np.uint8)
+    i, j = np.indices((len(rows) // n // wide, wide))
+    return j * cell + x0, i * cell + z0, rows.reshape(-1, wide, n)
+
+
+def test_snow_on_a_meadow_is_white(folder, walk, place):
+    """The page has one color for all meadows. What it learns about this place must be enough to make it white."""
+    x, z, tint = land(folder, walk)
+    away = np.hypot(x - DRIFT[0], z - DRIFT[1])
+    got = np.median((tint[away < 10] / 128) ** 3, 0)
+    s = place.cam.see(np.array([DRIFT[0], 0, DRIFT[1] + 25], float))[:2].astype(int)
+    grass = np.asarray(Image.open(folder / "city.png"))[s[1], s[0]]
+    assert np.allclose(got, linear(SNOW) / linear(grass), rtol=0.12)
+
+
+def test_snow_on_a_mountain_is_white(folder, walk, place):
+    """The usual rock here is gray."""
+    want = linear(SNOW) / linear(forms.rgb(GROUNDS["rock"]))
+    for far in (False, True):
+        x, z, tint = land(folder, walk, far)
+        there = (z > -258) & (z < -238) & (place.height(x, z) > 5)
+        white, gray = (
+            np.median((tint[there & (x > a) & (x < a + 50)][:, :3] / 128) ** 3, 0)
+            for a in (120, -20)
+        )
+        assert np.allclose(white, want, rtol=0.35), white
+        assert np.allclose(gray, 1, rtol=0.35), gray
+
+
+def test_the_drawing_tells_the_colors_of_land_outside_the_painting(folder, walk, place):
+    """Snow stays on a slope that is too steep for grass, and a summit is white from all sides."""
+    x, z, tint = land(folder, walk, far=True)
+    up = place.height(x, z)
+    horn = (up > 8) & (x < -180)
+    steep = np.hypot(*np.gradient(up, walk["terrain"]["cell"]))
+    assert horn.sum() > 300 and np.median(steep[horn]) > 0.6
+    white = linear(forms.rgb(GROUNDS["snow"])) / linear(forms.rgb(GROUNDS["grass"]))
+    snow = horn & (tint[..., 3] < 50)
+    assert snow.sum() > 0.6 * horn.sum()
+    assert np.allclose(np.median((tint[snow][:, :3] / 128) ** 3, 0), white, rtol=0.2)
+
+
+def test_rock_is_where_the_drawing_has_it(folder, walk, place):
+    """The page once made rock of all high land, also of a hill under grass."""
+    x, z, tint = land(folder, walk, far=True)
+    inside = (abs(x) < 460) & (z > -690) & (z < 380)
+    color = place.ground.look(np.float32(x), np.float32(z)).astype(int)
+    far = np.abs(color - forms.rgb(GROUNDS["rock"])).max(-1)
+    rock, up = tint[..., 3] / 255, place.height(x, z)
+    assert rock[inside & (far < 5)].mean() > 0.95
+    other = inside & (rock < 0.02) & (up > 6)
+    assert other.sum() > 150 and np.quantile(far[other], 0.05) > 25
+
+
+def test_a_shadow_is_no_color_of_the_ground(walk, folder, place):
+    """The page makes its own shadows. A painted one on the ground would make them twice as dark."""
+    tint = ((land(folder, walk)[2] / 128) ** 3).mean(2)
+    kinds, own, view = pictures.areas(place, 2)
+    (x, _, z), frame = np.moveaxis(view.at, 2, 0), walk["ground"]
+    i, j = ((z - frame[1]) / 2).astype(int), ((x - frame[0]) / 2).astype(int)
+    ground = (own < 0) & (kinds == AREAS["ground"][0]) & (place.height(x, z) < 1)
+    ground &= (i >= 0) & (j >= 0) & (i < tint.shape[0]) & (j < tint.shape[1])
+    dark, bright = ((view.light < 0.1) & ground, (view.light > 0.5) & ground)
+    assert dark.sum() > 2000
+    assert np.median(tint[i[dark], j[dark]]) / np.median(tint[i[bright], j[bright]]) > 0.88
+
+
+def test_the_sun_of_the_walk_is_the_sun_of_the_drawing(walk):
+    assert np.allclose(walk["scene"]["sun"], drawn.SUN, atol=0.01)
 
 
 def test_the_page_learns_how_light_the_shade_is(desert):
     """No roof has a side in the shade there, so the walls tell it."""
     want = desert["painting"]["want"]
     assert 0.55 < sum(want["dark"]) / sum(want["bright"]) < 0.85
+
+
+def test_the_page_measures_colors_on_the_wall_and_on_the_roofs_of_a_hill(desert):
+    """This town stands on a mound. The page compares its colors with the painting at these points, so they must show the same thing in both."""
+    kinds = np.array([t.kind for t in desert["place"].things] + ["none"])
+    shown = kinds[pictures.areas(desert["place"], 1)[1]]
+    for numbers, kind in (((1,), "wall"), ((2, DARK, BRIGHT), "houses")):
+        points = np.isin(desert["seen"], numbers)
+        assert points.sum() > 300 and (shown[points] == kind).mean() > 0.85, kind
 
 
 def test_houses_in_a_dry_land_are_made_of_mud(desert, walk):

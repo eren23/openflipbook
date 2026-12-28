@@ -86,6 +86,21 @@ test("a material that the page does not show at its points keeps its usual color
   const got = page(m);
   for (const n of ["walls", "roofs", "paving"]) want[n].forEach((v, i) => assert.ok(Math.abs(v - got[n][i]) < 8, n + " " + got[n]));
 });
+test("a wall that never answers does not make the light brighter, and the others still get their colors", async () => {
+  const want = { walls: [205, 191, 159], roofs: [160, 123, 90], paving: [160, 145, 120], 0: [150, 130, 105], 1: [120, 118, 112] },
+    lawn = [154, 148, 110], // a tree or a bank of earth stands before the wall
+    m = await run(want, CITY, (m, city) => ({ ...page(m, city), walls: lawn })),
+    usual = await run(Object.fromEntries(Object.entries(want).filter(([n]) => n !== "walls")));
+  assert.ok(Math.abs(Math.log(m.light / usual.light)) < 0.3, `light ${m.light}, without the wall ${usual.light}`);
+  const got = page(m);
+  for (const n of ["roofs", "paving"]) want[n].forEach((v, i) => assert.ok(Math.abs(v - got[n][i]) < 8, n + " " + got[n]));
+});
+test("roofs under snow tell how light the shade is, although the page never makes them as white as paper", async () => {
+  const want = { roofs: [160, 123, 90], bright: [250, 251, 250], dark: [171, 188, 201] }, // the snow lies on a part of the roofs only
+    share = (c) => linear(c.dark).reduce((a, b) => a + b) / linear(c.bright).reduce((a, b) => a + b),
+    m = await run(want);
+  assert.ok(Math.abs(Math.log(share(page(m)) / share(want))) < 0.15, `${share(page(m))} and not ${share(want)}, soft ${m.soft}`);
+});
 test("points belong to their material, and the usual color is the one of the brighter part", () => {
   const seen = Uint8Array.from([0, 1, 1, 1, 1, 2, DARK, BRIGHT, 7, 9, LEAVES, MEADOW]),
     g = groups(seen);

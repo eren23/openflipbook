@@ -18,6 +18,7 @@ from shapely.geometry import LineString, Point, Polygon
 from city import blocks, dressed, forms, homes, pictures, rim, small, woods
 from city.areas import AREAS
 from city.build import Build
+from city.drawn import SUN
 from city.fit import Camera
 from city.masks import K
 from city.materials import bright, linear
@@ -32,6 +33,7 @@ OUTSIDE = {
 FOREST = {"forest": "mixed", "firs": "pointed"}
 STEEPEST = 0.6  # meters up on one meter of a way
 DIMMEST = 0.75  # a wall that is darker than this part of the usual one stands in a shadow
+SUNNY = 0.2  # more of the sun than this is no shade
 
 
 def planned(folder: Path) -> bool:
@@ -147,7 +149,8 @@ def about(place: Planned) -> dict:
         "tree_shape": "palms" if "palms" in kinds else "round",
         "forest_shape": FOREST.get(trees, "none"),
         "sun_from": "left",
-        "hour": 15,  # then the sun of the page stands nearly where the sun of the drawing is
+        "hour": 15,  # then the sun of the page stands as high as the sun of the drawing
+        "sun": SUN.round(3).tolist(),
     }
 
 
@@ -198,7 +201,8 @@ class Sketch(City):
     def __init__(self, folder: Path | str, place: Planned):
         super().__init__(folder)
         self.known = place
-        _, self.own, self.sun = pictures.areas(place, K)
+        _, self.own, view = pictures.areas(place, K)
+        self.light = view.light
 
     @cached_property
     def bodies(self) -> np.ndarray:
@@ -213,6 +217,7 @@ class Sketch(City):
 
 class Drafted(Build):
     sink = 0.1  # the plan says how high a landmark stands
+    hidden = 16.0
 
     def __init__(self, folder: Path | str):
         super().__init__(folder)
@@ -307,13 +312,21 @@ class Drafted(Build):
         self.out = self.woods | (free & ~w.grid(town))
         self.green = zones("garden", "palms", "grass") & ~w.grid(p.street, 0.5)
         self.lawns = self.woods | (self.out & ~self.green & free if around else self.woods)
-        self.crag = (self.slope() > 0.5) & free & ~self.woods
+        self.crag = (self.bare(np.stack([w.gx, w.rise, w.gz], -1)) > 0.5) & free & ~self.woods
         streets = w.place["street_ground"] == "sand or earth"
         self.sand = ~self.green & ~self.lawns & (streets | self.out)
         self.meadow, self.fields = self.country()
 
-    def slope(self) -> np.ndarray:
-        return np.hypot(*np.gradient(self.w.rise, CELL))
+    def drawn(self, at: np.ndarray) -> np.ndarray:
+        return linear(self.place.ground.look(at[..., 0], at[..., 2]))
+
+    def bare(self, at: np.ndarray) -> np.ndarray:
+        """The rock of the drawing."""
+        return self.place.ground.look(at[..., 0], at[..., 2], self.place.bare) / 255
+
+    def shown(self) -> np.ndarray:
+        """The page makes its own shadows, so the ground gets its colors from where the sun shines."""
+        return super().shown() & (self.w.light > SUNNY)
 
     def country(self) -> tuple:
         """The usual color of the open land, and the fields of the plan as the page draws them: middle, half sizes, turn, color."""
@@ -365,7 +378,9 @@ class Drafted(Build):
             if self.land.contains(Point(r["x"], r["z"]))
         ]
         for n, d in enumerate(p.parts, 1):
-            self.plaster([r for r in self.rows if r["part"] == n], forms.rgb(d["wall_color"]))
+            rows = [r for r in self.rows if r["part"] == n]
+            self.colored(rows, "wall", forms.rgb(d["wall_color"]))
+            self.colored(rows, "roof", forms.rgb(d["roof_color"]))
         self.built = join(
             [
                 Polygon(homes.corners([r["x"], r["z"], r["a"], r["deep"], r["front"]]))
@@ -374,28 +389,26 @@ class Drafted(Build):
         )
         self.say(len(self.rows), "houses of the plan")
 
-    def plaster(self, rows: list, plan: tuple) -> None:
-        """The colors of the walls of one district. The painter shows only shade on some houses, so they get the usual color of the others."""
-        known = [r["wall"] for r in rows if r["wall"]]
+    def colored(self, rows: list, what: str, plan: tuple) -> None:
+        """The colors of the walls or of the roofs of one district. The painter shows some only in the shade, so they get the usual color of the others."""
+        known = [r[what] for r in rows if r[what]]
         usual = np.median(known, 0) if len(known) > 5 else np.array(plan, float)
         for r in rows:
-            c = np.array(r["wall"] or np.minimum(255, usual * r["light"]))
+            c = np.array(r[what] or np.minimum(255, usual * r["light"]))
             c = c * max(1, DIMMEST * usual.sum() / max(c.sum(), 1))
-            r["wall"] = c.clip(0, 255).round().astype(int).tolist()
+            r[what] = c.clip(0, 255).round().astype(int).tolist()
 
     def sunny(self, box: tuple) -> np.ndarray:
-        return self.w.sun[box] > 0.2
+        return self.w.light[box] > SUNNY
 
     def lit(self) -> np.ndarray:
-        return np.where(self.which > 0, self.w.sun, np.nan)
+        return np.where(self.w.own < 0, self.w.light, np.nan)
 
     def home(self, n: int, r: dict) -> dict:
-        d = self.place.parts[r["part"]]
         row = {**r, "n": n, "part": r["part"] + 1, "ridge": 1}
         seen = self.seen_by[n] > 60  # else other houses hide it
         roof, wall = self.inside_outline(row) if seen else (None, None)
-        plain = [round(min(255, v * r["light"])) for v in forms.rgb(d["roof_color"])]
-        return {**row, "roof": roof or plain, "wall": wall}
+        return {**row, "roof": roof, "wall": wall}
 
     # ---- small things
     def small(self) -> None:

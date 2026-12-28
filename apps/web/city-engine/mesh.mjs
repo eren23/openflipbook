@@ -29,6 +29,7 @@ const M_ = (l, c = [1, 1, 1], more) => ({ l, c, g: 0, s: 0, o: 0, ...more }),
   IRON = M_(L.wood, [0.34, 0.34, 0.38]),
   STONE = M_(L.stone, [0.98, 0.96, 0.94]);
 export { M_ as mat, WOOD, PALE, IRON, STONE, SIZE };
+export const undyed = (byte) => 27 * (byte / 255) ** 3; // a color is up to 27 times its picture: snow on dark tiles needs 16. Dark colors have finer steps. The same number is in glsl.mjs
 
 export function mesher(cap = 60000) {
   let P = new Float32Array(cap * 3),
@@ -56,7 +57,7 @@ export function mesher(cap = 60000) {
       return b;
     },
     byte = (v) => (v < 0 ? 0 : v > 1 ? 255 : v * 255),
-    dye = (v) => byte(Math.sqrt(Math.max(0, v) / 8)); /* colors up to 8 times their picture, dark ones in finer steps */
+    dye = (v) => byte(Math.cbrt(v) / 3);
   const frame = (x, y, z, a = 0, leanU = 0, leanV = 0, tilt = 0) => {
     fx = x;
     fy = y;

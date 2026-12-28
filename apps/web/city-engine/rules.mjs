@@ -230,7 +230,7 @@ const linear = (v) => {
   const a = v / 255;
   return a <= 0.04045 ? a / 12.92 : ((a + 0.055) / 1.055) ** 2.4;
 };
-export const dyed = (on, rgb, k = 1) => rgb.map((v, i) => Math.min(8, (linear(v) / MEAN[on][i]) * k));
+export const dyed = (on, rgb, k = 1) => rgb.map((v, i) => (linear(v) / MEAN[on][i]) * k);
 
 export function house(q, land) {
   // q: one row of city.houses. Behind the first eight numbers a house from a painting has more: ridge (0: gable to the street, 1: along it), height of the eave in cm, rise of the roof in cm for each metre, color of the roof

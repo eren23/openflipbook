@@ -5,6 +5,7 @@ import json
 import math
 import shutil
 from collections.abc import Sequence
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -17,8 +18,9 @@ from city.areas import AREAS
 from city.finder import pen
 from city.ground import ground_picture
 from city.masks import K
-from city.materials import CRAG, FLAGS, LEAVES, MEADOW, PLASTER, bright, hexa, linear
+from city.materials import CRAG, FLAGS, LEAVES, MEADOW, PLASTER, bright, hexa
 from city.painted import CELL, join, parts, raster
+from city.tint import Tint
 from city.wanted import wanted
 from city.ways import streets
 
@@ -100,6 +102,8 @@ class Export:
         a, b = self.two(("water",))
         if np.abs(a - b).mean() > 9:
             scene |= {"water": hexa(a), "streaks": hexa(b)}
+        if "sun" in place:  # only a planned place knows it so well
+            scene["sun"] = place["sun"]
         if self.shore():
             scene |= {"beach": 1, "damp": 0.1}
         self.cobbled = int(self.sand.sum() <= 0.5 * (self.gin & ~self.green & ~self.lawns).sum())
@@ -219,26 +223,8 @@ class Export:
         _raw(out / "ground.bin", ground)
         if (flags | wild).any():
             _raw(out / "flags.bin", large)
-        self.tinted = self.tint(
-            frame,
-            [
-                k & self.seen_ground & self.gin
-                for k in (
-                    *(
-                        k & ~self.crag
-                        for k in (
-                            stone & ~flags,
-                            flags & ~wild,
-                            self.lawn,
-                            wild,
-                            ~stone & ~self.lawn & ~wild,
-                        )
-                    ),
-                    self.crag,
-                )
-            ],
-            out / "tint.bin",
-        )
+        kinds = [stone & ~flags, flags & ~wild, self.lawn, wild, ~stone & ~self.lawn & ~wild]
+        self.tinted = self.tint(frame, kinds, out)
         self.stone, tenth = stone, np.round(self.floors() * 10).astype(int).clip(0, 32000)
         _raw(
             out / "relief.bin",
@@ -413,6 +399,7 @@ class Export:
             K,
             scene.get("ink"),
             self.lit(),
+            [r["part"] for r in self.rows if "n" in r],
         )
         _raw(out / "seen.bin", seen)
         (out / "city.json").write_text(json.dumps(data, separators=(",", ":")))
@@ -430,18 +417,24 @@ class Export:
         """The streets that have a name."""
         return streets(self.nodes, self.edges, names)
 
-    def terrain(self, out: Path) -> dict | None:
-        """The heights of the mountains, for the painted land and for the land around it. The page adds them to its ground."""
-        if not self.peaks:
-            return None
+    @cached_property
+    def high_land(self) -> tuple:
+        """The heights of the mountains, for the painted land and for the land around it: the first point, meters from one to the next, and the grid."""
         cell, (x0, z0, x1, z1) = hills.STEP, self.land.bounds
         zero = [math.floor((v - hills.ROOM) / cell) * cell for v in (x0, z0)]
         shape = tuple(
             math.ceil((b + hills.ROOM - a) / cell)
             for a, b in zip(zero[::-1], (z1, x1), strict=True)
         )
-        _raw(out / "terrain.bin", np.round(self.rises(zero, shape, cell) * 10).astype("<i2"))
-        return {"x": zero[0], "z": zero[1], "cell": cell, "step": 0.1, "wide": shape[1]}
+        return zero, cell, self.rises(zero, shape, cell)
+
+    def terrain(self, out: Path) -> dict | None:
+        """The page adds the mountains to its ground."""
+        if not self.peaks:
+            return None
+        zero, cell, rise = self.high_land
+        _raw(out / "terrain.bin", np.round(rise * 10).astype("<i2"))
+        return {"x": zero[0], "z": zero[1], "cell": cell, "step": 0.1, "wide": rise.shape[1]}
 
     def rises(self, zero: list, shape: tuple, cell: float) -> np.ndarray:
         """Meters above the flat ground for each point of this grid."""
@@ -463,44 +456,15 @@ class Export:
             self.high > 0.05, np.maximum(self.high + GROUND - SUNK * self.isles - base, 0), 0
         )
 
-    def tint(self, frame: list, kinds: list, file: Path) -> int:
-        """The painted color of the ground against the usual color of its kind (128 is equal), one point for 2 m. What hides the ground gets the color beside it."""
-        w = self.w
-        if "paper" in w.place["drawn"]:
-            return 0
-        art = np.dstack(
-            [nd.grey_closing(w.art[..., i], 3) for i in range(3)]
-        )  # without the thin dark lines
-        c = linear(w.top(np.repeat(np.repeat(art, K, 0), K, 1)))
-        got, seen = np.ones(c.shape), np.zeros(w.shape, bool)
-        for m in kinds:
-            m = nd.binary_erosion(m, iterations=1)
-            if m.sum() * CELL**2 > 40:
-                got[m], seen = c[m] / np.median(c[m], 0), seen | m
-        if self.woods.any():  # nobody sees the ground of a forest: it gets the color of the trees
-            m = self.woods
-            got[m], seen = c[m] / np.median(c[kinds[3] if kinds[3].any() else m], 0), seen | m
-        away, at = nd.distance_transform_edt(~seen, return_indices=True)
-        got = 1 + (got[tuple(at)] - 1) * np.exp(-away * CELL / 5)[..., None]
-        soft = np.dstack(
-            [nd.gaussian_filter(np.clip(got[..., i], 0.35, 1.9), 1.0 / CELL) for i in range(3)]
-        )
-        gx, gz = np.meshgrid(
-            np.arange(0.5, frame[2] / 2) * 2 + frame[0], np.arange(0.5, frame[3] / 2) * 2 + frame[1]
-        )
-        at = [(gz - w.zero[1]) / CELL - 0.5, (gx - w.zero[0]) / CELL - 0.5]
-        _raw(
-            file,
-            np.dstack(
-                [
-                    nd.map_coordinates(soft[..., i], at, order=1, mode="nearest") * 128
-                    for i in range(3)
-                ]
-            )
-            .clip(0, 255)
-            .astype(np.uint8),
-        )
-        return gx.shape[1]
+    def tint(self, frame: list, kinds: list, out: Path) -> dict | None:
+        """The painted colors of the ground, and in a land with mountains also of all land around. Ink on paper has no such colors."""
+        if "paper" in self.w.place["drawn"]:
+            return None
+        colors = Tint(self, kinds)
+        _raw(out / "tint.bin", near := colors.near(frame))
+        if self.peaks:
+            _raw(out / "land.bin", colors.far(*self.high_land))
+        return {"wide": near.shape[1]}
 
     def files_of(self, out: Path) -> list:
         for mark, m in zip(self.w.data["landmarks"], self.models, strict=True):
@@ -530,15 +494,15 @@ class Export:
         out[ok] = kinds[i[ok], j[ok]]
         return out
 
-    @staticmethod
-    def ridge(r: dict) -> list:
-        """A house as houses.py counts it: x, z, turn of the ridge, length, depth, height of the walls, rise."""
+    def ridge(self, r: dict) -> list:
+        """A house as houses.py counts it: x, z, turn of the ridge, length, depth, height of the walls, rise, height of the ground."""
         turn, long, deep = (
             (r["a"] + math.pi / 2, r["front"], r["deep"])
             if r["ridge"]
             else (r["a"], r["deep"], r["front"])
         )
-        return [float(v) for v in (r["x"], r["z"], turn, long, deep, r["eave"], r["rise"])]
+        up = self.w.height(np.array([r["x"], 0, r["z"]]))
+        return [float(v) for v in (r["x"], r["z"], turn, long, deep, r["eave"], r["rise"], up)]
 
     def houses2d(self, r: dict) -> list:
         solid, tops = houses.shapes(self.w.cam, self.ridge(r), K)
@@ -575,22 +539,14 @@ class Export:
         im = Image.fromarray(floor)
         pen = ImageDraw.Draw(im)
         todo = []
-        for n, (a, b) in enumerate(zip(self.line, np.roll(self.line, -1, 0), strict=True)):
+        ring = np.array([(x, 0.0, z) for x, z in self.line]).reshape(-1, 3)
+        ring[:, 1] = w.height(ring)
+        top = np.add(ring, (0, self.tall, 0))
+        for n in range(len(ring)):
             if n not in self.open:
-                quad = (
-                    w.cam.see(
-                        np.array(
-                            [
-                                (a[0], 0, a[1]),
-                                (b[0], 0, b[1]),
-                                (b[0], self.tall, b[1]),
-                                (a[0], self.tall, a[1]),
-                            ]
-                        )
-                    )[:, :2]
-                    * K
-                )
-                todo.append(((a[1] + b[1]) / 2, [(quad, 1)]))
+                a, b = ring[[n, n - len(ring) + 1]], top[[n - len(ring) + 1, n]]
+                quad = w.cam.see(np.concatenate([a, b]))[:, :2] * K
+                todo.append((a[:, 2].mean(), [(quad, 1)]))
         todo += [(r["z"], self.houses2d(r)) for r in self.rows]
         todo += [(t[1], [(woods.outline(w, t), 0)]) for t in self.trees if self.forest]
         todo += [(t[1], [(woods.outline(w, t), LEAVES)]) for t in self.forest or self.trees]

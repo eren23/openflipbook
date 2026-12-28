@@ -3,6 +3,7 @@
 The page draws the city from there, measures the same points, and corrects its materials until both are equal.
 """
 
+from collections import defaultdict
 from typing import Any
 
 import numpy as np
@@ -13,12 +14,12 @@ from city.fit import Camera
 from city.houses import corners
 from city.materials import CLASSES, CRAG, FLAGS, LEAVES, MEADOW, PLASTER
 
-# The page uses the same numbers: roofs in the shade and in the sun, house walls in the shade and in the sun, the first 3D body
+# The page uses the same numbers: roofs in the shade and in the sun, ground in the shade and in the sun, the first 3D body
 DARK, BRIGHT, SHADED, SUNNY, BODY = 250, 251, 248, 249, 7
-# a wall that looks so far away from the sun of the drawing is in the shade on the page too, where the sun stands a bit to the side
-AWAY = -0.35
+SAME = 24  # two colors of roofs that differ less count as one
 NAMES = {k: n for k, n in enumerate(CLASSES[:BODY]) if k}
 NAMES |= {LEAVES: "leaves", MEADOW: "meadow", FLAGS: "flags", CRAG: "crag"}
+GROUND = (3, 4, 5, MEADOW, FLAGS)
 
 
 def usual(c: np.ndarray, part: float = 0.4) -> np.ndarray:
@@ -55,20 +56,35 @@ def slopes(cam: Camera, houses: list, k: float) -> list:
     return out
 
 
-def shade(painting: np.ndarray, sides: list, least: int = 12) -> dict:
-    """The direction of the roofs in the shade and in the sun, with their usual colors. Nothing if the painting shows roofs from one side only."""
+def covered(painting: np.ndarray, sides: list) -> np.ndarray:
+    """The colors of the painting on these sides of the roofs."""
+    im = Image.new("1", painting.shape[1::-1])
+    for _, q in sides:
+        ImageDraw.Draw(im).polygon(q, fill=1)
+    return painting[np.asarray(im)]
+
+
+def shade(painting: np.ndarray, sides: list, least: int = 12) -> tuple[float, dict]:
+    """How much brighter the roofs in the sun are, and the direction and the usual color of those in the shade and in the sun. Nothing if the painting shows roofs from one side only."""
     got = {}
     for turn in range(8):
-        im = Image.new("1", painting.shape[1::-1])
-        mine = [q for t, q in sides if t == turn]
-        for q in mine:
-            ImageDraw.Draw(im).polygon(q, fill=1)
-        if len(mine) >= least and np.asarray(im).sum() > 200:
-            got[turn] = usual(painting[np.asarray(im)])
+        mine = [s for s in sides if s[0] == turn]
+        if len(mine) >= least and len(c := covered(painting, mine)) > 200:
+            got[turn] = usual(c)
     if len(got) < 2:
-        return {}
-    dark, bright = min(got, key=lambda t: got[t].sum()), max(got, key=lambda t: got[t].sum())
-    return {dark: ("dark", DARK, got[dark]), bright: ("bright", BRIGHT, got[bright])}
+        return 0.0, {}
+    dark, *_, bright = sorted(got, key=lambda t: got[t].sum())
+    return got[bright].sum() / max(1, got[dark].sum()), {
+        dark: ("dark", DARK, got[dark]),
+        bright: ("bright", BRIGHT, got[bright]),
+    }
+
+
+def alike(painting: np.ndarray, districts: list) -> list:
+    """For each district the sides of all roofs with the same color. Brown roofs beside white ones would look like roofs in the shade."""
+    colors = [usual(c) if len(c := covered(painting, d)) else None for d in districts]
+    known = [(c, d) for c, d in zip(colors, districts, strict=True) if c is not None]
+    return [[s for b, d in known if abs(a - b).max() < SAME for s in d] for a, _ in known]
 
 
 def colors(painting: np.ndarray, label: np.ndarray) -> dict:
@@ -83,6 +99,21 @@ def colors(painting: np.ndarray, label: np.ndarray) -> dict:
         if m.sum() > 60:
             out[NAMES.get(k, str(k - BODY))] = usual(c)
     return out
+
+
+def shadows(kinds: np.ndarray, light: np.ndarray, k: int, least: int = 400) -> dict:
+    """The pixels of a shadow on the ground, and of the same ground in the sun close to it. They are of one kind, the one with the most shade. light: how much of the sun falls there. Half of the pixels in the sun still tell the color of the ground."""
+    got: dict = {}
+    some = (np.indices(kinds.shape) // (8 * k)).sum(0) % 2 == 0
+    for kind in GROUND:
+        dark, bright = (
+            nd.binary_erosion((kinds == kind) & m, iterations=2 * k)
+            for m in (light < 0.1, light > 0.5)
+        )
+        bright &= some & nd.binary_dilation(dark, iterations=12 * k)
+        if bright.sum() > least and dark.sum() > (got["dark"].sum() if got else least):
+            got = {"dark": dark, "bright": bright}
+    return got
 
 
 def points(label: np.ndarray, sides: list, roofs: dict, k: int) -> np.ndarray:
@@ -110,23 +141,32 @@ def wanted(
     houses: list,
     k: int,
     ink: dict | None = None,
-    sun: np.ndarray | None = None,
+    light: np.ndarray | None = None,
+    parts: list | None = None,
 ) -> tuple[dict, np.ndarray]:
-    """painting: picture without lettering, in work pixels. label: what it shows there. own: what the 3D city shows there. houses: the painted ones. sun: how much of it falls on each house wall, if this is known. -> colors, points"""
+    """painting: picture without lettering, in work pixels. label: what it shows there. own: what the 3D city shows there. houses: the painted ones, parts: their districts. light: how much of the sun falls on the ground, if a drawing tells it. -> colors, points"""
     if ink:  # the page draws the lines itself, so only the color between them counts
         painting = np.dstack([nd.grey_closing(painting[..., i], 9) for i in range(3)])
     painting = painting.astype(float)
-    sides = slopes(cam, houses, k)
-    roofs = {} if ink else shade(painting, sides)
+    districts = defaultdict(list)
+    for q, n in zip(houses, parts or [0] * len(houses), strict=True):
+        districts[n].append(q)
+    # a roof that looks away from the sun still gets a little of it, a shadow on the ground gets none
+    cast = {} if light is None or ink else shadows(np.where(label == own, own, 0), light, k)
+    sides = [] if cast or ink else [slopes(cam, d, k) for d in districts.values()]
+    # the roofs of another group may all lie in the sun
+    (_, roofs), sides = max(
+        ((shade(painting, g), g) for g in alike(painting, sides)),
+        key=lambda s: s[0][0],
+        default=((0.0, {}), []),
+    )
+    if cast:
+        label = np.where(cast["dark"] | cast["bright"], 0, label)
     out = {**colors(painting, label), **{n: c for n, _, c in roofs.values()}}
+    out |= {n: usual(painting[m]) for n, m in cast.items()}
     if ink:
         out = {n: before_ink(c, ink) for n, c in out.items()}
     seen = points(own, sides, roofs, k)
-    # flat roofs: the walls tell how light the shade is
-    if sun is not None and not roofs and not ink:
-        for name, code, m in (("dark", SHADED, sun < AWAY), ("bright", SUNNY, sun > 0.25)):
-            m = nd.binary_erosion(m & (own == PLASTER), iterations=2)
-            if m.sum() > 400:
-                out[name] = usual(painting[m])
-                seen[m[::k, ::k]] = code
+    for n, m in cast.items():
+        seen[m[::k, ::k]] = {"dark": SHADED, "bright": SUNNY}[n]
     return {n: [round(float(v), 1) for v in c] for n, c in out.items()}, seen
