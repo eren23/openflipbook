@@ -1,4 +1,6 @@
 // The files of a city: packed into this page (window.FILES), or in the folder that the address names (?world=/api/city/<id>).
+import { plate } from "./views.mjs";
+
 const asked = new URLSearchParams(location.search).get("world") ?? "";
 
 /** The folder of a city, or null. Only a folder of this site counts, because an address can come from anybody. */
@@ -45,6 +47,18 @@ export async function picture(name, into = new Image()) {
   into.src = address(name);
   await into.decode();
   return into;
+}
+
+/** The painted views that people added to this place in the app. It opens without them too. */
+export async function plates() {
+  const list = inApp ? await json("plates.json").catch(() => []) : [];
+  return [list].flat().flatMap((p) => {
+    try {
+      return plate(p);
+    } catch {
+      return [];
+    }
+  });
 }
 
 /** Tells the page around this one what happens here. */

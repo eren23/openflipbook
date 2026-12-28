@@ -35,7 +35,8 @@ import { across, facing, hide, inPicture, lookout, meets, SIDE, SIGHTS, spread }
 import { detour, straight } from "./way.mjs";
 import { apart, fit, groups, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
+import { bytes, inApp, json, moved, picture, plates, tell, unzip } from "./files.js";
+import * as V from "./views.mjs";
 
 const $ = (id) => document.getElementById(id);
 document.body.classList.toggle("app", inApp);
@@ -834,6 +835,13 @@ function work(ms) {
     return true;
   }
   return true;
+}
+function finish() {
+  // all houses near you in their final form
+  survey();
+  while (work(200)) survey();
+  fade(9);
+  for (const c of cells.values()) if (c.mesh[c.want] !== null) show(c, c.want, false);
 }
 let loaded = false;
 
@@ -2104,6 +2112,7 @@ function frame(now) {
     last.x = me.x;
     last.z = me.z;
     survey();
+    paint.near(me.x, me.z);
   }
   const t = performance.now();
   work(started ? 3 : 8);
@@ -2128,15 +2137,76 @@ async function coat(p) {
     g.drawImage(m, 0, 0, p.w, p.h);
     return g.getImageData(0, 0, p.w, p.h).data;
   };
-  const [rgba, more] = await Promise.all([read(p.id + ".jpg"), read(p.id + ".png")]),
-    dist = new Uint16Array(p.w * p.h);
-  for (let i = 0; i < dist.length; i++) {
-    rgba[i * 4 + 3] = more[i * 4 + 2];
-    dist[i] = more[i * 4] * 256 + more[i * 4 + 1];
-  }
-  paint.add({ name: p.id, w: p.w, h: p.h, rgba, dist, ...paint.lens(p) });
+  const files = await Promise.all([read(p.id + ".jpg"), read(p.id + ".png")]);
+  paint.add({ name: p.id, w: p.w, h: p.h, ...V.unpack(...files), ...paint.lens(p) });
   U.painted.value = 1;
 }
+
+// ---- the app around this page asks for a view that a painter can paint, and hangs the painted view on the walls
+const LEAST_SEEN = 0.004; // share of a view that a landmark needs to count
+function shows(v) {
+  // the landmarks in a view, the largest first. Only those with some points in their circle are looked at closely, because that takes a new drawing
+  const at = paint.place(v),
+    some = [];
+  for (let y = 4; y < v.h; y += 8) for (let x = 4; x < v.w; x += 8) if (v.data[(y * v.w + x) * 4] > 0) some.push(at(y * v.w + x));
+  const near = (m) => some.filter(([x, , z]) => Math.hypot(x - m.at[0], z - m.at[1]) < m.r).length * 64 > LEAST_SEEN * v.w * v.h;
+  return bodies
+    .flatMap((m, model) => (near(m) ? { model, name: m.name, ...V.part(window.city.shown(m, v), v.w) } : []))
+    .filter((q) => q.share > LEAST_SEEN)
+    .sort((a, b) => b.share - a.share);
+}
+function png(data) {
+  const c = document.createElement("canvas");
+  c.width = V.SIZE.w;
+  c.height = V.SIZE.h;
+  c.getContext("2d").putImageData(new ImageData(data, c.width, c.height), 0, 0);
+  return c.toDataURL("image/png");
+}
+function lighted(T, pick, now) {
+  // another hour with all that follows from it: people, lamps, shadows and the picture. Without weather it is the usual weather of the hour
+  [air.T, air.pick, air.now] = [T, pick, now ?? air.now];
+  hour(0, !now);
+  window.city.people();
+  lampsAndSmoke();
+  look();
+  aim(true);
+  draw();
+}
+const painted = () => [city.scene.hour ?? 17, 0]; // painted walls belong to one hour of the first day, which is clear. At another hour you do not see them
+function take({ id }) {
+  if (home || above() || trip.go) throw Error("Go into the street first.");
+  const keep = [air.T, air.pick, air.now];
+  finish();
+  folk.clearing(6); // nobody stands right before the painter
+  lighted(...painted());
+  const from = { at: camera.position.toArray(), yaw: me.yaw, pitch: me.pitch, fov: Math.min(camera.fov, 62), ...V.SIZE },
+    bare = paint.see(from),
+    all = paint.see({ ...from, all: true }),
+    got = V.view(from, { bare, all, half: paint.half(bare.data), shows: shows(bare) }, png);
+  folk.clearing(0);
+  lighted(...keep);
+  tell("view", { id, view: got });
+}
+async function hang(q) {
+  const p = V.plate(q.plate);
+  if (!paint.plates.some((o) => o.name === p.id))
+    await coat(p).catch(() => {
+      throw Error("The painted view did not arrive.");
+    });
+  lighted(...painted()); // so you see it at once
+  tell("hung", { id: p.id });
+}
+addEventListener("message", async (e) => {
+  const q = V.asked(e),
+    work = { take, hang }[q?.what];
+  if (!work) return;
+  try {
+    if (!loaded) throw Error("The place is still opening.");
+    await work(q);
+  } catch (x) {
+    tell("cannot", { id: q.id ?? q.plate?.id, why: x.message });
+  }
+});
 async function still() {
   // the painting. It is the first thing that you see
   const m = await picture("painting.jpg", $("art"));
@@ -2551,6 +2621,10 @@ async function start() {
     await say(0.95, "Painting the walls");
     await coat(p);
   }
+  for (const p of await plates()) {
+    await say(0.95, "Painting the walls");
+    await coat(p).catch(() => console.warn(`the painted view ${p.id} did not arrive`)); // the place opens without it
+  }
   hour(0, true);
   await say(1, "Ready");
   await pause();
@@ -2709,10 +2783,7 @@ window.city = {
     this.still();
     const [x, z] = global(h, 0, h.d / 2 + 2);
     go(x, z, 0);
-    survey();
-    while (work(200)) survey();
-    fade(9);
-    for (const c of cells.values()) if (c.mesh[c.want] !== null) show(c, c.want, false);
+    finish();
     enter(h);
     while (home.todo.length) furnish();
     home.turn = 1.72;
@@ -2779,10 +2850,7 @@ window.city = {
     trip.go = 0;
     hour(0, true);
     go(x, z, yaw, pitch);
-    survey();
-    while (work(200)) survey();
-    fade(9);
-    for (const c of cells.values()) if (c.mesh[c.want] !== null) show(c, c.want, false);
+    finish();
     me.y += up;
     old.y = me.y;
     folk.clearing(6);
