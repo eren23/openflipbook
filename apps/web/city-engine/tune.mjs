@@ -9,9 +9,11 @@ export const NAMES = ["", "walls", "roofs", "paving", "green", "sand", "water"],
   CRAG = 94,
   DARK = 250,
   BRIGHT = 251,
-  FIRST = 7; // numbers in the picture "seen". 7 and more: the 3D bodies. DARK and BRIGHT: roofs in the shade and in the sun
+  SHADED = 248,
+  SUNNY = 249,
+  FIRST = 7; // numbers in the picture "seen". 7 and more: the 3D bodies. DARK and BRIGHT: roofs in the shade and in the sun. SHADED and SUNNY: the same for house walls, where all roofs are flat
 const GROUND = ["walls", "roofs", "paving", "green", "sand", "water", "leaves", "meadow", "flags", "crag"],
-  OTHER = { [LEAVES]: "leaves", [MEADOW]: "meadow", [FLAGS]: "flags", [CRAG]: "crag" },
+  OTHER = { [LEAVES]: "leaves", [MEADOW]: "meadow", [FLAGS]: "flags", [CRAG]: "crag", [SHADED]: "dark", [SUNNY]: "bright" },
   clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
   gmean = (a) => Math.exp(a.reduce((s, v) => s + Math.log(v), 0) / a.length),
   each = (f) => [0, 1, 2].map(f),

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { clear, country, global, house, inBox, land, inside, MEAN } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { slopes } from "./floors.mjs";
-import { drawBlock, L as L_, mesher, OWN } from "./mesh.mjs";
+import { drawBlock, drawHouse, L as L_, mesher, OWN } from "./mesh.mjs";
 import { gunzipSync } from "node:zlib";
 
 // Any built place can be tested: CITY=<folder> node --test rules.test.mjs
@@ -46,6 +46,32 @@ test("a town with flat roofs has no ridge, no dormer and no chimney", () => {
       assert.ok(M.peak() < h.ground + h.top + 0.2, "a low wall around the roof, and nothing above it");
     }
   }
+});
+test("a window in a hot, dry land has a grid of bars and no glass", () => {
+  const change = (look) => land({ ...city, districts: city.districts.map((d) => ({ ...d, look: { ...d.look, ...look } })) }, rise),
+    panes = (F, near) => {
+      const M = mesher();
+      for (const q of city.houses.slice(0, 12)) drawHouse(M, house(q.with(10, 0), F), near); // the flat roof has no dormer
+      return M.take().K.filter((k, i) => i % 4 === 0 && k === L_.window).length;
+    },
+    dry = change({ pitch: [0, 0], flat: true, glass: 0, lamps: 0, shops: 0 }); // a street lamp has glass
+  for (const near of [true, false]) {
+    assert.ok(panes(change({}), near) > 0);
+    assert.equal(panes(dry, near), 0);
+  }
+});
+test("before a house in a hot, dry land stand clay jars and no sacks", () => {
+  const cloth = (look) => {
+    const F = land(
+        { ...city, districts: city.districts.map((d) => ({ ...d, look: { ...d.look, pitch: [0, 0], flat: true, shops: 0, ...look } })) },
+        rise,
+      ),
+      M = mesher();
+    for (const q of city.houses.slice(0, 40)) drawHouse(M, house(q.with(10, 0), F), true);
+    return M.take().K.filter((k, i) => i % 4 === 0 && k === L_.cloth).length;
+  };
+  assert.ok(cloth({ things: 1 }) > cloth({ things: 0 }), "sacks are of cloth");
+  assert.equal(cloth({ things: 1, glass: 0 }), cloth({ things: 0, glass: 0 }));
 });
 test("a wooden house has the color that the painter gave it", () => {
   const wood = { ...city, districts: city.districts.map((d) => ({ ...d, look: { ...d.look, walls: [0, 0, 0, 1, 0], upper: 0 } })) },

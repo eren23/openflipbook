@@ -15,6 +15,18 @@ export function facing(free, step, x, z, mx, mz) {
   return wall + back < LEAST ? null : [...at(-back), a];
 }
 
+// How much of a landmark you see over what stands between: 1 all of it, 0 nothing. far: metres to it, high: its top above your eyes. between: the same two numbers for each thing on the way, without a height it is a stall or a fence
+export function shown(between, far, high) {
+  const hidden = between.reduce((most, [d, up = 0.4]) => Math.max(most, (up / Math.max(d, 1)) * far), 0);
+  return Math.max(0, 1 - hidden / high);
+}
+
+// The landmark that stands on a point. shut: nobody can walk there, so each part of its circle counts. Elsewhere only its middle does
+export function inWay(bodies, shut, x, z) {
+  const near = (b) => Math.hypot(x - b.at[0], z - b.at[1]) / b.r;
+  return bodies.filter((b) => near(b) < (shut ? 1.1 : 0.55)).sort((a, b) => near(a) - near(b))[0];
+}
+
 // Metres of free ground in the direction of your eyes. Nobody counts farther than LEAST
 export function ahead(free, x, z, yaw) {
   let d = 0;

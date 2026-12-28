@@ -649,13 +649,21 @@ class Build(Export):
             houses.draw((x1 - x0, y1 - y0), (x0, y0), [q for q, k in self.houses2d(r) if k == 2]),
         )
         k = self.w.big.width // self.w.size[0]
-        m, top = (np.repeat(np.repeat(g, k, 0), k, 1) for g in (m, top))
+        m, top, sun = (np.repeat(np.repeat(g, k, 0), k, 1) for g in (m, top, self.sunny(box)))
         c = np.asarray(self.w.big.crop([int(v * k) for v in (x0, y0, x1, y1)]))
-        wall = m & ~nd.binary_dilation(top, iterations=2 * k)
+        wall = m & sun & ~nd.binary_dilation(top, iterations=2 * k)
         return tuple(
             bright(c[k], part).round().astype(int).tolist() if k.sum() > 30 else None
             for k, part in ((m & nd.binary_erosion(top), 0.45), (wall, 0.7))
         )
+
+    def sunny(self, box: tuple) -> np.ndarray:
+        """Where in this part of the picture the walls stand in the sun. A painting alone does not tell it, so all of them count."""
+        return np.ones(self.which[box].shape, bool)
+
+    def lit(self) -> np.ndarray | None:
+        """The sun on each house wall in the picture (drawn.View), if anybody knows it."""
+        return None
 
     def color(self, r: dict, up: float, size: float, front: bool = False) -> list | None:
         """The usual color around the place that shows the roof, or the wall, of a house."""

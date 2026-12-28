@@ -74,7 +74,7 @@ export const SOLID_F = /* glsl */ `
 ${AIR}
 ${LIGHT}
 ${COAT}
-uniform sampler2DArray pics; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
+uniform sampler2DArray pics; uniform float dry; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
 void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.;
 #ifdef CUT
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
@@ -82,7 +82,7 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.;
 #endif
   float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }
   if (vL == 4.) t.rgb *= pave;
-  if (vI > .5 && vL == 0.) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors
+  if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors, and on the mud walls of a dry land
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
   bool glass = vL == 10. && vI < .5; if (glass) t.rgb = mix(dot(t.rgb, vec3(.3, .55, .15)) * vec3(.62, .8, 1.), t.rgb, vG > 0. ? smoothstep(.15, .9, lit) : smoothstep(.5, 1., lit)); // the picture shows a lit room. By day a window is dark and shows the sky
   float wet = vI > .5 ? 0. : rain * smoothstep(-.2, .5, vN.y + .15) * (1. - leaf); vec3 n = normalize(vN), a = t.rgb * vC.rgb * (1. - .42 * wet); if (own > 0 && own < 5) a *= gain[own - 1]; /* a color of the painting: OWN in mesh.mjs */ float s = leaf < .5 && dot(n, sun) < 0. ? 0. : shade();

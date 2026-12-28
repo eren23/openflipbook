@@ -18,12 +18,21 @@ PLAN = json.loads((Path(city.__file__).parent / "reed-bank.json").read_text())
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
 
 
-@pytest.fixture(scope="module")
-def folder(tmp_path_factory) -> Path:
+MUD = "#c2794e"
+DRY = {
+    **PLAN,
+    "ground": "sand",
+    "street_ground": "sand or earth",
+    "districts": [
+        {**d, "roof": "flat", "walls": "brick", "wall_color": MUD} for d in PLAN["districts"]
+    ],
+}
+
+
+def built(at: Path, plan: dict) -> Path:
     """The usual steps, for the drawing itself as the painting. Only the castle has another color there."""
-    at = tmp_path_factory.mktemp("place") / "reed-bank"
     (at / "orders").mkdir(parents=True)
-    place = Planned(plan := draft(PLAN))
+    place = Planned(plan := draft(plan))
     picture, owner = pictures.view(place)
     first = next(i for i, m in enumerate(place.marks) if m["name"] == "Leven Castle")
     picture = np.where((owner == first)[..., None], np.uint8(STONE), picture)
@@ -32,6 +41,19 @@ def folder(tmp_path_factory) -> Path:
     (at / "job.json").write_text(json.dumps({"name": "Reed Bank", "max_usd": "0", "places": []}))
     assert mock.run(at) == 0
     return at
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory) -> Path:
+    return built(tmp_path_factory.mktemp("place") / "reed-bank", PLAN)
+
+
+@pytest.fixture(scope="module")
+def desert(tmp_path_factory) -> dict:
+    """The same town, built of mud in a dry land."""
+    at = built(tmp_path_factory.mktemp("place") / "dry-bank", DRY)
+    plan = Planned(json.loads((at / "draft.json").read_text()))
+    return {**json.loads((at / "out/city.json").read_text()), "rows": plan.rows}
 
 
 @pytest.fixture(scope="module")
@@ -92,3 +114,28 @@ def test_a_landmark_wears_the_painting(folder):
             assert np.quantile(away, 0.95) < 0.05
         else:
             assert np.median(away) > 0.05, names[m["i"]]
+
+
+def test_a_dark_lane_does_not_make_its_houses_dark(desert):
+    """Half of the walls stand in the shade of the drawing. All houses are of the same mud. Only the dice of the plan and the turn to the sun make some a bit lighter."""
+    at = np.array([[r["x"], r["z"]] for r in desert["rows"]])
+    light = [
+        desert["rows"][np.linalg.norm(at - np.array(h[:2]) / 10, axis=1).argmin()]["light"]
+        for h in desert["houses"]
+    ]
+    bright = np.array([sum(h[12]) for h in desert["houses"]]) / light
+    low, high = np.quantile(bright, [0.03, 0.97])
+    assert high / low < 1.35
+
+
+def test_the_page_learns_how_light_the_shade_is(desert):
+    """No roof has a side in the shade there, so the walls tell it."""
+    want = desert["painting"]["want"]
+    assert 0.55 < sum(want["dark"]) / sum(want["bright"]) < 0.85
+
+
+def test_houses_in_a_dry_land_are_made_of_mud(desert, walk):
+    for d in desert["districts"][1:]:
+        timber, _, brick, _, plaster = d["look"]["walls"]
+        assert timber == brick == 0 and plaster > 0.9 and d["look"]["glass"] == 0
+    assert all("glass" not in d["look"] for d in walk["districts"])

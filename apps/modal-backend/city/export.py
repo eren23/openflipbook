@@ -49,6 +49,13 @@ def walls_of(style: dict, words: str) -> dict:
     return {**style, "walls": (share / share.sum()).round(3).tolist(), "upper": upper}
 
 
+def of_mud(look: dict) -> dict:
+    """A house with a flat roof in a hot, dry land: no beams and no burnt bricks, and its windows have a grid of thin bars but no glass."""
+    timber, stone, brick, planks, plaster = [*look["walls"], 0][:5]
+    walls = [0, stone, 0, planks, round(timber + brick + plaster, 3)]
+    return {**look, "walls": walls, "upper": 0, "glass": 0, "ivy": 0, "frame": "wood"}
+
+
 def planted(trees: list) -> list:
     """Trees as the page reads them: decimeters, percent, and the kind if it is known."""
     return [
@@ -287,9 +294,10 @@ class Export:
         styles = json.loads(Path(__file__).with_name("styles.json").read_text())
 
         def style(n, flat=w.flat, words=w.place["house_walls"]):
-            return walls_of({**styles["plain"], **styles.get(n, styles["old town"])}, words) | (
-                {"pitch": [0, 0], "flat": True} if flat else {}
-            )
+            look = walls_of({**styles["plain"], **styles.get(n, styles["old town"])}, words)
+            if not flat:
+                return look
+            return (of_mud(look) if scene["dry"] else look) | {"pitch": [0, 0], "flat": True}
 
         names = w.plan.get("names", {})
 
@@ -404,6 +412,7 @@ class Export:
             [self.ridge(r) for r in self.rows if "n" in r],
             K,
             scene.get("ink"),
+            self.lit(),
         )
         _raw(out / "seen.bin", seen)
         (out / "city.json").write_text(json.dumps(data, separators=(",", ":")))

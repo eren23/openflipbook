@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEAN } from "./rules.mjs";
-import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, MEADOW, painted, undo, usual } from "./tune.mjs";
+import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, MEADOW, painted, SHADED, SUNNY, undo, usual } from "./tune.mjs";
 
 const curve = (v) => {
   const y = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081),
@@ -98,4 +98,7 @@ test("points belong to their material, and the usual color is the one of the bri
     [10, 5, 0],
   ].forEach((c, k) => rgba.set(c, (k + 1) * 4));
   assert.deepEqual(usual(rgba, g.walls), [200, 100, 50]);
+});
+test("where all roofs are flat, the walls of the houses tell how light the shade is", () => {
+  assert.deepEqual(groups(Uint8Array.from([2, SHADED, SUNNY, SHADED])), { roofs: [0], dark: [1, 3], bright: [2] });
 });

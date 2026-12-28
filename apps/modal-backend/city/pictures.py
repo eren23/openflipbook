@@ -89,14 +89,14 @@ def wish(place: Any) -> str:
     )
 
 
-def areas(place: Any, k: float) -> tuple[np.ndarray, np.ndarray]:
-    """What each pixel shows: the number of its kind of area (areas.AREAS), and of its thing, -1 for the ground."""
+def areas(place: Any, k: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What each pixel shows: the number of its kind of area (areas.AREAS), of its thing, -1 for the ground, and the sun on it (drawn.View)."""
     q, colors, n = faces(place.things)
     got = draw(larger(place.cam, k), place.ground, q, colors)
     own = np.where(got.face >= 0, n[got.face], -1)
     kinds = np.array([*(AREAS[t.kind][0] for t in place.things), 0], np.uint8)
     land = place.ground.look(got.at[..., 0], got.at[..., 2], place.kinds)
-    return np.where(own >= 0, kinds[own], land), own
+    return np.where(own >= 0, kinds[own], land), own, got.sun
 
 
 def alone(place: Any, thing: Thing, k: float) -> np.ndarray:

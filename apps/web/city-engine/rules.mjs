@@ -286,8 +286,10 @@ export function house(q, land) {
     bay = f / n,
     door = shop ? (r.is(0.5) ? 0 : n - 1) : r.int(0, n - 1),
     holes = []; // openings in the front: from left to right as you look at the house
-  const wide = Math.min(bay - 0.42, r.in(0.72, 1)),
+  const open = s.glass === 0, // no glass: small windows, and high above the street
+    wide = Math.min(bay - 0.42, r.in(0.72, 1)) * (open ? 0.85 : 1),
     high = r.in(1, 1.3),
+    [foot, part] = open ? [1.5, 0.55] : [1.02, 0.92],
     blank = s.blank,
     shutters = r.is(s.shutters) && bay > 1.55;
   for (let i = 0; i < n; i++) {
@@ -306,7 +308,7 @@ export function house(q, land) {
       });
       i += span - 1;
     } else if (!r.is(blank))
-      holes.push({ level: 0, m, w: wide * 0.95, y0: 1.02, y1: Math.min(1.02 + high * 0.92, tall[0] - 0.22), kind: "window" });
+      holes.push({ level: 0, m, w: wide * 0.95, y0: foot, y1: Math.min(foot + high * part, tall[0] - 0.22), kind: "window" });
   }
   for (let l = 1; l < floors; l++)
     for (let i = 0; i < n; i++)

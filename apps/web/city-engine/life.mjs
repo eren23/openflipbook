@@ -510,6 +510,8 @@ function along(w, s) {
   return [mix(a[0], b[0], t), mix(a[1], b[1], t)];
 }
 
+const HEADS = ["brim", "cap", "hood", "vane", "bun"], // what somebody wears on the head
+  ROBES = [28, 28, 28, 24, 24, 23, 16, 15, 14, 9, 8, 13]; // colors of the clothes in a hot, dry land: white, sand, ochre, indigo and red (crowd.js)
 export function life(city, homes, { hit = () => false, table = {}, share = 2 } = {}) {
   // homes: the houses as rules.mjs plans them. hit: is something solid at (x, z)?
   const N = net(city, hit),
@@ -987,25 +989,28 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
     // what they wear, always the same
     const r = dice(p.id * 1.7, p.own * 1000, 73),
       j = jobs[p.job] ?? jobs.keeper,
-      skirt = p.body === "person" && r.is(j.skirt ?? 0.42),
+      hot = !!city.scene?.dry && p.body === "person",
+      skirt = p.body === "person" && r.is(hot ? 0.9 : (j.skirt ?? 0.42)),
       g = (p.gear ?? j.gear ?? [])
         .map((k) => {
           const o = k.split("|");
           return o[skirt ? o.length - 1 : 0];
         })
-        .filter((k) => !(k === "tail" && skirt));
+        .filter((k) => !(k === "tail" && skirt) && !(hot && HEADS.includes(k)));
+    if (hot) g.push(r.is(0.8) ? "hood" : "scarf");
     if (skirt) g.push("skirt");
     else if (r.is(0.3) && !g.includes("beard") && !j.size && p.body === "person") g.push("beard");
-    if (skirt && r.is(0.4) && !g.some((k) => ["brim", "cap", "hood", "vane", "bun"].includes(k))) g.push("bun");
-    if (!g.some((k) => ["brim", "cap", "hood", "vane", "bun"].includes(k)) && r.is(0.3)) g.push(r.pick(["brim", "cap"]));
-    if (r.is(0.15) && !g.includes("shawl")) g.push("scarf");
-    const beast = p.body !== "person";
+    if (skirt && r.is(0.4) && !g.some((k) => HEADS.includes(k))) g.push("bun");
+    if (!hot && !g.some((k) => HEADS.includes(k)) && r.is(0.3)) g.push(r.pick(["brim", "cap"]));
+    if (r.is(0.15) && !g.includes("shawl") && !g.includes("scarf")) g.push("scarf");
+    const beast = p.body !== "person",
+      robe = hot ? r.pick(ROBES) : 0;
     return (p.look = {
       step: g.reduce((k, n) => k * (GEAR[n].step ?? 1), 1),
       gear: beast ? (p.body === "goose" && p.flock === 0 ? ["scarf"] : p.body === "boat" && r.is(0.55) ? ["mast"] : []) : g,
-      coat: beast ? (p.body === "bird" ? 29 : 28) : r.int(0, 27),
-      low: r.int(0, 27),
-      hat: r.int(0, 27),
+      coat: beast ? (p.body === "bird" ? 29 : 28) : hot ? robe : r.int(0, 27),
+      low: hot ? robe : r.int(0, 27),
+      hat: hot ? r.pick(ROBES) : r.int(0, 27),
       skin: r.int(0, 5),
       hair: j.hair ?? r.int(0, 6),
     });
