@@ -32,7 +32,7 @@ export const options: Record<Goal, string> = {
   object:
     "Start with a clean object crop. Compare a TRELLIS.2 mesh with SAM 3D Objects. Inspect the back of the object and the texture before you place it.",
   scene:
-    "Compare MoGe‑3 geometry with Atlas posed views. A real location needs its own camera alignment. Only the hand-built scene has an authored coordinate system.",
+    "Compare the depth of Depth Anything 3 (DA3Metric-Large, Apache 2.0) with Atlas posed views. A real location needs its own camera alignment. Only the hand-built scene has an authored coordinate system.",
   motion:
     "First save your camera views. The walking workflow requires reviewed start, intermediate and end frames. This file cannot submit a video job.",
 };
@@ -40,7 +40,7 @@ function spatialInputs(page: Leaf, prompt: string, source: string) {
   const track = page.tracks?.layout ?? page.tracks?.garden;
   const cameras = track?.cameras.map((v) => pinhole(v.pose)) ?? [];
   return [
-    { model: "microsoft/moge-3", input: { image_url: source } },
+    { model: "depth-anything/DA3METRIC-LARGE", input: { image: source }, needs: "Run it on your computer. Give the focal length in pixels." },
     {
       model: "images2PosedRGBD",
       needs: "Upload the unposed references. Check the returned framing and depth.",
