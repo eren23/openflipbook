@@ -23,7 +23,8 @@ def landmarks(w: City, most: float = 2.1) -> tuple:
         c = w.cam.at - p.mean(0)
         p[:, 1] -= base
         view = (-c[0] / c[1], -c[2] / c[1])
-        s, hi, sh = relief.settle(p, f, w.zero, w.shape, CELL, view, most)
+        deep = 0.1 if m["kit"] else most  # its parts stand on the ground
+        s, hi, sh = relief.settle(p, f, w.zero, w.shape, CELL, view, deep)
         q = [m["q"][0] + view[0] * s, m["q"][1] + view[1] * s, *m["q"][2:5], m["q"][5] - s]
         high, shut = np.maximum(high, np.where(hi > 0.05, hi, 0)), shut | sh
         P = np.concatenate(
@@ -37,14 +38,14 @@ def landmarks(w: City, most: float = 2.1) -> tuple:
         g[np.clip(i, 0, w.shape[0] - 1), np.clip(j, 0, w.shape[1] - 1)] = True
         under |= nd.binary_closing(g, iterations=4)
         r = np.quantile(np.hypot(P[:, 0] - q[0], P[:, 2] - q[1]), 0.99)
+        size = {"size": float(f"{q[3]:.5g}"), "tall": round(q[4], 4)}
         models.append(
             {
                 "name": m["name"],
-                "file": m["key"] + ".glb",
+                **({} if m["kit"] else {"file": m["key"] + ".glb"}),
                 "at": [round(q[0], 2), round(q[1], 2)],
                 "turn": round(q[2], 3),
-                "size": float(f"{q[3]:.5g}"),
-                "tall": round(q[4], 4),
+                **(m["kit"] or size),
                 "foot": round(q[5], 2),
                 "r": round(float(r), 1),
                 "high": round(float(P[:, 1].max()), 1),

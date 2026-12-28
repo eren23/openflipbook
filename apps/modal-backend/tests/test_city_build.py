@@ -171,6 +171,9 @@ def test_bad_input_is_refused_before_anything_starts(client, tmp_path, more):
 def test_the_price_is_a_limit(client):
     got = client.post("/city/quote", json={"width": 1376, "height": 768}).json()
     assert 0.5 < float(got["expected_usd"]) < float(got["max_usd"]) <= 3
+    assert float(got["expected_usd"]) > 1.4, "with the questions about the small buildings"
+    large = client.post("/city/quote", json={"width": 2048, "height": 2048}).json()
+    assert float(large["expected_usd"]) <= float(large["max_usd"])
     assert client.post("/city/quote", json={"width": 0, "height": 768}).status_code == 422
 
 

@@ -279,3 +279,19 @@ test("the steps of each hall are free up to its closed door", () => {
     }
   assert.deepEqual(bad, []);
 });
+test("a building that came as parts stands at its place, and nobody walks through it", () => {
+  const wall = { on: "timber", color: "#c8a878" },
+    [x, z] = city.models[0].at,
+    file = { name: "Old Tower", file: "m1.glb", at: [x, z], r: 5, high: 9, foot: 0 },
+    parts = [{ shape: "body", at: [2, 3], turn: 90, y: 0, w: 6, d: 4, h: 5, rows: 0, trim: false, wall, lid: wall }],
+    hall = { name: "Reed Hall", parts, at: [x, z], r: 5, high: 5, foot: -1, walls: "timber", colors: {} },
+    got = places({ ...city, models: [file, hall] }, L).filter((e) => e.name === "Reed Hall" || e.name === "Old Tower");
+  assert.deepEqual(
+    got.map((e) => e.name),
+    ["Reed Hall"],
+  );
+  assert.ok(Math.hypot(got[0].solids[0].x - x - 2, got[0].solids[0].z - z - 3) < 0.01, "2 m to the right and 3 m to the painter");
+  const M = mesher();
+  got[0].draw(M);
+  assert.ok(Math.abs(M.peak() - L.height(x, z) - 4) < 0.01, "its foot can lie below the ground");
+});

@@ -14,6 +14,7 @@ from shapely.ops import unary_union
 
 from city import mock, reader, small, steps, woods
 from city.fit import load, unpack
+from city.forms import rgb
 from city.painted import City
 
 
@@ -111,9 +112,33 @@ def test_no_way_and_no_house_in_the_closed_forest(built):
         assert close.min() > least and (close > 9).mean() > 0.9, close.min()
 
 
+def with_file(folder):
+    got = [m for m in read(folder, "out/city.json")["models"] if "file" in m]
+    assert {"Dome Hall", "Fountain"} <= {m["name"] for m in got}
+    return got
+
+
+def test_the_page_builds_small_buildings_from_their_parts(built):
+    """The lighthouse and the market hall come as walls, roofs and doors in the painted colors, and no lump of them is left."""
+    models = {m["name"]: m for m in read(built, "out/city.json")["models"]}
+    _, size = drawn(built, [0, 0])
+    for name, high, colors in (
+        ("Old Lighthouse", 32, {"walls": (240, 236, 226)}),
+        ("Market Hall", 13, {"walls": (232, 196, 96), "roof": (84, 104, 138)}),
+    ):
+        m = models[name]
+        assert "file" not in m and abs(size * m["high"] / high - 1) < 0.12, m["high"]
+        for part, want in colors.items():
+            got = np.array(rgb(m["colors"][part]))
+            assert 0.6 < got.sum() / sum(want) < 1.2, (name, part, got)
+            assert np.abs(got / got.sum() - np.divide(want, sum(want))).max() < 0.06, (name, got)
+    assert [p["n"] for p in models["Market Hall"]["parts"] if "n" in p] == [7, 7, 3, 3]
+    assert not {"m1.glb", "m2.glb"} & {f.name for f in (built / "out").iterdir()}
+
+
 def test_the_page_gets_each_body_in_its_right_size(built):
     """A service may count in any unit: the numbers for the page must not lose their digits."""
-    for m in read(built, "out/city.json")["models"]:
+    for m in with_file(built):
         file = built / "out" / m["file"]
         unit = unpack(file.read_bytes())[0]["nodes"][0]["scale"][1]
         tall = np.ptp(load(file)[0][:, 1]) * unit * m["size"] * m["tall"]
@@ -130,7 +155,7 @@ def test_the_page_gets_each_body_in_its_own_colors(built):
         return (color * size[:, None]).sum(0) / size.sum()
 
     drawn = {t.name: t.faces for t in small.town()}
-    for m in read(built, "out/city.json")["models"]:
+    for m in with_file(built):
         v, f, color = load(built / "out" / m["file"])
         got, want = usual(v[f], color[f].mean(1)), usual(*drawn[m["name"]])
         assert 0.6 < got.sum() / want.sum() < 1.2, (m["name"], got, want)

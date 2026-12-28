@@ -100,6 +100,14 @@ def blind(label: np.ndarray, inner: Sequence[float], printed: Sequence[Sequence[
     return nd.distance_transform_edt(~m) <= max(2, 0.004 * w) if m.any() else m
 
 
+def outline(folder: Path, i: int, box: Sequence[int], shape: tuple[int, int]) -> np.ndarray:
+    """Work pixels of one thing that was cut out. shape: of the whole painting."""
+    m, (x0, y0, x1, y1) = np.zeros(shape, bool), box
+    alpha = Image.open(folder / "cut" / f"{i}.png").getchannel("A")
+    m[y0:y1, x0:x1] = np.asarray(alpha.resize((x1 - x0, y1 - y0), Image.Resampling.BOX)) > 127
+    return m
+
+
 class City:
     """One painted place with its camera, masks and ground grid."""
 
@@ -110,6 +118,7 @@ class City:
             return json.loads((self.dir / n).read_text())
 
         job, self.plan, marks = read("job.json"), read("plan.json"), read("marks.json")
+        parts = read("apart.json") if (self.dir / "apart.json").exists() else {}
         self.place = self.plan["place"]
         self.flat = self.place.get("roof_shape") == "flat"
         self.places = job.get("places") or [] if (self.dir / "map.png").exists() else []
@@ -140,6 +149,7 @@ class City:
             a[tuple(nd.distance_transform_edt(m, return_distances=False, return_indices=True))]
             for a, m in ((self.art, self.blind[::K, ::K]), (self.label, self.blind))
         )  # the place goes on there as it is beside it
+        marks = [{**m, **parts.get(str(m["i"]), {})} for m in marks]
         self.data = {"camera": camera, "landmarks": [self.mark(m) for m in marks]}
         self.frame([-10, -10, 10, 10])
 
@@ -189,6 +199,7 @@ class City:
             "kind": t["kind"],
             "model": m["model"],
             "q": list(m["q"]),
+            "kit": m.get("kit"),  # its parts, if the page builds it itself (apart.py)
         }
 
     # ---- what belongs to which area of the painting
@@ -204,16 +215,7 @@ class City:
     def outline(self, i: int) -> np.ndarray | None:
         """Work pixels of one thing of the plan, or nothing."""
         o = self.lines.get(str(i))
-        if not o:
-            return None
-        m, (x0, y0, x1, y1) = np.zeros(self.size[::-1], bool), o["box"]
-        alpha = (
-            Image.open(self.dir / "cut" / f"{i}.png")
-            .getchannel("A")
-            .resize((x1 - x0, y1 - y0), Image.Resampling.BOX)
-        )
-        m[y0:y1, x0:x1] = np.asarray(alpha) > 127
-        return m
+        return outline(self.dir, i, o["box"], self.size[::-1]) if o else None
 
     @cached_property
     def bodies(self) -> np.ndarray:
@@ -311,7 +313,7 @@ class City:
 
     # ---- landmarks
     def landmarks(self) -> list[dict]:
-        """Name, model file and place (x, z, turn in degrees, size, height factor, foot) of each 3D landmark."""
+        """Name, model file and place (x, z, turn in degrees, size, height factor, foot) of each 3D landmark. One with a "kit" is built by the page, and its model only tells the floors."""
         return self.data["landmarks"]
 
     def points(self, mark: dict) -> np.ndarray:

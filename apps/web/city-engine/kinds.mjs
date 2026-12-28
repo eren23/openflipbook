@@ -47,10 +47,10 @@ const linear = (h) =>
     return a <= 0.04045 ? a / 12.92 : ((a + 0.055) / 1.055) ** 2.4;
   });
 export const tint = (color) => linear(WORDS[color] ?? color);
-export const paint = (layer, color, k = 1) =>
+export const paint = (layer, color, k = 1, mean = MEAN[layer]) =>
   mat(
     L[layer],
-    linear(WORDS[color] ?? color).map((v, i) => (v / MEAN[layer][i]) * k),
+    linear(WORDS[color] ?? color).map((v, i) => (v / mean[i]) * k),
   );
 const soft = (m, k = 0.3) => {
   const g = m.c[0] * 0.3 + m.c[1] * 0.59 + m.c[2] * 0.11;
@@ -120,6 +120,38 @@ function opening(M, q, w, h, m, frame, round, uv = 1, wall = null) {
   if (w > 0.8) bar(-0.04, 0.04, 0, top + (round ? w / 2 : 0));
   for (let b = 1.1; b < top + 0.1; b += 1.1) bar(-w / 2, w / 2, b - 0.035, b + 0.035); // colored glass in a frame
 }
+function beam(M, q, [a, b], [c, d], w, m, e = 0.07) {
+  // a bar on a wall, from one point of it to another. q(a, b, e): a to the side, b up, e out of the wall
+  const l = Math.hypot(c - a, d - b),
+    x = (((b - d) / l) * w) / 2,
+    y = (((c - a) / l) * w) / 2,
+    k = SIZE[m.l],
+    o = Math.abs(a * 1.9 + b * 2.7) % 1,
+    p = [
+      [a - x, b - y],
+      [c - x, d - y],
+      [c + x, d + y],
+      [a + x, b + y],
+    ];
+  M.quad(...p.map((v) => q(...v, e)), m, [o, 0, o, l / k, o + w / k, l / k, o + w / k, 0]);
+  p.forEach((v, i) => M.quad(q(...v, 0), q(...p[(i + 1) % 4], 0), q(...p[(i + 1) % 4], e), q(...v, e), m, null, 0.65));
+}
+function timber(M, q, l, h, m) {
+  // the beams of a wall between 0 and l, h high: posts, one more beam for each floor, and a brace at each corner
+  const rows = Math.max(1, Math.round(h / 3)),
+    n = Math.max(1, Math.round(l / 1.7)),
+    side = (i) => mix(0.11, l - 0.11, i / n),
+    up = (f) => mix(0.1, h - 0.1, f / rows);
+  for (let f = 0; f <= rows; f++) beam(M, q, [0, up(f)], [l, up(f)], 0.2, m, 0.08);
+  for (let i = 0; i <= n; i++) beam(M, q, [side(i), 0], [side(i), h], i % n ? 0.15 : 0.22, m);
+  if (n > 2)
+    for (let f = 0; f < rows; f++)
+      for (const [a, b] of [
+        [0, 1],
+        [n, n - 1],
+      ])
+        beam(M, q, [side(a), up(f)], [side(b), up(f + 1)], 0.13, m, 0.05);
+}
 export const SHAPE = {
   body(M, p, k, y) {
     // a prism on any ground plan, with rows of openings. top: how much of its width is left at the top
@@ -176,6 +208,17 @@ export const SHAPE = {
             [light(b0), light(b0), light(b1), light(b1)],
           );
         }
+      if (p.wall?.on === "timber" && l > 0.8 && n < 9)
+        timber(
+          M,
+          (a, b, e) => {
+            const o = at(a / l, y + b);
+            return [o[0] + ou * e, o[1], o[2] + ov * e];
+          },
+          l,
+          h,
+          k.beams,
+        );
       if (p.ribs) {
         const s = Math.min(0.55, l * 0.09);
         for (const [a, b] of [
@@ -280,7 +323,7 @@ export const SHAPE = {
       for (let i = 1; i < n - 1; i++) M.tri(e[0], e[i], e[i + 1], p.lid === true ? STONE : k.stuff(p.lid));
     }
     if (p.room) M.mark("room", 0, y, 0, { body: p });
-    if (y < 1.5) {
+    if (y < 1.5 && !p.climb) {
       const R = p.r * Math.cos(Math.PI / n) + 0.2;
       if (!p.r) k.solid(p.w, p.d);
       else if (n > 13) k.solid(p.r);
@@ -326,9 +369,20 @@ export const SHAPE = {
       M.tri(q(-w, e, -d), q(-w, e, d), q(-r, y + p.h, 0), m);
     } else {
       const a = w - o * 0.7,
-        b = d - o;
-      M.tri(q(a, y, b), q(a, y, -b), q(a, y + p.h * (1 - (o / d) * 0.5), 0), k.wall);
-      M.tri(q(-a, y, -b), q(-a, y, b), q(-a, y + p.h * (1 - (o / d) * 0.5), 0), k.wall);
+        b = d - o,
+        h = p.h * (1 - (o / d) * 0.5),
+        g = p.wall ? k.stuff(p.wall) : k.wall;
+      for (const s of [1, -1]) {
+        const c = (f, up, e) => q(s * (a + e), y + up, -s * f); // the wall below the roof, seen from outside
+        M.tri(c(-b, 0, 0), c(b, 0, 0), c(0, h, 0), g);
+        if (p.wall?.on !== "timber") continue;
+        const n = Math.max(2, Math.round((2 * b) / 1.7));
+        for (let i = 1; i < n; i++) {
+          const f = mix(-b, b, i / n);
+          beam(M, c, [f, 0], [f, h * (1 - Math.abs(f) / b)], 0.15, k.beams);
+        }
+        if (h > 2.4) beam(M, c, [-b / 2, h / 2], [b / 2, h / 2], 0.18, k.beams, 0.08);
+      }
       for (const s of [1, -1])
         for (const g of [1, -1]) {
           const A = q(s * (w + 0.02), e - 0.28, g * d),
@@ -340,13 +394,50 @@ export const SHAPE = {
     }
     return y + p.h;
   },
+  slope(M, p, k, y) {
+    // a roof with one slope, as on a shed: low at its front, high at its back, with walls below its ends
+    const { h } = p,
+      o = p.over ?? 0.3,
+      [a, b, A, F] = [p.w / 2, p.d / 2, p.w / 2 + o * 0.7, p.d / 2 + o],
+      e = y - (o * h) / p.d,
+      m = k.stuff(p),
+      g = p.wall ? k.stuff(p.wall) : k.wall;
+    M.quad([-A, e, F], [A, e, F], [A, y + h, -b], [-A, y + h, -b], m, null, [0.86, 0.86, 1, 1]);
+    M.quad([A, e - 0.12, F], [-A, e - 0.12, F], [-A, y + h - 0.12, -b], [A, y + h - 0.12, -b], WOOD, null, 0.45);
+    M.quad([-A, e - 0.12, F], [A, e - 0.12, F], [A, e, F], [-A, e, F], k.trim);
+    M.quad([A, e - 0.12, F], [A, y + h - 0.12, -b], [A, y + h, -b], [A, e, F], k.trim);
+    M.quad([-A, y + h - 0.12, -b], [-A, e - 0.12, F], [-A, e, F], [-A, y + h, -b], k.trim);
+    M.tri([a, y, b], [a, y, -b], [a, y + h, -b], g);
+    M.tri([-a, y, -b], [-a, y, b], [-a, y + h, -b], g);
+    M.quad([a, y, -b], [-a, y, -b], [-a, y + h, -b], [a, y + h, -b], g);
+    return y + h;
+  },
+  openings(M, p, k, y) {
+    // a row of equal windows, or doors, on the wall behind them
+    const n = p.n ?? 1,
+      s = p.w / n,
+      w = n > 1 ? Math.max(0.3, Math.min(s * 0.6, s - 0.5)) : s;
+    for (let i = 0; i < n; i++) {
+      const u = (i + 0.5) * s - p.w / 2;
+      opening(
+        M,
+        (a, b, e) => [u + a, y + b, e + 0.06],
+        w,
+        p.h,
+        p.door ? k.stuff(p.door) : k.pane(),
+        p.door ? k.beams : k.trim,
+        p.round ?? false,
+      );
+    }
+    return y + p.h;
+  },
   dome(M, p, k, y) {
     const n = 9,
       line = Array.from({ length: n + 1 }, (_, i, a = ((i / n) * Math.PI) / 2) => [
         Math.max(0.02, Math.cos(a) ** (p.bulb ? 0.8 : 1) * p.r * (p.bulb ? 1 + 0.16 * Math.sin(a * 2) : 1)),
         y + Math.sin(a) * p.h,
       ]),
-      m = p.color ? k.stuff({ on: "plaster", color: p.color }) : k.metal;
+      m = p.color ? k.stuff({ on: p.on ?? "plaster", color: p.color }) : k.metal;
     M.turn(0, 0, line, p.sides ?? 32, m, (b) => 0.72 + 0.28 * Math.min(1, (b - y) / (p.h * 0.4)), 0, 6.283185, !!p.sides);
     for (let i = 0; i < (p.ribs ?? 0); i++) {
       const a = ((i + (p.sides ? 0.5 : 0)) / p.ribs) * 6.283185;
@@ -446,7 +537,7 @@ export const SHAPE = {
     const n = p.n ?? Math.max(1, Math.round(p.w / (p.span ?? 4.4))),
       s = p.w / n,
       t = p.d ?? 0.8,
-      pier = Math.min(s * 0.24, p.pier ?? 1.1),
+      pier = p.open ? s - p.open : Math.min(s * 0.24, p.pier ?? 1.1), // open: how wide each arch is
       r = (s - pier) / 2,
       h = p.h,
       spring = Math.max(0.5, h - r - 0.5),
@@ -518,7 +609,7 @@ export const SHAPE = {
       M.quad(...f(q(b, 0.55, l), q(a, 0.55, l), q(a, up, 0), q(b, up, 0)), m);
       M.quad(...f(q(b, -1.5, l), q(a, -1.5, l), q(a, 0.55, l), q(b, 0.55, l)), m);
     }
-    if (y < 1.5) k.solid(w, l, 0, l / 2);
+    if (y < 1.5 && !p.climb) k.solid(w, l, 0, l / 2);
     return y + h;
   },
   rock(M, p, k, y) {
@@ -705,7 +796,7 @@ export const SHAPE = {
       plain = p.second && !p.striped,
       n = Math.max(2, Math.round(w / 0.7)),
       z = p.drop ?? Math.max(0.7, d * 0.24);
-    for (const s of [-1, 1])
+    for (const s of p.posts === false ? [] : [-1, 1])
       for (const g of [-1, 1])
         M.turn(
           (s * (w - 0.2)) / 2,
@@ -1606,7 +1697,12 @@ export function landmark(p, x, y, z, a, base = {}) {
       ] ??
       base.on ??
       (["castle", "aqueduct", "gatehouse"].includes(kind) ? "stone" : dice(x, z, 52).pick(["stone", "stone", "stone", "brick", "plaster"]));
-  const dye = (on, color, k) => ({ ...paint(on, color, k), o: { stone: OWN.walls, tiles: OWN.roofs, slate: OWN.roofs }[on] ?? OWN.house });
+  const LIGHT = p.painted ? { stone: 0.8, tiles: 1.35, slate: 1.35, straw: 1.35 } : {}, // the colors of a painting: the page corrects the city wall and the roofs of the houses, which have this light (tune.mjs)
+    dye = (name, color, k = LIGHT[name] ?? 1) => {
+      const on = { timber: "plaster", planks: "wood", leaves: "grass", metal: "cloth" }[name] ?? name,
+        o = { stone: OWN.walls, tiles: OWN.roofs, slate: OWN.roofs, straw: OWN.roofs }[on] ?? OWN.house;
+      return { ...paint(on, color, k, MEAN[on === "wood" ? "boards" : on]), o }; // of painted wood only the grain is left (glsl.mjs)
+    };
   const parts = p.parts ?? KINDS[kind]({ w, d, h, n: p.sides, words, r: dice(x, z, 53) }),
     stuff = (s) => dye(typeof s === "string" ? "plaster" : s.on, typeof s === "string" ? s : s.color),
     out = { kind, solids: [], lamps: [], smoke: [], beams: [], halls: [] };
@@ -1625,6 +1721,7 @@ export function landmark(p, x, y, z, a, base = {}) {
       metal: dye("cloth", own.dome ?? own.roof, 0.8),
       trim: dye(on === "stone" ? "stone" : "cloth", own.trim),
       door: dye("cloth", own.door, 0.8),
+      beams: dye("wood", own.beams ?? "#54402e"),
       round: own.round ?? dice(x, z, 55).is(0.6),
       awnings: own.cloth ? [own.cloth, "cream"] : ["red", "saffron", "teal", "cobalt", "olive", "coral"],
       pane: () =>
