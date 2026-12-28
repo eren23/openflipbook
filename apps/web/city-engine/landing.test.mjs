@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, facing, inWay, lookout, shown, whole } from "./landing.mjs";
+import { facing, hide, inPicture, lookout, meets, SIGHTS, spread } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -18,39 +18,89 @@ test("a high floor is a wall too, and without room there is no such view", () =>
     null,
   );
 });
-test("a tall tower shows over a low house, a low hall does not", () => {
-  const house = [[20, 6]]; // 20 m before you, its roof 6 m above your eyes
-  assert.ok(Math.abs(shown(house, 40, 48) - 0.75) < 1e-9, "it hides 12 m of 48 m");
-  assert.equal(shown(house, 40, 10), 0);
-  assert.equal(shown([], 40, 10), 1);
-  assert.equal(shown([[20, -3]], 40, 10), 1, "nothing below your eyes hides anything");
-  assert.equal(shown([...house, [30, 30]], 40, 48), 1 - 40 / 48, "the one that hides most counts");
-  const stall = shown([[20, undefined]], 40, 48);
-  assert.ok(stall > 0.95 && stall < 1, "a thing without a known height is as low as a stall");
+// a wall of 60 m x 10 m that faces south, at z = 0
+const corners = [
+    [-30, 0, 0],
+    [30, 0, 0],
+    [30, 10, 0],
+    [-30, 10, 0],
+  ],
+  wall = spread((i, k) => corners[i][k], [0, 1, 2, 0, 2, 3]),
+  open = Array.from({ length: SIGHTS }, () => []);
+test("the points of a landmark lie on all of its surface, each one for the same area", () => {
+  assert.equal(wall.length, 300);
+  const share = (f) => wall.filter(f).length / 300;
+  assert.ok(Math.abs(share(([x]) => x < -15) - 0.25) < 0.04 && Math.abs(share(([, y]) => y > 5) - 0.5) < 0.04);
+  assert.ok(wall.every(([x, y, z]) => Math.abs(x) <= 30 && y >= 0 && y <= 10 && z === 0));
 });
-test("the end of a long hall stands in the way too, the open ground beside it does not", () => {
-  const tower = { at: [20, 0], r: 7 },
-    hall = { at: [0, 0], r: 23 }; // a long hall fills only a strip of its circle
-  assert.equal(inWay([tower, hall], true, -18, 0), hall);
-  assert.equal(inWay([tower, hall], false, -18, 0), undefined);
-  assert.equal(inWay([tower, hall], true, 18, 0), tower, "what stands at the foot of the tower is the tower");
-  const hut = { at: [0, 26], r: 5 };
-  assert.equal(inWay([hut, hall], true, 0, 21), hall, "the wall of the hall right before a hut is no part of the hut");
+test("a line meets a box, a tree or nothing", () => {
+  const box = { x: 0, z: -20, a: Math.PI / 2, w: 5, d: 2 }; // 10 m wide, its front looks south
+  assert.ok(Math.abs(meets(box, 0, 0, 0, -1) - 18) < 1e-9);
+  assert.equal(meets(box, 5.1, 0, 0, -1), Infinity, "past its corner");
+  assert.equal(meets(box, 0, 0, 0, 1), Infinity, "behind you");
+  assert.equal(meets(box, 0, -20, 0, -1), 0, "you stand in it");
+  assert.ok(Math.abs(meets({ x: 0, z: -20, r: 0.3, crown: 3 }, 0, 0, 0, -1) - 17) < 1e-9, "a tree hides with its crown");
+  assert.equal(meets({ x: 4, z: -20, r: 3 }, 0, 0, 0, -1), Infinity);
 });
-test("a house before one half of a landmark hides a part of it", () => {
-  const m = { at: [10, 0], r: 10 };
+test("how much of a landmark is in your picture", () => {
+  const see = (z, rays = open, yaw = 0) => inPicture(wall, [0, 1.65, z], yaw, 0.1, 0.5, rays).seen,
+    near = (a, b, more) => assert.ok(Math.abs(a - b) < 0.05, `${more}: ${a}`);
+  assert.equal(see(60), 1, "from 60 m all of it");
+  assert.ok(see(8) < 0.4, "right before it only a piece of wall: " + see(8));
+  assert.equal(see(60, open, Math.PI), 0, "with your back to it nothing");
+  near(
+    see(
+      60,
+      open.map(() => [[30, 0.0725]]),
+    ),
+    0.48,
+    "a row of low houses hides the lower 6 of its 10 m, but its top counts more",
+  ); // 3.8 m high, half way
   assert.equal(
-    whole(() => 1, 10, 40, m),
+    see(
+      60,
+      open.map(() => [[70, 9]]),
+    ),
     1,
+    "what stands behind it hides nothing",
   );
-  const west = (x) => (x < 9 ? 0 : 1); // a house before its west side
-  assert.ok(Math.abs(whole(west, 10, 40, m) - 2 / 3) < 1e-9);
-  assert.equal(whole(west, -40, 0, m), 0, "from the west you see nothing");
+  near(
+    see(
+      60,
+      open.map((_, k) => (k < SIGHTS / 2 ? [[5, 9]] : [])),
+    ),
+    0.5,
+    "a tree right before your left eye hides one half",
+  );
 });
-test("right at a wall there is little free ground ahead", () => {
-  const wall = (x, z) => z > -2;
-  assert.ok(Math.abs(ahead(wall, 0, 0, 0) - 2) < 0.6, "2 m to the wall in the north");
-  assert.equal(ahead(wall, 0, 0, Math.PI), 8, "nobody counts farther than this");
+test("how large it is in your picture", () => {
+  const size = (points, z) => inPicture(points, [0, 1.65, z], 0, 0.1, 0.5, open).size,
+    mast = wall.map(([x, y, z]) => [x / 60, y * 5, z]); // 1 m wide and 50 m high
+  assert.ok(Math.abs(size(wall, 60) - Math.atan(30 / 60) / 0.7) < 0.03, "a wide wall by its width");
+  assert.ok(Math.abs(size(mast, 60) - (Math.atan(48.35 / 60) + Math.atan(1.65 / 60)) / 1) < 0.03, "a high mast by its height");
+});
+test("a landmark hides its own far side, and in its yard or right at its wall it is much too large", () => {
+  const side = [
+      [-20, -20],
+      [20, -20],
+      [20, 20],
+      [-20, 20],
+    ],
+    at = side.flatMap(([x, z]) => [
+      [x, 0, z],
+      [x, 8, z],
+    ]),
+    yard = spread(
+      (i, k) => at[i][k],
+      [0, 1, 2, 3].flatMap((i) => [2 * i, 2 * ((i + 1) % 4), 2 * i + 1, 2 * i + 1, 2 * ((i + 1) % 4), 2 * ((i + 1) % 4) + 1]),
+    ),
+    see = (z) => {
+      const rays = open.map(() => []);
+      hide(rays, yard, [0, 1.65, z], 0);
+      return inPicture(yard, [0, 1.65, z], 0, 0.1, 0.5, rays);
+    };
+  assert.ok(Math.abs(see(60).seen - 0.25) < 0.08, "of its four walls you see one: " + see(60).seen);
+  assert.ok(see(60).size < 0.9 && see(26).size > 1.5 && see(0).size > 4, [60, 26, 0].map((z) => see(z).size).join(" "));
 });
 test("in the open you look away from the painter, and past the next tree", () => {
   assert.equal(lookout(flat, 0, 0), 0);

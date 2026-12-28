@@ -18,7 +18,7 @@ import {
   WATER,
   ease,
 } from "./rules.mjs";
-import { drawBlock, drawHouse, L, LEAFY, mat, mesher, OWN, PALE, tree } from "./mesh.mjs";
+import { drawBlock, drawHouse, L, LEAFY, mat, mesher, OWN, PALE, tree, TREES } from "./mesh.mjs";
 import { places as makePlaces } from "./places.mjs";
 import { tint } from "./kinds.mjs";
 import { CALLED, daylight, drawLevel, rooms, SLIM } from "./inside.mjs";
@@ -31,7 +31,8 @@ import { clock, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
-import { ahead, facing, inWay, LEAST, lookout, shown, whole } from "./landing.mjs";
+import { across, facing, hide, inPicture, lookout, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
+import { detour, straight } from "./way.mjs";
 import { apart, fit, groups, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
@@ -374,7 +375,7 @@ function deck(x, z) {
 }
 const floor = (x, z) => deck(x, z) ?? land.height(x, z) + high.up(x, z);
 function block(s) {
-  const r = s.r ?? Math.hypot(s.w, s.d);
+  const r = s.crown ?? s.r ?? Math.hypot(s.w, s.d);
   for (let i = Math.floor((s.x - r) / 32); i <= Math.floor((s.x + r) / 32); i++)
     for (let j = Math.floor((s.z - r) / 32); j <= Math.floor((s.z + r) / 32); j++) {
       const k = i + ":" + j;
@@ -969,11 +970,20 @@ function nearestRoad() {
   for (const r of country.around(me.x, me.z, 400)) try_(r.line, r.wide, r);
   return best;
 }
+const can = (x0, z0, x1, z1) => free(x1, z1) && high.step(x0, z0, x1, z1);
+function toRoad() {
+  // the nearest street, or the way to one around a wall or the water. On an islet without a street: to its far end and back
+  const r = nearestRoad(),
+    from = [me.x, me.z];
+  if (!r || straight(from, r.line[0], can)) return r;
+  const line = detour(from, [...city.edges.map((e) => e[3]), ...country.around(...from, 400).map((q) => q.line)], can);
+  return line && { line, wide: 1, key: "detour" };
+}
 function steer() {
   // sets the wanted direction
   let r = me.road;
   if (!r) {
-    r = me.road = nearestRoad();
+    r = me.road = toRoad();
     me.leg = 1;
     if (!r) return (me.auto = false);
   }
@@ -984,7 +994,7 @@ function steer() {
       const a = r.line.at(-2) ?? [me.x, me.z],
         b = r.line.at(-1),
         l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-        n = me.plan?.length ? me.plan.shift() : nextRoad(b, [(b[0] - a[0]) / l, (b[1] - a[1]) / l]);
+        n = me.plan?.length ? me.plan.shift() : (nextRoad(b, [(b[0] - a[0]) / l, (b[1] - a[1]) / l]) ?? toRoad());
       if (!n) return (me.auto = false);
       r = me.road = n;
       me.leg = 1;
@@ -1141,21 +1151,35 @@ function sight(x, z, tx, tz) {
   }
   return hit * 1.5;
 } // metres of houses between two places
-function overRoofs(x, z, m, tx, tz) {
-  // how much of a landmark you see from (x, z), over the houses and the other landmarks before it
+function sights(m, x, z) {
+  // what stands on your lines of sight when you look at a landmark from [x, z]: houses, trees, walls, hills, landmarks, and its own near side
   const eye = land.height(x, z) + high.up(x, z) + EYE,
-    l = Math.hypot(tx - x, tz - z),
-    n = Math.ceil(l / 1.5),
-    between = [];
-  for (let i = 1; i < n; i++) {
-    const p = mix(x, tx, i / n),
-      q = mix(z, tz, i / n),
-      put = (top) => between.push([(l * i) / n, top && top - eye]);
-    for (const s of walls.get(Math.floor(p / 32) + ":" + Math.floor(q / 32)) ?? []) if (!s.r && inBox(s, p, q, 0)) put(s.top);
-    const b = inWay(bodies, high.shut(p, q), p, q);
-    if (b && b !== m) put(b.high);
+    [cx, cz] = m.at,
+    yaw = Math.atan2(cx - x, z - cz),
+    reach = Math.hypot(cx - x, cz - z) + m.r,
+    rays = Array.from({ length: SIGHTS }, () => []),
+    put = (k, d, top) => rays[k]?.push([d, (top - eye) / d]);
+  const near = new Set(),
+    edge = [-1, 0, 1].map((s) => [x + Math.sin(yaw + s * SIDE) * reach, z - Math.cos(yaw + s * SIDE) * reach]),
+    [xs, zs] = [0, 1].map((k) => [[x, z][k], ...edge.map((p) => p[k])].map((v) => Math.floor(v / 32)));
+  for (let i = Math.min(...xs); i <= Math.max(...xs); i++)
+    for (let j = Math.min(...zs); j <= Math.max(...zs); j++)
+      for (const s of walls.get(i + ":" + j) ?? []) if (s.top > eye && s.of !== m) near.add(s);
+  for (let k = 0; k < SIGHTS; k++) {
+    const dx = Math.sin(yaw + across(k)),
+      dz = -Math.cos(yaw + across(k));
+    for (const s of near) {
+      const d = meets(s, x, z, dx, dz);
+      if (d < reach) put(k, d, s.top);
+    }
+    for (let d = 6; d < reach; d += 6) {
+      const p = x + dx * d,
+        q = z + dz * d;
+      if (Math.hypot(p - cx, q - cz) > m.r) put(k, d, land.height(p, q) + high.up(p, q));
+    }
   }
-  return shown(between, l, Math.max(m.high - eye, 1));
+  for (const b of bodies) hide(rays, b.points, [x, eye, z], yaw);
+  return { eye, yaw, rays };
 }
 const UP = 0.35,
   half = () => (me.fov * 0.92 * Math.PI) / 360; // how far you look up at most, and how much you see above the middle
@@ -1167,36 +1191,23 @@ function tilt(m, x, z) {
   );
 } // looks up until the top of a landmark is in the picture
 function front(m) {
-  // where to stand before a landmark: on the side that the painter saw, far enough to see all of it, with nothing between
-  if (m.view) {
-    const [x, z, yaw, pitch] = m.view;
-    return [x, z, (yaw * Math.PI) / 180, (pitch * Math.PI) / 180];
-  } // measured: the street corner that shows most of it (vista.mjs)
-  let best = null,
-    low = 1e9;
+  // where to stand before a landmark: the best view of it, large enough and all in your picture, rather on the side that the painter saw
   const [cx, cz] = m.at,
-    far = clamp(m.high * 1.5, m.r + 14, m.r + 70);
+    places = [];
   for (let a = -1.4; a <= 1.4; a += 0.1)
     for (let d = m.r * 0.8; d < m.r + 110; d += 5) {
       const x = cx + Math.sin(a) * d,
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !free(x, z)) continue;
-      const lost = Math.max(0, m.high - land.height(x, z) - EYE - d * Math.tan(UP + half())); // metres of its top that you cannot see
-      const near = LEAST - ahead(free, x, z, -a), // right before its wall you see only the wall
-        within = Math.max(0, m.r - d); // in its gate or its yard you do not see it either
-      const w =
-        (1 - whole((tx, tz) => overRoofs(x, z, m, tx, tz), x, z, m)) * 150 +
-        Math.abs(d - far) +
-        Math.abs(a) * 26 +
-        (lost + within) * 3 +
-        near * 6;
-      if (w < low) {
-        low = w;
-        best = [x, z];
-      }
+      const { eye, yaw, rays } = sights(m, x, z),
+        close = rays.filter((l) => l.some(([d, top]) => d < 8 && top > 0)).length / SIGHTS; // walls right before your eyes
+      places.push({ x, z, a, close, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays) });
     }
-  best ??= [cx, cz + m.r];
-  return [...best, Math.atan2(cx - best[0], best[1] - cz), tilt(m, ...best)];
+  const most = Math.max(0.01, ...places.map((p) => p.seen)), // no side shows all of a building, so the best one counts as all
+    cost = ({ a, close, seen, size }) =>
+      (1 - seen / most) * 100 + Math.max(0, 0.6 - size) * 120 + Math.max(0, size - 0.85) * 200 + close * 50 + Math.abs(a) * 26,
+    { x, z } = places.sort((p, q) => cost(p) - cost(q))[0] ?? { x: cx, z: cz + m.r };
+  return [x, z, Math.atan2(cx - x, z - cz), tilt(m, x, z)];
 }
 function arrive(m) {
   // where you land when you fly to a place
@@ -2184,7 +2195,19 @@ async function body(m) {
       m.blending = m.depthWrite ? THREE.NoBlending : THREE.NormalBlending;
     };
   } // crystals that you can see through. They get no paint of the plates: it would hold what stood behind them
-  bodies.push({ ...m, mesh: q, gain: own.gain.value });
+  const P = o.geometry.attributes.position,
+    v = new THREE.Vector3();
+  bodies.push({
+    ...m,
+    mesh: q,
+    gain: own.gain.value,
+    points: spread((i, k) => P.getComponent(i, k), o.geometry.index.array).map((p) =>
+      v
+        .set(...p)
+        .applyMatrix4(place)
+        .toArray(),
+    ),
+  });
   list.push({ name: m.name, x: m.at[0], z: m.at[1], r: m.r, top: m.high, draw() {}, solids: [{ x: m.at[0], z: m.at[1], r: m.r * 0.55 }] });
 }
 function cover(line, y) {
@@ -2371,8 +2394,10 @@ async function start() {
     [city.forest?.trees ?? [], true],
   ])
     for (const [x, z, s, kind] of l) {
-      cellAt(x / 10, z / 10).trees.push([x / 10, z / 10, s / 100, kind ?? (dice(x, z).is(city.scene.slim ?? 0.35) ? 1 : 0), forest]);
-      block({ x: x / 10, z: z / 10, r: (0.3 * s) / 100 });
+      const q = [x / 10, z / 10, s / 100, kind ?? (dice(x, z).is(city.scene.slim ?? 0.35) ? 1 : 0), forest],
+        [up, wide] = TREES[q[3]].map((v) => v * q[2]);
+      cellAt(q[0], q[1]).trees.push(q);
+      block({ x: q[0], z: q[1], r: 0.3 * q[2], ...(q[3] !== 3 && { crown: wide, top: land.height(q[0], q[1]) + up }) }); // past the trunk of a palm you see everything
     }
   for (const c of cells.values())
     for (const h of c.plans) {
@@ -2406,7 +2431,10 @@ async function start() {
       for (const p of g) {
         D3.peak();
         p.draw(D3);
+        const m = city.models?.find((m) => m.parts && m.name === p.name && m.at[0] === p.x && m.at[1] === p.z);
+        if (m) m.points = spread(...D3.drawn());
         p.top = D3.peak();
+        for (const s of p.solids) Object.assign(s, { top: p.top, of: m });
       }
       shape(D3.take(i * 256, j * 256), i * 256, j * 256);
     }
@@ -2480,7 +2508,7 @@ async function start() {
   rain.visible = true;
   const q = new URLSearchParams(location.hash.slice(1)).get("at")?.split(",").map(Number);
   resize();
-  if (bodies[0]) city.start[3] = tilt(bodies[0], ...city.start);
+  if (bodies[0]) city.start = city.painting ? front(bodies[0]) : [...city.start.slice(0, 3), tilt(bodies[0], ...city.start)];
   go(...(q ?? city.start));
   resize();
   addEventListener("resize", resize);

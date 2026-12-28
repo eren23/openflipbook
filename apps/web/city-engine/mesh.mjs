@@ -50,7 +50,8 @@ export function mesher(cap = 60000) {
     sa = 0,
     lu = 0,
     lv = 0,
-    ti = 0;
+    ti = 0,
+    since = 0;
   const more = (a, k) => {
       const b = new a.constructor(a.length * k);
       b.set(a);
@@ -287,8 +288,10 @@ export function mesher(cap = 60000) {
     peak() {
       const y = high;
       high = -1e9;
+      since = m;
       return y;
-    },
+    }, // the highest point since the last call
+    drawn: () => [(i, k) => P[i * 3 + k], X.subarray(since, m)], // and its triangles, as spread() in landing.mjs wants them
     get faces() {
       return (m + q_) / 3;
     },
@@ -448,8 +451,15 @@ export const plant = (M, u, v, y, r, s = 1, c = [1, 1, 0.95]) => {
 };
 export const LEAFY = { single: [1, 1, 1] }; // the painted color of the trees that stand alone against the one of the forest
 const alone = (c) => c.map((v, i) => v * LEAFY.single[i]);
+export const TREES = [
+  [5.2, 2.5],
+  [7.5, 1.15],
+  [0.95, 1],
+  [6.3, 3],
+  [7.4, 2],
+]; // how high and how wide from the middle: round, slim, a boulder, a palm, a fir
 export function tree(M, x, y, z, s, kind = 0, full = 2, forest = false) {
-  // kind: 0 round, 1 slim, 2 a boulder, 3 a palm, 4 a fir. full: 2 beside you, 1 along the street, 0 far away
+  // kind: its number in TREES. full: 2 beside you, 1 along the street, 0 far away
   if (kind === 2) {
     const r = dice(x, z, 32),
       k = r.in(0.7, 1.1),
@@ -476,7 +486,7 @@ export function tree(M, x, y, z, s, kind = 0, full = 2, forest = false) {
   if (kind === 3) {
     // a bare trunk that bends a little, and long feathers at its top
     const r = dice(x, z, 33),
-      h = 6.3 * s * r.in(0.85, 1.15),
+      h = TREES[3][0] * s * r.in(0.85, 1.15),
       bend = r.in(0.2, 1.2) * s,
       n = [3, 4, 7][full],
       k = [1, 3, 6][full],
@@ -508,7 +518,7 @@ export function tree(M, x, y, z, s, kind = 0, full = 2, forest = false) {
       m = [2, 2, 9][full];
     for (let i = 0; i < many; i++) {
       const a = ((i + r.in(-0.3, 0.3)) / many) * 6.2832,
-        l = 3 * s * r.in(0.8, 1.1),
+        l = TREES[3][1] * s * r.in(0.8, 1.1),
         up = r.in(0.2, 0.85),
         c = Math.cos(a),
         q = Math.sin(a),
@@ -538,8 +548,7 @@ export function tree(M, x, y, z, s, kind = 0, full = 2, forest = false) {
   }
   const r = dice(x, z, 31),
     fir = kind === 4,
-    h = (fir ? 7.4 : kind ? 7.5 : 5.2) * s,
-    w = (fir ? 2 : kind ? 1.15 : 2.5) * s,
+    [h, w] = TREES[kind].map((v) => v * s),
     own = r.pick([[1, 1, 1], [1.12, 1.05, 0.8], [0.86, 0.98, 0.84], forest ? [1.05, 1.1, 1] : [1.2, 0.98, 0.62]]),
     c = forest ? own : alone(own);
   M.frame(x, y, z, r() * 6.28, r.in(-0.05, 0.05), r.in(-0.05, 0.05));
