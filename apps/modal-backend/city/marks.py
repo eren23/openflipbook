@@ -8,8 +8,8 @@ from city.fit import load, place
 from city.painted import CELL, City
 
 
-def landmarks(w: City) -> tuple:
-    """Sinks each model until its stairs begin at the ground. Returns the grids of floors, closed places, and all ground below a model."""
+def landmarks(w: City, most: float = 2.1) -> tuple:
+    """Sinks each model until its stairs begin at the ground, at most so many meters. Returns the grids of floors, closed places, and all ground below a model."""
     high, shut, under, models = (
         np.zeros(w.shape),
         np.zeros(w.shape, bool),
@@ -18,13 +18,17 @@ def landmarks(w: City) -> tuple:
     )
     for m in w.landmarks():
         v, f, _ = load(m["model"])
+        base = float(w.height(np.array([m["q"][0], 0, m["q"][1]])))  # of the ground, on a hill
         p = place(v, m["q"])
         c = w.cam.at - p.mean(0)
+        p[:, 1] -= base
         view = (-c[0] / c[1], -c[2] / c[1])
-        s, hi, sh = relief.settle(p, f, w.zero, w.shape, CELL, view)
+        s, hi, sh = relief.settle(p, f, w.zero, w.shape, CELL, view, most)
         q = [m["q"][0] + view[0] * s, m["q"][1] + view[1] * s, *m["q"][2:5], m["q"][5] - s]
         high, shut = np.maximum(high, np.where(hi > 0.05, hi, 0)), shut | sh
-        P = place(np.concatenate([v, v[f].mean(1)]), q)
+        P = np.concatenate(
+            [place(np.concatenate([v, v[f].mean(1)]), q), relief.sample(place(v, q), f, 6)[0]]
+        )
         i, j = (
             ((P[:, 2] - w.zero[1]) / CELL).astype(int),
             ((P[:, 0] - w.zero[0]) / CELL).astype(int),

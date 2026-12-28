@@ -90,14 +90,14 @@ def _row(x, z, a=0.0, front=5.0, deep=5.0):
 
 def test_each_house_gets_a_door_on_free_ground():
     cross = [_row(0, 0), _row(-5, 0), _row(5, 0), _row(0, -5), _row(0, 5)]
-    got = build.doors(cross, LineString([(-20, 16), (20, 16)]))
+    got = homes.doors(cross, LineString([(-20, 16), (20, 16)]))
     assert len(got) == 3 and all(math.hypot(r["x"], r["z"]) > 1 for r in got), (
         "the house in the middle has no free side"
     )
     assert abs(next(r for r in got if r["z"] == 5)["a"] - math.pi / 2) < 1e-6, (
         "the door looks at the way"
     )
-    got = build.doors(
+    got = homes.doors(
         [_row(0, 0, math.pi), _row(-9, 0, 0, 40, 2)], LineString([(-12, -30), (-12, 30)])
     )
     assert math.cos(got[0]["a"]) > 0.9 or len(got) == 1, "no door toward a way behind another house"

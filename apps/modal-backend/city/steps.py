@@ -22,6 +22,7 @@ from city import (
     clean,
     climb,
     cutter,
+    drafted,
     eye,
     finder,
     reader,
@@ -66,12 +67,25 @@ def _stand(p: Place) -> None:
     body.bodies(p.folder)
 
 
-def _build(p: Place) -> None:
-    for old in (p.folder / "out").glob("*"):  # files of an older run would stay otherwise
+def _empty(out: Path) -> Path:
+    for old in out.glob("*"):  # files of an older run would stay otherwise
         old.unlink()
-    build.build(p.folder, p.folder / "out")
+    return out
 
 
+def _build(p: Place) -> None:
+    build.build(p.folder, _empty(p.folder / "out"))
+
+
+def _read_plan(p: Place) -> None:
+    reader.enlarge(p.folder, p.orders)
+    drafted.files(p.folder)
+
+
+PLANNED = {  # what is left to do for a place that was planned before somebody painted it
+    "read": _read_plan,
+    "build": lambda p: build.build(p.folder, _empty(p.folder / "out"), drafted.Drafted),
+}
 WORK = {  # id: the file that the step makes, and what it does
     "view": ("view.json", lambda p: view.choose(p.folder, p.orders, p.job.get("places") or [])),
     "read": ("plan.json", _read),
@@ -124,9 +138,13 @@ def run(folder: Path, steps: Sequence[Step] = STEPS, http: Any = httpx) -> int:
     progress = Progress(folder, orders)
     _stop_on_signal(progress)
     fresh, text = False, ""
+    works = PLANNED if drafted.planned(folder) else {s.id: s.work for s in steps}
     try:
         for step in steps:
             progress.step, text = step.id, step.text
+            if step.id not in works:
+                progress.done.append(step.id)
+                continue
             fresh = fresh or not (folder / step.makes).exists()
             if fresh:
                 progress.write("running")
@@ -134,7 +152,7 @@ def run(folder: Path, steps: Sequence[Step] = STEPS, http: Any = httpx) -> int:
                     missing_ok=True
                 )  # if this run stops in the middle, the step runs again
                 began = time.time()
-                step.work(place)
+                works[step.id](place)
                 print(
                     f"=== {step.id}: {time.time() - began:.0f} s, all orders of this place ${orders.spent():.2f}",
                     flush=True,

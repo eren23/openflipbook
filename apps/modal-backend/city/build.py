@@ -17,8 +17,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as nd
 from shapely.geometry import LineString, Point, Polygon, box
-from shapely.ops import nearest_points, unary_union
-from shapely.strtree import STRtree
+from shapely.ops import unary_union
 
 from city import blocks, hills, homes, houses, land, rim, ring, woods
 from city.export import SUNK, Export
@@ -90,48 +89,10 @@ def walls_turn(path: Path | str, turn: float) -> tuple[float, str]:
     )
 
 
-def doors(rows: list, way: LineString, reach: float = 9.0, most: float = 14.0) -> list:
-    """Each house gets its door on a side with free ground along the whole front, and with a free line to a way that is near. A house without such a side becomes a yard."""
-    shapes = [Polygon(homes.corners([r["x"], r["z"], r["a"], r["deep"], r["front"]])) for r in rows]
-    tree, gone = STRtree(shapes), set()
-    for i, r in enumerate(rows):
-        best = None
-        for n, k in enumerate((0, 2, 1, 3)):  # front, back, sides
-            a, half, wide = (
-                r["a"] + k * math.pi / 2,
-                (r["deep"], r["front"])[k % 2] / 2,
-                (r["front"], r["deep"])[k % 2],
-            )
-            c = np.array([r["x"], r["z"]]) + np.array([math.cos(a), math.sin(a)]) * (half + 0.95)
-            spot = Polygon(
-                homes.corners([*c, a, 1.8, wide - 0.6])
-            )  # the door is somewhere on the front
-            line = LineString([c, nearest_points(way, Point(c))[0]])
-            cut = sum(
-                line.intersection(shapes[j]).length for j in tree.query(line) if j not in gone
-            )
-            if (
-                line.length < most
-                and cut < 0.2
-                and all(
-                    spot.intersection(shapes[j]).area < 0.1
-                    for j in tree.query(spot)
-                    if j != i and j not in gone
-                )
-            ):
-                best = min(best or (9, 9, 0), (int(line.length > reach), n, k))
-        if best is None and "n" not in r:  # a house that is painted one by one stays in any case
-            gone.add(i)
-        elif best and best[2]:
-            a = r["a"] + best[2] * math.pi / 2
-            r["a"] = math.atan2(math.sin(a), math.cos(a))
-            if best[2] % 2:
-                r["front"], r["deep"], r["ridge"] = r["deep"], r["front"], 1 - r["ridge"]
-    return [r for i, r in enumerate(rows) if i not in gone]
-
-
 class Build(Export):
     """One city on its way from the painting to the page. Each step reads what the steps before it wrote."""
+
+    sink = 2.1  # meters that a landmark can go down
 
     def __init__(self, folder: Path | str):
         self.w = City(folder)
@@ -147,22 +108,9 @@ class Build(Export):
         self.land = rim.frame(w, 0.012)
         x0, z0, x1, z1 = self.land.bounds
         w.frame([math.floor(x0), math.floor(z0), math.ceil(x1), math.ceil(z1)])
-        if len(w.things("wall tower")) > 3 and w.place["wall_kind"] != "none":
-            self.line, self.open, self.tall, self.thick, self.towers = rim.edge(w)
-        else:
-            self.line, self.open, self.tall, self.thick, self.towers = (
-                np.array(self.land.exterior.coords[:-1]),
-                [0, 1, 2, 3],
-                8.0,
-                3.0,
-                [],
-            )
+        self.line, self.open, self.tall, self.thick, self.towers = self.ring()
         self.wall = Polygon(self.line).buffer(0)
-        self.gates = (
-            ring.gates(w.cam, self.line, [b["box"] for b in w.things("gate")])
-            if len(self.towers)
-            else []
-        )
+        self.gates = self.passages()
         self.say(
             len(self.line),
             "points of the wall,",
@@ -176,6 +124,18 @@ class Build(Export):
             "gates; land",
             [round(v) for v in self.land.bounds],
         )
+
+    def ring(self) -> tuple:
+        """The wall around the town: its line, the open pieces of it, its height and thickness, and its towers. Without a wall: the edge of the land."""
+        w = self.w
+        if len(w.things("wall tower")) > 3 and w.place["wall_kind"] != "none":
+            return rim.edge(w)
+        return np.array(self.land.exterior.coords[:-1]), [0, 1, 2, 3], 8.0, 3.0, []
+
+    def passages(self) -> list:
+        """The gates in the wall."""
+        boxes = [b["box"] for b in self.w.things("gate")]
+        return ring.gates(self.w.cam, self.line, boxes) if len(self.towers) else []
 
     def mountains(self) -> None:
         """The ground rises where the painting shows a mountain, but not below a painted house or at the water."""
@@ -221,7 +181,7 @@ class Build(Export):
     # ---- 2. buildings with their own 3D model
     def bodies(self) -> None:
         w = self.w
-        self.high, shut, self.under, self.models = landmarks(w)
+        self.high, shut, self.under, self.models = landmarks(w, self.sink)
         first, on = (
             {},
             lambda i: [
@@ -382,15 +342,14 @@ class Build(Export):
         )
 
     # ---- 4. what the open ground is made of
-    def ground(self) -> None:
-        w, place = self.w, self.w.place
+    def visible(self) -> np.ndarray:
+        """The squares of the ground that the painting shows, without the shade beside a house."""
+        w = self.w
         label = w.top(w.label)
         beside = w.top(
             nd.binary_dilation(w.area("houses", "large", "wall"), iterations=2 * K)
         )  # the painted shadow of a house is not the color of the ground
-        seen = self.seen_ground = (
-            self.gin & ~self.wet & ~self.under & ~beside & np.isin(label, (0, 1, 7))
-        )
+        seen = self.gin & ~self.wet & ~self.under & ~beside & np.isin(label, (0, 1, 7))
         if self.peaks:
             high, (u, v, _) = w.rise > 1.5, w.pixels()
             shown = np.zeros(w.size[::-1], bool)
@@ -398,6 +357,12 @@ class Build(Export):
             sure = w.top(hills.sure(nd.binary_closing(shown, iterations=4)))
             foot = nd.binary_dilation(w.rise > 0.1, iterations=round(4 / CELL))
             seen &= hills.seen(w.cam, w.rise, w.zero + CELL / 2, CELL) & np.where(high, sure, ~foot)
+        return seen
+
+    def ground(self) -> None:
+        w, place = self.w, self.w.place
+        label, seen = w.top(w.label), self.visible()
+        self.seen_ground = seen
         near = tuple(
             nd.distance_transform_edt(~seen, return_distances=False, return_indices=True)
         )  # what hides the ground stands on the same ground as beside it
@@ -670,12 +635,17 @@ class Build(Export):
         )
         return r
 
+    @cached_property
+    def outlines(self) -> list:
+        """The box in the picture around each painted house."""
+        return nd.find_objects(self.which)
+
     def inside_outline(self, r: dict) -> tuple:
         """The usual colors of the roof and of the walls of a house, inside its painted outline."""
-        ys, xs = np.nonzero(self.which == r["n"])
-        x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+        box = self.outlines[r["n"] - 1]
+        y0, y1, x0, x1 = box[0].start, box[0].stop, box[1].start, box[1].stop
         m, top = (
-            self.which[y0:y1, x0:x1] == r["n"],
+            self.which[box] == r["n"],
             houses.draw((x1 - x0, y1 - y0), (x0, y0), [q for q, k in self.houses2d(r) if k == 2]),
         )
         k = self.w.big.width // self.w.size[0]
@@ -1138,7 +1108,7 @@ class Build(Export):
         walk = (
             self.gin & ~w.grid(self.water_, 1.5) & ~w.grid(self.built, 0.35) & ~self.shut & ~blocked
         )
-        self.free = walk & ~self.farmed() & ~self.woods & (w.rise < 1)
+        self.free = walk & ~self.farmed() & ~self.woods & self.easy()
         joints = [
             LineString([extend(b["line"], 1), extend(b["line"], 0)]).buffer(
                 b["wide"] / 2 - 0.6, cap_style="flat"
@@ -1176,7 +1146,7 @@ class Build(Export):
         n = nd.label(walk)[0]
         near = np.unique(n[w.grid(self.way.buffer(0.6)) & walk])
         self.wild = self.lawns & walk & np.isin(n, near)  # wild ground that you can reach on foot
-        self.rows, shut = doors(self.rows, self.way), len(self.rows)
+        self.rows, shut = homes.doors(self.rows, self.way), len(self.rows)
         self.say(shut - len(self.rows), "closed houses became yards")
         self.start = self.begin()
         self.say(
@@ -1187,6 +1157,10 @@ class Build(Export):
             f"{share:.1%}, start",
             self.start,
         )
+
+    def easy(self) -> np.ndarray:
+        """The squares of the ground where a way can lead."""
+        return self.w.rise < 1
 
     def begin(self) -> list:
         """A place on open ground, with a free view of the first landmark, not too near and not too far."""
@@ -1250,8 +1224,8 @@ class Build(Export):
         return bad
 
 
-def build(folder: Path | str, out: Path) -> dict:
-    b = Build(folder)
+def build(folder: Path | str, out: Path, kind: type[Build] = Build) -> dict:
+    b = kind(folder)
     for step in (
         b.edge,
         b.mountains,
