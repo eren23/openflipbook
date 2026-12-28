@@ -96,7 +96,8 @@ class Look:
     """One model and its cut-out, as the painter's camera sees them. side: pixels of the small pictures that are compared."""
 
     def __init__(self, job: dict, side: int = 170, most: int = 70000):
-        self.cam, (self.p, self.col) = Camera(**job["camera"]), raw(job["model"], most)
+        self.cam = Camera(**job["camera"])
+        self.p, self.col = job["points"] if "points" in job else raw(job["model"], most)
         box = [v / K for v in job["box"]]
         pad = 0.12 * max(box[2] - box[0], box[3] - box[1])
         self.wide = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad]

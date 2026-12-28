@@ -29,7 +29,7 @@ def rgb(code: str) -> tuple:
         return (200, 180, 150)
 
 
-def _round(w: float) -> int:
+def corners(w: float) -> int:
     """Corners of a round body."""
     return 10 if w < 6 else 16 if w < 14 else 24
 
@@ -49,8 +49,33 @@ def _pyramid(w: float, d: float, h: float, color: tuple) -> Faces:
     )
 
 
+def _hip(w: float, d: float, h: float, color: tuple) -> Faces:
+    """A roof that slopes to all four sides, with a short ridge along its longer side."""
+    turn, x, z = (0, w / 2, d / 2) if w >= d else (90, d / 2, w / 2)
+    a, b, c, e = _foot(2 * x, 2 * z)
+    left, right = (z - x, h, 0), (x - z, h, 0)
+    sides = [(a, b, right, left), (b, c, right, right), (c, e, left, right), (e, a, left, left)]
+    return turned(faces(sides, color, (0, h / 4, 0)), turn)
+
+
+def _slope(w: float, d: float, h: float, color: tuple) -> Faces:
+    """A roof that is low at its front and high at its back."""
+    a, b, c, e = _foot(w, d)
+    up, over = (-w / 2, h, -d / 2), (w / 2, h, -d / 2)
+    return faces(
+        [(c, e, up, over), (a, b, over, up), (e, a, up, up), (b, c, over, over)],
+        color,
+        (0, h / 3, 0),
+    )
+
+
+def opening(w: float, h: float) -> float:
+    """Half of the width of an arched opening."""
+    return min(0.3 * w, 0.42 * h)
+
+
 def _arch(w: float, d: float, h: float, color: tuple) -> Faces:
-    r = min(0.3 * w, 0.42 * h)  # half of the opening
+    r = opening(w, h)
     low = max(0.0, 0.86 * h - r)  # where its round part begins
     a = np.linspace(0, math.pi, 9)
     x, y = -r * np.cos(a), low + r * np.sin(a)
@@ -84,14 +109,16 @@ def _steps(w: float, d: float, h: float, color: tuple) -> Faces:
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     "box": lambda w, d, h, c: box(w, d, 0, h, c),
     "gable": _gable,
+    "hip": _hip,  # this one and the next only in the answers of apart.py
+    "slope": _slope,
     "pyramid": _pyramid,
     "arch": _arch,
     "steps": _steps,
     "cylinder": lambda w, _, h, c: join(
-        ring(_round(w), 0, h, 0.5, 0.5, c), ring(_round(w), h, h, 0.5, 0, c)
+        ring(corners(w), 0, h, 0.5, 0.5, c), ring(corners(w), h, h, 0.5, 0, c)
     ),
-    "cone": lambda w, _, h, c: ring(_round(w), 0, h, 0.5, 0, c),
-    "dome": lambda w, _, h, c: small.dome(_round(w), 0, h, 0.5, c),
+    "cone": lambda w, _, h, c: ring(corners(w), 0, h, 0.5, 0, c),
+    "dome": lambda w, _, h, c: small.dome(corners(w), 0, h, 0.5, c),
 }
 ROUNDS = ("cylinder", "cone", "dome")
 
@@ -110,7 +137,7 @@ def body(part: dict) -> Faces:
     if float(part["up"]) > 0.3 and form not in ("arch", "steps"):
         color = rgb(part["color"])
         low = (
-            ring(_round(w), 0, 0, 0.5, 0, color)[0] * (w, 1, d)
+            ring(corners(w), 0, 0, 0.5, 0, color)[0] * (w, 1, d)
             if form in ROUNDS
             else np.array([_foot(w, d)])
         )

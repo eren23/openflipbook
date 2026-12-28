@@ -468,6 +468,8 @@ class Export:
 
     def files_of(self, out: Path) -> list:
         for mark, m in zip(self.w.data["landmarks"], self.models, strict=True):
+            if mark["kit"]:
+                continue
             src = mark["model"]
             slim = self.w.dir / "slim" / m["file"]
             if not (out / m["file"]).exists():
@@ -529,7 +531,7 @@ class Export:
         a = np.asarray(im).copy()
         a[w.mask("bridge", "boats") | (~w.area("houses") & np.isin(a, (2, PLASTER)))] = 0
         for n, mark in enumerate(w.landmarks()):
-            a[w.shown(mark) & self.shadow] = 7 + n
+            a[w.shown(mark) & self.shadow] = 0 if mark["kit"] else 7 + n
         a[w.blind] = 0
         return Image.fromarray(a)
 
@@ -555,7 +557,7 @@ class Export:
         for _, what in sorted(todo, key=lambda t: t[0]):
             if isinstance(what, int):
                 a = np.asarray(im).copy()
-                a[w.shown(marks[what - 7])] = what
+                a[w.shown(marks[what - 7])] = 0 if marks[what - 7]["kit"] else what
                 im = Image.fromarray(a)
                 pen = ImageDraw.Draw(im)
             else:

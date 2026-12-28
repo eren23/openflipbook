@@ -47,6 +47,26 @@ AREA = {
 }
 
 Faces = tuple[np.ndarray, np.ndarray]  # (n, 4, 3) corners and (n, 3) colors, back parts first
+PART = "what", "form", "on", "color", "count", "at", "size", "up", "turn"
+SAID = {  # what a vision model would say about two of the buildings below (apart.py)
+    1: [
+        ("shaft", "cylinder", "plaster", "#f0ece2", 1, (0, 0), (9.4, 9.4, 9), 0, 0),
+        ("red band", "cylinder", "plaster", "#ba3a2e", 1, (0, 0), (8.3, 8.3, 7), 9, 0),
+        ("upper shaft", "cylinder", "plaster", "#f0ece2", 1, (0, 0), (7.3, 7.3, 7), 16, 0),
+        ("balcony", "cylinder", "stone", "#96928a", 1, (0, 0), (10, 10, 1.2), 23, 0),
+        ("lantern", "cylinder", "plaster", "#f6d678", 1, (0, 0), (5.2, 5.2, 4.2), 24.2, 0),
+        ("cap", "cone", "metal", "#ba3a2e", 1, (0, 0), (6.8, 6.8, 3.6), 28.4, 0),
+        ("door", "door", "planks", "#4a3a30", 1, (0, -4.7), (2.2, 0.3, 3.6), 0, 0),
+    ],
+    2: [
+        ("hall", "box", "plaster", "#e8c460", 1, (0, 0), (36, 15, 7), 0, 12),
+        ("roof", "gable", "slate", "#54688a", 1, (0, 0), (36.6, 15.6, 6), 7, 12),
+        ("front arches", "door", "planks", "#4a3a30", 7, (1.6, -7.3), (35, 0.3, 4.6), 0, 12),
+        ("back arches", "door", "planks", "#4a3a30", 7, (-1.6, 7.3), (35, 0.3, 4.6), 0, 192),
+        ("right arches", "door", "planks", "#4a3a30", 3, (17.6, 3.7), (12, 0.3, 4.6), 0, 102),
+        ("left arches", "door", "planks", "#4a3a30", 3, (-17.6, -3.7), (12, 0.3, 4.6), 0, -78),
+    ],
+}
 
 
 class Thing(NamedTuple):
@@ -571,7 +591,11 @@ def write(
         look = {"name": "", "look": "round compass", "like": "none", "style": "none"}
         more = {"front": "unclear", "call": "", "box": compass}
         text["things"].append({"kind": "lettering", **look, **more})
-    for name, said in (("look", {"kind": "landscape"}), ("plan", text)):
+    parts = {
+        f"parts-{i}": {"parts": [dict(zip(PART, p, strict=True)) for p in got]}
+        for i, got in SAID.items()
+    }
+    for name, said in {"look": {"kind": "landscape"}, "plan": text, **parts}.items():
         (folder / "orders" / f"{name}.txt").write_text(json.dumps(said))
         (folder / "orders" / f"{name}.done").write_text('{"cost": "0"}')
     code = np.zeros((10, 3), np.uint8)

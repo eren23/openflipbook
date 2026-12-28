@@ -14,6 +14,7 @@ STEPS: tuple[tuple[str, str, int], ...] = (  # id, text for a person, usual seco
     ("sizes", "Measuring the houses", 1),
     ("shape", "Making 3D models", 160),
     ("stand", "Placing them where they are painted", 36),
+    ("apart", "Reading the walls and roofs of small buildings", 60),
     ("build", "Building the place", 31),
 )
 

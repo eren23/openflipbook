@@ -16,6 +16,7 @@ import httpx
 
 from city import STEPS as TEXTS
 from city import (
+    apart,
     areas,
     body,
     build,
@@ -61,6 +62,7 @@ def _find(p: Place) -> None:
 
 
 def _stand(p: Place) -> None:
+    (p.folder / "apart.json").unlink(missing_ok=True)  # it belongs to the older places
     eye.camera(p.folder)
     stand.stand(p.folder)
     climb.world(p.folder)
@@ -97,6 +99,7 @@ WORK = {  # id: the file that the step makes, and what it does
     "sizes": ("houses-seen.json", lambda p: sizes.measure(p.folder, p.orders)),
     "shape": ("shapes.json", lambda p: shaper.shapes(p.folder, p.orders)),
     "stand": ("colors.jpg", _stand),
+    "apart": ("apart.json", lambda p: apart.apart(p.folder, p.orders)),
     "build": ("out/city.json", _build),
 }
 STEPS = tuple(Step(i, text, *WORK[i]) for i, text, _ in TEXTS)

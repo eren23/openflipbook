@@ -190,6 +190,8 @@ class Build(Export):
             ],
         )
         for m, mark in zip(self.models, w.data["landmarks"], strict=True):
+            if mark["kit"]:
+                continue
             m["file"] = first.setdefault(
                 mark["model"], m["file"]
             )  # equal ones, like four statues, share one file
