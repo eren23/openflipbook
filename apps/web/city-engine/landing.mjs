@@ -1,7 +1,6 @@
 // Where you stand and what you look at after a tap on the ground.
 const ROOM = 14, // metres to the wall that you look at
   LEAST = 8; // nearer than this you only see stone
-export { LEAST };
 
 // Before the landmark at [mx, mz]: the place and the turn of your head, or null without room. You go back from its wall, straight away from it
 export function facing(free, step, x, z, mx, mz) {
@@ -15,30 +14,85 @@ export function facing(free, step, x, z, mx, mz) {
   return wall + back < LEAST ? null : [...at(-back), a];
 }
 
-// How much of a landmark you see over what stands between: 1 all of it, 0 nothing. far: metres to it, high: its top above your eyes. between: the same two numbers for each thing on the way, without a height it is a stall or a fence
-export function shown(between, far, high) {
-  const hidden = between.reduce((most, [d, up = 0.4]) => Math.max(most, (up / Math.max(d, 1)) * far), 0);
-  return Math.max(0, 1 - hidden / high);
+// Points on the surface of a landmark, each one for the same area. get(i, k): number k of corner i. index: three corners for each triangle
+export function spread(get, index, n = 300) {
+  const ends = [],
+    side = (t, c, k) => get(index[t * 3 + c], k) - get(index[t * 3], k);
+  let all = 0,
+    t = 0;
+  for (let i = 0; i < index.length / 3; i++) {
+    const [a, b, c, p, q, r] = [side(i, 1, 0), side(i, 1, 1), side(i, 1, 2), side(i, 2, 0), side(i, 2, 1), side(i, 2, 2)];
+    ends.push((all += Math.hypot(b * r - c * q, c * p - a * r, a * q - b * p)));
+  }
+  return Array.from({ length: n }, (_, i) => {
+    while (ends[t] < ((i + 0.5) / n) * all) t++;
+    let [u, v] = [(i * 0.7549) % 1, (i * 0.5698) % 1]; // spread evenly, and the same each time
+    if (u + v > 1) [u, v] = [1 - u, 1 - v];
+    return [0, 1, 2].map((k) => get(index[t * 3], k) + side(t, 1, k) * u + side(t, 2, k) * v);
+  });
 }
 
-// How much of a landmark you see from (x, z): the mean of its left side, its middle and its right side. see: the same for one point
-export function whole(see, x, z, { at: [cx, cz], r }) {
-  const a = Math.atan2(x - cx, z - cz),
-    [s, c] = [Math.sin(a) * r, Math.cos(a) * r];
-  return [-0.6, 0, 0.6].reduce((sum, u) => sum + see(cx + s * 0.7 + c * u, cz + c * 0.7 - s * u), 0) / 3;
+// Metres from [x, z] along the line [dx, dz] to a box, or to a round thing such as a tree with its crown. Infinity: the line goes past it
+export function meets(s, x, z, dx, dz) {
+  const u = s.x - x,
+    v = s.z - z;
+  if (s.r) {
+    const on = u * dx + v * dz,
+      r = (s.crown ?? s.r) ** 2 - (u * dz - v * dx) ** 2;
+    return r < 0 || on + Math.sqrt(r) < 0 ? Infinity : Math.max(0, on - Math.sqrt(r));
+  }
+  const c = Math.cos(s.a),
+    n = Math.sin(s.a);
+  let from = 0,
+    to = Infinity;
+  for (const [a, b, h] of [
+    [n, -c, s.w],
+    [c, n, s.d],
+  ]) {
+    const mid = u * a + v * b,
+      k = dx * a + dz * b || 1e-9,
+      ends = [(mid - h) / k, (mid + h) / k];
+    from = Math.max(from, Math.min(...ends));
+    to = Math.min(to, Math.max(...ends));
+  }
+  return from <= to ? from : Infinity;
 }
 
-// The landmark that stands on a point. shut: nobody can walk there, so each part of its circle counts. Elsewhere only its middle does
-export function inWay(bodies, shut, x, z) {
-  const near = (b) => Math.hypot(x - b.at[0], z - b.at[1]) / b.r;
-  return bodies.filter((b) => near(b) < (shut ? 1.1 : 0.55)).sort((a, b) => near(a) - near(b))[0];
+// The line of sight that a point is on, counted from the left edge of your picture. Beyond both edges there is none
+export const SIGHTS = 24;
+export const SIDE = 0.7; // from the middle of the picture almost to its edge, in radians
+export const across = (k) => SIDE * ((2 * k + 1) / SIGHTS - 1);
+const turned = (a) => Math.atan2(Math.sin(a), Math.cos(a)),
+  line = (a) => Math.floor((a / SIDE + 1) * (SIGHTS / 2));
+export const ray = (x, z, yaw, p, q) => line(turned(Math.atan2(p - x, z - q) - yaw));
+
+// These points of a landmark hide what is behind them on their line of sight
+export function hide(rays, points, [x, y, z], yaw) {
+  for (const [p, q, s] of points) {
+    const d = Math.hypot(p - x, s - z);
+    rays[ray(x, z, yaw, p, s)]?.push([d, (q - y) / d]);
+  }
 }
 
-// Metres of free ground in the direction of your eyes. Nobody counts farther than LEAST
-export function ahead(free, x, z, yaw) {
-  let d = 0;
-  while (d < LEAST && free(x + Math.sin(yaw) * (d + 0.5), z - Math.cos(yaw) * (d + 0.5))) d += 0.5;
-  return d;
+// How you see a landmark. seen: the share of it that is in your picture with nothing before it. You know it by its towers and roofs, so its top counts twice as much as its foot.
+// size: how much of the width or the height of your picture it takes, more than 1 when you stand too near.
+// points: on its surface. up: how much you see above the middle of the picture. rays: what stands on each line of sight, as metres and how steep you look up to its top
+export function inPicture(points, [x, y, z], yaw, pitch, up, rays) {
+  const range = (l) => [l.reduce((a, b) => Math.min(a, b)), l.reduce((a, b) => Math.max(a, b))],
+    sides = points.map(([p, , s]) => turned(Math.atan2(p - x, z - s) - yaw)),
+    slopes = points.map(([p, q, s]) => (q - y) / Math.hypot(p - x, s - z)),
+    [foot, top] = range(points.map((p) => p[1])),
+    [left, right] = range(sides),
+    [low, high] = range(slopes).map(Math.atan);
+  let sum = 0,
+    seen = 0;
+  points.forEach(([p, q, s], i) => {
+    const w = 1 + (q - foot) / (top - foot || 1),
+      d = Math.hypot(p - x, s - z) - 2; // the wall that it is on does not hide it
+    sum += w;
+    if (Math.abs(Math.atan(slopes[i]) - pitch) < up && rays[line(sides[i])]?.every(([far, t]) => far > d || t < slopes[i])) seen += w;
+  });
+  return { seen: seen / sum, size: Math.max((right - left) / (2 * SIDE), (high - low) / (2 * up)) };
 }
 
 // Elsewhere you look along the longest free view, if possible away from the painter, and not into the next tree
