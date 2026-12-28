@@ -11,6 +11,7 @@ import base64
 import gzip
 import io
 import json
+import math
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -18,8 +19,8 @@ from typing import Any, NamedTuple
 
 import httpx
 import numpy as np
+import shapely
 from PIL import Image
-from shapely.geometry import Point
 
 from city import drafted, keep
 from city.orders import LimitReached, OrderError, Orders, Refused, result
@@ -69,16 +70,42 @@ def _where(box: Sequence[float]) -> str:
 
 
 def _houses(place: Path, about: dict, at: Sequence[float]) -> str:
-    """The look of the houses around the painter. A plan knows it for each part of the town."""
+    """What the houses around the painter are made of. A plan knows it for each part of the town. Its own words also tell of nets and flowers, and a painter hangs them on every wall."""
     parts = drafted.read(place).parts if drafted.planned(place) else []
     if parts:
-        here = Point(at[0], at[2])
-        return min(parts, key=lambda d: d["shape"].distance(here))["look"]
+        here = shapely.Point(at[0], at[2])
+        return min(parts, key=lambda d: d["shape"].distance(here))["walls"] + " walls"
     return ", ".join(v for k in ("house_walls", "house_roofs") if (v := about.get(k)))
 
 
-def _words(place: Path, take: dict) -> tuple[str, str]:
-    """The landmarks in the view, and what the rest is made of. No names: they tell a painter nothing about a wall."""
+def _sees(place: Path, take: dict, look: "Look", least: float = 0.002) -> dict[str, bool]:
+    """Does the view show the wall of the city, and water?"""
+    h, w = look.near.shape
+    y, x = np.mgrid[:h:4, :w:4]
+    focal = h / 2 / math.tan(math.radians(take["fov"] / 2))
+    right, up = (x + 0.5 - w / 2) / focal, (h / 2 - y - 0.5) / focal
+    (c, s), (cos, sin) = ((math.cos(v), math.sin(v)) for v in (take["pitch"], take["yaw"]))
+    far = 1 / np.maximum(look.near[::4, ::4], 1e-4)
+    ahead, right = far * (c - up * s), far * right
+    at = shapely.points(
+        take["at"][0] + ahead * sin + right * cos, take["at"][2] - ahead * cos + right * sin
+    )
+    city = _read(place / "out" / "city.json")
+    ring = city["wall"]
+    sides = [
+        s
+        for i, s in enumerate(zip(ring, ring[1:] + ring[:1], strict=True))
+        if i not in city["open"]
+    ]
+    wall = look.mark(WALL, HIDDEN)[::4, ::4] & (
+        shapely.distance(shapely.MultiLineString(sides), at) < 3
+    )
+    water = look.mark(SKY)[::4, ::4] & (s + up * c < 0)  # below the horizon there is no sky
+    return {"The city wall": wall.mean() > least, "Water": water.mean() > least}
+
+
+def _words(place: Path, take: dict, look: "Look") -> tuple[str, str]:
+    """The landmarks in the view, and what the rest is made of. No names: they tell a painter nothing about a wall. And nothing that the view does not show: a painter paints all that the words name."""
     plan, marks = _read(place / "plan.json"), _read(place / "marks.json")
     looks = [
         (q["box"], plan["things"][marks[q["model"]]["i"]]["look"])
@@ -92,7 +119,10 @@ def _words(place: Path, take: dict) -> tuple[str, str]:
         "Water": about.get("water"),
         "The ground": about.get("streets"),
     }
-    known = "; ".join(f"{k}: {v}" for k, v in rest.items() if v and v != "none")
+    sees = _sees(place, take, look)
+    known = "; ".join(
+        f"{k}: {v}" for k, v in rest.items() if v and v != "none" and sees.get(k, True)
+    )
     landmarks = "".join(f"{_where(box)}: {look}. " for box, look in looks if look)
     return landmarks, f"Where image 1 shows them: {known}."
 
@@ -140,10 +170,10 @@ def _data(picture: Image.Image, kind: str, **more: Any) -> str:
     return f"data:image/{kind.lower()};base64," + base64.b64encode(out.getvalue()).decode()
 
 
-def request(folder: Path, wrong: Sequence[str] | None = None) -> dict:
+def request(folder: Path, look: "Look", wrong: Sequence[str] | None = None) -> dict:
     """The whole order. wrong: where an earlier picture was wrong, in words."""
     place, take = folder.parent.parent, _read(folder / "take.json")
-    landmarks, rest = _words(place, take)
+    landmarks, rest = _words(place, take, look)
     if wrong is not None:
         rest = AGAIN.format(at="".join(f", at the {q}" for q in wrong))
     examples = _examples(place, take["shows"])
@@ -181,7 +211,8 @@ class Checked(NamedTuple):
     still: float  # share of the pieces with lines that stand still
     well: float  # share of the walls and the ground that may keep the paint
     mended: float  # share of the picture where the painter invented something
-    ok: np.ndarray  # where the paint may stay
+    ok: np.ndarray  # where the paint may stay as it is
+    lost: np.ndarray  # things that get no paint at all
 
     @property
     def good(self) -> bool:
@@ -207,8 +238,8 @@ def check(look: Look, painted: np.ndarray) -> Checked:
     ok = keep.good(look.full, painted, look.fixed, moved)
     _, mended = keep.mend(look.full, painted, look.fixed, ok, look.mark(SKY))
     well = float(ok[look.fixed].mean()) if look.fixed.any() else 0.0
-    ok = ~keep.whole(~ok, keep.things(look.near))
-    return Checked(keep.still(moved, painted.shape[1]), well, mended, ok)
+    lost = keep.lost(~ok, keep.things(look.near))
+    return Checked(keep.still(moved, painted.shape[1]), well, mended, ok & ~lost, lost)
 
 
 def picture(look: Look, painted: np.ndarray, got: Checked) -> np.ndarray:
@@ -219,8 +250,8 @@ def picture(look: Look, painted: np.ndarray, got: Checked) -> np.ndarray:
 
 
 def paint(look: Look, got: Checked) -> np.ndarray:
-    """The numbers for the walls: the distances of the page, and how much of the paint counts."""
-    much = keep.clean(look.fixed & got.ok) * look.mark(WALL, HIDDEN)
+    """The numbers for the walls: the distances of the page, and how much of the paint counts. A small place that was taken back counts too, or the wall would show a spot in another light."""
+    much = keep.clean(look.fixed & ~got.lost) * look.mark(WALL, HIDDEN)
     return np.dstack([look.depth[..., :2], np.round(much * 255).astype(np.uint8)])
 
 
@@ -249,7 +280,7 @@ def _tries(folder: Path, look: Look, painter: Painter) -> Iterator[tuple[Checked
     """At most two pictures. The second painter hears what was wrong with the first one."""
     wrong = None
     for n in range(1, TRIES + 1):
-        got = painter(f"paint-{n}", request(folder, wrong)).convert("RGB")
+        got = painter(f"paint-{n}", request(folder, look, wrong)).convert("RGB")
         painted = np.asarray(got.resize(look.full.shape[1::-1], Image.Resampling.LANCZOS))
         checked = check(look, painted)
         print(f"try {n}:", checked.numbers, flush=True)

@@ -4,11 +4,14 @@ import base64
 import gzip
 import io
 import json
+from types import SimpleNamespace
 
 import httpx
 import numpy as np
 import pytest
 from PIL import Image
+from scipy import ndimage as nd
+from shapely.geometry import Point
 
 from city import keep, mock, plate
 
@@ -66,6 +69,8 @@ def place(tmp_path):
     (folder / "job.json").write_text(json.dumps({"id": "place", "name": "Small Harbor"}))
     (folder / "plan.json").write_text(json.dumps({"place": PLACE, "things": THINGS}))
     (folder / "marks.json").write_text(json.dumps([{"i": 1}, {"i": 2}]))
+    far = {"wall": [[500, 500], [560, 500], [560, 560]], "open": []}
+    (folder / "out" / "city.json").write_text(json.dumps(far))
     for i, color in ((1, (180, 60, 40, 255)), (2, (40, 60, 180, 255))):
         cut = np.zeros((120, 160, 4), np.uint8)
         cut[20:100, 20:140] = color
@@ -90,6 +95,10 @@ def ask(place):
     return put
 
 
+def request(folder, wrong=None):
+    return plate.request(folder, plate.load(folder), wrong)
+
+
 def answer(folder):
     return json.loads((folder / "answer.json").read_text())
 
@@ -99,7 +108,7 @@ def answer(folder):
 
 def test_the_painter_gets_the_view_and_examples_but_no_names(ask):
     folder = ask()
-    got = plate.request(folder)
+    got = request(folder)
     view, *examples = got["image_urls"]
     assert view.startswith("data:image/png;base64,") and len(examples) == 2
     first = np.asarray(Image.open(io.BytesIO(base64.b64decode(examples[0].split(",")[1]))))
@@ -109,13 +118,42 @@ def test_the_painter_gets_the_view_and_examples_but_no_names(ask):
     text = got["prompt"]
     assert "At the left, cut off by the upper edge: long hall with a blue roof." in text
     assert "At the right: round stone tower with a red cap." in text
-    assert (
-        "Houses: cream plaster, red clay tiles; Water: green river; The ground: grey paving."
-        in text
-    )
+    assert "Houses: cream plaster, red clay tiles; The ground: grey paving." in text
     for name in ("Small Harbor", "River Leven", "Reed", "Castle Hill"):
         assert name not in text
     assert got["image_size"] == {"width": W, "height": H}
+
+
+def test_the_words_name_the_city_wall_and_water_only_where_the_view_shows_them(ask, place):
+    """A painter paints what the words name, also when it is not there."""
+    plan = json.loads((place / "plan.json").read_text())
+    plan["place"]["wall"] = "cream stone with blue caps"
+    (place / "plan.json").write_text(json.dumps(plan))
+    folder = ask()
+    text = request(folder)["prompt"]
+    assert "city wall" not in text and "Water" not in text
+    # Now the wall before the painter is a side of the city wall, and there is a pond in the street.
+    near = {"wall": [[-10.8, -17.1], [24.3, 2.1], [500, 500]], "open": [1, 2]}
+    (place / "out" / "city.json").write_text(json.dumps(near))
+    depth = np.array(Image.open(folder / "depth.png"))
+    depth[300:330, 100:300, 2] = 64
+    Image.fromarray(depth).save(folder / "depth.png")
+    text = request(folder)["prompt"]
+    assert "The city wall: cream stone with blue caps; Water: green river;" in text
+    (place / "out" / "city.json").write_text(json.dumps({**near, "open": [0, 1, 2]}))
+    assert "city wall" not in request(folder)["prompt"], "an open side has no wall"
+
+
+def test_the_words_leave_out_the_loose_things_of_a_part_of_town(ask, monkeypatch):
+    look, walls = "white cottages, blue roofs, drying nets", "plaster"
+    parts = [
+        {"shape": Point(0, 0).buffer(50), "look": look, "walls": walls},
+        {"shape": Point(900, 0).buffer(50), "look": "stone huts", "walls": "stone"},
+    ]
+    monkeypatch.setattr(plate.drafted, "planned", lambda _: True)
+    monkeypatch.setattr(plate.drafted, "read", lambda _: SimpleNamespace(parts=parts))
+    text = request(ask())["prompt"]
+    assert "Houses: plaster walls;" in text and "nets" not in text
 
 
 def test_a_planned_place_has_its_examples_in_the_painting(place):
@@ -189,6 +227,30 @@ def test_a_new_thing_in_the_sky_goes_away_and_much_of_it_is_refused(ask):
     assert got.good and got.mended > 0
     page = plate.picture(look, p, got)
     assert abs(page[40, 520].astype(int) - look.bare[40, 520]).max() < 20
+
+
+def test_a_small_place_that_is_taken_back_leaves_no_mark_on_the_wall(ask):
+    """The 3D view comes through in the light that the painter gave to this wall, and the paint has no hole."""
+    look = plate.load(ask())
+    y, x = np.mgrid[:H, :W]
+    p = look.full.astype(float)
+    p[90:250, :220] += 24  # a wall in the shade became lighter
+    p += 22 * np.exp(-((x - 90) ** 2 + (y - 170) ** 2) / 800)[..., None]  # one spot too much
+    p = np.clip(p, 0, 255).astype(np.uint8)
+    got = plate.check(look, p)
+    assert got.good and not got.ok[170, 90] and got.ok[170, 200]
+    light = plate.picture(look, p, got).astype(float) - look.bare
+    light = nd.gaussian_filter(light.mean(-1), 12)
+    assert abs(light[170, 90] - light[170, 200]) < 4, "both are plain wall beside a window"
+    assert plate.paint(look, got)[170, 90, 2] == 255
+
+
+def test_a_thing_with_much_wrong_paint_loses_all_of_it():
+    thing = np.repeat([[0] * 10 + [1] * 10], 20, axis=0)
+    bad = np.zeros((20, 20), bool)
+    bad[:2, :10] = bad[:8, 10:] = True
+    gone = keep.lost(bad, thing)
+    assert gone[:, 10:].all() and not gone[:, :10].any()
 
 
 def test_the_paint_gets_the_light_of_the_city():
@@ -307,7 +369,8 @@ def test_a_good_second_picture_counts_even_if_the_first_one_kept_more(ask, monke
     folder = ask()
     look = plate.load(folder)
     ok = np.ones(look.fixed.shape, bool)
-    answers = iter([plate.Checked(0.90, 0.97, 0.0, ok), plate.Checked(0.99, 0.90, 0.0, ok)])
+    numbers = (0.90, 0.97, 0.0), (0.99, 0.90, 0.0)
+    answers = iter([plate.Checked(*n, ok, ~ok) for n in numbers])
     monkeypatch.setattr(plate, "check", lambda *_: next(answers))
     plate.run(folder, lambda *_: Image.open(folder / "full.png"))
     assert answer(folder)["state"] == "painted"

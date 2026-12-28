@@ -97,11 +97,11 @@ def things(near: np.ndarray, jump: float = 0.004) -> np.ndarray:
     return n[tuple(next_to)]
 
 
-def whole(bad: np.ndarray, thing: np.ndarray, share: float = 0.3) -> np.ndarray:
+def lost(bad: np.ndarray, thing: np.ndarray, share: float = 0.3) -> np.ndarray:
     """A thing with much wrong paint on it loses all its paint. Half a tree is worse than none."""
     n = thing.ravel()
     part = np.bincount(n, bad.ravel()) / np.maximum(np.bincount(n), 1)
-    return bad | (part > share)[thing]
+    return (part > share)[thing]
 
 
 def _within(p: np.ndarray, m: np.ndarray, r: float) -> np.ndarray:
@@ -127,12 +127,13 @@ def _news(
 def mend(
     view: np.ndarray, painted: np.ndarray, fixed: np.ndarray, ok: np.ndarray, sky: np.ndarray
 ) -> tuple[np.ndarray, float]:
-    """Takes back what the painter invented: there the 3D view comes through, in the light of the painter. Gives the picture and the share that was mended."""
+    """Takes back what the painter invented: there the 3D view comes through, in the light that the painter gave to the walls around it. Gives the picture and the share that was mended."""
     v, p = view.astype(float), painted.astype(float)
     new, over = _news(v, p, sky)
     new = nd.binary_dilation(new, iterations=14) & nd.binary_dilation(sky, iterations=4)
     bad = nd.binary_opening(fixed & ~ok, iterations=4)
     walls = _in(v, _light(_soft(v), _soft(p), fixed))
+    walls += _within(p - walls, fixed & ok, 24)
     for m, own in ((new, _in(v, over) if over else walls), (bad, walls)):
         wide = nd.binary_dilation(m, iterations=5).astype(float)
         k = np.clip(nd.gaussian_filter(wide, 4), 0, 1)[..., None]
