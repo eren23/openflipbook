@@ -51,6 +51,16 @@ const wet = (x, z) => city.water.reduce((on, q) => on !== inside(q, x, z), false
   );
 const onBridge = (x, z) => bridges.some(([, , wide, l]) => l.some((p, i) => i && near(x, z, ...l[i - 1], ...p)[0] < wide / 2 + 0.3));
 
+test("people in a hot, dry land wear long robes and a cloth on the head", () => {
+  const share = (scene, k) => {
+    const A = life({ ...city, scene }, homes, { table: city.life }),
+      all = A.people.filter((p) => p.body === "person").map((p) => A.dress(p).gear);
+    return all.filter((g) => k.some((n) => g.includes(n))).length / all.length;
+  };
+  assert.ok(share({ ...city.scene, dry: 1 }, ["skirt"]) > 0.8 && share({ ...city.scene, dry: 1 }, ["hood", "scarf"]) > 0.95);
+  assert.equal(share({ ...city.scene, dry: 1 }, ["brim", "cap", "vane"]), 0);
+  assert.ok(share({ ...city.scene, dry: 0 }, ["brim", "cap"]) > 0.1);
+});
 test("the same person is at the same place at the same hour", () => {
   const a = start(),
     b = start(),

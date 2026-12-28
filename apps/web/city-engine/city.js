@@ -31,7 +31,7 @@ import { clock, light, SKIES, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { FLAT, floors, slopes } from "./floors.mjs";
-import { ahead, facing, LEAST, lookout } from "./landing.mjs";
+import { ahead, facing, inWay, LEAST, lookout, shown, whole } from "./landing.mjs";
 import { apart, fit, groups, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
@@ -379,7 +379,7 @@ function block(s) {
       walls.has(k) ? walls.get(k).push(s) : walls.set(k, [s]);
     }
 }
-const solidOf = (h) => (h.solid ??= { x: h.x, z: h.z, a: h.a, w: h.f / 2, d: h.d / 2 });
+const solidOf = (h) => (h.solid ??= { x: h.x, z: h.z, a: h.a, w: h.f / 2, d: h.d / 2, top: h.ground + h.top + h.roof.rise });
 const outdoors = (x, z) => {
   const out = [...(walls.get(Math.floor(x / 32) + ":" + Math.floor(z / 32)) ?? [])];
   if (land.outside(x, z) > -40)
@@ -1139,6 +1139,22 @@ function sight(x, z, tx, tz) {
   }
   return hit * 1.5;
 } // metres of houses between two places
+function overRoofs(x, z, m, tx, tz) {
+  // how much of a landmark you see from (x, z), over the houses and the other landmarks before it
+  const eye = land.height(x, z) + high.up(x, z) + EYE,
+    l = Math.hypot(tx - x, tz - z),
+    n = Math.ceil(l / 1.5),
+    between = [];
+  for (let i = 1; i < n; i++) {
+    const p = mix(x, tx, i / n),
+      q = mix(z, tz, i / n),
+      put = (top) => between.push([(l * i) / n, top && top - eye]);
+    for (const s of walls.get(Math.floor(p / 32) + ":" + Math.floor(q / 32)) ?? []) if (!s.r && inBox(s, p, q, 0)) put(s.top);
+    const b = inWay(bodies, high.shut(p, q), p, q);
+    if (b && b !== m) put(b.high);
+  }
+  return shown(between, l, Math.max(m.high - eye, 1));
+}
 const UP = 0.35,
   half = () => (me.fov * 0.92 * Math.PI) / 360; // how far you look up at most, and how much you see above the middle
 function tilt(m, x, z) {
@@ -1164,12 +1180,13 @@ function front(m) {
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !free(x, z)) continue;
       const lost = Math.max(0, m.high - land.height(x, z) - EYE - d * Math.tan(UP + half())); // metres of its top that you cannot see
-      const near = LEAST - ahead(free, x, z, -a); // right before its wall you see only the wall
+      const near = LEAST - ahead(free, x, z, -a), // right before its wall you see only the wall
+        within = Math.max(0, m.r - d); // in its gate or its yard you do not see it either
       const w =
-        sight(x, z, cx + Math.sin(a) * m.r * 0.7, cz + Math.cos(a) * m.r * 0.7) * 9 +
+        (1 - whole((tx, tz) => overRoofs(x, z, m, tx, tz), x, z, m)) * 150 +
         Math.abs(d - far) +
         Math.abs(a) * 26 +
-        lost * 3 +
+        (lost + within) * 3 +
         near * 6;
       if (w < low) {
         low = w;

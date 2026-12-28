@@ -392,6 +392,31 @@ export const sack = (M, u, v, y, r, c = [0.86, 0.74, 0.56]) => {
     (t) => 0.55 + 0.7 * Math.min(0.6, t - y),
   );
 };
+// what a dry land keeps its water, oil and grain in
+export const jar = (M, u, v, y, r) => {
+  const s = r.in(0.75, 1.2),
+    wide = r.in(0.85, 1.15),
+    c = r.in(0.85, 1.1),
+    line = [
+      [0.13, 0],
+      [0.25, 0.18],
+      [0.3, 0.42],
+      [0.23, 0.63],
+      [0.11, 0.74],
+      [0.11, 0.8],
+      [0.16, 0.86],
+      [0.1, 0.8],
+      [0, 0.7],
+    ];
+  M.turn(
+    u,
+    v,
+    line.map(([w, h]) => [w * wide * s, y + h * s]),
+    10,
+    M_(L.plaster, [0.95 * c, 0.5 * c, 0.32 * c]),
+    (t) => 0.55 + 0.45 * Math.min(1, (t - y) / (0.5 * s)),
+  );
+};
 export const lamp = (M, u, y, v, s = 1) => {
   M.box(u - 0.015, u + 0.015, y + 0.22 * s, y + 0.26 * s, v - 0.42, v + 0.02, IRON, "");
   M.box(u - 0.08 * s, u + 0.08 * s, y - 0.16 * s, y + 0.12 * s, v - 0.08 * s, v + 0.08 * s, M_(L.window, [1.5, 1.3, 1], { g: 1 }));
@@ -735,8 +760,36 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
     const on = r.is(h.look.lit);
     return M_(L.window, on ? [1.12, 1.08, 1.02] : [0.36, 0.42, 0.5], { g: on ? r.in(0.55, 1) : 0 });
   };
+  function grid(s, o, a, b, y0, y1, many) {
+    // a window in a hot, dry land: a deep hole behind a grid of thin bars, and one beam above it. The front of a shop is open
+    const on = r.is(h.look.lit),
+      deep = M_(L.wood, [0.3, 0.26, 0.22], { g: on ? r.in(0.5, 0.9) : 0 });
+    if (!near) return flat(s, o, a, b, y0, y1, 0.02, deep);
+    const e = -0.24,
+      m = skin(h.wall),
+      side = (x, u, v) => M.quad(at(s, o, x, y0, u), at(s, o, x, y0, v), at(s, o, x, y1, v), at(s, o, x, y1, u), m, null, 0.5);
+    flat(s, o, a, b, y0, y1, e, deep);
+    side(a, 0, e);
+    side(b, e, 0);
+    M.quad(at(s, o, a, y0, 0), at(s, o, b, y0, 0), at(s, o, b, y0, e), at(s, o, a, y0, e), m, null, 0.8);
+    M.quad(at(s, o, a, y1, e), at(s, o, b, y1, e), at(s, o, b, y1, 0), at(s, o, a, y1, 0), m, null, 0.4);
+    beam(s, o, a - 0.16, y1 + 0.06, b + 0.16, y1 + 0.06, 0.15, 0.05);
+    if (many > 1) return;
+    const bar = h.shutters
+        ? M_(
+            L.wood,
+            h.shutters.map((x) => x * 2.4),
+          )
+        : wood,
+      n = Math.max(2, Math.round((b - a) / 0.15)),
+      k = Math.max(2, Math.round((y1 - y0) / 0.15)),
+      w = 0.02;
+    for (let i = 1; i < n; i++) flat(s, o, mix(a, b, i / n) - w, mix(a, b, i / n) + w, y0, y1, -0.07, bar);
+    for (let i = 1; i < k; i++) flat(s, o, a, b, mix(y0, y1, i / k) - w, mix(y0, y1, i / k) + w, -0.065, bar);
+  }
   function pane(s, o, a, b, y0, y1, many = 1) {
     // glass, frame and sill
+    if (h.look.glass === 0) return grid(s, o, a, b, y0, y1, many);
     const g = lit(s);
     if (!near) return flat(s, o, a - 0.05, b + 0.05, y0 - 0.05, y1 + 0.05, 0.03, g, [0, 0, many, 0, many, 1, 0, 1]);
     flat(s, o, a, b, y0, y1, -0.11, g, [0.02, 0.02, many - 0.02, 0.02, many - 0.02, 0.98, 0.02, 0.98], 0.9);
@@ -1231,6 +1284,8 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
   }
   for (let u = -f / 2 + 0.3; u < f / 2; u += r.in(0.5, 1.9))
     if (r.is(0.34) && clear(u, 0.2)) plant(M, u, d / 2 + 0.16, 0.02, r, r.in(0.45, 0.85), [0.7, 0.66, 0.48]);
+  const clay = h.look.glass === 0, // a dry land
+    full = clay ? jar : sack;
   if (room > 3.2)
     for (let i = 0; i < h.stuff * 2; i++) {
       const u = r.in(-f / 2 + 0.5, f / 2 - 0.5),
@@ -1241,14 +1296,15 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
       let size = 0.38;
       M.frame(w[0], h.ground - 0.04, w[2], h.a + r.in(-0.3, 0.3));
       if (q < 0.42) {
-        barrel(M, 0, 0, 0, r.in(0.9, 1.1));
-        if (r.is(0.25)) crate(M, 0, 0, 0.9, 0.42);
+        if (clay) jar(M, 0, 0, 0, r);
+        else barrel(M, 0, 0, 0, r.in(0.9, 1.1));
+        if (!clay && r.is(0.25)) crate(M, 0, 0, 0.9, 0.42);
       } else if (q < 0.68) {
         crate(M, 0, 0, 0, r.in(0.5, 0.72));
-        if (r.is(0.4)) sack(M, 0.05, 0, 0.5, r);
+        if (r.is(0.4)) full(M, 0.05, 0, 0.5, r);
       } else if (q < 0.86) {
-        sack(M, -0.18, 0, 0, r);
-        sack(M, 0.24, 0.06, 0, r);
+        full(M, -0.18, 0, 0, r);
+        full(M, 0.24, 0.06, 0, r);
         size = 0.45;
       } else {
         M.box(-0.7, 0.7, 0.4, 0.46, -0.18, 0.18, PALE, "", "u");

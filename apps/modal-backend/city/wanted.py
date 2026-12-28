@@ -13,11 +13,10 @@ from city.fit import Camera
 from city.houses import corners
 from city.materials import CLASSES, CRAG, FLAGS, LEAVES, MEADOW, PLASTER
 
-DARK, BRIGHT, BODY = (
-    250,
-    251,
-    7,
-)  # roofs in the shade and in the sun, and the first 3D body: the page uses the same numbers
+# The page uses the same numbers: roofs in the shade and in the sun, house walls in the shade and in the sun, the first 3D body
+DARK, BRIGHT, SHADED, SUNNY, BODY = 250, 251, 248, 249, 7
+# a wall that looks so far away from the sun of the drawing is in the shade on the page too, where the sun stands a bit to the side
+AWAY = -0.35
 NAMES = {k: n for k, n in enumerate(CLASSES[:BODY]) if k}
 NAMES |= {LEAVES: "leaves", MEADOW: "meadow", FLAGS: "flags", CRAG: "crag"}
 
@@ -111,8 +110,9 @@ def wanted(
     houses: list,
     k: int,
     ink: dict | None = None,
+    sun: np.ndarray | None = None,
 ) -> tuple[dict, np.ndarray]:
-    """painting: picture without lettering, in work pixels. label: what it shows there. own: what the 3D city shows there. houses: the painted ones. -> colors, points"""
+    """painting: picture without lettering, in work pixels. label: what it shows there. own: what the 3D city shows there. houses: the painted ones. sun: how much of it falls on each house wall, if this is known. -> colors, points"""
     if ink:  # the page draws the lines itself, so only the color between them counts
         painting = np.dstack([nd.grey_closing(painting[..., i], 9) for i in range(3)])
     painting = painting.astype(float)
@@ -121,6 +121,12 @@ def wanted(
     out = {**colors(painting, label), **{n: c for n, _, c in roofs.values()}}
     if ink:
         out = {n: before_ink(c, ink) for n, c in out.items()}
-    return {n: [round(float(v), 1) for v in c] for n, c in out.items()}, points(
-        own, sides, roofs, k
-    )
+    seen = points(own, sides, roofs, k)
+    # flat roofs: the walls tell how light the shade is
+    if sun is not None and not roofs and not ink:
+        for name, code, m in (("dark", SHADED, sun < AWAY), ("bright", SUNNY, sun > 0.25)):
+            m = nd.binary_erosion(m & (own == PLASTER), iterations=2)
+            if m.sum() > 400:
+                out[name] = usual(painting[m])
+                seen[m[::k, ::k]] = code
+    return {n: [round(float(v), 1) for v in c] for n, c in out.items()}, seen

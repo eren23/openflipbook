@@ -31,6 +31,7 @@ OUTSIDE = {
 }  # ground of the plan: what lies around the town
 FOREST = {"forest": "mixed", "firs": "pointed"}
 STEEPEST = 0.6  # meters up on one meter of a way
+DIMMEST = 0.75  # a wall that is darker than this part of the usual one stands in a shadow
 
 
 def planned(folder: Path) -> bool:
@@ -146,7 +147,7 @@ def about(place: Planned) -> dict:
         "tree_shape": "palms" if "palms" in kinds else "round",
         "forest_shape": FOREST.get(trees, "none"),
         "sun_from": "left",
-        "hour": 13,
+        "hour": 15,  # then the sun of the page stands nearly where the sun of the drawing is
     }
 
 
@@ -155,7 +156,7 @@ def files(folder: Path) -> None:
     folder = Path(folder)
     shutil.copy(folder / "city-4x.png", folder / "clean-4x.png")
     place = read(folder)
-    label, own = pictures.areas(place, K)
+    label, own, _ = pictures.areas(place, K)
     code = np.zeros((10, 3), np.uint8)
     for n, color, *_ in AREAS.values():
         code[n] = forms.rgb(color)
@@ -192,12 +193,12 @@ def files(folder: Path) -> None:
 
 
 class Sketch(City):
-    """A painted place whose drawing is known: which pixel shows which thing."""
+    """A painted place whose drawing is known: which pixel shows which thing, and which walls stand in the sun."""
 
     def __init__(self, folder: Path | str, place: Planned):
         super().__init__(folder)
         self.known = place
-        self.own = pictures.areas(place, K)[1]
+        _, self.own, self.sun = pictures.areas(place, K)
 
     @cached_property
     def bodies(self) -> np.ndarray:
@@ -363,6 +364,8 @@ class Drafted(Build):
             for n, r in enumerate(p.rows, 1)
             if self.land.contains(Point(r["x"], r["z"]))
         ]
+        for n, d in enumerate(p.parts, 1):
+            self.plaster([r for r in self.rows if r["part"] == n], forms.rgb(d["wall_color"]))
         self.built = join(
             [
                 Polygon(homes.corners([r["x"], r["z"], r["a"], r["deep"], r["front"]]))
@@ -371,16 +374,28 @@ class Drafted(Build):
         )
         self.say(len(self.rows), "houses of the plan")
 
+    def plaster(self, rows: list, plan: tuple) -> None:
+        """The colors of the walls of one district. The painter shows only shade on some houses, so they get the usual color of the others."""
+        known = [r["wall"] for r in rows if r["wall"]]
+        usual = np.median(known, 0) if len(known) > 5 else np.array(plan, float)
+        for r in rows:
+            c = np.array(r["wall"] or np.minimum(255, usual * r["light"]))
+            c = c * max(1, DIMMEST * usual.sum() / max(c.sum(), 1))
+            r["wall"] = c.clip(0, 255).round().astype(int).tolist()
+
+    def sunny(self, box: tuple) -> np.ndarray:
+        return self.w.sun[box] > 0.2
+
+    def lit(self) -> np.ndarray:
+        return np.where(self.which > 0, self.w.sun, np.nan)
+
     def home(self, n: int, r: dict) -> dict:
         d = self.place.parts[r["part"]]
         row = {**r, "n": n, "part": r["part"] + 1, "ridge": 1}
         seen = self.seen_by[n] > 60  # else other houses hide it
         roof, wall = self.inside_outline(row) if seen else (None, None)
-        plain = [
-            [round(min(255, v * r["light"])) for v in forms.rgb(d[k])]
-            for k in ("roof_color", "wall_color")
-        ]
-        return {**row, "roof": roof or plain[0], "wall": wall or plain[1]}
+        plain = [round(min(255, v * r["light"])) for v in forms.rgb(d["roof_color"])]
+        return {**row, "roof": roof or plain, "wall": wall}
 
     # ---- small things
     def small(self) -> None:
