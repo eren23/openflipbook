@@ -5,8 +5,8 @@ import json
 import os
 import struct
 from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
-from multiprocessing.pool import Pool
 from pathlib import Path
 
 import numpy as np
@@ -25,8 +25,10 @@ SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 WORKERS = min(4, os.cpu_count() or 1)
 
 
-def workers() -> Pool:
-    return get_context("fork").Pool(WORKERS)
+def workers() -> ProcessPoolExecutor:
+    """Not multiprocessing.Pool: that one stops its workers with a signal, and a worker with the handler of the build (steps.py) can miss it.
+    It also waits forever for a worker that died. This one ends its workers with a message, and a dead worker ends the step."""
+    return ProcessPoolExecutor(WORKERS, get_context("fork"))
 
 
 def unpack(b: bytes) -> tuple[dict, bytearray]:

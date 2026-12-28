@@ -241,7 +241,7 @@ def camera(folder: Path) -> dict:
     plan, things = (json.loads((folder / f"{n}.json").read_text()) for n in ("plan", "things"))
     size = Image.open(folder / "city.png").size
     with workers() as pool:
-        got = pool.map(local, models(folder), chunksize=1)
+        got = list(pool.map(local, models(folder)))
     for g in sorted(got, key=lambda g: (g["i"], g["loss"])):
         print(
             f"{g['i']:3d} {plan['things'][g['i']]['name'][:20]:20s} {g['service']:8s} turn {g['turn']:5.0f} tilt {g['tilt']:4.1f} "
