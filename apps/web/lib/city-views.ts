@@ -10,10 +10,12 @@ import { insertNode, withDbTransaction } from "./db";
 import { reserveGenerationSpend } from "./generation-reservation";
 import { isSafeId } from "./ids";
 
+// An order needs at most this time to arrive at the builder. Until then the builder can still tell how the last try ended.
+const ARRIVE_MS = 30_000;
 // The builder waits up to 100 seconds for the painter before it answers an order.
 const ORDER_MS = 130_000;
 // After this time an order that the builder does not know can no longer arrive there.
-const LOST_MS = ORDER_MS + 30_000;
+const LOST_MS = ORDER_MS + ARRIVE_MS;
 // A view that failed so often is given up. Otherwise the button could never ask for another view.
 const MAX_TRIES = 3;
 const PNG = "data:image/png;base64,";
@@ -171,11 +173,12 @@ async function send(place: CityDoc, order: PaintDoc, take: Take, max_usd: string
 /** Asks the builder about the view that is still painting. */
 async function reconcile(place: CityDoc): Promise<void> {
   const order = place.views?.find(v => v.state === "painting");
-  if (!order) return;
+  const age = order ? Date.now() - order.ordered_at.getTime() : 0;
+  if (!order || age < ARRIVE_MS) return;
   try {
     const response = await cityBackend(address(place, order));
     if (response.status !== 404) return await apply(place, order, response);
-    if (Date.now() - order.ordered_at.getTime() > LOST_MS) await settle(place, order, { state: "failed", message: "The order did not arrive. Try again." });
+    if (age > LOST_MS) await settle(place, order, { state: "failed", message: "The order did not arrive. Try again." });
   } catch {
     // The next read tries again.
   }

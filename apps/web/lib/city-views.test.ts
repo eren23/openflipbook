@@ -101,8 +101,8 @@ const plates = async () => (await file("plates.json")).json();
 const spent = () => Number([...store("spend_ledger").values()].filter(r => String(r._id).startsWith("city:")).reduce((n, r) => n + r.total, 0).toFixed(2));
 const orders = () => builder.calls.filter(c => c.method === "PUT");
 const saved = () => store("city_builds").get(CITY)!.views as Document[];
-/** The time passes in which a lost order can still arrive at the builder. */
-const later = () => { for (const v of saved()) v.ordered_at = new Date(Date.now() - 600_000); };
+/** The time passes. After half a minute a read asks the builder. After some minutes an order can no longer arrive there. */
+const later = (ms = 60_000) => { for (const v of saved()) v.ordered_at = new Date(Date.now() - ms); };
 
 beforeEach(() => {
   memory.rows.clear(); memory.files.clear(); memory.pages.clear(); memory.uploads = []; memory.tail = Promise.resolve();
@@ -135,7 +135,7 @@ it("reserves the most while the painter works, and a read finds the end", async 
   expect((await start()).body.views[0]).toMatchObject({ state: "painting", plate: null });
   expect((await read()).body.views[0].state).toBe("painting");
   expect(spent()).toBe(0.2);
-  builder.answer = painted();
+  builder.answer = painted(); later();
   const both = await Promise.all([read(), read()]);
   expect(both.map(r => r.body.views[0].state)).toEqual(["painted", "painted"]);
   expect([spent(), memory.pages.size]).toEqual([0.07, 1]);
@@ -146,7 +146,7 @@ it("neither pays nor orders the same view twice", async () => {
   await Promise.all([start(), start()]);
   await start();
   expect([orders().length, spent()]).toEqual([1, 0.2]);
-  builder.answer = painted();
+  builder.answer = painted(); later();
   await read(); await start();
   builder.answer = ended("refused", { message: "The painter changed the building. Nothing was saved." });
   await start(view({ id: "view-2" })); await start(view({ id: "view-2" }));
@@ -160,7 +160,7 @@ it("paints one view at a time", async () => {
   expect([second.status, second.body.error]).toEqual([409, "The painter still works on another view. Wait until it is done."]);
   expect([orders().length, spent(), saved().length]).toEqual([1, 0.2, 1]);
   // Nobody asked after the first view again. It must not keep the second one waiting.
-  builder.answer = ended("refused");
+  builder.answer = ended("refused"); later();
   expect((await start(view({ id: "view-2" }))).body.views.map((v: Document) => [v.id, v.state])).toEqual([["view-1", "refused"], ["view-2", "refused"]]);
 });
 
@@ -187,6 +187,7 @@ it("stays inside the daily cap", async () => {
 it("a lost answer is no failure: the money stays, and a read asks the builder", async () => {
   builder.lost = true;
   expect((await start()).body.views[0].state).toBe("painting");
+  later();
   // The builder does not know the view yet, because the order can still be on its way.
   expect((await read()).body.views[0].state).toBe("painting");
   expect(spent()).toBe(0.2);
@@ -197,7 +198,7 @@ it("a lost answer is no failure: the money stays, and a read asks the builder", 
 
 it("an order that never arrived ends after some minutes and costs nothing", async () => {
   builder.lost = true;
-  await start(); later();
+  await start(); later(600_000);
   expect((await read()).body.views[0]).toMatchObject({ state: "failed", again: false, message: "The order did not arrive. Try again." });
   await read();
   expect(spent()).toBe(0);
@@ -223,11 +224,21 @@ it("asks for the same view again without paying for it twice, at most three time
   // The person can stand in another street now. The painter still has the first view.
   await start(view({ shows: [{ ...shows[0], share: 0.9 }] }));
   expect(spent()).toBe(0.2);
-  builder.answer = ended("failed", { again: true });
+  builder.answer = ended("failed", { again: true }); later();
   expect((await read()).body.views[0].again).toBe(true);
   expect((await start()).body.views).toEqual([expect.objectContaining({ state: "failed", again: false })]);
   expect([orders().length, spent()]).toEqual([3, 0.07]);
   expect(saved()[0]!.title).toBe("Castle Hill, from the street");
+});
+
+it("a read does not take the end of the last try for the end of a new order", async () => {
+  builder.answer = ended("failed", { again: true });
+  await start();
+  // The second order is still on its way. The builder tells how the first one ended.
+  builder.lost = true;
+  await start();
+  expect((await read()).body.views[0].state).toBe("painting");
+  expect(spent()).toBe(0.2);
 });
 
 it("an old answer does not end a newer order", async () => {
@@ -240,6 +251,7 @@ it("an old answer does not end a newer order", async () => {
   builder.answer = ended("failed", { again: true });
   const first = start();
   while (!orders().length) await new Promise(r => setTimeout(r));
+  later();
   expect((await read()).body.views[0].state).toBe("failed");
   builder.answer = working();
   await start();
@@ -261,7 +273,7 @@ it("goes on when the copy stops in the middle", async () => {
   builder.answer = painted();
   delete builder.served["view-1.png"];
   expect((await start()).body.views[0].state).toBe("painting");
-  builder.answer = painted();
+  builder.answer = painted(); later();
   expect((await read()).body.views[0].state).toBe("painted");
   expect([memory.uploads.length, memory.pages.size, spent()]).toEqual([2, 1, 0.07]);
 });
@@ -312,7 +324,7 @@ it("takes the paint off. The page in Play and its picture stay", async () => {
 it("does not take off a view that is still painting", async () => {
   builder.answer = working(); await start();
   expect((await off("view-1")).status).toBe(404);
-  builder.answer = painted();
+  builder.answer = painted(); later();
   expect((await read()).body.views[0]).toMatchObject({ state: "painted", off: false });
 });
 
