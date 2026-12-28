@@ -290,6 +290,8 @@ it("is off without a builder", async () => {
 
 it("refuses to start over the daily cap", async () => {
   vi.stubEnv("CITY_DAILY_CAP_USD", "1");
-  expect((await start()).status).toBe(429);
+  const answer = await start();
+  expect(answer.status).toBe(429);
+  expect(answer.body.error).toContain("$1 a day (CITY_DAILY_CAP_USD)"); // or nobody knows which limit to raise
   expect(puts()).toHaveLength(0);
 });
