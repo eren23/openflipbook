@@ -29,6 +29,8 @@ from city.stand import Look, search
 
 MODEL, RESERVE = "anthropic/claude-sonnet-5.6", "0.10"  # one question usually costs 0.04 dollars
 MOST = 8  # questions for one place
+SMALL = 115  # pixels of the painting on the longer side. Below it a 3D model is mostly a lump
+BROKEN = 0.6  # a 3D model with less of both outlines in common is not the painted building
 GOOD = 0.8  # so much of both outlines must be the same
 NO_BUILDING = ("statue", "fountain", "garden")
 SURFACES = {
@@ -257,14 +259,18 @@ def moved(parts: list[dict], fit: Fit) -> list[dict]:
 
 # ---- the step
 def choose(plan: list, things: dict, marks: list) -> list[list[int]]:
-    """Which buildings are taken apart: those of one look together, on level ground, and the smallest ones first. The most striking one has a better model."""
+    """Which buildings are taken apart: those of one look together, on level ground, and the smallest ones first. A large one keeps its model unless that is broken, and the most striking one has a better model."""
+    same = {m["i"]: m["same"] for m in marks if m["service"] not in ("tripo", "meshy")}
 
-    def size(i: int) -> int:
+    def sides(i: int) -> tuple[int, int]:
         x0, y0, x1, y1 = things[str(i)]["box"]
-        return (x1 - x0) * (y1 - y0)
+        return x1 - x0, y1 - y0
+
+    def poor(i: int) -> bool:
+        return max(sides(i)) <= SMALL * K or same[i] < BROKEN
 
     out: dict[tuple, list[int]] = {}
-    for i in sorted((m["i"] for m in marks if m["service"] not in ("tripo", "meshy")), key=size):
+    for i in sorted(same, key=lambda i: math.prod(sides(i))):
         t, near = plan[i], things[str(i)].get("with", ())
         if (
             t["kind"] in ("landmark", "small building")
@@ -272,7 +278,7 @@ def choose(plan: list, things: dict, marks: list) -> list[list[int]]:
             and not any(plan[k]["kind"] == "hill" for k in near)
         ):
             out.setdefault((t["kind"], t["look"]), []).append(i)
-    return list(out.values())[:MOST]
+    return [equal for equal in out.values() if any(map(poor, equal))][:MOST]
 
 
 class Place:

@@ -108,7 +108,7 @@ for a larger copy of the painting, and the last step. Another picture needs all 
 | Houses | Finds the outline of each house and tree | SAM 3.1 |
 | Models | Makes a 3D model of each special building | SAM 3D, Tripo H3.5 |
 | Place | Finds the camera of the painter and puts all things where the picture shows them | None |
-| Take apart | Lists the walls, roofs, doors and windows of up to 8 small buildings. The page builds them from these parts | Claude Sonnet 5.6 |
+| Take apart | Lists the walls, roofs, doors and windows of up to 8 buildings that are small in the painting, or whose 3D model is far from the painted outline. The page builds them from these parts | Claude Sonnet 5.6 |
 | Build | Makes the ground, mountains, forests, streets, walls and houses, and packs the files | None |
 
 The page that shows the place is `apps/web/city-engine`. It has no code for a single place. It reads the files of the

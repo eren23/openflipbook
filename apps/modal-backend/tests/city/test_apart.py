@@ -309,10 +309,20 @@ def test_small_buildings_are_asked_for_first_and_equal_ones_once():
     size = {0: 90, 1: 50, 3: 20, 4: 24, 5: 12, 6: 40, **{7 + n: 41 + n for n in range(12)}, 19: 9}
     things = {str(i): {"box": [0, 0, s, s]} for i, s in size.items()}
     things["1"]["with"] = things["19"]["with"] = [2]
-    marks = [{"i": i, "service": "tripo" if i == 0 else "sam"} for i in size]
+    marks = [{"i": i, "service": "tripo" if i == 0 else "sam", "same": 0.9} for i in size]
     got = apart.choose(plan, things, marks)
     assert len(got) == apart.MOST and got[:3] == [[3, 4], [6], [7]]
     assert not {0, 1, 5, 19} & {i for same in got for i in same}
+
+
+def test_a_large_building_keeps_its_model_unless_it_is_broken():
+    """A 3D model of many painted pixels shows more than simple parts do, also when it does not fit well."""
+    looks = "hut", "market", "broken market", "tower", "tower"
+    pixels = (0.9, 100), (0.66, 200), (0.56, 210), (0.9, 100), (0.9, 130)
+    plan = [{"kind": "landmark", "look": v, "like": "hall", "name": ""} for v in looks]
+    things = {str(i): {"box": [0, 0, s * K, 40]} for i, (_, s) in enumerate(pixels)}
+    marks = [{"i": i, "service": "sam", "same": v} for i, (v, _) in enumerate(pixels)]
+    assert apart.choose(plan, things, marks) == [[0], [3, 4], [2]]
 
 
 class Answers:
@@ -343,7 +353,7 @@ def folder(tmp_path):
         "camera": {"camera": CAMERA},
         "plan": {"things": [thing]},
         "things": {"0": {"box": job["box"]}},
-        "marks": [{"i": 0, "service": "sam", "model": "old.glb", "q": list(q)}],
+        "marks": [{"i": 0, "service": "sam", "model": "old.glb", "q": list(q), "same": 0.9}],
     }
     for name, body in files.items():
         (tmp_path / f"{name}.json").write_text(json.dumps(body))

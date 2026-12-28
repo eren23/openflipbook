@@ -42,9 +42,10 @@ def landmarks(w: City, most: float = 2.1) -> tuple:
         models.append(
             {
                 "name": m["name"],
+                **({} if m["kit"] else {"file": m["key"] + ".glb"}),
                 "at": [round(q[0], 2), round(q[1], 2)],
                 "turn": round(q[2], 3),
-                **(m["kit"] or {"file": m["key"] + ".glb", **size}),
+                **(m["kit"] or size),
                 "foot": round(q[5], 2),
                 "r": round(float(r), 1),
                 "high": round(float(P[:, 1].max()), 1),
