@@ -2247,8 +2247,16 @@ async function body(m) {
   const box = new THREE.Box3().setFromObject(o),
     a = (m.turn * Math.PI) / 180,
     map = o.material.map;
-  if (!o.geometry.attributes._kind)
-    o.geometry.setAttribute("_kind", new THREE.BufferAttribute(new Uint8Array(o.geometry.attributes.position.count), 1)); // all of it is plain
+  if (!o.geometry.attributes._kind) {
+    const one = [0, ...[1, 3, 5].map((i) => parseInt((m.skin?.[4] ?? "#ffffff").slice(i, i + 2), 16))]; // all of it is plain, and its walls have one color
+    o.geometry.setAttribute(
+      "_kind",
+      new THREE.BufferAttribute(
+        Uint8Array.from({ length: 4 * o.geometry.attributes.position.count }, (_, i) => one[i % 4]),
+        4,
+      ),
+    );
+  }
   map.anisotropy = 8;
   const place = new THREE.Matrix4()
       .makeTranslation(m.at[0], m.foot - box.min.y * m.size * m.tall, m.at[1])
@@ -2266,7 +2274,6 @@ async function body(m) {
     usual: {
       value: new THREE.Vector2(...[m.skin?.[0] ?? "stone", m.skin?.[1] ?? "tiles"].map((k) => MEAN[k].reduce((s, v) => s + v / 3, 0))),
     },
-    own_: { value: new THREE.Vector3(...tint(m.skin?.[4] ?? "#ffffff")) },
   };
   const part = (clear, more, only = 0) => {
       const q = new THREE.Mesh(o.geometry, lit(G.MODEL_V, G.MODEL_F, { ...own, clear: { value: clear }, only: { value: only } }, more));
@@ -2276,7 +2283,8 @@ async function body(m) {
       scene.add(q);
       return q;
     },
-    leafy = o.geometry.attributes._kind.array.includes(6),
+    kinds = o.geometry.attributes._kind,
+    leafy = Array.from({ length: kinds.count }, (_, i) => kinds.getX(i)).includes(6),
     q = part(m.clear ? 1 : 0, leafy ? { side: THREE.DoubleSide } : {});
   if (leafy) q.customDepthMaterial = TWIGS;
   q.castShadow = q.receiveShadow = true;

@@ -22,6 +22,7 @@ from city.masks import K
 PER, MOST = 14.0, 2048  # points of a texture on each meter, and on each of its sides
 GAP = 2  # points around each face in the texture
 BEND = math.cos(math.radians(40))  # a round tower has no edges between its faces
+WALL = 0.45  # how far a wall can lean. The page has the same number (glsl.mjs)
 
 
 class Model(NamedTuple):
@@ -199,6 +200,16 @@ def inner(shown: np.ndarray) -> np.ndarray:
     return np.where(deep | ((shown >= 0) & thin[shown]), shown, -1)
 
 
+def usual(sheet: Sheet, which: np.ndarray, tex: np.ndarray, part: np.ndarray) -> np.ndarray:
+    """For each face the usual painted color of the walls of its part. The page gives a wall this color up close."""
+    out, wall = np.zeros((len(part), 3)), np.abs(sheet.out[:, 1]) < WALL
+    for p in np.unique(part):
+        mine = part == p
+        some = mine & wall if (mine & wall).any() else mine
+        out[mine] = np.median(tex[np.isin(which, np.flatnonzero(some))], 0)
+    return out.clip(0, 255).astype(np.uint8)
+
+
 def dress(
     cam: Any, q: np.ndarray, colors: np.ndarray, body: Body, face: np.ndarray, art: np.ndarray
 ) -> Model:
@@ -225,12 +236,13 @@ def dress(
         of,
         sheet,
         np.where((which >= 0)[..., None], paint.tex, np.median(paint.tex[which >= 0], 0)),
-        body.on,
+        np.column_stack([body.on, usual(sheet, which, paint.tex, body.part)]),
     )
 
 
 def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.ndarray) -> Model:
-    p, spots, kind = q.reshape(-1, 3), sheet.spots(), np.repeat(on, 4)
+    """on: for each face the number of its surface (wild.py) and the usual color of its walls."""
+    p, spots, kind = q.reshape(-1, 3), sheet.spots(), np.repeat(on, 4, 0)
     low, high = p.min(0), p.max(0)
     middle, half = (low + high) / 2, float((high - low).max() / 2)
     key = np.column_stack([np.repeat(of, 4), np.round(p, 2)])
@@ -239,7 +251,7 @@ def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.
     np.add.at(way, at.ravel(), np.repeat(sheet.out, 4, 0))
     way = way[at.ravel()]
     way /= np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None]
-    spot, crown = spots.reshape(-1, 2), on == wild.LEAVES
+    spot, crown = spots.reshape(-1, 2), on[:, 0] == wild.LEAVES
     if crown.any():
         cards, face, share = wild.twigs(q[crown])
         here = (
@@ -247,7 +259,7 @@ def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.
         )
         more = cards.reshape(-1, 3), *(np.repeat(a, 4, 0) for a in here)
         p, way, spot = (np.concatenate(two) for two in zip((p, way, spot), more, strict=True))
-        kind = np.append(kind, np.full(4 * len(cards), wild.TWIG))
+        kind = np.concatenate([kind, np.tile((wild.TWIG, 0, 0, 0), (4 * len(cards), 1))])
     mesh = {
         "P": ((p - middle) / half).astype(np.float32),
         "N": way / np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None],

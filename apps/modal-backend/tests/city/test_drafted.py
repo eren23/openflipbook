@@ -153,13 +153,26 @@ def test_the_lantern_of_a_tower_shines(folder, walk, place):
     j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
     at = j["meshes"][0]["primitives"][0]["attributes"]
     kind, p = (accessor(j, data, at[k]) for k in ("_KIND", "POSITION"))
-    lit = kind.ravel() == wild.LIGHT
-    assert set(kind.ravel()) == {0, wild.LIGHT, wild.WOOD}
+    kind = kind[:, 0]
+    lit = kind == wild.LIGHT
+    assert set(kind) == {0, wild.LIGHT, wild.WOOD}
     assert 0.5 < p[lit, 1].min() < p[lit, 1].max() < p[~lit, 1].max()
     lamps = {m["name"]: m["lamps"] for m in walk["models"] if "lamps" in m}
     assert lamps.keys() == {"Lantern Tower"}
     (x, up, z), mark = lamps["Lantern Tower"][0], place.marks[i]
     assert math.dist((x, z), mark["at"]) < 0.5 and 44 < up - mark["up"] < 50
+
+
+def test_each_wall_knows_the_usual_color_of_its_part(folder, place):
+    """Up close the page gives a wall one color. A white tower can be red above, and a brown hall can have green flags."""
+    q, colors, n = pictures.faces(place.things)
+    for i, m in enumerate(place.marks):
+        want = np.full((sum(n == i), 3), STONE) if m["name"] == "Leven Castle" else colors[n == i]
+        walls = np.abs(drawn.normals(q[n == i])[:, 1]) < 0.45
+        j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
+        got = accessor(j, data, j["meshes"][0]["primitives"][0]["attributes"]["_KIND"])[:, 1:]
+        share = got[: 4 * len(want) : 4][walls] / np.maximum(want[walls], 8)
+        assert (share.max(1) / share.min(1)).max() < 1.3, m["name"]
 
 
 def test_the_page_knows_the_doors_of_the_landmarks(folder):
@@ -179,13 +192,14 @@ def test_a_large_tree_has_real_leaves_in_the_painted_colors(folder, place):
     j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
     at, half = j["meshes"][0]["primitives"][0]["attributes"], place.marks[i]["high"] / 2
     kind, p, spot = (accessor(j, data, at[k]) for k in ("_KIND", "POSITION", "TEXCOORD_0"))
-    cards = np.flatnonzero(kind.ravel() == wild.TWIG).reshape(-1, 4)
+    kind = kind[:, 0]
+    cards = np.flatnonzero(kind == wild.TWIG).reshape(-1, 4)
     assert 200 < len(cards) < 1000 and (np.diff(cards, axis=1) == 1).all() and cards[0, 0] % 4 == 0
     assert (spot[cards] == spot[cards][:, :1]).all(), "one card has one color"
-    crown = p[kind.ravel() == wild.LEAVES] * half
+    crown = p[kind == wild.LEAVES] * half
     far = np.linalg.norm(p[cards].mean(1)[:, None] * half - crown[None], axis=2).min(1)
     assert far.max() < 1.5
-    trunk = p[kind.ravel() == wild.WOOD]
+    trunk = p[kind == wild.WOOD]
     assert p[cards][..., 1].min() > trunk[:, 1].min() + 0.2, "they do not lie on the ground"
 
 

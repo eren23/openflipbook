@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, onDeck } from "./rules.mjs";
 import { places } from "./places.mjs";
+import { rooms } from "./inside.mjs";
 import { slopes } from "./floors.mjs";
 import { drawBlock, drawHouse, L as L_, mesher, OWN, undyed } from "./mesh.mjs";
 import { gunzipSync } from "node:zlib";
@@ -295,6 +296,22 @@ test("a building that came as parts stands at its place, and nobody walks throug
   got[0].draw(M);
   assert.ok(Math.abs(M.peak() - L.height(x, z) - 4) < 0.01, "its foot can lie below the ground");
 });
+test("a small dome hall keeps a ceiling around its skylight", () => {
+  for (const [w, d] of [
+    [6.5, 9],
+    [26, 26],
+  ]) {
+    const h = chamber(
+        { at: [0, 0], a: 0, y: 0, w: 1.2, high: 2.4, leaf: "#5a4030", room: { at: [-d / 2, 0], w, d, h: 5 } },
+        { hall: "dome hall", name: "Old Mound" },
+        () => 0,
+      ),
+      [F] = rooms(h, [false, false, false]).floors,
+      [u0, u1, v0, v1] = F.sky;
+    assert.ok(u1 - u0 <= 0.61 * h.f && v1 - v0 <= 0.61 * h.d && u1 - u0 > 2, `${h.f} m wide: ${u1 - u0}`);
+  }
+});
+
 test("a door of a 3D model opens into the block behind it", () => {
   const [x, z] = city.models[0].at,
     door = {

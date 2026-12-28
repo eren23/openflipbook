@@ -6,7 +6,7 @@ import math
 import numpy as np
 from PIL import Image
 
-from city import fit, slim
+from city import build, fit, slim
 
 
 def test_a_torn_foot_becomes_level_and_what_floats_stays():
@@ -60,3 +60,19 @@ def test_a_small_file_keeps_the_colors(tmp_path):
     (tmp_path / "small.glb").write_bytes(slim.write(slim.compact(mesh), file.getvalue()))
     _, _, color = fit.load(tmp_path / "small.glb")
     assert color.tolist() == [[250, 0, 0], [0, 0, 250], [0, 0, 250]]
+
+
+def test_the_usual_color_of_the_walls_counts_meters_and_not_triangles(tmp_path):
+    """A large brown wall is two triangles. The small green flag before it has thirty."""
+    wall = np.array([[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 0, 0], [10, 10, 0], [0, 10, 0]])
+    flag = np.array([[[x, 0, 1], [x + 0.1, 0, 1], [x, 0.1, 1]] for x in range(30)]).reshape(-1, 3)
+    points = np.concatenate([wall, flag]).astype(np.float32)
+    corners = np.arange(len(points), dtype=np.uint32)
+    places = np.where(corners[:, None] < 6, (0.2, 0.5), (0.8, 0.5)).astype(np.float32)
+    picture = Image.new("RGB", (64, 64), (140, 90, 50))
+    picture.paste((40, 125, 80), (32, 0, 64, 64))
+    file = io.BytesIO()
+    picture.save(file, "PNG")
+    mesh = {"P": points, "N": slim.normals(points, corners), "T": places, "X": corners}
+    (tmp_path / "hall.glb").write_bytes(slim.write(mesh, file.getvalue()))
+    assert build.walls_turn(tmp_path / "hall.glb", 0)[1] == "#8c5a32"
