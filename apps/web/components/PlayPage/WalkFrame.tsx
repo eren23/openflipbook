@@ -142,7 +142,7 @@ export function WalkFrame({ src, title, back, paint }: { src: string; title: str
   return (
     <>
       <iframe key={turn} ref={frame} src={src} title={title} allow="fullscreen" className="h-full w-full border-0" />
-      <div className="absolute left-2 top-2 flex flex-wrap items-center gap-2">
+      <div className="absolute left-2 top-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <a href={back} className={BUTTON}>Back to the picture</a>
         {paint && <Paint frame={frame} ready={ready} offer={paint} reopen={reopen} />}
       </div>
