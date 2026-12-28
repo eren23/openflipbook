@@ -360,11 +360,15 @@ export function places(city, land) {
         );
     });
   } // stairs in a garden
-  for (const t of city.things ?? []) {
-    const o = landmark({ ...t, name: t.name ?? t.kind }, ...[t.at[0], H(...t.at), t.at[1]], t.a, city.colors),
-      e = add(t.name ?? t.kind, ...t.at, Math.hypot(...t.size) / 2 + 4, o.draw, o.solids);
-    Object.assign(e, { lamps: o.lamps, smoke: o.smoke, kind: t.kind });
-  } // small things without a name on the map
+  const made = (city.models ?? [])
+    .filter((m) => m.parts)
+    .map((m) => ({ size: [m.r, m.r, m.high].map((v) => 1.4 * v), a: Math.PI / 2, ...m })); // painted buildings that somebody took apart. a: x to the right, z to the painter
+  for (const t of [...(city.things ?? []), ...made]) {
+    const p = { ...t, name: t.name ?? t.kind, painted: !!city.painting },
+      o = landmark(p, t.at[0], H(...t.at) + (t.foot ?? 0), t.at[1], t.a, city.colors),
+      e = add(p.name, ...t.at, Math.hypot(...t.size) / 2 + 4, o.draw, o.solids);
+    Object.assign(e, { lamps: o.lamps, smoke: o.smoke, kind: t.kind ?? o.kind });
+  } // and small things without a name on the map
   // ---- quays: stone down to the water, and a row of stones on the edge
   if (!city.scene?.beach)
     for (const q of city.water) {

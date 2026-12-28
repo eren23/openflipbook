@@ -225,6 +225,7 @@ export const MEAN = {
   earth: [0.161, 0.102, 0.051],
   grass: [0.141, 0.165, 0.036],
   field: [0.375, 0.248, 0.054],
+  straw: [0.282, 0.188, 0.066],
 };
 const linear = (v) => {
   const a = v / 255;
