@@ -31,7 +31,7 @@ import { clock, light, SKIES, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { FLAT, floors, slopes } from "./floors.mjs";
-import { ahead, facing, inWay, LEAST, lookout, shown } from "./landing.mjs";
+import { ahead, facing, inWay, LEAST, lookout, shown, whole } from "./landing.mjs";
 import { apart, fit, groups, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, tell, unzip } from "./files.js";
@@ -1180,12 +1180,13 @@ function front(m) {
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !free(x, z)) continue;
       const lost = Math.max(0, m.high - land.height(x, z) - EYE - d * Math.tan(UP + half())); // metres of its top that you cannot see
-      const near = LEAST - ahead(free, x, z, -a); // right before its wall you see only the wall
+      const near = LEAST - ahead(free, x, z, -a), // right before its wall you see only the wall
+        within = Math.max(0, m.r - d); // in its gate or its yard you do not see it either
       const w =
-        (1 - overRoofs(x, z, m, cx + Math.sin(a) * m.r * 0.7, cz + Math.cos(a) * m.r * 0.7)) * 150 +
+        (1 - whole((tx, tz) => overRoofs(x, z, m, tx, tz), x, z, m)) * 150 +
         Math.abs(d - far) +
         Math.abs(a) * 26 +
-        lost * 3 +
+        (lost + within) * 3 +
         near * 6;
       if (w < low) {
         low = w;

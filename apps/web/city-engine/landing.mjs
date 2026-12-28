@@ -21,6 +21,13 @@ export function shown(between, far, high) {
   return Math.max(0, 1 - hidden / high);
 }
 
+// How much of a landmark you see from (x, z): the mean of its left side, its middle and its right side. see: the same for one point
+export function whole(see, x, z, { at: [cx, cz], r }) {
+  const a = Math.atan2(x - cx, z - cz),
+    [s, c] = [Math.sin(a) * r, Math.cos(a) * r];
+  return [-0.6, 0, 0.6].reduce((sum, u) => sum + see(cx + s * 0.7 + c * u, cz + c * 0.7 - s * u), 0) / 3;
+}
+
 // The landmark that stands on a point. shut: nobody can walk there, so each part of its circle counts. Elsewhere only its middle does
 export function inWay(bodies, shut, x, z) {
   const near = (b) => Math.hypot(x - b.at[0], z - b.at[1]) / b.r;

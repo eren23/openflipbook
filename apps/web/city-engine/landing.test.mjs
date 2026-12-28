@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, facing, inWay, lookout, shown } from "./landing.mjs";
+import { ahead, facing, inWay, lookout, shown, whole } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -36,6 +36,16 @@ test("the end of a long hall stands in the way too, the open ground beside it do
   assert.equal(inWay([tower, hall], true, 18, 0), tower, "what stands at the foot of the tower is the tower");
   const hut = { at: [0, 26], r: 5 };
   assert.equal(inWay([hut, hall], true, 0, 21), hall, "the wall of the hall right before a hut is no part of the hut");
+});
+test("a house before one half of a landmark hides a part of it", () => {
+  const m = { at: [10, 0], r: 10 };
+  assert.equal(
+    whole(() => 1, 10, 40, m),
+    1,
+  );
+  const west = (x) => (x < 9 ? 0 : 1); // a house before its west side
+  assert.ok(Math.abs(whole(west, 10, 40, m) - 2 / 3) < 1e-9);
+  assert.equal(whole(west, -40, 0, m), 0, "from the west you see nothing");
 });
 test("right at a wall there is little free ground ahead", () => {
   const wall = (x, z) => z > -2;
