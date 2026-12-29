@@ -51,6 +51,7 @@ export const ACTS = {
   work: { say: "is at work", right: "work", left: "work", head: "work" },
   sell: { say: "is selling", right: "talk", left: "rest", head: "talk" },
   buy: { say: "is shopping", right: "out", head: "work" },
+  browse: { say: "is shopping", inside: "counter|table|shelf|desk pew|bench|chair", right: "out", head: "work" }, // the same in a hall
   dig: { say: "is at work", legs: "kneel", right: "work", left: "work", head: "work" },
   sweep: { say: "is sweeping", gear: ["broom"], roam: [2.2, 0.22] },
   play: { say: "is playing", roam: [4, 2.1] },
@@ -307,7 +308,7 @@ const GUESTS = {
   square: "talk",
   market: "buy",
 };
-const INDOORS = { work: "build", sit: "stroll", dig: "stroll", talk: "stroll" }; // what these become at a place that has a hall
+const INDOORS = { work: "build", sit: "stroll", dig: "stroll", talk: "stroll", sell: "serve", buy: "browse" }; // what these become at a place that has a hall
 export const NAMES = {
   // of nobody in particular
   first:

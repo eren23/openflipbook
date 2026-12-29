@@ -62,13 +62,24 @@ test("people in a hot, dry land wear long robes and a cloth on the head", () => 
   assert.equal(share({ ...city.scene, dry: 1 }, ["brim", "cap", "vane"]), 0);
   assert.ok(share({ ...city.scene, dry: 0 }, ["brim", "cap"]) > 0.1);
 });
-test("people go into the hall of a 3D model", () => {
+const withHall = (kind) => {
+  // the town with a hall, and the place in front of it
   const { a, x, z, d } = homes[0],
     room = { at: [x, z], w: 14, d: 12, h: 8 },
-    hall = chamber({ at: global(homes[0], 0, d / 2), a, y: L.height(x, z), w: 2, high: 3, room }, { name: "Reed Hall", hall: "temple" }),
+    hall = chamber({ at: global(homes[0], 0, d / 2), a, y: L.height(x, z), w: 2, high: 3, room }, { name: "Reed Hall", hall: kind }),
     A = life(city, [...homes, hall], { table: city.life });
-  assert.deepEqual(A.places.find((q) => q.name === "Reed Hall")?.tags, ["temple"]);
+  return { A, hall, place: A.places.find((q) => q.name === "Reed Hall") };
+};
+test("people go into the hall of a 3D model", () => {
+  const { A, hall, place } = withHall("temple");
+  assert.deepEqual(place.tags, ["temple"]);
   assert.ok(A.guests.get(hall)?.size > 3);
+});
+test("people buy and sell inside a market hall, not in a row before its door", () => {
+  const { A, place } = withHall("market hall"),
+    acts = A.people.flatMap((p) => p.day.filter((e) => e.q === place).map((e) => e.act));
+  assert.ok(acts.length > 20, "people come here");
+  assert.deepEqual([...new Set(acts)].filter((act) => /sell|buy/.test(act) && !ACTS[act].inside), []);
 });
 test("where something is built on the yard before a shop, people wait on the street beside it", () => {
   const shop = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")),
