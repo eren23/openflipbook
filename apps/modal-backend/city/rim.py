@@ -190,6 +190,11 @@ def frame(w: City, inset: float) -> Polygon:
     return Polygon(w.cam.ground(c[:, 0], c[:, 1])[:, [0, 2]])
 
 
+def sway(s: np.ndarray, seed: float = 1.0) -> np.ndarray:
+    """How far a river or a coast swings to the side, s metres behind the edge of the painting."""
+    return 60 * np.sin(np.maximum(s, 0) / 330 * seed) * np.clip(s / 400, 0, 1)
+
+
 def flow(
     water: Any, a: Polygon, b: Polygon, usual: float, far: float = 3200.0, seed: float = 1.0
 ) -> list:
@@ -216,11 +221,7 @@ def flow(
         e = np.array(piece.coords)
         wide = float(np.ptp((e - c) @ n))
         s = np.concatenate([np.arange(-6, 240, 12), np.arange(240, far, 45)])
-        mid = (
-            c
-            + s[:, None] * d
-            + n * (60 * np.sin(np.maximum(s, 0) / 330 * seed) * np.clip(s / 400, 0, 1))[:, None]
-        )
+        mid = c + s[:, None] * d + n * sway(s, seed)[:, None]
         half = usual * 0.55 + (wide / 2 - usual * 0.55) * np.clip(1 - s / 170, 0, 1)
         out.append(
             Polygon([*(mid + n * half[:, None]), *(mid - n * half[:, None])[::-1]]).buffer(0)
@@ -228,9 +229,9 @@ def flow(
     return out
 
 
-def beyond(w: City, water: Any, usual: float, kind: str) -> Any:
-    """The water of the painting and what follows behind its edge: a river goes on as a river, a sea fills everything outside."""
-    a, b = frame(w, 0.13), frame(w, 0.045)
+def beyond(w: City, water: Any, usual: float, kind: str, sheet: Any = None) -> Any:
+    """The water of the painting and what follows behind its edge: a river goes on as a river, a sea fills everything outside. sheet: the land that a plan shows. It is more than the painting."""
+    a, b = (sheet.buffer(-60), sheet.buffer(-2)) if sheet else (frame(w, 0.13), frame(w, 0.045))
     if kind == "river":
         return unary_union([water, *flow(water, a, b, usual)])
     side = unary_union(
@@ -243,15 +244,19 @@ def beyond(w: City, water: Any, usual: float, kind: str) -> Any:
         ]
     )
     m, out = np.array(b.centroid.coords[0]), [water]
+    s = np.array([*range(0, 1000, 20), *range(1000, 2000, 80), 5200.0])
+    bays = sway(s) + (26 * np.sin(s / 75) + 9 * np.sin(s / 27)) * np.clip(s / 200, 0, 1)
+
+    def shore(p: np.ndarray) -> np.ndarray:
+        """From the edge of the painting outwards, in bays."""
+        u = (p - m) / np.linalg.norm(p - m)
+        return p + s[:, None] * u + bays[:, None] * np.array([-u[1], u[0]])
+
     c = np.array(b.exterior.segmentize(6).coords)
     for p, q in pairwise(
         c
     ):  # each short piece of the edge that is water gets a wedge of sea behind it
         if side.contains(Point((p + q) / 2)):
-            u, v = ((e - m) / np.linalg.norm(e - m) for e in (p, q))
-            out.append(
-                Polygon(
-                    [m + (p - m) * 0.97, m + (q - m) * 0.97, q + v * 5200, p + u * 5200]
-                ).buffer(0.05)
-            )
+            wedge = [m + (p - m) * 0.97, m + (q - m) * 0.97, *shore(q), *shore(p)[::-1]]
+            out.append(Polygon(wedge).buffer(0.05, join_style="mitre"))
     return unary_union(out)

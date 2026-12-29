@@ -1,4 +1,5 @@
 // Floors above the ground and places that are closed, read from a picture: red is the height in steps (green up to 127 is its high part), green above 127 says closed, blue above 127 says that it is a hill and no landmark, below it 64 that a visitor may arrive on this wild ground, and 32 that snow lies here. No drawing here.
+import { ease } from "./rules.mjs";
 const TALL = 0.9,
   STEEP = 1.35, // you climb stairs of 0.6 m on each 0.5 m, and no wall
   SIDE = 0.3; // metres from your middle to your shoulder: nobody walks with an arm in a wall
@@ -41,13 +42,13 @@ export function floors(info, data, wide) {
   };
   const snow = (x, z) => {
     let n = 0;
-    for (let k = 0; k < 25; k++) {
-      const i = Math.floor((x - 12 + 6 * (k % 5) - info.x) / info.cell),
-        j = Math.floor((z - 12 + 6 * Math.floor(k / 5) - info.z) / info.cell);
+    for (let k = 0; k < 49; k++) {
+      const i = Math.floor((x - 39 + 13 * (k % 7) - info.x) / info.cell),
+        j = Math.floor((z - 39 + 13 * Math.floor(k / 7) - info.z) / info.cell);
       n += on(i, j) && (data[put(i, j) + 2] & 160) === 32;
     }
-    return n / 25;
-  }; // how much of the ground around you is snow
+    return ease(0.05, 0.3, n / 49);
+  }; // does it snow here? 1 as soon as a third of the land around you is white
   const wall = (x, z) => {
     const y = up(x, z);
     let m = 0;

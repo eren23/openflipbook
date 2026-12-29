@@ -334,7 +334,7 @@ class Drafted(Build):
         wide = [float(v["wide"]) for v in p.plan["waters"] if v["kind"] == "river"]
         self.wide = max(wide, default=30.0)
         got = [
-            rim.beyond(w, shape.intersection(self.land), usual, kind)
+            rim.beyond(w, shape, usual, kind, p.sheet)
             for shape, usual, kind in ((p.still, 30.0, "sea"), (p.rivers, self.wide, "river"))
             if not shape.is_empty
         ]

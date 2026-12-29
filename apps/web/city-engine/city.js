@@ -18,6 +18,7 @@ import {
   plotter,
   WATER,
   ease,
+  REACH,
 } from "./rules.mjs";
 import { drawBlock, drawHouse, L, LEAFY, mat, mesher, OWN, PALE, tree, TREES } from "./mesh.mjs";
 import { places as makePlaces } from "./places.mjs";
@@ -58,7 +59,6 @@ function sign() {
 }
 const NEAR = 46,
   MID = 290,
-  FAR = 950,
   S = 64,
   BIG = 128,
   EYE = 1.66,
@@ -262,6 +262,7 @@ function hour(dt, jump = false) {
   U.fall.value = air.now[1];
   U.snow.value = air.snow;
   U.rain.value = air.now[1] * (1 - air.snow); // what makes the ground wet
+  for (const n of ["top", "hor", "low", "amb"]) U[n].value.multiplyScalar(1 + 0.5 * air.now[1] * air.snow); // white land lights the clouds from below
   renderer.toneMappingExposure = U.bright.value = q.bright;
   if (rain) rain.visible = air.now[1] > 0.02;
   U.later.value = +(Math.abs(air.T - painted()[0]) > 0.01 || Math.max(...air.now) > 0.01);
@@ -464,13 +465,15 @@ function shape(q, x, z, material = SOLID, o = {}) {
   return m;
 }
 function dirt(cx, cz) {
-  // one square of ground, a point every 8 m, every 4 m on a mountain and at a beach, and every 2 m at a wild bank
+  // one square of ground, a point every 8 m, every 4 m on a mountain and at a beach, and every 2 m at a wild bank and at a narrow stream
   const x0 = cx * BIG,
     z0 = cz * BIG,
     some = (f) => Array.from({ length: 324 }, (_, i) => f(x0 + ((i % 18) - 0.5) * 8, z0 + (Math.floor(i / 18) - 0.5) * 8)).some(Boolean),
+    wet = (r) => some((x, z) => land.river(x, z) < r),
     m_ = city.scene.beach
       ? 32
-      : some((x, z) => land.outside(x, z) < 8 && Math.abs(land.river(x, z)) < 10 && land.quay(x, z) < 1)
+      : some((x, z) => land.outside(x, z) < 8 && Math.abs(land.river(x, z)) < 10 && land.quay(x, z) < 1) ||
+          (land.river(x0 + BIG / 2, z0 + BIG / 2) < 0.75 * BIG && wet(5) && !wet(-8))
         ? 64
         : some((x, z) => land.rise(x, z) > 0.2)
           ? 32
@@ -765,12 +768,12 @@ let job = null,
   last = { x: 1e9, z: 1e9 };
 function survey() {
   // what is missing around you
-  for (let i = Math.floor((me.x - FAR) / BIG); i <= Math.floor((me.x + FAR) / BIG); i++)
-    for (let j = Math.floor((me.z - FAR) / BIG); j <= Math.floor((me.z + FAR) / BIG); j++) {
+  for (let i = Math.floor((me.x - REACH) / BIG); i <= Math.floor((me.x + REACH) / BIG); i++)
+    for (let j = Math.floor((me.z - REACH) / BIG); j <= Math.floor((me.z + REACH) / BIG); j++) {
       const x = i * BIG,
         z = j * BIG,
         k = id(x + 1, z + 1, BIG);
-      if (!cells.has(k) && Math.hypot(x + 64 - me.x, z + 64 - me.z) < FAR && land.outside(x + 64, z + 64) > -110) {
+      if (!cells.has(k) && Math.hypot(x + 64 - me.x, z + 64 - me.z) < REACH && land.outside(x + 64, z + 64) > -110) {
         const c = newCell(x + 1, z + 1, BIG);
         c.key = k;
         c.empty = true;
@@ -781,7 +784,7 @@ function survey() {
     const dx = Math.max(c.x - me.x, 0, me.x - c.x - c.S),
       dz = Math.max(c.z - me.z, 0, me.z - c.z - c.S);
     c.d = Math.hypot(dx, dz);
-    if (c.S === BIG && c.d > FAR + 200) {
+    if (c.S === BIG && c.d > REACH + 200) {
       if (job?.c === c || c.mesh.some(fading)) continue;
       c.mesh.forEach(drop);
       cells.delete(k);
@@ -797,7 +800,7 @@ function survey() {
       if (c.mesh[l] && c.d > e && c.show !== l && !fading(c.mesh[l])) c.mesh[l] = drop(c.mesh[l]);
   }
   for (const [k, g] of grounds)
-    if (Math.hypot(g.position.x + 64 - me.x, g.position.z + 64 - me.z) > FAR + 260) {
+    if (Math.hypot(g.position.x + 64 - me.x, g.position.z + 64 - me.z) > REACH + 260) {
       scene.remove(g);
       g.geometry.dispose();
       grounds.delete(k);
@@ -809,7 +812,7 @@ function next() {
     score = 1e9;
   for (const c of cells.values())
     if (c.empty || c.mesh[c.want] === null) {
-      const s = c.d + (c.show < 0 ? 0 : 60) + (c.d > FAR ? 1e6 : 0);
+      const s = c.d + (c.show < 0 ? 0 : 60) + (c.d > REACH ? 1e6 : 0);
       if (s < score) {
         score = s;
         best = c;
@@ -818,14 +821,14 @@ function next() {
   return best;
 }
 function* ground() {
-  for (let r = 0; r <= Math.ceil(FAR / BIG) + 1; r++)
+  for (let r = 0; r <= Math.ceil(REACH / BIG) + 1; r++)
     for (let i = -r; i <= r; i++)
       for (let j = -r; j <= r; j++) {
         if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
         const a = Math.floor(me.x / BIG) + i,
           b = Math.floor(me.z / BIG) + j,
           k = a + ":" + b;
-        if (grounds.has(k) || Math.hypot((a + 0.5) * BIG - me.x, (b + 0.5) * BIG - me.z) > FAR + 120) continue;
+        if (grounds.has(k) || Math.hypot((a + 0.5) * BIG - me.x, (b + 0.5) * BIG - me.z) > REACH + 120) continue;
         grounds.set(k, dirt(a, b));
         yield;
       }
@@ -2646,7 +2649,7 @@ async function start() {
     for (const k of folk.prepare(air.T)) await say(0.26 + 0.06 * k);
   }
   {
-    const n = 2600,
+    const n = 7000,
       g = new THREE.InstancedBufferGeometry(),
       a = new Float32Array(n * 4),
       d = dice(1, 2, 3);

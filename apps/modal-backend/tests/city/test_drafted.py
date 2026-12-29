@@ -171,6 +171,20 @@ def test_the_shore_is_where_the_painter_drew_it(walk, place):
     assert place.water.boundary.distance(shapely.points(shore)).max() < 1, "the town stays dry"
 
 
+def test_the_sea_goes_as_far_as_the_plan_has_it(walk, place):
+    """The builder cut it where the painting ends and guessed the rest. Land lay in the sea, in the color of the sea."""
+    water = shapely.symmetric_difference_all([Polygon(q) for q in walk["water"]])
+    edge, (west, north, east, south) = Polygon(walk["edge"]).buffer(10), place.sheet.bounds
+    behind = 0
+    for z in np.linspace(north + 20, south - 20, 40):
+        shore = Point(place.still.intersection(LineString([(west, z), (east, z)])).bounds[0], z)
+        if not edge.contains(shore) and place.rivers.distance(shore) > 30:
+            behind += 1
+            assert water.contains(Point(shore.x + 12, z)), f"the sea at {shore}"
+            assert not water.contains(Point(shore.x - 12, z)), f"the land beside {shore}"
+    assert behind > 12
+
+
 def test_no_tree_stands_in_the_painted_water(walk):
     water = shapely.symmetric_difference_all([Polygon(q) for q in walk["water"]])
     trees = [(t[0] / 10, t[1] / 10) for t in walk["trees"]]

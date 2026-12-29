@@ -201,6 +201,26 @@ def test_the_wall_and_the_water_at_the_edge():
     )
 
 
+def test_a_coast_goes_on_in_bays_behind_the_painting():
+    w = SimpleNamespace(
+        inner=(0, 0, 400, 300),
+        cam=SimpleNamespace(ground=lambda x, y: np.column_stack([x - 200, 0 * x, y - 150])),
+    )
+    got = rim.beyond(w, box(-200, -150, 0, 150), 20, "sea")  # the left half is the sea
+    assert got.geom_type == "Polygon" and not got.interiors, "one sea without a gap"
+    assert got.contains(Point(-900, -700)) and not got.contains(Point(900, -700))
+    shore = np.array(
+        [
+            got.intersection(LineString([(-500, -z), (500, -z)])).bounds[2]
+            for z in range(150, 1000, 10)
+        ]
+    )
+    assert abs(shore[0]) < 8, "it begins where the painted coast ends"
+    assert np.abs(np.diff(shore)).max() < 15, "no step in it"
+    straight = np.linspace(shore[0], shore[-1], len(shore))
+    assert np.abs(shore - straight).max() > 20, "a straight line is no coast"
+
+
 def _block(x0, x1, y0, y1, z0, z1):
     v = np.array(
         [(x, y, z) for y in (y0, y1) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))], float

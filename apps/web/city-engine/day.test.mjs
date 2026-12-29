@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { light, SKIES, turned } from "./day.mjs";
+import { HIDDEN } from "./glsl.mjs";
+import { REACH } from "./rules.mjs";
 
 test("at the hour of the painting the sun shines from where the painter has it, and it keeps its path", () => {
   const painter = [-0.62, 0.66, 0.42],
@@ -19,4 +21,13 @@ test("in clear air a house 300 m away keeps its colors, in rain it grows pale, a
   for (const T of [9, 12, 15, 17, 23]) assert.ok(left(SKIES.clear, T) > 0.8, `${T} h: ${left(SKIES.clear, T)}`);
   assert.ok(left(SKIES.rain) > 0.4 && left(SKIES.rain) < 0.7, `rain: ${left(SKIES.rain)}`);
   assert.ok(left(SKIES.smog) < 0.4, `smog: ${left(SKIES.smog)}`);
+});
+test("the haze closes before the land ends, and the middle of the view stays clear", () => {
+  const hidden = new Function("haze", "l", "high", "k", `const { abs, exp, pow } = Math; return ${HIDDEN};`), // the words that the drawing program has, too
+    at = (l, T, high = 1.7) => hidden(light(T).haze, l, high, 0);
+  for (const T of [0, 6, 9, 12.5, 15, 17, 19]) {
+    for (const high of [1.7, 90]) assert.ok(at(REACH, T, high) > 0.97, `${T} h, ${high} m high: ${at(REACH, T, high)} at the end of the land`);
+    assert.ok(at(450, T, 90) < 0.3, `${T} h: ${at(450, T, 90)} at 450 m`);
+  }
+  assert.equal(hidden(0, REACH, 90, 0), 0, "the view of the painter has no haze");
 });

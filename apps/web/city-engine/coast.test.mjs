@@ -77,6 +77,25 @@ test("a wild bank goes down into the water by itself", () => {
   }
   assert.equal(name(river(), "Quay").length, 0);
 });
+test("a river keeps its bends far outside the map", () => {
+  const middle = (z) => 100 + 60 * Math.sin((Math.abs(z) - 200) / 150),
+    far_ = Array.from({ length: 24 }, (_, i) => 200 + i * 25),
+    all = [...far_.map((z) => -z).reverse(), ...Array.from({ length: 1599 }, (_, i) => (i - 799) / 4), ...far_], // many points in the painting, few behind it
+    shore = (side) => all.map((z) => [(Math.abs(z) < 200 ? 100 : middle(z)) + side * 14, z]),
+    L = land(river({ water: [[...shore(1), ...shore(-1).reverse()]] }));
+  for (let z = 280; z < 700; z += 20) {
+    assert.ok(L.river(middle(z), z) < -3, `the middle of the river at z = ${z}: ${L.river(middle(z), z)}`);
+    assert.ok(L.river(middle(z) + 40, z) > 5, `the meadow beside it at z = ${z}: ${L.river(middle(z) + 40, z)}`);
+  }
+});
+test("a narrow stream outside the wall has water on its whole way", () => {
+  const line = Array.from({ length: 120 }, (_, i) => [i * 3 - 180, 170 + 14 * Math.sin(i / 9)]),
+    L = land(island({ scene: {}, edge: square(120), water: [[...line.map(([x, z]) => [x, z - 3]), ...line.map(([x, z]) => [x, z + 3]).reverse()]] }));
+  for (const [x, z] of line.slice(5, -5)) {
+    assert.ok(L.river(x, z) < -1.5, `at x = ${x}: ${L.river(x, z)}`);
+    assert.ok(L.height(x, z) < WATER, `the bed of the stream at x = ${x}: ${L.height(x, z)}`);
+  }
+});
 test("a mountain at the water ends as a cliff, and nobody looks below the ground", () => {
   const L = land(river(), () => 12);
   assert.ok(L.height(90, 0) < WATER + 0.35, "the shore: " + L.height(90, 0));

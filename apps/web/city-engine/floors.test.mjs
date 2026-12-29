@@ -46,17 +46,20 @@ test("a visitor may arrive in the forest, and a hill is no forest", () => {
   assert.ok(f.made(1.5, 0.5) && !f.wild(1.5, 0.5));
   assert.ok(!f.wild(2.5, 0.5) && !f.wild(-9, 0));
 });
-test("it snows where snow lies around you, and in a green valley it rains", () => {
+test("near white land all of it falls as snow, and in a green valley it rains", () => {
   const wide = 100,
-    d = new Uint8Array(wide * wide * 3);
-  for (let i = 0; i < wide * wide; i++) d[i * 3 + 2] = i % wide < 50 ? 32 : 64; // snow up to x = 50, then wild land
-  const f = floors({ x: 0, z: 0, cell: 1, step: 0.1 }, d, wide);
-  assert.equal(f.snow(25, 50), 1);
-  assert.equal(f.snow(80, 50), 0);
-  assert.ok(f.snow(50, 50) > 0.3 && f.snow(50, 50) < 0.7, "half of it at the edge");
-  assert.ok(!f.wild(25, 50) && !f.made(25, 50));
+    d = new Uint8Array(wide * wide * 3),
+    white = (share) => {
+      for (let i = 0; i < wide * wide; i++) d[i * 3 + 2] = i % wide < 50 && (i * 7) % 10 < share * 10 ? 32 : 64; // up to x = 150 a part of the land is white, the rest is wild
+      return floors({ x: 0, z: 0, cell: 3, step: 0.1 }, d, wide);
+    };
+  for (const share of [1, 0.5]) assert.equal(white(share).snow(75, 150), 1, `${share * 100} % of the land is white: rocks and paths lie between the snow, and still no rain falls`);
+  const f = white(1);
+  assert.equal(f.snow(240, 150), 0);
+  assert.ok(f.snow(178, 150) > 0.1 && f.snow(178, 150) < 0.9, "both of them where the snow ends: " + f.snow(178, 150));
+  assert.ok(!f.wild(75, 150) && !f.made(75, 150));
   d.fill(255);
-  assert.equal(f.snow(25, 50), 0, "a garden from before");
+  assert.equal(f.snow(75, 150), 0, "a garden from before");
   assert.equal(FLAT.snow(0, 0), 0);
 });
 test("the map of heights gives the ground between its numbers, and nothing outside", () => {
