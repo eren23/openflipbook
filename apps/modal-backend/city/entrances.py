@@ -22,16 +22,31 @@ def _in_arch(p: dict) -> dict:
     return {**p, "form": "door", "color": hexa(forms.DOOR), "at": at, "size": size}
 
 
-def _on_stairs(door: dict, parts: list[dict]) -> dict:
+def _on_stairs(door: dict, stairs: list[dict]) -> dict:
     """A door stands at the upper end of the stairs before it."""
     before = np.add(door["at"], 0.4 * kit.front(door["turn"]))
-    tops = [kit.top(s) for s in parts if s["form"] == "steps" and kit.within(s, before)]
-    return {**door, "up": max([door["up"], *tops])}
+    return {**door, "up": max([door["up"], *(kit.top(s) for s in stairs if kit.within(s, before))])}
+
+
+def _landing(stairs: dict, doors: list[dict]) -> dict | None:
+    """The floor from the last step to the door behind it. Columns can stand on the way."""
+    (w, d, h), out = stairs["size"], kit.front(stairs["turn"])
+    for door in doors:
+        far = np.subtract(door["at"], stairs["at"])
+        gap, aside = -(far @ out) - d / 2, abs(far @ (-out[1], out[0]))
+        if 0 < gap < DEEP and aside < w / 2 and kit.front(door["turn"]) @ out > 0.9:
+            at = kit.beside(stairs, 0, (d + gap) / 2)
+            return {**stairs, "form": "box", "at": at, "size": [w, gap, h]}
+    return None
+
+
+def _steps(parts: list[dict]) -> list[dict]:
+    return [p for p in parts if p["form"] == "steps"]
 
 
 def _behind(arch: dict, parts: list[dict], sides: list[kit.Wall]) -> dict | None:
     """The door on the wall behind an arch. A free arch has none."""
-    door = _on_stairs(_in_arch(arch), parts)
+    door = _on_stairs(_in_arch(arch), _steps(parts))
     wall = kit.carrier(door, parts, sides)
     if wall is None or abs(kit.off(door, wall)[0]) > kit.REACH:
         return None
@@ -46,11 +61,12 @@ def hung(parts: list[dict]) -> list[dict]:
     parts = [{**p, "size": forms.size(p)} for p in parts]
     rest = [p for p in parts if p["form"] != "door"]
     sides = kit.walls(rest)
-    doors = [_on_stairs(p, rest) for p in parts if p["form"] == "door"]
+    doors = [_on_stairs(p, _steps(rest)) for p in parts if p["form"] == "door"]
     doors = [kit.mount(p, rest, sides) or p for p in doors] or [
         d for p in rest if p["form"] == "arch" and (d := _behind(p, rest, sides))
     ]
-    return rest + doors
+    floors = [f for s in _steps(rest) if (f := _landing(s, doors))]
+    return rest + floors + [_on_stairs(p, floors) for p in doors]
 
 
 def _inner(b: dict, out: np.ndarray) -> tuple[float, float, float] | None:

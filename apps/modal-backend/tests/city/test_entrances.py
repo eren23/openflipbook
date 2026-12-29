@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from city import entrances, forms, wild
+from city import entrances, forms, kit, wild
 
 
 def part(form: str, at: list, size: list, up: float = 0, turn: float = 0) -> dict:
@@ -53,6 +53,22 @@ def test_a_door_in_a_porch_leads_to_the_hall_behind_the_porch():
 def test_a_door_stands_at_the_upper_end_of_its_stairs():
     stairs = part("steps", [0, -13], [8, 6, 1.8])
     assert one(HALL, stairs, part("door", [0, -10], [2, 0.3, 3]))["up"] == 1.8
+
+
+def test_stairs_before_a_row_of_columns_reach_the_door():
+    """The plan puts the stairs before the columns and the door in the wall behind them. Nobody stands on the last step before a hole."""
+    columns = [part("cylinder", [x, -13], [1.5, 1.5, 9]) for x in (-6, -2, 2, 6)]
+    stairs = part("steps", [0, -16], [14, 3, 1.2])
+    got = entrances.hung([HALL, *columns, stairs, part("door", [0, -10], [2, 0.3, 3])])
+    (door,) = [p for p in got if p["form"] == "door"]
+    assert door["up"] == 1.2
+    for north in np.arange(-14.4, -10, 0.2):  # from the last step to the wall
+        assert any(kit.within(p, (0, north)) and kit.top(p) == 1.2 for p in got)
+
+
+def test_stairs_that_lead_elsewhere_get_no_floor_to_the_door():
+    away = part("steps", [40, -16], [8, 3, 1.2])
+    assert len(entrances.hung([HALL, away, part("door", [0, -10], [2, 0.3, 3])])) == 3
 
 
 @pytest.mark.parametrize("form", ["cylinder", "dome"])
