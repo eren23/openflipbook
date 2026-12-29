@@ -2,8 +2,12 @@
 
 import json
 import os
+from pathlib import Path
+
+import httpx
 
 from city import fit
+from city import steps as program
 from city.orders import LimitReached
 from city.steps import Step, run
 
@@ -58,6 +62,23 @@ def test_an_order_error_says_its_own_message(tmp_path):
     steps = make(tmp_path, [], {"a": LimitReached("No money.")})
     assert run(tmp_path, steps) == 1
     assert state(tmp_path)["message"] == "No money."
+
+
+def test_a_free_run_has_no_way_to_send_an_order(monkeypatch):
+    seen = []
+    monkeypatch.setattr(program, "run", lambda folder, http: seen.append((folder, http)) or 0)
+    assert program.main(["--free", "here"]) == program.main(["here"]) == 0
+    assert seen == [(Path("here"), None), (Path("here"), httpx)]
+    assert program.main(["--free"]) == 2
+
+
+def test_a_new_build_keeps_the_painted_views(tmp_path):
+    for name in ("city.json", "m0.glb", "view-a.jpg", "view-a.png"):
+        (tmp_path / name).touch()
+    assert sorted(p.name for p in program._empty(tmp_path).iterdir()) == [
+        "view-a.jpg",
+        "view-a.png",
+    ]
 
 
 def test_a_dead_worker_ends_the_step(tmp_path):

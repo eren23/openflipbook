@@ -45,7 +45,7 @@ export default async function WalkPage({ params, searchParams }: Props) {
   const target = typeof at === "string" && POINT.test(at) ? `&at=${at}` : "";
   return (
     <main className="fixed inset-0 bg-black">
-      <WalkFrame src={`/city-engine/index.html?world=/api/city/${doc._id}${target}`} title={doc.name || "Walk"}
+      <WalkFrame src={`/city-engine/index.html?world=/api/city/${doc._id}&v=${doc.attempt}${target}`} title={doc.name || "Walk"}
         back={playNodeUrl(doc.session_id, doc.node_id)} paint={await paintOffer(doc)} />
     </main>
   );

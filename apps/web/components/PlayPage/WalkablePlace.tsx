@@ -57,9 +57,10 @@ function useCity(sessionId: string, nodeId: string) {
     await load();
     setBusy(false);
   };
-  const build = (max_usd: string) => act(base, {
+  /** `again` makes a finished place again from its saved answers, for free. */
+  const build = (max_usd: string, again = false) => act(base, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ node_id: nodeId, max_usd, confirmed: true }),
+    body: JSON.stringify({ node_id: nodeId, max_usd, confirmed: true, ...(again && { again }) }),
   });
   const stop = () => act(url, { method: "DELETE" });
   const map = view?.quote?.planned ? `${base}/map?node=${encodeURIComponent(nodeId)}` : null;
@@ -162,12 +163,30 @@ function Build({ city }: { city: City }) {
   );
 }
 
+/** One press goes into the place. A place from an older builder can get everything that the builder has learned since. */
+function Ready({ city, place }: { city: City; place: CityPlace }) {
+  return (
+    <>
+      <a href={walkUrl(place.id)} className={MAIN}>Walk in this place</a>
+      <MapLink city={city} />
+      {place.older && (
+        <button type="button" className={BUTTON} disabled={city.busy} onClick={() => void city.build(place.max_usd, true)}
+          title="The builder has changed since it made this place. It makes the place again from the saved answers. That takes about a minute.">
+          Build again (free)
+        </button>
+      )}
+      {place.message && <p role="status">{place.message}</p>}
+      {city.error && <p role="alert" className="text-red-700">{city.error}</p>}
+    </>
+  );
+}
+
 /** Stands in the row of buttons above the picture. One press goes into a place that is ready. */
 export function WalkablePlace({ sessionId, nodeId, onBuilt }: Props) {
   const city = useCity(sessionId, nodeId);
   const place = city.view?.place;
   const cityId = place?.state === "ready" ? place.id : null;
   useEffect(() => { onBuilt(cityId ? { nodeId, cityId } : null); }, [nodeId, cityId, onBuilt]);
-  if (cityId) return <><a href={walkUrl(cityId)} className={MAIN}>Walk in this place</a><MapLink city={city} /></>;
+  if (place && cityId) return <Ready city={city} place={place} />;
   return city.view && (city.view.enabled || place) ? <Build city={city} /> : null;
 }

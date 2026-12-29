@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 // files.js reads the address of the page when it loads.
-globalThis.location = { search: "?world=/api/city/city_1/", origin: "http://localhost:3000" };
+globalThis.location = { search: "?world=/api/city/city_1/&v=2", origin: "http://localhost:3000" };
 globalThis.window = {};
 const { address, folder, inApp, moved, plates } = await import("./files.js");
 
@@ -26,7 +26,7 @@ test("only a folder of this site can be a city", () => {
 test("the surface pictures lie next to the page, the rest belongs to the city", () => {
   assert.equal(inApp, true);
   assert.equal(address("tex/plaster.jpg"), "tex/plaster.jpg");
-  assert.equal(address("city.json"), "/api/city/city_1/city.json");
+  assert.equal(address("city.json"), "/api/city/city_1/city.json?v=2"); // a new build has new addresses, because a browser keeps the files
 });
 
 test("a point of a map finds its place in the picture that was painted after it", () => {
@@ -43,7 +43,7 @@ test("a point of a map finds its place in the picture that was painted after it"
 
 test("a place shows its painted views again when it opens, and opens without them", async () => {
   const good = { id: "view-a1", at: [1, 2, 3], yaw: 0.5, pitch: 0, fov: 62, w: 1344, h: 768 },
-    answer = (r) => (globalThis.fetch = async (url) => (assert.equal(url, "/api/city/city_1/plates.json"), r));
+    answer = (r) => (globalThis.fetch = async (url) => (assert.equal(url, "/api/city/city_1/plates.json?v=2"), r));
   answer(Response.json([good, { ...good, id: "view-b2" }]));
   assert.deepEqual(
     (await plates()).map((p) => p.id),

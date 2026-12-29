@@ -56,6 +56,8 @@ export interface CityDoc extends Charge {
   starting_until: Date | null;
   message: string;
   files: CityFile[];
+  /** The sign of the builder that made the files. Missing in places from before the signs. */
+  builder?: string;
   /** The painted views, the last one that somebody asked for at the end. */
   views?: PaintDoc[];
   created_at: Date;
@@ -93,9 +95,9 @@ async function pictureBytes(node: NodeRow) {
   return stored.bytes;
 }
 
-async function capabilities(): Promise<CityCapabilities> {
-  try { return parseCapabilities(await cityBackendJson("capabilities")); }
-  catch { return { enabled: false, reason: "The builder is not available", steps: [] }; }
+async function capabilities(timeout?: number): Promise<CityCapabilities> {
+  try { return parseCapabilities(await cityBackendJson("capabilities", undefined, timeout)); }
+  catch { return { enabled: false, reason: "The builder is not available", steps: [], builder: "" }; }
 }
 
 async function quoteFor(node: NodeRow): Promise<CityQuote> {
@@ -125,6 +127,8 @@ async function settle(id: string, attempt: number, patch: Partial<CityDoc>): Pro
     const doc = (await builds(db).findOne({ _id: id }, { session }))!;
     if (doc.state !== "running" || doc.attempt !== attempt) return doc;
     const next = { ...doc, ...patch, starting_until: null };
+    // A finished place keeps its files until all new ones are there. So it stays open when its new build ends early.
+    if (next.state !== "running" && next.files.length) next.state = "ready";
     if (next.state !== "running") next.charged = await giveBack(db, session, next);
     const { _id, ...fields } = next;
     await builds(db).updateOne({ _id }, { $set: fields }, { session });
@@ -137,10 +141,10 @@ async function finish(doc: CityDoc, build: CityBuild): Promise<CityDoc> {
   try {
     if (!build.files) throw new DamagedFile("list");
     await copyCityFiles(doc.session_id, doc._id, build.files);
-    return await settle(doc._id, doc.attempt, { ...progress, state: "ready", files: build.files, message: "" });
+    return await settle(doc._id, doc.attempt, { ...progress, state: "ready", files: build.files, builder: build.builder, message: "" });
   } catch (error) {
     if (error instanceof DamagedFile) {
-      return settle(doc._id, doc.attempt, { ...progress, state: "failed", message: "A finished file did not arrive whole. Press Go on to fetch it again." });
+      return settle(doc._id, doc.attempt, { ...progress, state: "failed", files: [], message: "A finished file did not arrive whole. Press Go on to fetch it again." });
     }
     // The connection or the store failed. The next read tries again.
     return settle(doc._id, doc.attempt, { ...progress, message: "Saving the files. This can take a moment." });
@@ -165,18 +169,19 @@ async function reconcile(doc: CityDoc): Promise<CityDoc> {
   }
 }
 
-const wire = (doc: CityDoc): CityPlace => ({
+const wire = (doc: CityDoc, able?: CityCapabilities): CityPlace => ({
   id: doc._id, state: doc.state, step: doc.step, done: doc.done, spent_usd: usd(doc.spent_usd),
   max_usd: usd(doc.max_usd), message: doc.message,
+  older: doc.state === "ready" && able?.enabled === true && able.builder !== "" && able.builder !== doc.builder,
 });
 
 export async function readCity(sessionId: string, nodeId: unknown): Promise<CityView> {
   const node = await picture(sessionId, nodeId);
   const found = await findBuild(cityId(sessionId, node.id));
   const doc = found && await reconcile(found);
-  // A ready place needs no builder.
-  if (doc?.state === "ready") return { enabled: true, reason: null, steps: [], quote: savedQuote(doc), place: wire(doc) };
-  const able = await capabilities();
+  // A ready place needs no builder. So it only asks quickly if the builder has changed.
+  const able = await capabilities(doc?.state === "ready" ? 3_000 : undefined);
+  if (doc?.state === "ready") return { enabled: true, reason: null, steps: [], quote: savedQuote(doc), place: wire(doc, able) };
   if (doc) return { ...able, quote: savedQuote(doc), place: wire(doc) };
   return { ...able, quote: able.enabled ? await quoteFor(node) : null, place: null };
 }
@@ -195,28 +200,33 @@ async function savedPlaces(sessionId: string, nodeId: string) {
   }).slice(0, MAX_PLACES);
 }
 
-function nextDoc(node: NodeRow, quote: CityQuote, old: CityDoc | null, ledgerIds: string[]): CityDoc {
-  const max = old?.max_usd ?? Number(quote.max_usd);
+/** The most that the next build may cost, and what the ledger holds for it. The answers of a finished place are paid for already. */
+function terms(quote: CityQuote, old: CityDoc | null, again: boolean) {
+  const max = old?.max_usd ?? Number(quote.max_usd), charged = again && old ? old.charged : max;
+  return { max_usd: max, charged, need: cents(charged - (old?.charged ?? 0)) };
+}
+
+function nextDoc(node: NodeRow, quote: CityQuote, old: CityDoc | null, money: Pick<CityDoc, "max_usd" | "charged" | "ledger_ids">): CityDoc {
   return {
     _id: cityId(node.session_id, node.id), session_id: node.session_id, node_id: node.id, name: titleOf(node),
     step: "", done: [], spent_usd: 0, expected_usd: quote.expected_usd, planned: quote.planned, files: [], created_at: new Date(),
     ...old,
-    state: "running", message: "", max_usd: max, charged: max, ledger_ids: ledgerIds,
+    state: "running", message: "", ...money,
     attempt: (old?.attempt ?? 0) + 1, starting_until: new Date(Date.now() + START_WINDOW_MS),
   };
 }
 
 /** Reserves the money and marks the place as running. `go` is false when it already runs. */
-async function reserve(node: NodeRow, quote: CityQuote): Promise<{ doc: CityDoc; go: boolean }> {
+async function reserve(node: NodeRow, quote: CityQuote, again: boolean): Promise<{ doc: CityDoc; go: boolean }> {
   const id = cityId(node.session_id, node.id);
   return withDbTransaction(async (db, session) => {
     const old = await builds(db).findOne({ _id: id }, { session });
-    if (old && (old.state === "ready" || old.state === "running")) return { doc: old, go: false };
-    const need = cents((old?.max_usd ?? Number(quote.max_usd)) - (old?.charged ?? 0));
-    const ledgerIds = need > 0
+    if (old && (old.state === "running" || (old.state === "ready" && !again))) return { doc: old, go: false };
+    const { need, ...money } = terms(quote, old, again);
+    const ledger_ids = need > 0
       ? await reserveGenerationSpend(db, session, node.session_id, "city", need, "CITY_DAILY_CAP_USD")
       : old!.ledger_ids;
-    const doc = nextDoc(node, quote, old, ledgerIds);
+    const doc = nextDoc(node, quote, old, { ...money, ledger_ids });
     const { _id, ...fields } = doc;
     await builds(db).updateOne({ _id }, { $set: fields }, { session, upsert: true });
     return { doc, go: true };
@@ -230,10 +240,10 @@ async function order(node: NodeRow) {
   return { image: `data:image/jpeg;base64,${bytes.toString("base64")}`, places: await savedPlaces(node.session_id, node.id) };
 }
 
-async function send(doc: CityDoc, body: object): Promise<CityDoc> {
+async function send(doc: CityDoc, body: object, again: boolean): Promise<CityDoc> {
   let response: Response;
   try {
-    response = await cityBackend(`builds/${doc._id}`, { method: "PUT", body: JSON.stringify({ ...body, name: doc.name, max_usd: usd(doc.max_usd) }) });
+    response = await cityBackend(`builds/${doc._id}`, { method: "PUT", body: JSON.stringify({ ...body, name: doc.name, max_usd: usd(doc.max_usd), again }) });
   } catch {
     // The answer is lost. The builder may work. A later read finds out.
     return doc;
@@ -250,13 +260,14 @@ export async function startCity(sessionId: string, input: Record<string, unknown
   if (input.confirmed !== true) throw new CreatorError("Say yes to the price first", 400);
   const node = await picture(sessionId, input.node_id);
   if (!(await capabilities()).enabled) throw new CreatorError("Building is not available now", 503);
-  const old = await findBuild(cityId(sessionId, node.id));
+  const old = await findBuild(cityId(sessionId, node.id)), again = input.again === true;
+  if (again && !old?.files.length) throw new CreatorError("This place was never finished", 409);
   const quote = old ? savedQuote(old) : await quoteFor(node);
   if (Number(input.max_usd) !== Number(quote.max_usd)) throw new CreatorError("The price changed. Look at it again.", 409);
   // Read the picture before the reservation, so that a failure here costs nothing.
   const body = await order(node);
-  const { doc, go } = await reserve(node, quote);
-  return { place: wire(go ? await send(doc, body) : doc) };
+  const { doc, go } = await reserve(node, quote, again);
+  return { place: wire(go ? await send(doc, body, again) : doc) };
 }
 
 export async function stopCity(sessionId: string, nodeId: unknown) {

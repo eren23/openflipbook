@@ -18,8 +18,9 @@ from providers import city_build
 
 STAND_IN = """
 import json, pathlib, sys, time
-folder = pathlib.Path(sys.argv[1]); job = json.loads((folder / "job.json").read_text())
+folder = pathlib.Path(sys.argv[-1]); job = json.loads((folder / "job.json").read_text())
 (folder / "runs").open("a").write("x")
+(folder / "asked").write_text(f"{sys.argv[1:-1]} {(folder / 'out/city.json').exists()}")
 def state(name, **more): (folder / "state.json").write_text(json.dumps({"state": name, "step": "shape", "done": ["read"], "spent_usd": "0.43", "message": "", **more}))
 if job["name"] == "Slow": state("running"); time.sleep(60)
 if job["name"] == "Dead": state("running"); sys.exit(3)
@@ -105,7 +106,7 @@ def test_the_builder_gets_the_picture_and_the_places(client, tmp_path):
     until(client, "ready")
     folder = tmp_path / "builds" / "one"
     job = json.loads((folder / "job.json").read_text())
-    assert job == {"id": "one", "name": "Crescent Bay", "max_usd": "2.00", "places": places}
+    assert job == {"id": "one", "name": "Crescent Bay", "max_usd": "2.00", "places": places, "builder": city_build.BUILDER}
     with Image.open(folder / "city.png") as image:
         assert image.mode == "RGB" and image.size == (2048, 1024)  # larger pictures cost more and show no more
 
@@ -120,6 +121,21 @@ def test_the_same_call_again_changes_nothing_while_it_runs_or_when_it_is_ready(c
     until(client, "ready", "two")
     assert put(client, "two").json()["state"] == "ready"
     assert (tmp_path / "builds/two/runs").read_text() == "x"
+
+
+def test_a_finished_place_is_built_again_and_no_order_can_leave(client, tmp_path):
+    put(client)
+    assert until(client, "ready")["builder"] == client.get("/city/capabilities").json()["builder"] != ""
+    assert put(client, again=True).json()["state"] == "running"
+    until(client, "ready")
+    assert (tmp_path / "builds/one/runs").read_text() == "xx"
+    assert (tmp_path / "builds/one/asked").read_text() == "['--free'] False"
+
+
+def test_a_place_without_its_saved_answers_is_not_built_again(client, tmp_path):
+    got = put(client, again=True)
+    assert got.status_code == 409 and "saved answers" in got.json()["detail"]
+    assert not (tmp_path / "builds" / "one").exists()
 
 
 def test_a_failed_build_says_why_and_goes_on(client):

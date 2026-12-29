@@ -1,7 +1,9 @@
 // The files of a city: packed into this page (window.FILES), or in the folder that the address names (?world=/api/city/<id>).
 import { plate } from "./views.mjs";
 
-const asked = new URLSearchParams(location.search).get("world") ?? "";
+const asks = new URLSearchParams(location.search),
+  asked = asks.get("world") ?? "",
+  build = asks.get("v"); // a browser keeps the files of a city, so each build has addresses of its own
 
 /** The folder of a city, or null. Only a folder of this site counts, because an address can come from anybody. */
 export const folder = (path) => (/^(\/[\w-]+)+\/?$/.test(path) ? path.replace(/\/$/, "") : null);
@@ -16,7 +18,7 @@ export function address(name) {
   if (window.FILES) return window.FILES[name];
   if (name.startsWith("tex/")) return name;
   if (!home) throw Error("no city was named");
-  return `${home}/${name}`;
+  return `${home}/${name}${build ? `?v=${encodeURIComponent(build)}` : ""}`;
 }
 
 /** A point of the picture that the app shows -> the same place in the picture that the city was built from. pairs: x, y, x, y of each place that both pictures show. The nearest ones count most. */
