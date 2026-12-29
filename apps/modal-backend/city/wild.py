@@ -141,6 +141,48 @@ def _wheel(color: tuple) -> Faces:
     )
 
 
+def _blob(at: Sequence, size: Sequence, color: tuple) -> Faces:
+    """A ball at its place: its middle, and its width, height and depth."""
+    q, c = _ball(12, 8, color)
+    return q * np.divide(size, 2) + at, c
+
+
+def _limb(low: Sequence, high: Sequence, thin: float, thick: float, color: tuple) -> Faces:
+    """A leg, an arm or a tail between two places, thin at its low end."""
+    q, c = _turned([(0, 0), (thin, 0), (thick, 1), (0, 1)], 8, color)
+    return q * (1, 0, 1) + low + q[..., 1:2] * np.subtract(high, low), c
+
+
+def beast(w: float, d: float, h: float, color: tuple) -> Faces:
+    legs = [
+        _limb((x, 0, z), (0.8 * x, 0.55, 0.9 * z), 0.08, 0.13, color)
+        for x in (-0.22, 0.22)
+        for z in (-0.5, 0.45)
+    ]
+    trunk, neck = (0, 0.6, 0), (0, 0.84, 0.5)
+    return _filled(
+        join(
+            *legs,
+            _blob(trunk, (0.6, 0.5, 1.35), color),
+            _blob(neck, (0.6, 0.66, 0.5), color),
+            _blob((0, 1.04, 0.72), (0.38, 0.4, 0.44), color),
+            _blob((0, 0.96, 0.94), (0.22, 0.22, 0.28), color),
+            _limb((0, 0.35, -0.82), (0, 0.72, -0.6), 0.08, 0.05, color),
+        ),
+        *(w, d, h),
+    )
+
+
+def figure(w: float, d: float, h: float, color: tuple) -> Faces:
+    line = [(0, 0), (0.2, 0), (0.16, 0.3), (0.13, 0.55), (0.19, 0.74), (0.17, 0.8), (0.05, 0.86)]
+    q, c = _turned([*line, (0, 0.86)], 14, color)
+    arms = [_limb((x, 0.42, 0.06), (0.8 * x, 0.77, 0), 0.045, 0.06, color) for x in (-0.24, 0.24)]
+    return _filled(
+        join((q * (1, 1, 0.75), c), *arms, _blob((0, 0.92, 0.01), (0.15, 0.17, 0.17), color)),
+        *(w, d, h),
+    )
+
+
 def disk(w: float, d: float, h: float, color: tuple) -> Faces:
     q, c = _wheel(color) if _wooden(color) else _turned([(0, 0), (1, 0), (1, 1), (0, 1)], 20, color)
     return _filled((np.stack([q[..., 0], -q[..., 2], q[..., 1]], -1), c), w, d, h)
@@ -161,7 +203,7 @@ def flag(w: float, _: float, h: float, color: tuple) -> Faces:
 
 
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
-    f.__name__: f for f in (crown, rock, needles, rings, flag, lamp, disk, ball)
+    f.__name__: f for f in (crown, rock, needles, rings, flag, lamp, disk, ball, beast, figure)
 }
 
 

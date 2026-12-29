@@ -45,6 +45,8 @@ WILD = {  # what no mason builds (wild.py)
     "lamp": "a glass body with a light in it, that shines by day and by night",
     "disk": "a round disk that stands upright and looks to the front: a clock, a round window. A dark brown one is a mill wheel with spokes",
     "ball": "a whole ball",
+    "beast": "a statue of an animal that stands on four legs and looks to the front: a lion, a horse, a bull. depth: its length",
+    "figure": "a statue of a person who stands and looks to the front",
 }
 FLAT = {
     "door": "a door or a gate, flat on a wall of a box, a cylinder or a dome, 1.4 to 5 m wide and 2.4 to 6 m high"

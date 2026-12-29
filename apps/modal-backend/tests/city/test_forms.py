@@ -41,6 +41,29 @@ def test_a_wild_form_has_no_open_side(form):
     assert (out * (q.mean(1) - q.mean((0, 1)))).sum() > 0
 
 
+def shape(q: np.ndarray, side: int) -> np.ndarray:
+    """What hides the sky: its outline from the front (side 0) or from its left side (2), from the foot up."""
+    page, p = np.zeros((200, 200), np.uint8), q[..., [side, 1]]
+    low = p.min((0, 1))
+    for f in (p - low) / (p.max((0, 1)) - low) * 199:
+        cv2.fillConvexPoly(page, np.int32(f), 1)
+    return page.astype(bool)
+
+
+def test_a_statue_of_an_animal_has_legs_and_looks_to_the_front():
+    seen = shape(forms.body(one("beast", size=[3, 6, 4]))[0], 2)
+    legs = np.flatnonzero(np.diff(seen[20].astype(int)) == 1)
+    assert (
+        len(legs) == 2 and not seen[20, 90:110].any()
+    )  # from the side: two legs, and the air between them
+    assert seen[-8:, 100:].any() and not seen[-8:, :100].any()  # the head is the highest part
+
+
+def test_a_statue_of_a_person_has_a_head_on_shoulders():
+    wide = shape(forms.body(one("figure", size=[2, 1.4, 5]))[0], 0).sum(1)
+    assert wide[186] < 0.6 * wide[150] and wide[186] > 20
+
+
 def test_dice_give_the_same_stone_each_time():
     """The painter's drawing and the walk are made one after the other. Two stones side by side are not the same."""
     a, b, other = (forms.body(one("rock", size=s))[0] for s in ([3, 2, 6], [3, 2, 6], [3, 2, 7]))

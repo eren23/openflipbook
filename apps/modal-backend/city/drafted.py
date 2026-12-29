@@ -47,6 +47,7 @@ FOREST = {"forest": "mixed", "firs": "pointed"}
 STEEPEST = 0.6  # meters up on one meter of a way
 DIMMEST = 0.75  # a wall that is darker than this part of the usual one stands in a shadow
 SUNNY = 0.2  # more of the sun than this is no shade
+SPILL = 6.0  # meters: a painter draws a landmark wider than the plan, and the ground there has its colors
 
 
 def planned(folder: Path) -> bool:
@@ -349,7 +350,7 @@ class Drafted(Build):
     # ---- the ground
     def ground(self) -> None:
         w, p = self.w, self.place
-        self.seen_ground = self.visible()
+        self.seen_ground = self.visible() & ~w.grid(p.feet, SPILL)
         free = self.gin & ~self.wet & ~self.under
 
         def zones(*kinds: str) -> np.ndarray:

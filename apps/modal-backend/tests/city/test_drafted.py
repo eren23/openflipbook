@@ -30,6 +30,7 @@ HORN = {  # so far away that the painting ends before it
 }
 PLAN["hills"].append(HORN)
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
+WIDER = 2.5  # and draws it this much wider than the plan
 SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the meadow
 DRIFT = (160, -60)
 COVE = shapely.box(150, -210, 260, -110)  # here the painter gives the sea 8 m more
@@ -69,6 +70,9 @@ def built(at: Path, plan: dict) -> Path:
     first = next(i for i, m in enumerate(place.marks) if m["name"] == "Leven Castle")
     picture = np.where((owner == first)[..., None], np.uint8(STONE), picture)
     x, y, z = np.moveaxis(pictures.areas(place, 1)[2].at, 2, 0)
+    picture[(owner < 0) & shapely.contains_xy(place.marks[first]["foot"].buffer(WIDER), x, z)] = (
+        STONE
+    )
     white = (np.hypot(x - DRIFT[0], z - DRIFT[1]) < 15) | ((z < -220) & (y > 3) & (x > 90))
     picture[(owner < 0) & white] = SNOW
     sea, more = (
@@ -290,6 +294,16 @@ def test_snow_on_a_meadow_is_white(folder, walk, place):
     s = place.cam.see(np.array([DRIFT[0], 0, DRIFT[1] + 25], float))[:2].astype(int)
     grass = np.asarray(Image.open(folder / "city.png"))[s[1], s[0]]
     assert np.allclose(got, linear(SNOW) / linear(grass), rtol=0.12)
+
+
+def test_the_color_of_a_landmark_does_not_run_onto_the_ground(folder, walk, place):
+    """A painter does not end a landmark to the meter. The paving around a fountain was as blue as its water."""
+    x, z, tint = land(folder, walk)
+    castle = next(m for m in place.marks if m["name"] == "Leven Castle")["foot"]
+    beside = shapely.contains_xy(castle.buffer(WIDER).difference(castle), x, z)
+    red, green, blue = ((tint[beside] / 128) ** 3).T
+    assert beside.sum() > 100
+    assert (green < 0.75 * np.minimum(red, blue)).mean() < 0.05
 
 
 def test_snow_on_a_mountain_is_white(folder, walk, place):
