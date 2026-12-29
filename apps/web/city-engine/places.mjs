@@ -2,8 +2,15 @@
 // Each entry of places() has a name, a place, solids (where nobody can walk) and a drawing function.
 import { chamber, dice, ease, global, house, inBox, mix, porch, WATER } from "./rules.mjs";
 import { OWN, barrel, crate, drawHouse, IRON, L, lamp, mat, mesher, PALE, plant, STONE, WOOD } from "./mesh.mjs";
-import { kindOf, landmark, paint } from "./kinds.mjs";
+import { kindOf, landmark, paint, tint } from "./kinds.mjs";
 import { W, ASH, GREY as PLAIN, GOLD, BRONZE, GLASS, arch, teeth, keep, drum, turret, boat, KETTLE, GLOW, poly, tube } from "./shapes.mjs";
+
+// how much brighter the page shows a color of a 3D model (MODEL_F in glsl.mjs): the open door of a hall looks as the closed one did
+const lifted = (color) =>
+  Math.max(
+    0.012,
+    tint(color).reduce((s, v, i) => s + v * [0.3, 0.55, 0.15][i], 0),
+  ) ** -0.5;
 
 export function places(city, land, up = () => 0) {
   // up: floors above the ground, from the picture of the builder
@@ -25,7 +32,7 @@ export function places(city, land, up = () => 0) {
     // behind the doors that the builder wrote (entrances.py)
     const words = `${m.name} ${m.words ?? ""}`.toLowerCase(),
       more = { name: m.name, hall: kindOf(words, [m.r, m.r, m.high]), clock: /clock|hour|time/.test(words) };
-    return (m.doors ?? []).map((d) => chamber({ ...d, leaf: paint("wood", d.color) }, more, top)).filter(Boolean);
+    return (m.doors ?? []).map((d) => chamber({ ...d, leaf: paint("wood", d.color, lifted(d.color)) }, more, top)).filter(Boolean);
   };
   const unlock = (e, halls) => {
     for (const h of halls) {

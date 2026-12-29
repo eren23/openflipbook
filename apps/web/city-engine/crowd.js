@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { clamp, WATER } from "./rules.mjs";
 import { ROW, tables } from "./body.mjs";
-import { ACTS } from "./life.mjs";
+import { ACTS, past } from "./life.mjs";
 import * as SHAPE from "./figures.mjs";
 import { spots } from "./inside.mjs";
 import * as G from "./glsl.mjs";
@@ -194,7 +194,7 @@ export function crowd(life, { scene, lit, U, me, floor, ground, global }) {
       const p = near[i],
         v = p.view,
         s = life.state(p, T);
-      let dx = s.x - me.x,
+      const dx = s.x - me.x,
         dz = s.z - me.z,
         d = Math.hypot(dx, dz);
       if (s.inside || d > VIEW + 12) {
@@ -212,13 +212,9 @@ export function crowd(life, { scene, lit, U, me, floor, ground, global }) {
       v.yaw += angle(s.yaw - v.yaw) * soft(dt, s.high ? 30 : 7);
       v.act = s.act;
       v.on = s.on;
-      let x = s.x,
-        z = s.z;
-      if (d < 1 && p.body !== "bird" && p.body !== "boat") {
-        const o = (1 - d) / (d || 1);
-        x += dx * o;
-        z += dz * o;
-      } // they step aside for you
+      const [aside, back] = p.body === "bird" || p.body === "boat" ? [0, 0] : past(v, dx, dz, dt),
+        x = s.x + aside,
+        z = s.z + back;
       v.x = x;
       v.z = z;
       if (v.y === null || (count + p.id) % 4 === 0) {

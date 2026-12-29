@@ -65,18 +65,28 @@ class Tint:
         got = out[0] + (out[1] - out[0]) * bare[..., None]
         return (got * 128).round().clip(0, 255).astype(np.uint8)
 
-    def near(self, frame: list) -> np.ndarray:
-        """The town, one point for 2 m."""
+    def near(self, frame: list, around: tuple | None) -> np.ndarray:
+        """The town, one point for 2 m. around: the first point, the cell and the colors of the big map. This map is larger than the work map, and the last row there must not run on over the land behind it."""
         w = self.b.w
         bare = self.b.bare(self.at) if self.b.peaks else np.zeros(w.shape)
         got = self.mixed(self.both, self.base, (self.seen, self.high), bare, (8 / CELL, 1 / CELL))
         gx, gz = np.meshgrid(
             np.arange(0.5, frame[2] / 2) * 2 + frame[0], np.arange(0.5, frame[3] / 2) * 2 + frame[1]
         )
-        at = [(gz - w.zero[1]) / CELL - 0.5, (gx - w.zero[0]) / CELL - 0.5]
-        return np.dstack(
-            [nd.map_coordinates(got[..., i], at, order=1, mode="nearest") for i in range(3)]
-        )
+
+        def look(colors: np.ndarray, first: Any, cell: float) -> tuple:
+            at = np.stack([(gz - first[1]) / cell, (gx - first[0]) / cell])
+            last = np.reshape(colors.shape[:2], (2, 1, 1)) - 1
+            here = [
+                nd.map_coordinates(colors[..., i], at, order=1, mode="nearest") for i in range(3)
+            ]
+            return np.dstack(here), ((at < 0) | (at > last)).any(0)
+
+        town, beyond = look(got, w.zero + CELL / 2, CELL)
+        if around:
+            zero, cell, land = around
+            town[beyond] = look(land, zero, cell)[0][beyond]
+        return town
 
     def far(self, zero: list, cell: float, rise: np.ndarray) -> np.ndarray:
         """All land on the grid of the mountains. The fourth number: how much of a point is bare rock."""

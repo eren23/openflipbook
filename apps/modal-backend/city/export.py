@@ -460,10 +460,11 @@ class Export:
         """The painted colors of the ground, and in a land with mountains also of all land around. Ink on paper has no such colors."""
         if "paper" in self.w.place["drawn"]:
             return None
-        colors = Tint(self, kinds)
-        _raw(out / "tint.bin", near := colors.near(frame))
+        colors, around = Tint(self, kinds), None
         if self.peaks:
-            _raw(out / "land.bin", colors.far(*self.high_land))
+            around = (*self.high_land[:2], colors.far(*self.high_land))
+            _raw(out / "land.bin", around[2])
+        _raw(out / "tint.bin", near := colors.near(frame, around))
         return {"wide": near.shape[1]}
 
     def files_of(self, out: Path) -> list:

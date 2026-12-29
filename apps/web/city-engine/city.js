@@ -252,7 +252,7 @@ function hour(dt, jump = false) {
         ); /* the light of a painting, so that stone, wood and cloth keep their usual color. Clouds do not change */
     }
   }
-  U.haze.value = q.haze * air.haze;
+  U.haze.value = q.haze * air.haze * (art ? ease(0.85, 1, trip.k) : 1); // a painter leaves it out, so the sea beside the painting must not be paler than the painted sea
   for (const n of ["lit", "cloud", "night", "late"]) U[n].value = q[n];
   U.rain.value = air.now[1];
   renderer.toneMappingExposure = U.bright.value = q.bright;
@@ -1500,17 +1500,18 @@ function leave() {
   U.den.value.y = 1e9;
   for (const s of suns) s.old = true;
 }
+const reach = (door) => Math.max(2.5, door.y1); // a high door opens before it fills your view
 function doors(dt) {
   // opens what you walk to, and shuts it behind you
   if (home) {
     if (home.todo.length) furnish();
     const t = home.todo[0] === home.first ? 0 : home.want * 1.72,
       was = home.turn;
-    home.turn += (t - was) * (1 - Math.exp(-dt * (home.want ? 5 : 7)));
+    home.turn += clamp((t - was) * (1 - Math.exp(-dt * (home.want ? 5 : 7))), -2.2 * dt, 2.2 * dt);
     if (Math.abs(home.turn - was) > 0.0005) swing();
     if (!indoors(me.x, me.z)) {
       const d = Math.hypot(me.x - home.x, me.z - home.z);
-      if ((d > 3.4 || me.auto) && !within(me.x, me.z)) home.want = 0;
+      if ((d > reach(home.q.door) + 0.9 || me.auto) && !within(me.x, me.z)) home.want = 0;
       if (!home.want && home.turn < 0.03) leave();
     }
     for (const [k, l] of home?.mesh.entries() ?? []) for (const m of l ?? []) m.visible = Math.abs(k - home.k) < 2;
@@ -1518,16 +1519,16 @@ function doors(dt) {
   if (me.auto || me.up || indoors(me.x, me.z) || tick % 3) return;
   const [fx, fz] = forward();
   let best = null,
-    top = 2.5;
+    top = 1e9;
   const look = (h) => {
     const q = (h.gate ??= (() => {
         const e = h.holes.find((o) => o.kind === "door");
-        return [...global(h, e.m, h.d / 2), e.m];
+        return [...global(h, e.m, h.d / 2), reach(e)];
       })()),
       dx = q[0] - me.x,
       dz = q[1] - me.z,
       d = Math.hypot(dx, dz);
-    if (d >= top || Math.abs(me.foot - h.ground) > 1.2 || local(h, me.x, me.z)[1] < h.d / 2) return;
+    if (d >= Math.min(top, q[2]) || Math.abs(me.foot - h.ground) > 1.2 || local(h, me.x, me.z)[1] < h.d / 2) return;
     if (-(fx * Math.cos(h.a) + fz * Math.sin(h.a)) < 0.55 || (d > 0.8 && (fx * dx + fz * dz) / d < 0.8)) return;
     top = d;
     best = h;

@@ -19,7 +19,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import nearest_points
 
-from city import blocks, entrances, forms, pictures, small, woods
+from city import blocks, entrances, forms, kit, pictures, small, woods
 from city.areas import AREAS
 from city.drawn import Ground
 from city.fit import Camera
@@ -284,7 +284,7 @@ class Planned:
             if not m["parts"]:
                 continue
             m = {**m, "parts": entrances.hung(m["parts"])}
-            body, want = forms.whole(m), self.xz([m["at"]])[0]
+            body, want = kit.walled(forms.whole(m), m["parts"]), self.xz([m["at"]])[0]
             foot = _foot(body.q)
             near = Point(want).buffer(60 + math.sqrt(foot.area))
             hard, soft = (

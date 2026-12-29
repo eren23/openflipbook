@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { chamber, global, house, inside, land, near, plotter } from "./rules.mjs";
-import { ACTS, HOUR, JOBS, life } from "./life.mjs";
+import { ACTS, HOUR, JOBS, life, past } from "./life.mjs";
 import { GEAR } from "./figures.mjs";
 import { MOVES } from "./body.mjs";
 
@@ -62,13 +62,27 @@ test("people in a hot, dry land wear long robes and a cloth on the head", () => 
   assert.equal(share({ ...city.scene, dry: 1 }, ["brim", "cap", "vane"]), 0);
   assert.ok(share({ ...city.scene, dry: 0 }, ["brim", "cap"]) > 0.1);
 });
-test("people go into the hall of a 3D model", () => {
+const withHall = (kind) => {
+  // the town with a hall, and the place in front of it
   const { a, x, z, d } = homes[0],
     room = { at: [x, z], w: 14, d: 12, h: 8 },
-    hall = chamber({ at: global(homes[0], 0, d / 2), a, y: L.height(x, z), w: 2, high: 3, room }, { name: "Reed Hall", hall: "temple" }),
+    hall = chamber({ at: global(homes[0], 0, d / 2), a, y: L.height(x, z), w: 2, high: 3, room }, { name: "Reed Hall", hall: kind }),
     A = life(city, [...homes, hall], { table: city.life });
-  assert.deepEqual(A.places.find((q) => q.name === "Reed Hall")?.tags, ["temple"]);
+  return { A, hall, place: A.places.find((q) => q.name === "Reed Hall") };
+};
+test("people go into the hall of a 3D model", () => {
+  const { A, hall, place } = withHall("temple");
+  assert.deepEqual(place.tags, ["temple"]);
   assert.ok(A.guests.get(hall)?.size > 3);
+});
+test("people buy and sell inside a market hall, not in a row before its door", () => {
+  const { A, place } = withHall("market hall"),
+    acts = A.people.flatMap((p) => p.day.filter((e) => e.q === place).map((e) => e.act));
+  assert.ok(acts.length > 20, "people come here");
+  assert.deepEqual(
+    [...new Set(acts)].filter((act) => /sell|buy/.test(act) && !ACTS[act].inside),
+    [],
+  );
 });
 test("where something is built on the yard before a shop, people wait on the street beside it", () => {
   const shop = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")),
@@ -125,6 +139,30 @@ test("whoever arrives somewhere stays there for a while", () => {
   }
   if (process.env.SHOW) console.log(name, n, short.length, short.slice(0, 6));
   assert.ok(short.length < n * 0.01, `${short.length} of ${n} turn round at once, as ${short[0]}`);
+});
+test("somebody who meets you walks past beside you, and nobody jumps", () => {
+  const dt = 1 / 60;
+  for (const [yours, theirs] of [
+    [1.6, 1.4],
+    [5, 1.4],
+    [0, 1.4],
+    [1.6, 0],
+  ])
+    for (const beside of [0, 0.05, -0.3, 0.8, 2]) {
+      const v = {};
+      let old = null,
+        near = 9;
+      for (let t = -4; t < 4; t += dt) {
+        const [ox, oz] = past(v, beside, (yours + theirs) * t, dt), // from you to them, as you walk to each other
+          at = [beside + ox, (yours + theirs) * t + oz];
+        near = Math.min(near, Math.hypot(...at));
+        if (old)
+          assert.ok(Math.hypot(at[0] - old[0], at[1] - old[1]) < (yours + theirs) * dt + 0.11, `a jump: ${[yours, theirs, beside, t]}`);
+        old = at;
+      }
+      assert.ok(near > 0.75, `${near.toFixed(2)} m away: ${[yours, theirs, beside]}`);
+      assert.ok(Math.hypot(...past(v, beside, 40, dt)) < 0.05, "they go back to their way");
+    }
 });
 test("nobody walks through walls or water, and nobody jumps", () => {
   const l = start(),
