@@ -189,18 +189,20 @@ class Paint:
         self.known[s.cut(i)] |= new
 
     def usual(self) -> dict:
-        """For each color of the plan the usual painted one."""
-        face = self.sheet.places()[1]
-        out, change = {}, []
-        for c in np.unique(self.colors, axis=0):
-            on = self.known & np.isin(face, np.flatnonzero((self.colors == c).all(1)))
+        """For each color of the plan the usual painted one. A small strip of a wall can lie in the shade. So a color that no face shows well is at least as bright as the others make expect."""
+        face, plan = self.sheet.places()[1], np.unique(self.colors, axis=0)
+        out, well, change = {}, set(), []
+        for c in plan:
+            mine = (self.colors == c).all(1)
+            on = self.known & np.isin(face, np.flatnonzero(mine))
             if on.sum() > 50:
                 out[tuple(c)] = np.median(self.tex[on], 0)
-                change.append(out[tuple(c)] / np.maximum(c, 1))
-        change = np.mean(change, 0) if change else np.ones(3)
+                if self.share[mine].max() > ENOUGH:
+                    well.add(tuple(c))
+                    change.append(out[tuple(c)].sum() / max(1, c.sum()))
+        guess = {tuple(c): np.clip(c * (np.median(change) if change else 1), 0, 255) for c in plan}
         return {
-            tuple(c): out.get(tuple(c), np.clip(c * change, 0, 255))
-            for c in np.unique(self.colors, axis=0)
+            c: out[c] if c in well else max(out.get(c, g), g, key=sum) for c, g in guess.items()
         }
 
 
@@ -292,6 +294,9 @@ def dress(
         paint.known &= ~strays(paint.tex, np.where(ok, body.part[which], -1), tree, beside)
     paint.even(which, np.isin(of, narrow))
     paint.fill()
+    high = paint.tex.max(-1, keepdims=True)
+    # Too bright for a picture: the whole color goes down, and not one channel of it.
+    paint.tex *= 255 / np.maximum(high, 255)
     return _model(
         q,
         of,

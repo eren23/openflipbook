@@ -106,3 +106,24 @@ def test_the_hidden_half_of_a_door_has_the_color_of_its_other_half():
     assert leaf.sum() == 1
     for got in (darkest, usual):
         assert np.abs(got[leaf] - forms.rgb("#a02030")).max() < 40, got[leaf]
+
+
+def test_a_strip_of_wall_in_the_shade_says_nothing_about_the_other_walls():
+    """Two towers stand before a long white hall. The painter sees only a strip of its wall between them, and there it is dark. Nobody sees the other sides: they are white, as in the plan."""
+    at, white = {"up": 0, "turn": 0}, "#ead7ad"
+    hall = {"form": "box", "color": white, "at": [0, 3], "size": [40, 6, 6], **at}
+    roof = {"form": "gable", "color": "#5e9480", "at": [0, 3], "size": [40, 6, 4], "up": 6}
+    towers = [
+        {"form": "box", "color": "#b8b8b8", "at": [x, -2], "size": [17, 1, 8], **at}
+        for x in (-11.5, 11.5)
+    ]
+
+    def paint(b: forms.Body, _: Any, again: Callable) -> np.ndarray:
+        front = (b.part == 0) & (normals(b.q)[:, 2] > 0.9)
+        return again(np.where(front[:, None], 0.6 * b.colors, b.colors))
+
+    b, _, _, usual = dressed_body([hall, {**roof, "turn": 0}, *towers], paint)
+    front = normals(b.q)[:, 2] > 0.9
+    walls = (b.part == 0) & (np.abs(normals(b.q)[:, 1]) < 0.1)
+    assert usual[walls & front].max() < 170 and (walls & ~front).sum() == 3
+    assert np.abs(usual[walls & ~front] - CREAM).max() < 30, usual[walls & ~front]
