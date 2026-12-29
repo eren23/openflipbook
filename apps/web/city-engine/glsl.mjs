@@ -1,5 +1,6 @@
 // The drawing programs of the city. Eleven in all: walls, leaves and fading parts, ground, water, sky, smoke, shadows, people, their shadows, rain, the beam of the Long Lamp.
 // Everything that differs from object to object is data, never program text, so that a first visit prepares these programs and no more.
+import { MIST } from "./rules.mjs";
 const AIR = /* glsl */ `
 #include <common>
 uniform float time, haze, lit, late, rain, night, cloud; uniform vec3 sun, sunC, top, hor, low, amb, puffs, soft, leafs; uniform vec4 mist; uniform vec2 isle; uniform float rim[33]; /* mist: color and strength of the mist around a painted city, isle: its middle, rim: how far its wall is in 32 directions */ uniform vec4 lamps[8];
@@ -10,7 +11,7 @@ vec3 air(vec3 d) { float s = max(dot(d, sun), 0.); return mix(hor, top, pow(max(
 float outside(vec2 d) { float a = fract(atan(d.y, d.x) / 6.283185) * 32., i = floor(a); return length(d) - mix(rim[int(i)], rim[int(i) + 1], a - i); }
 vec3 smog(vec3 c, vec3 p) {
   vec3 v = p - cameraPosition; float l = length(v); vec3 d = v / l; float k = d.y * .014 * l, f = 1. - exp(-haze * l * exp(-.014 * max(cameraPosition.y, 0.)) * (abs(k) < .001 ? 1. : (1. - exp(-k)) / k));
-  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist.w > 0.) c = mix(c, mix(mist.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist.w * smoothstep(6., 75., outside(p.xz - isle)) * smoothstep(25., 200., cameraPosition.y));
+  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist.w > 0.) c = mix(c, mix(mist.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist.w * smoothstep(6., ${MIST}., outside(p.xz - isle)) * smoothstep(25., 200., cameraPosition.y));
   for (int i = 0; i < 8; i++) { vec3 q = lamps[i].xyz - cameraPosition; float b = dot(q, d), h = sqrt(max(dot(q, q) - b * b, .004)); c += vec3(1., .55, .2) * (max(lamps[i].w, 0.) * lit + max(-lamps[i].w, 0.) * .3) * .0075 * (atan((l - b) / h) + atan(b / h)) / h; }
   return c; }`;
 const LIGHT = /* glsl */ `
