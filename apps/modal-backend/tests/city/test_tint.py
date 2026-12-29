@@ -28,3 +28,22 @@ def test_the_town_map_takes_its_margin_from_the_big_map() -> None:
     beyond = (np.abs(x) > 15 + CELL) | (np.abs(z) > 10 + CELL)
     assert (got[inside] == round(128 * 3 ** (1 / 3))).all()
     assert (got[beyond] == 128).all()
+
+
+def test_snow_lies_where_loose_ground_is_painted_white() -> None:
+    """Later it snows there, and does not rain. White sand is yellow beside it, and white stones are made by hand."""
+    shape = (80, 200)
+    t, (_, x) = Tint.__new__(Tint), np.indices(shape)
+    white, sand, grass = (0.75, 0.8, 0.87), (0.9, 0.83, 0.68), (0.15, 0.28, 0.05)
+    t.both = np.ones((2, *shape, 3)) * np.where((x < 100)[..., None], white, sand)
+    t.both[0][:, 160:] = grass
+    t.seen = np.ones(shape, bool)
+    t.both[0][30:34, 20:60], t.seen[30:34, 20:60] = grass, False  # behind a roof
+    loose = x > 9  # a street in the snow
+    got = t.snow(loose)
+
+    assert got[:, 10:90].all(), "snow, also where a roof hides it"
+    assert not got[:, :10].any(), "stones"
+    assert not got[:, 110:].any(), "sand and grass"
+    t.seen[:] = False
+    assert not t.snow(loose).any(), "nobody saw it"

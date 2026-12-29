@@ -30,7 +30,20 @@ export const undo = (c) =>
       q = 0.0245786 - y * 0.432951,
       r = -0.000090537 - y * 0.238081;
     return (-q + Math.sqrt(Math.max(q * q - 4 * p * r, 0))) / (2 * p);
-  }); // the light before the tone curve of the page, about right for colors in the middle
+  }); // the light before the tone curve of the page, without its mix of the colors and without the brightness of the hour. Good enough to compare two colors, not to show one
+export const BACK = [0.643038, 0.059269, 0.005962, 0.311187, 0.931436, 0.063929, 0.045775, 0.009295, 0.930118],
+  AHEAD = [1.764741, -0.147028, -0.036337, -0.675778, 1.160252, -0.162436, -0.088963, -0.013224, 1.198773]; // the ways back through both mixes of the tone curve, column by column
+/** The light that shows exactly this color on the screen: "untone" in glsl.mjs */
+export function shows(c, bright) {
+  const mix = (m, v) => each((i) => m[i] * v[0] + m[i + 3] * v[1] + m[i + 6] * v[2]),
+    before = mix(BACK, linear(c)).map((v) => {
+      const y = clamp(v, 0, 0.97),
+        b = 0.0245786 - 0.432951 * y,
+        a = 1 - 0.983729 * y;
+      return (Math.sqrt(b * b + 4 * a * (0.000090537 + 0.238081 * y)) - b) / (2 * a);
+    });
+  return mix(AHEAD, before).map((v) => Math.max(0, (v * 0.6) / bright));
+}
 
 export function points(seen, width, height, most = 4e5) {
   // which material each point shows, the lowest row first. A quarter of the points of a large picture gives the same usual colors, and the page opens sooner
@@ -74,6 +87,25 @@ export function usual(rgba, points, part = 0.4) {
       s = c[0];
     while (s < all / 2) s += c[++v];
     return v;
+  });
+}
+export function margin(rgba, w, h, { tilt, fov, width, height, distance }, [x0, z0], rim, bright) {
+  // the light of the painting near its edge, in the 32 directions of the rim around [x0, z0]: what lies beside the painting takes these colors. A large spot, so that one field does not color a whole side
+  const a = (tilt * Math.PI) / 180,
+    half = Math.tan((fov * Math.PI) / 360);
+  return rim.map((r, k) => {
+    const z = z0 + r * Math.sin((k * Math.PI) / 16),
+      deep = (distance - z * Math.cos(a)) * half,
+      u = clamp((((x0 + r * Math.cos((k * Math.PI) / 16)) / deep) * height) / width, -0.86, 0.86),
+      v = clamp((z * Math.sin(a)) / deep, -0.86, 0.86), // down
+      sum = [0, 0, 0];
+    let n = 0;
+    for (let y = Math.floor((v * 0.5 + 0.43) * h); y < (v * 0.5 + 0.57) * h; y++)
+      for (let x = Math.floor((u * 0.5 + 0.43) * w); x < (u * 0.5 + 0.57) * w; x++, n++) for (let i = 0; i < 3; i++) sum[i] += rgba[(y * w + x) * 4 + i];
+    return shows(
+      sum.map((s) => s / n),
+      bright,
+    );
   });
 }
 function first(city) {

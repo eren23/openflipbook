@@ -280,7 +280,7 @@ export function sound(S, { me, folk, air, land, inside, global }) {
       const h = air.T % 24,
         home = inside(),
         day = ease(5, 6.4, h) * (1 - ease(19.4, 21, h)),
-        [, rain] = air.now,
+        rain = air.now[1] * (1 - air.snow),
         off = land.outside(me.x, me.z),
         often = (rate) => Math.random() < rate * dt;
       {

@@ -44,9 +44,17 @@ export const inside = (line, x, z) => {
   return on;
 };
 const ring = (line, x, z) => {
-  let d = 1e9;
-  for (let i = 0, j = line.length - 1; i < line.length; j = i++) d = Math.min(d, near(x, z, ...line[j], ...line[i])[0]);
-  return d;
+  let d = 1e18;
+  for (let i = 0, j = line.length - 1; i < line.length; j = i++) {
+    const a = x - line[j][0],
+      b = z - line[j][1],
+      u = line[i][0] - line[j][0],
+      v = line[i][1] - line[j][1],
+      t = clamp((a * u + b * v) / (u * u + v * v || 1), 0, 1),
+      q = (a - t * u) ** 2 + (b - t * v) ** 2;
+    if (q < d) d = q;
+  }
+  return Math.sqrt(d); // near() for a whole line, without a list for each piece: the land asks this a million times
 };
 const wave = (x, z) =>
   7 * Math.sin(x / 210 + 1.3) * Math.sin(z / 190 - 0.4) +
@@ -89,8 +97,7 @@ export function land(city, rise = () => 0, plot) {
         if (inside(q, x, z)) on = !on;
       }
       return on ? -d : d;
-    },
-    rough = water.map((q) => q.filter((_, i) => i % Math.ceil(q.length / 48) === 0)); // far away the river needs few points
+    };
   const S = 8,
     X0 = gx - 60,
     Z0 = gz - 60,
@@ -98,7 +105,9 @@ export function land(city, rise = () => 0, plot) {
     NZ = Math.ceil((gh + 120) / S),
     table = (f) => Float32Array.from({ length: NX * NZ }, (_, n) => f(X0 + (n % NX) * S, Z0 + Math.floor(n / NX) * S)),
     g0 = table(toWall),
-    g1 = table(toWater); // distances on a grid of 8 m, negative inside
+    g1 = table(toWater), // distances on a grid of 8 m, negative inside
+    known = (x, z) => x > X0 && z > Z0 && x < X0 + NX * S && z < Z0 + NZ * S,
+    rough = water.map((q) => q.filter(([x, z], i) => i % Math.ceil(q.length / 48) === 0 || (!known(x, z) && Math.hypot(x, z) < 2000))); // the grid knows its own shore. Behind it each bend counts, as far as one can see
   const grid = (g, x, z) => {
     const a = (x - X0) / S,
       b = (z - Z0) / S,
@@ -114,7 +123,10 @@ export function land(city, rise = () => 0, plot) {
   const river = (x, z) => {
     const seen = !plot || beach || outside(x, z) > 0 ? 99 : -plot(x, z, 1) / 6;
     if (Math.abs(seen) < 20) return seen;
-    if (!way || (x >= west + 6 && x <= east - 6)) return grid(g1, x, z) ?? toWater(x, z, rough);
+    if (!way || (x >= west + 6 && x <= east - 6)) {
+      const d = grid(g1, x, z) ?? toWater(x, z, rough);
+      return Math.abs(d) < 12 && known(x, z) ? toWater(x, z) : d; // a narrow stream runs between the points of the grid
+    }
     const slope = (stream(x + 2) - stream(x - 2)) / 4;
     return Math.abs(z - stream(x)) / Math.hypot(1, slope) - way.half;
   }; // metres to the water, negative in it
@@ -621,6 +633,7 @@ export function site(i, j) {
       r.pick(["ham", " End", "ford", "wick", " Green", "ton", " Cross"]),
   };
 }
+export const REACH = 950; // metres: so far around you there is land, and the haze closes before it ends
 export const MIST = 75; // metres from the edge of the painting to the place where the mist hides everything, as seen from above. Fields begin there
 export function country(city, land) {
   const own = city.painted,

@@ -18,6 +18,7 @@ import {
   plotter,
   WATER,
   ease,
+  REACH,
 } from "./rules.mjs";
 import { drawBlock, drawHouse, L, LEAFY, mat, mesher, OWN, PALE, tree, TREES } from "./mesh.mjs";
 import { places as makePlaces } from "./places.mjs";
@@ -28,14 +29,14 @@ import { HOUR, life } from "./life.mjs";
 import { prepare, sound } from "./sound.js";
 import { crowd } from "./crowd.js";
 import { painting, paintUniforms, nearest } from "./paint.js";
-import { clock, light, SKIES, turned, weather } from "./day.mjs";
+import { clock, descent, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { across, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { along, detour, straight } from "./way.mjs";
 import { trail } from "./trail.js";
-import { apart, fit, groups, points, usual } from "./tune.mjs";
+import { apart, fit, groups, margin, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, plates, tell, unzip } from "./files.js";
 import * as V from "./views.mjs";
@@ -58,7 +59,6 @@ function sign() {
 }
 const NEAR = 46,
   MID = 290,
-  FAR = 950,
   S = 64,
   BIG = 128,
   EYE = 1.66,
@@ -105,7 +105,8 @@ const U = {
   soft: v3(1, 1, 1),
   leafs: v3(1, 1, 1),
   bright: { value: 1 },
-  mist: { value: new THREE.Vector4() },
+  mist: { value: 0 },
+  mists: { value: Array.from({ length: 33 }, () => new THREE.Vector3()) },
   isle: { value: new THREE.Vector2() },
   rim: { value: Array(33).fill(1e5) },
   scum: { value: 1 },
@@ -115,6 +116,8 @@ const U = {
   lit: { value: 1 },
   late: { value: 0 },
   rain: { value: 0 },
+  fall: { value: 0 },
+  snow: { value: 0 },
   night: { value: 0 },
   cloud: { value: 0 },
   sun: v3(-0.6, 0.4, 0.69),
@@ -221,20 +224,21 @@ function aim(force) {
 }
 
 // ---- the hour and the weather. A day takes 48 minutes
-const air = { T: 17, turn: 0, rate: 1, pick: 0, now: [0, 0, 0], haze: 1, names: Object.keys(SKIES) }; // pick: 0 the weather of the hour, or a sky that you chose
+const air = { T: 17, turn: 0, rate: 1, pick: 0, now: [0, 0, 0], snow: 0, haze: 1, names: Object.keys(SKIES) }; // pick: 0 the weather of the hour, or a sky that you chose
 const hourly = () => clamp(1.7 - Math.abs(((air.T - (city.scene.hour ?? 17) + 36) % 24) - 12) / 1.4, 0, 1) * (1 - Math.max(...air.now)); // the painting is one hour of one clear day
 function hour(dt, jump = false) {
   air.T += (dt * air.rate) / HOUR;
   const want = air.pick ? SKIES[air.names[air.pick - 1]] : weather(air.T),
     k = jump ? 1 : 1 - Math.exp(-dt * 0.3 * Math.sqrt(air.rate));
   air.now = air.now.map((v, i) => v + (want[i] - v) * k);
-  const q = light(air.T, air.now, air.turn);
+  const q = light(air.T, air.now, air.turn),
+    way = descent(art ? trip.k : 1, camera.position.y);
   U.sun.value.set(...q.sun).normalize();
   for (const n of ["sunC", "top", "hor", "low", "amb"]) U[n].value.set(...q[n]);
   if (city?.scene.sky || tone.light) {
     const k = hourly(),
       { sky = {} } = city.scene;
-    U.mist.value.w = city.scene.mist ? k : 0;
+    U.mist.value = city.scene.mist ? k * way.mist : 0;
     for (const n of ["top", "hor", "amb"]) if (sky[n]) U[n].value.lerp(new THREE.Vector3(...tint(sky[n])), k);
     U.puffs.value.set(1, 1, 1).lerp(new THREE.Vector3(...tint(sky.clouds ?? "#ffffff")), k);
     {
@@ -255,13 +259,17 @@ function hour(dt, jump = false) {
   }
   U.haze.value = q.haze * air.haze * (art ? ease(0.85, 1, trip.k) : 1); // a painter leaves it out, so the sea beside the painting must not be paler than the painted sea
   for (const n of ["lit", "cloud", "night", "late"]) U[n].value = q[n];
-  U.rain.value = air.now[1];
+  air.snow += (high.snow(me.x, me.z) - air.snow) * k;
+  U.fall.value = air.now[1];
+  U.snow.value = air.snow;
+  U.rain.value = air.now[1] * (1 - air.snow); // what makes the ground wet
+  for (const n of ["top", "hor", "low", "amb"]) U[n].value.multiplyScalar(1 + 0.5 * air.now[1] * air.snow); // white land lights the clouds from below
   renderer.toneMappingExposure = U.bright.value = q.bright;
   if (rain) rain.visible = air.now[1] > 0.02;
   U.later.value = +(Math.abs(air.T - painted()[0]) > 0.01 || Math.max(...air.now) > 0.01);
   U.coats.value = (1 - Math.max(air.now[1], air.now[2])) * (art ? ease(0.3, 0.85, trip.k) : 1); // no paint in rain and smog
   /* painted views belong to the street, from the painter's place you see the painting */ if (art)
-    art.strength(hourly() * (1 - ease(0.6, 1, trip.k)));
+    art.strength(hourly() * way.left);
   /* it carries its own light, so in the street the city has only its own paint */ beams.visible = U.night.value > 0.02 || !loaded;
   for (const q of beams.children) q.rotation.y = -U.time.value * 0.42 + q.position.x;
 }
@@ -458,13 +466,15 @@ function shape(q, x, z, material = SOLID, o = {}) {
   return m;
 }
 function dirt(cx, cz) {
-  // one square of ground, a point every 8 m, every 4 m on a mountain and at a beach, and every 2 m at a wild bank
+  // one square of ground, a point every 8 m, every 4 m on a mountain and at a beach, and every 2 m at a wild bank and at a narrow stream
   const x0 = cx * BIG,
     z0 = cz * BIG,
     some = (f) => Array.from({ length: 324 }, (_, i) => f(x0 + ((i % 18) - 0.5) * 8, z0 + (Math.floor(i / 18) - 0.5) * 8)).some(Boolean),
+    wet = (r) => some((x, z) => land.river(x, z) < r),
     m_ = city.scene.beach
       ? 32
-      : some((x, z) => land.outside(x, z) < 8 && Math.abs(land.river(x, z)) < 10 && land.quay(x, z) < 1)
+      : some((x, z) => land.outside(x, z) < 8 && Math.abs(land.river(x, z)) < 10 && land.quay(x, z) < 1) ||
+          (land.river(x0 + BIG / 2, z0 + BIG / 2) < 0.75 * BIG && wet(5) && !wet(-8))
         ? 64
         : some((x, z) => land.rise(x, z) > 0.2)
           ? 32
@@ -759,12 +769,12 @@ let job = null,
   last = { x: 1e9, z: 1e9 };
 function survey() {
   // what is missing around you
-  for (let i = Math.floor((me.x - FAR) / BIG); i <= Math.floor((me.x + FAR) / BIG); i++)
-    for (let j = Math.floor((me.z - FAR) / BIG); j <= Math.floor((me.z + FAR) / BIG); j++) {
+  for (let i = Math.floor((me.x - REACH) / BIG); i <= Math.floor((me.x + REACH) / BIG); i++)
+    for (let j = Math.floor((me.z - REACH) / BIG); j <= Math.floor((me.z + REACH) / BIG); j++) {
       const x = i * BIG,
         z = j * BIG,
         k = id(x + 1, z + 1, BIG);
-      if (!cells.has(k) && Math.hypot(x + 64 - me.x, z + 64 - me.z) < FAR && land.outside(x + 64, z + 64) > -110) {
+      if (!cells.has(k) && Math.hypot(x + 64 - me.x, z + 64 - me.z) < REACH && land.outside(x + 64, z + 64) > -110) {
         const c = newCell(x + 1, z + 1, BIG);
         c.key = k;
         c.empty = true;
@@ -775,7 +785,7 @@ function survey() {
     const dx = Math.max(c.x - me.x, 0, me.x - c.x - c.S),
       dz = Math.max(c.z - me.z, 0, me.z - c.z - c.S);
     c.d = Math.hypot(dx, dz);
-    if (c.S === BIG && c.d > FAR + 200) {
+    if (c.S === BIG && c.d > REACH + 200) {
       if (job?.c === c || c.mesh.some(fading)) continue;
       c.mesh.forEach(drop);
       cells.delete(k);
@@ -791,7 +801,7 @@ function survey() {
       if (c.mesh[l] && c.d > e && c.show !== l && !fading(c.mesh[l])) c.mesh[l] = drop(c.mesh[l]);
   }
   for (const [k, g] of grounds)
-    if (Math.hypot(g.position.x + 64 - me.x, g.position.z + 64 - me.z) > FAR + 260) {
+    if (Math.hypot(g.position.x + 64 - me.x, g.position.z + 64 - me.z) > REACH + 260) {
       scene.remove(g);
       g.geometry.dispose();
       grounds.delete(k);
@@ -803,7 +813,7 @@ function next() {
     score = 1e9;
   for (const c of cells.values())
     if (c.empty || c.mesh[c.want] === null) {
-      const s = c.d + (c.show < 0 ? 0 : 60) + (c.d > FAR ? 1e6 : 0);
+      const s = c.d + (c.show < 0 ? 0 : 60) + (c.d > REACH ? 1e6 : 0);
       if (s < score) {
         score = s;
         best = c;
@@ -812,14 +822,14 @@ function next() {
   return best;
 }
 function* ground() {
-  for (let r = 0; r <= Math.ceil(FAR / BIG) + 1; r++)
+  for (let r = 0; r <= Math.ceil(REACH / BIG) + 1; r++)
     for (let i = -r; i <= r; i++)
       for (let j = -r; j <= r; j++) {
         if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
         const a = Math.floor(me.x / BIG) + i,
           b = Math.floor(me.z / BIG) + j,
           k = a + ":" + b;
-        if (grounds.has(k) || Math.hypot((a + 0.5) * BIG - me.x, (b + 0.5) * BIG - me.z) > FAR + 120) continue;
+        if (grounds.has(k) || Math.hypot((a + 0.5) * BIG - me.x, (b + 0.5) * BIG - me.z) > REACH + 120) continue;
         grounds.set(k, dirt(a, b));
         yield;
       }
@@ -1613,7 +1623,7 @@ function who() {
       $("who").lastChild.textContent = b;
     }
   }
-  const h = clock(air.T) + (air.now[1] > 0.4 ? ", rain" : air.now[2] > 0.4 ? ", smog" : air.now[0] > 0.4 ? ", clouds" : "");
+  const h = clock(air.T) + (air.now[1] > 0.4 ? (air.snow > 0.5 ? ", snow" : ", rain") : air.now[2] > 0.4 ? ", smog" : air.now[0] > 0.4 ? ", clouds" : "");
   if (h !== told) {
     told = h;
     $("hour").textContent = h[0].toUpperCase() + h.slice(1);
@@ -2439,7 +2449,7 @@ async function start() {
           }),
         );
       });
-      U.mist.value.set(...tint(q.mist), 1);
+      for (const v of U.mists.value) v.set(...tint(q.mist));
     }
     air.haze = q.haze ?? 1;
     air.T = q.hour ?? 17;
@@ -2475,6 +2485,11 @@ async function start() {
   } // the painted colors of the ground
   if (city.relief) high = floors(city.relief, await unzip("relief.bin"), city.relief.wide);
   const painted = city.painting ? await still() : null;
+  if (painted && city.scene.mist) {
+    const g = new OffscreenCanvas(208, 116).getContext("2d");
+    g.drawImage(painted, 0, 0, 208, 116);
+    margin(g.getImageData(0, 0, 208, 116).data, 208, 116, city.painting, U.isle.value.toArray(), U.rim.value, light(city.scene.hour ?? 17).bright).forEach((c, k) => U.mists.value[k].set(...c));
+  }
   await say(0.08, "Mixing the paint");
   {
     const names = Object.keys(L),
@@ -2635,7 +2650,7 @@ async function start() {
     for (const k of folk.prepare(air.T)) await say(0.26 + 0.06 * k);
   }
   {
-    const n = 2600,
+    const n = 7000,
       g = new THREE.InstancedBufferGeometry(),
       a = new Float32Array(n * 4),
       d = dice(1, 2, 3);
@@ -2647,7 +2662,7 @@ async function start() {
     rain = new THREE.Mesh(
       g,
       new THREE.ShaderMaterial({
-        uniforms: { ...U, fall: U.rain },
+        uniforms: U,
         vertexShader: G.RAIN_V,
         fragmentShader: G.RAIN_F,
         transparent: true,
@@ -2922,6 +2937,7 @@ window.city = {
     this.still();
     trip.k = 0;
     trip.go = 0;
+    hour(0, true);
     const h = U.haze.value;
     U.painted.value = +painted;
     if (!painted) U.haze.value = 0;

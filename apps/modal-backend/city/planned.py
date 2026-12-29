@@ -37,6 +37,7 @@ ZERO, SPAN = (
     np.array([-468.0, -702.0]),
     (936.0, 1092.0),
 )  # the land that is drawn: x and z of its corner, width and depth
+SHEET = [(-400, -300), (400, -300), (400, 600), (-400, 600)]  # what a plan shows (layout.py)
 STEP, SCALE = (
     3.0,
     4,
@@ -160,6 +161,7 @@ class Planned:
     # ---- 1. land and water
     def land(self) -> None:
         p = self.plan
+        self.sheet = self.area(SHEET)
         hills = join([self.area(h["outline"]) for h in p["hills"]])
         seas = [w for w in p["waters"] if w["kind"] != "river"]
         rivers = [w for w in p["waters"] if w["kind"] == "river" and len(w["line"]) > 1]

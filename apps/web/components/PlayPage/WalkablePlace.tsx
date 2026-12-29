@@ -70,7 +70,7 @@ function Steps({ view, place }: { view: CityView; place: CityPlace }) {
   return (
     <ol className="flex flex-col gap-0.5">
       {view.steps.map(step => {
-        const done = place.done.includes(step.id), current = !done && step.id === place.step;
+        const done = place.done.includes(step.id), current = !done && step.id === (place.step || view.steps[0]?.id);
         return (
           <li key={step.id} aria-current={current ? "step" : undefined} className={current ? "font-medium" : done ? "" : "opacity-50"}>
             {step.label}{done && <span className="text-emerald-700"> (done)</span>}

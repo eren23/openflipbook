@@ -1,17 +1,20 @@
 // The drawing programs of the city. Eleven in all: walls, leaves and fading parts, ground, water, sky, smoke, shadows, people, their shadows, rain, the beam of the Long Lamp.
 // Everything that differs from object to object is data, never program text, so that a first visit prepares these programs and no more.
-import { MIST } from "./rules.mjs";
+import { MIST, REACH } from "./rules.mjs";
+import { AHEAD, BACK } from "./tune.mjs";
+// how much of a color the air hides, l metres away. high: how high you are, k: how much higher the other end is. Written so that a test can read it, too
+export const HIDDEN = `1. - exp(-haze * (l * exp(-.014 * high) * (abs(k) < .001 ? 1. : (1. - exp(-k)) / k) + 12500. * pow(l / ${REACH}., 6.)))`;
 const AIR = /* glsl */ `
 #include <common>
-uniform float time, haze, lit, late, rain, night, cloud; uniform vec3 sun, sunC, top, hor, low, amb, puffs, soft, leafs; uniform vec4 mist; uniform vec2 isle; uniform float rim[33]; /* mist: color and strength of the mist around a painted city, isle: its middle, rim: how far its wall is in 32 directions */ uniform vec4 lamps[8];
+uniform float time, haze, lit, late, rain, night, cloud; uniform vec3 sun, sunC, top, hor, low, amb, puffs, soft, leafs; uniform float mist, rim[33]; uniform vec2 isle; uniform vec3 mists[33]; /* mist: how thick the mist around a painted city is, isle: its middle, rim: how far its edge is in 32 directions, mists: the colors of the painting there */ uniform vec4 lamps[8];
 float spot(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float puff(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(spot(i), spot(i + vec2(1, 0)), f.x), mix(spot(i + vec2(0, 1)), spot(i + 1.), f.x), f.y); }
 vec3 air(vec3 d) { float s = max(dot(d, sun), 0.); return mix(hor, top, pow(max(d.y, 0.), .55)) + sunC * (.07 * pow(s, 3.) + .16 * pow(s, 24.)); }
 // smog is thick at the ground and thin above the roofs. Lamps light the smog around them.
-float outside(vec2 d) { float a = fract(atan(d.y, d.x) / 6.283185) * 32., i = floor(a); return length(d) - mix(rim[int(i)], rim[int(i) + 1], a - i); }
+vec4 beside(vec2 d) { float a = fract(atan(d.y, d.x) / 6.283185) * 32.; int i = int(a); return vec4(mix(mists[i], mists[i + 1], fract(a)), length(d) - mix(rim[i], rim[i + 1], fract(a))); }
 vec3 smog(vec3 c, vec3 p) {
-  vec3 v = p - cameraPosition; float l = length(v); vec3 d = v / l; float k = d.y * .014 * l, f = 1. - exp(-haze * l * exp(-.014 * max(cameraPosition.y, 0.)) * (abs(k) < .001 ? 1. : (1. - exp(-k)) / k));
-  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist.w > 0.) c = mix(c, mix(mist.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist.w * smoothstep(6., ${MIST}., outside(p.xz - isle)) * smoothstep(25., 200., cameraPosition.y));
+  vec3 v = p - cameraPosition; float l = length(v); vec3 d = v / l; float k = d.y * .014 * l, high = max(cameraPosition.y, 0.), f = ${HIDDEN};
+  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist > 0.) { vec4 e = beside(p.xz - isle); c = mix(c, mix(e.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist * (1. - pow(1. - clamp((e.w + 14.) / ${MIST + 14}., 0., 1.), 3.))); } // it begins where the paint fades out
   for (int i = 0; i < 8; i++) { vec3 q = lamps[i].xyz - cameraPosition; float b = dot(q, d), h = sqrt(max(dot(q, q) - b * b, .004)); c += vec3(1., .55, .2) * (max(lamps[i].w, 0.) * lit + max(-lamps[i].w, 0.) * .3) * .0075 * (atan((l - b) / h) + atan(b / h)) / h; }
   return c; }`;
 const LIGHT = /* glsl */ `
@@ -23,8 +26,8 @@ float shade() { vec4 a = vDirectionalShadowCoord[0], b = vDirectionalShadowCoord
 uniform vec3 sun0, sunC0, low0, amb0; uniform float bright0, lit0, later; // the light at the hour of the paint. later: 0 at this hour
 vec3 street(vec3 p, vec3 n) { vec3 l = vec3(0.); for (int i = 0; i < 8; i++) { vec3 d = lamps[i].xyz - p; float q = dot(d, d); l += vec3(1., .56, .22) * max(lamps[i].w, 0.) * 2.6 * (max(dot(n, d) / sqrt(q), 0.) * .8 + .2) / (.7 + q); } return l; } // the lamps of the street, all of them on
 vec3 untone(vec3 c, float bright) { // the light that the tone curve (ACES) turns into this color
-  c = clamp(mat3(.643038, .059269, .005962, .311187, .931436, .063929, .045775, .009295, .930118) * c, 0., .97); vec3 b = .0245786 - .432951 * c, a = 1. - .983729 * c;
-  return mat3(1.764741, -.147028, -.036337, -.675778, 1.160252, -.162436, -.088963, -.013224, 1.198773) * ((sqrt(b * b + 4. * a * (.000090537 + .238081 * c)) - b) / (2. * a)) * .6 / bright; }
+  c = clamp(mat3(${BACK}) * c, 0., .97); vec3 b = .0245786 - .432951 * c, a = 1. - .983729 * c;
+  return mat3(${AHEAD}) * ((sqrt(b * b + 4. * a * (.000090537 + .238081 * c)) - b) / (2. * a)) * .6 / bright; }
 vec3 relit(vec3 c, vec3 p, vec3 n) { // paint at another hour: take the light of its own hour away, and give it the light of now. ponytail: a shadow that the painter painted stays, a shadow map of that hour would take it away too
   if (later < .5) return c; float up = n.y * .5 + .5; vec3 l = street(p, n), then = mix(low0, amb0, up) + sunC0 * max(dot(n, sun0), 0.) + l * lit0, now = mix(low, amb, up) + sunC * max(dot(n, sun), 0.) + l * lit;
   vec3 o = max(untone(sRGBTransferEOTF(vec4(c, 1.)).rgb, bright0), 0.) * now / then;
@@ -44,33 +47,37 @@ const ART = /* glsl */ `
 #ifndef CRISP
 #define CRISP 1.
 #endif
-float rural = 1., loose = 0., lucid = 0.; // how much of the painting lies on the land outside the wall, 1 for leaves: they take the color of what the painter saw behind them, 1 for crystals that you can see through
+float rural = 1., loose = 0., lucid = 0., worn = 0., fine = 1.; // how much of the painting lies on the land outside the wall, 1 for leaves: they take the color of what the painter saw behind them, 1 for crystals that you can see through. worn: 1 where paint is blurred and needs the grain of the material below, fine: this grain, 1 on average
 uniform sampler2D art; uniform highp sampler2D artD; uniform mat4 artM; uniform vec4 artP; uniform float artF, mode, bare; uniform vec2 focal; /* bare: 0 if a pen draws the picture again (ink.js), so that it can leave out what is already painted */
 vec4 drawn(vec3 p, vec3 n, out float dens) { dens = 0.; if (artP.w <= 0.) return vec4(0.); vec4 q = artM * vec4(p, 1.); vec2 s = q.xy / q.w; if (q.w < 1. || max(abs(s.x), abs(s.y)) > .999) return vec4(0.);
   vec3 v = artP.xyz - p, e = cameraPosition - p; if (loose > .5) { n = normalize(v); if (cameraPosition.y < 25.) return vec4(0.); } float face = dot(n, v) / length(v); if (face < .04) return vec4(0.);
   vec2 at = s * .5 + .5; vec3 d = texelFetch(artD, ivec2(at * vec2(textureSize(artD, 0))), 0).rgb; float fits = smoothstep(2.4, 1.2, abs(d.r * q.w - 1.) * q.w - 14. * loose) * d.g * (1. - d.b * smoothstep(6., 60., distance(cameraPosition, artP.xyz))); if (fits < .01) return vec4(0.);
   dens = artF / q.w * sqrt(face); float own = focal.y * gl_FragCoord.w * max(sqrt(abs(dot(n, e)) / length(e)), .2);
   return vec4(textureLod(art, vec2(at.x, 1. - at.y), max(0., log2(dens / own))).rgb, rural * smoothstep(1., .93, max(abs(s.x), abs(s.y))) * fits * artP.w * smoothstep(.04, .14, face) * smoothstep(1.6, .8, CRISP * own / dens)); }`; // CRISP: how much sharper the own picture of a thing is
-// REACH: how blurred paint may get before the material below is better. The picture of a 3D model is coarse, so there the paint reaches farther
+// How much of the paint of a view (paint.js) is left on a point. big: so many points of the screen one of its points covers. dens: its points per metre
+// Blurred paint with few points goes away. Paint with enough points to show a door and its bands stays, however near you are, and takes the grain of the material below. Without this the old door comes back right before you
+export const STAYS = "max(smoothstep(BLUR * 1.8, BLUR, big), smoothstep(8., 16., dens))";
+// BLUR: how large the points of paint may get before the material below comes in. The picture of a 3D model is coarse, so there it comes in later
 // Paint of the plates (paint.js) on this point. Each plate that sees the point gives its color, the plate with the most points per metre wins. "thick" is that number
 const COAT = /* glsl */ `${ART}
 #define USE 12
-#ifndef REACH
-#define REACH 2.4
+#ifndef BLUR
+#define BLUR 2.4
 #endif
 uniform float painted, coats; uniform highp sampler2DArray paints, dists; uniform mat4 plateM[USE]; uniform vec4 plateP[USE];
+vec3 aged(vec3 c) { return c * mix(1., pow(fine, .3), worn); } // paint has the colors of the screen, and the grain is a measure of light
 vec4 coat(vec3 p, vec3 n, out float thick) {
-  vec3 sum = vec3(0.), e = cameraPosition - p; float all = 0., most = 0., own = focal.y * gl_FragCoord.w * max(abs(dot(n, e)) / length(e), .05); thick = 0.;
+  vec3 sum = vec3(0.), e = cameraPosition - p; float all = 0., most = 0., blurred = 0., own = focal.y * gl_FragCoord.w * max(abs(dot(n, e)) / length(e), .05); thick = 0.;
   for (int i = 0; i < USE; i++) { vec4 k = plateP[i]; if (k.w < 0. || lucid > .5) break; vec4 q = plateM[i] * vec4(p, 1.); if (q.w < .15) continue; vec2 s = q.xy / q.w; float rim = max(abs(s.x), abs(s.y)); if (rim > .998) continue;
     vec3 v = k.xyz - p, at = vec3(s.x * .5 + .5, .5 - s.y * .5, k.w); float face = dot(n, v) / length(v); if (face < .03) continue;
     float gap = min(abs(textureLod(dists, at, 0.).r * q.w - 1.), abs(texelFetch(dists, ivec3(at.xy * vec2(textureSize(dists, 0).xy), k.w), 0).r * q.w - 1.)) * q.w, slack = .10 + .008 * q.w, fits = smoothstep(slack, slack * .6, gap); if (fits < .01) continue;
-    float dens = focal.x / q.w * face; vec4 c = textureLod(paints, at, max(0., log2(dens / own))); float here = fits * c.a * smoothstep(.998, .9, rim) * smoothstep(REACH * 1.8, REACH, own / dens), w = here * pow(dens * .01, 6.);
-    sum += c.rgb * w; all += w; most = max(most, here); if (here > .5) thick = max(thick, dens); }
-  if (mode < .5) most *= coats; float d2; vec4 a = most < .996 ? drawn(p, n, d2) : vec4(0.); if (a.a > .5) thick = max(thick, d2); a.a *= 1. - most; float full = most + a.a; // the painting lies under the plates
+    float dens = focal.x / q.w * face; vec4 c = textureLod(paints, at, max(0., log2(dens / own))); float big = own / dens, here = fits * c.a * smoothstep(.998, .9, rim) * ${STAYS}, w = here * pow(dens * .01, 6.);
+    sum += c.rgb * w; all += w; blurred += smoothstep(BLUR, BLUR * 1.8, big) * w; most = max(most, here); if (here > .5) thick = max(thick, dens); }
+  if (all > 0.) worn = blurred / all; if (mode < .5) most *= coats; float d2; vec4 a = most < .996 ? drawn(p, n, d2) : vec4(0.); if (a.a > .5) thick = max(thick, d2); a.a *= 1. - most; float full = most + a.a; // the painting lies under the plates
   return vec4(full > 0. ? (a.rgb * a.a + (all > 0. ? relit(sum / all, p, n) * most : vec3(0.))) / full : vec3(0.), full); }`;
 const DONE = /* glsl */ `
-  if (mode > 1.5) gl_FragColor = vec4(gl_FragCoord.w, keep, 0., 1.); else if (mode > .5) gl_FragColor = vec4(gl_FragCoord.w, thick, focal.y * gl_FragCoord.w * max(dot(normalize(vN), normalize(cameraPosition - vW)), 0.), 1.); else { gl_FragColor.rgb = mix(gl_FragColor.rgb, skin.rgb, skin.a); gl_FragColor.a *= mix(1., bare, skin.a); }`;
-const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
+  if (mode > 1.5) gl_FragColor = vec4(gl_FragCoord.w, keep, 0., 1.); else if (mode > .5) gl_FragColor = vec4(gl_FragCoord.w, thick, focal.y * gl_FragCoord.w * max(dot(normalize(vN), normalize(cameraPosition - vW)), 0.), 1.); else { gl_FragColor.rgb = mix(gl_FragColor.rgb, aged(skin.rgb), skin.a); gl_FragColor.a *= mix(1., bare, skin.a); }`;
+const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996 && worn < .01) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
 const SWAY = /* glsl */ `vec3 sway(vec3 p, float s) { return s * vec3(.11 * sin(time * 1.3 + p.x * .7 + p.z * .4), .035 * sin(time * 2.3 + p.x * 1.9), .09 * sin(time * 1.7 + p.z * .9)); }`;
 
 export const SOLID_V = /* glsl */ `
@@ -97,7 +104,7 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
 #endif
-  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }
+  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
   if (vL == 4.) t.rgb *= pave;
   if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors, and on the mud walls of a dry land
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
@@ -140,14 +147,14 @@ void main() { vec2 p = vW.xz, h = p - pit.xy; if (abs(h.x * pit.w - h.y * pit.z)
   float wild = town * smoothstep(-.6, -1.6, street) * smoothstep(.4, .6, m.a / 255.), tame = town * (1. - wild), sandy = max(tame, dry); /* the same picture says where the ground has large light stones (on a street) and where it is wild land (beside it) */ if (vO.x < 10. && water > .1 + mix(1., .3, beach) * vO.w) discard; /* a wild bank goes on below the water. At a beach only a little: a stream there is narrower than the squares of the ground. And a little outside, where these squares go down into the sea */ const float keep = 1.; rural = mix(1. - smoothstep(18., 48., vO.x), 1., smoothstep(20., 110., cameraPosition.y)); // from the street the painting ends behind the wall
   vec2 dx = dFdx(p) / 3.3, dy = dFdy(p) / 3.3; vec3 rock = pic(p / 3.3, 4.), earth = pic(p / 3.3, 9.), herb = pic(p / 3.1, 8.), shore = pic(p / 4.3, 9.); rock = mix(vec3(.12, .11, .10), rock, mix(.42, 1., bare)); // before a painted pixel ends here: its neighbors need it to find the size of a texture
   ${SKIN}
-  float snowy = (1. - tame) * smoothstep(5., 9., max(mead.r, max(mead.g, mead.b)) / max(min(mead.r, min(mead.g, mead.b)), .001)); herb = mix(herb, vec3(.141, .165, .036) * dot(herb, vec3(.3, .55, .15)) / .1385, snowy); // under snow the picture of the grass gives only light and dark. In so much blue light its colors would shout
-  float n1 = puff(p * 1.1), n2 = puff(p * .23 + 7.), n3 = puff(p * .05 + 3.), far = length(vW - cameraPosition), mud = vO.y;
+  vec3 dye = textureLod(tint, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.).rgb * 255. / 128.; dye *= mead * dye * dye; float snowy = (1. - tame) * smoothstep(3.6, 5., max(dye.r, max(dye.g, dye.b)) / max(min(dye.r, min(dye.g, dye.b)), .001)); herb = mix(herb, vec3(.141, .165, .036) * dot(herb, vec3(.3, .55, .15)) / .1385, snowy); // under snow the picture of the grass gives only light and dark. In so much blue light its colors would shout
+  float n1 = puff(p * 1.1), n2 = puff(p * .23 + 7.), n3 = puff(p * .05 + 3.), far = length(vW - cameraPosition), mud = vO.y; { float k = .9 * smoothstep(34., 150., far); rock = mix(rock, vec3(.12, .11, .10), k); earth = mix(earth, vec3(.161, .102, .051), k); herb = mix(herb, vec3(.141, .165, .036), k); } // far away only the mean color of a texture is left, or everybody sees how it repeats
   vec3 stones = rock * pave, dirt = earth * mix(vec3(.50, .47, .45), vec3(.40, .36, .32), mud) * mix(mead, soil, sandy), grass = herb * vec3(.92, .80, .74) * mix(mead, lawn, tame); dirt = mix(grass * (.72 + .5 * n1), mix(grass * dot(earth, vec3(2.2)), dirt, mix(.35 - .35 * snowy, 1., sandy)), max(sandy, bare)); /* on paper the land outside has one color. And a bare spot in a meadow is a darker meadow, not brown earth in the light of a meadow */
   float paved = smoothstep(-.35, .3, street + (n1 - .5) * .7) * town * cobble, green = tame > .5 ? smoothstep(.34, .62, m.b / 255. + (n1 - .5) * .5) * (1. - .6 * mud * cobble) * (1. - beach * smoothstep(-4., -2., water)) : smoothstep(.16, .36, n2 * .5 + n3 * .5) * (1. - dry);
   vec3 a = mix(dirt, grass * mix(vec3(1.), vec3(1.12, 1.02, .8), n3), green);
   a = mix(a, shore * vec3(1.9, 1.75, 1.5) * (.55 + .6 * n1), rocks * (1. - town) * smoothstep(-13., -8., water + (n2 - .5) * 7.)); // a rocky shore
   a = mix(a, stones * mix(1.08, .82, mud) * (.86 + .28 * n3), paved);
-  float dirty = smoothstep(.55 - .25 * mud, .95 - .2 * mud, n2 * .7 + n1 * .3 + .35 * smoothstep(1.6, .1, street)) * paved; a = mix(a, dirt * .9, dirty * .75); a *= mix(vec3(1.), road, paved); float flat_ = smoothstep(.35, .65, m.a / 255. + (n1 - .5) * .15) * paved; if (flat_ > .01) a = mix(a, flag * slabs(p, smoothstep(90., 25., far)) * (.92 + .16 * n3), flat_); vec2 in_ = clamp((p - frame.xy) / frame.zw, 0., 1.); vec3 own = textureLod(tint, in_, 0.).rgb; if (peaks > .5) { vec4 land = textureLod(around, (p - aroundAt.xy) / aroundAt.zw, 0.); float rest = step(1.5, peaks); own = mix(own, land.rgb, rest * smoothstep(.47, .5, max(abs(in_.x - .5), abs(in_.y - .5)))); a = mix(a, crag * cliff(normalize(vN)), mix(smoothstep(.5, 3., vO.z + (n1 - .5) * 2.), smoothstep(.2, .8, land.a + (n1 - .5) * .5), rest)); } own *= 255. / 128.; a *= own * own * own; /* the painted color of this place against the usual color of its kind */
+  fine = clamp(dot(mix(mix(earth * 3.2, herb * 2.9, green), rock * 3., paved), vec3(1.)), .4, 1.7); float dirty = smoothstep(.55 - .25 * mud, .95 - .2 * mud, n2 * .7 + n1 * .3 + .35 * smoothstep(1.6, .1, street)) * paved; a = mix(a, dirt * .9, dirty * .75); a *= mix(vec3(1.), road, paved); float flat_ = smoothstep(.35, .65, m.a / 255. + (n1 - .5) * .15) * paved; if (flat_ > .01) a = mix(a, flag * slabs(p, smoothstep(90., 25., far)) * (.92 + .16 * n3), flat_); vec2 in_ = clamp((p - frame.xy) / frame.zw, 0., 1.); vec3 own = textureLod(tint, in_, 0.).rgb; if (peaks > .5) { vec4 land = textureLod(around, (p - aroundAt.xy) / aroundAt.zw, 0.); float rest = step(1.5, peaks); own = mix(own, land.rgb, rest * smoothstep(.47, .5, max(abs(in_.x - .5), abs(in_.y - .5)))); a = mix(a, crag * mix(cliff(normalize(vN)), 1., .65 * smoothstep(80., 350., far)), mix(smoothstep(.5, 3., vO.z + (n1 - .5) * 2.), smoothstep(.2, .8, land.a + (n1 - .5) * .5), rest)); } own *= 255. / 128.; a *= own * own * own; /* the painted color of this place against the usual color of its kind */
   float hem = 1. - smoothstep(.05, .25, m.b / 255.); /* 0 where the stones end at grass: it grows over the last ones, and nothing gathers there */ float gutter = hem * paved * smoothstep(.5, .0, abs(street - .85)), wet = (paved * smoothstep(.50, .62, n2 * .62 + puff(p * .6 + 30.) * .38 + .12 * mud) + .55 * gutter) * damp; // damp: puddles without rain
    wet = max(wet, .8 * vO.w * town * smoothstep(-2.6, -.5, water + (n1 - .5) * 1.2)); a *= 1. - .3 * vO.w * town * smoothstep(-3.2, -1.2, water + (n1 - .5)); /* the sand that the last wave reached */ wet = min(max(wet, rain * (.45 + .55 * smoothstep(.30, .62, n2 * .6 + n1 * .4)) * (.25 + .75 * paved)), 1.);
   a *= mix(1., .58, wet) * mix(1., .55, hem * smoothstep(1.5, -.5, street) * town * cobble * step(-.8, street)); /* the dirty edge of a paved street: sand has none */
@@ -170,10 +177,10 @@ uniform vec3 wave, wave2, soil; uniform vec4 hold, frame; uniform sampler2D plan
 void main() { if (mode > 1.5) { gl_FragColor = vec4(gl_FragCoord.w, 1., 0., 1.); return; } float dens; vec4 skin = drawn(vW, vec3(0., 1., 0.), dens); skin.a *= painted * smoothstep(.10, .34, normalize(cameraPosition - vW).y); vec2 p = vW.xz + vec2(time * .16, 0.); vec3 v = normalize(vW - cameraPosition); float l = length(vW - cameraPosition), crust = scum * smoothstep(.50, .66, puff(p * .14) * .5 + puff(p * .5 + 4.) * .32 + puff(p * 1.9 + 9.) * .18), k = smoothstep(260., 20., l);
   vec2 q = p * 1.3 + vec2(time * .12, time * .05); float e = .35; vec2 g = vec2(puff(q + vec2(e, 0.)) - puff(q - vec2(e, 0.)), puff(q + vec2(0., e)) - puff(q - vec2(0., e))) * .10 * k * (1. - .7 * crust);
   vec3 n = normalize(vec3(-g.x, 1., -g.y)), r = reflect(v, n); float f = (.04 + .96 * pow(1. - max(dot(-v, n), 0.), 5.)) * (1. - .55 * crust) * (1. - .5 * hold.w) * mix(.45, 1., bare);
-  float off = (textureLod(plan, clamp((vW.xz - frame.xy) / frame.zw, 0., 1.), 0.).g * 255. - 128.) / 6., far_ = smoothstep(3., 20., off); vec3 tone = mix(wave, wave2, max(far_, smoothstep(.40, .62, puff(vec2(off * .28 + puff(vW.xz * .02) * 2.6, puff(vW.xz * .013 + 5.) * 2.))) * smoothstep(1., 4.5, off))); /* off: metres from the shore. The second color is the deep water. Near a quay it lies in long bands along it */ if (beach > .5) tone = mix(vec3(.12, .085, .046) * soil, mix(wave, wave2, far_), smoothstep(-.4, 3.6, off)); /* a beach: first the sand below, then the light water, then the deep */
+  vec2 at = clamp(vW.xz, frame.xy, frame.xy + frame.zw); float off = (textureLod(plan, (at - frame.xy) / frame.zw, 0.).g * 255. - 128.) / 6. + length(vW.xz - at), far_ = smoothstep(3., 20., off); vec3 tone = mix(wave, wave2, max(far_, smoothstep(.40, .62, puff(vec2(off * .28 + puff(vW.xz * .02) * 2.6, puff(vW.xz * .013 + 5.) * 2.))) * smoothstep(1., 4.5, off))); /* off: metres from the shore, at least as many as from the picture of the ground. The second color is the deep water. Near a quay it lies in long bands along it */ if (beach > .5) tone = mix(vec3(.12, .085, .046) * soil, mix(wave, wave2, far_), smoothstep(-.4, 3.6, off)); /* a beach: first the sand below, then the light water, then the deep */
   vec2 slow = p * .031 + 1.4 * vec2(puff(p * .017 + 9.), puff(p * .017 + 21.)); /* bent, so that nobody sees the squares of the noise */ vec3 c = mix(tone * mix(1., .72 + .56 * mix(puff(slow), puff(slow.yx * 2.3 + 4.), .35), (1. - scum) * smoothstep(1800., 300., l)), vec3(.27, .235, .14) * (.8 + .4 * puff(p * 5.)), crust) * (mix(low, amb, .9) + sunC * max(dot(n, sun), 0.) * .8); c = mix(c, air(normalize(vec3(r.x, abs(r.y), r.z))) * .86 * mix(mix(vec3(1.), wave / max(wave.r, max(wave.g, wave.b)), .22 * (1. - scum)), hold.rgb, .8 * hold.w), f); c += sunC * pow(max(dot(normalize(sun - v), n), 0.), 180.) * 1.2 * (1. - crust);
   if (beach > .5 && l < 420.) { float a = puff(vW.xz * .045) * 6.28, one = off - .8 - .7 * sin(time * .55 + a), two_ = off - 4.2 - .9 * sin(time * .4 + a * 1.7), b = max(.22, fwidth(off)), foam = (smoothstep(b * 2.2, 0., abs(one)) + .45 * smoothstep(b * 2., 0., abs(two_))) * smoothstep(.34, .58, puff(vW.xz * 1.3 + time * .08)) * smoothstep(420., 120., l); c = mix(c, vec3(.86, .88, .86) * (mix(low, amb, .8) + sunC * max(sun.y, 0.) * .7), clamp(foam, 0., 1.) * .8); } // the last waves
-  if (bare < .5) { vec2 at = (vW.xz - frame.xy) / frame.zw; float deep = (textureLod(plan, clamp(at, 0., 1.), 0.).g * 255. - 128.) / 6. + 1.1 * (puff(p * .37) - .5) + .5 * (puff(p * 1.7 + 40.) - .5) + .25 * sin(time * .5 + p.x * .05), h = log2(max(deep, 0.) + 1.) * 2.4, w = max(fwidth(h), .02), rim = smoothstep(.5 - 1.9 * w - .025, .5 - .7 * w - .012, abs(fract(h) - .5)) * smoothstep(.1, .5, deep) * smoothstep(14., 5., deep);
+  if (bare < .5) { float deep = off + 1.1 * (puff(p * .37) - .5) + .5 * (puff(p * 1.7 + 40.) - .5) + .25 * sin(time * .5 + p.x * .05), h = log2(max(deep, 0.) + 1.) * 2.4, w = max(fwidth(h), .02), rim = smoothstep(.5 - 1.9 * w - .025, .5 - .7 * w - .012, abs(fract(h) - .5)) * smoothstep(.1, .5, deep) * smoothstep(14., 5., deep);
     float run = puff(vec2(p.x * .06, p.y * .5)) * .6 + puff(vec2(p.x * .2 + 9., p.y * 1.7)) * .4, streak = smoothstep(1.9, .7, abs(run - .52) / (fwidth(run) + .003)) * smoothstep(3., 8., deep); c *= 1. - .62 * smoothstep(420., 60., l) * max(rim * smoothstep(.28, .5, puff(p * .21 + 3.)), streak * .8); } // lines along the shore and in the middle, as a pen draws water
   gl_FragColor = vec4(smog(c, vW), 1.);${END}
   gl_FragColor.rgb = mix(gl_FragColor.rgb, skin.rgb, skin.a); gl_FragColor.a = mix(1., bare, skin.a);
@@ -196,7 +203,7 @@ void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); if (_kind.x
 }`;
 export const MODEL_F = /* glsl */ `
 #define CRISP 1.5
-#define REACH 3.
+#define BLUR 3.
 ${AIR}
 ${LIGHT}
 ${OPEN}
@@ -220,7 +227,7 @@ void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2
   if (vK > 0.) rough = vK == 5. ? grain(w, 3., dx, dy) / .073 : rock(w, dx, dy);
   else if (stuff.x < 0.) { rough = grain(w, 1., dx, dy) / .207; if (wood > .01) rough = mix(rough, mix(grain(w, 3., dx, dy) / .073, grain(q, 2., dx, dy) / .102, slope), wood); } /* brown walls are boards, brown slopes are tiles */
   else { float free = stuff.z > 1.5 ? 1. : stuff.z * smoothstep(.07, .16, abs(n.y)); rough = free > .99 ? rock(w, dx, dy) : mix(mix(grain(q, stuff.x, dx, dy) / usual.x, grain(q, stuff.y, dx, dy) / usual.y, slope), rock(w, dx, dy), free); } /* a castle on a rock: only what stands upright is a wall */
-  a *= mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85);
+  fine = mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85); a *= fine;
   float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35 * glow.a) * (clear < 0. ? shine : vec3(1.)), vec3(.95)), bright), c = a * light(vW, n, 1., s, soft_, 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
   gl_FragColor = vec4(smog(c, vW), see);${END}${DONE}
   gl_FragColor.rgb *= mix(1., mix(see, 1., .3), lucid * step(mode, .5)); // crystals: they shine more than they hide
@@ -231,8 +238,8 @@ export const SKY_V = /* glsl */ `varying vec3 vD; void main() { vD = position; v
 export const SKY_F = /* glsl */ `
 ${AIR}
 varying vec3 vD;
-void main() { vec3 d = normalize(vD); float up = max(d.y, .0); vec2 q = d.xz / (up + .16) * 1.5 + time * .004; float n = puff(q) * .5 + puff(q * 2.1 + 5.) * .27 + puff(q * 4.3 + 11.) * .15 + puff(q * 8.7 + 2.) * .08, m = smoothstep(.45 - cloud, .60 - cloud, n) * smoothstep(.0, .16 - cloud * .8, up), s = max(dot(d, sun), 0.);
-  vec3 c = air(vec3(d.x, max(d.y, 0.), d.z)); float thick = smoothstep(.50, .80, n), edge = puff(q * 1.0 + sun.xz * .22) * .5 + puff(q * 2.1 + 5. + sun.xz * .4) * .27 - n * .77; c = mix(c, puffs * (amb / soft * .62 + sunC * (.27 - .16 * thick - .35 * edge) + sunC * .35 * pow(s, 8.)), m * .92) + sunC * 2. * smoothstep(.9990, .9999, s) * (1. - m);
+void main() { vec3 d = normalize(vD); float up = max(d.y, .0); vec2 q = d.xz / (up + .16) * 1.5 + time * .004, q2 = mat2(1.68, 1.26, -1.26, 1.68) * q + 5.; /* each finer layer is turned, or its squares lie on the squares of the first one, and everybody sees them */ float n = puff(q) * .5 + puff(q2) * .27 + puff(mat2(1.2, 4.13, -4.13, 1.2) * q + 11.) * .15 + puff(mat2(-2.4, 8.36, -8.36, -2.4) * q + 2.) * .08, m = smoothstep(.45 - cloud, .60 - cloud, n) * smoothstep(.0, .16 - cloud * .8, up), s = max(dot(d, sun), 0.);
+  vec3 c = air(vec3(d.x, max(d.y, 0.), d.z)); float thick = smoothstep(.50, .80, n), edge = puff(q + sun.xz * .22) * .5 + puff(q2 + sun.xz * .4) * .27 - n * .77; c = mix(c, puffs * (amb / soft * .62 + sunC * (.27 - .16 * thick - .35 * edge) + sunC * .35 * pow(s, 8.)), m * .92) + sunC * 2. * smoothstep(.9990, .9999, s) * (1. - m);
   if (night > .01 && d.y > 0.) { vec2 g = d.xz / (d.y + .45) * 75., i = floor(g); float r = spot(i), z = length(g - i - .25 - .5 * vec2(spot(i + 3.), spot(i + 8.))); c += night * (1. - m) * smoothstep(0., .25, d.y) * (smoothstep(.86, 1., r) * smoothstep(.13, .02, z) * (.7 + .3 * sin(time * (1.5 + 3. * r) + r * 90.)) * mix(vec3(1., .8, .6), vec3(.75, .87, 1.), spot(i + 1.)) * .9 + vec3(.95, .93, .82) * smoothstep(.99945, .9996, s) * (.75 + .25 * smoothstep(.45, .55, puff(d.xz * 60.)))); }
   for (int i = 0; i < 8; i++) { vec3 w = lamps[i].xyz - cameraPosition; float b = dot(w, d), h = sqrt(max(dot(w, w) - b * b, .004)); c += vec3(1., .55, .2) * (max(lamps[i].w, 0.) * lit + max(-lamps[i].w, 0.) * .3) * .0075 * (1.57 + atan(b / h)) / h; }
   gl_FragColor = vec4(c, 1.);${END}
@@ -293,11 +300,13 @@ ${LIGHT}
 varying vec3 vW; varying vec4 vQ;
 void main() { float k = vQ.y / vQ.z, w = vQ.w * (k < .5 ? mix(.13, .20, k * 2.) : k < .82 ? .22 : .11), e = .02 + .10 * max(k, 0.), body = smoothstep(w + e, w - e, abs(vQ.x)) * smoothstep(-.06, .02, k) * smoothstep(1.03, .96, k), spot = smoothstep(.46, .04, length(vQ.xy) / vQ.w) * .5, l = dot(sunC, vec3(.33)) * max(sun.y, 0.), share = l / (l + dot(amb, vec3(.33)) * .72 + .02);
   float a = max(spot, body * share * .9 * (body > .01 ? shade() : 0.)) * exp(-haze * length(vW - cameraPosition)); gl_FragColor = vec4(.02, .02, .03, a); }`;
-export const RAIN_V = /* glsl */ `attribute vec4 at; uniform float time; uniform vec4 pit; uniform vec2 pitS; varying float vA;
-void main() { vec3 B = vec3(28., 17., 28.), v = vec3(1.1, -12. - 3. * at.w, .6), q = mod(at.xyz * B + v * time - cameraPosition + B * .5, B) - B * .5, d = normalize(v), s = normalize(cross(d, q)); vec3 p = cameraPosition + q - d * position.y * .62 + s * position.x * (.004 + .0006 * length(q)); vec2 h = p.xz - pit.xy; bool in_ = abs(h.x * pit.w - h.y * pit.z) < pitS.x + .3 && abs(h.x * pit.z + h.y * pit.w) < pitS.y + .3; vA = smoothstep(.6, 2., length(q)) * smoothstep(14., 8., length(q)); gl_Position = in_ ? vec4(0., 0., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.); }`;
+export const RAIN_V = /* glsl */ `attribute vec4 at; uniform float time, snow; uniform vec4 pit; uniform vec2 pitS; varying float vA; varying vec3 vQ; // vQ: the place in a flake, and 1 for a flake
+void main() { bool flake = fract(at.x * 61.) < snow, none = !flake && fract(at.y * 47.) > .37; /* there are more flakes than drops */ vec3 B = vec3(28., 17., 28.), v = flake ? vec3(.5, -1. - .5 * at.w, .3) : vec3(1.1, -12. - 3. * at.w, .6), q = mod(at.xyz * B + v * time - cameraPosition + B * .5, B) - B * .5, d = normalize(v), s = normalize(cross(d, q)); float l = length(q), y = position.y * 2. - 1.;
+  vec3 p = cameraPosition + q + (flake ? (s * position.x + normalize(cross(s, q)) * y) * (.012 + .0019 * l) + .3 * vec3(sin(time * .8 + at.y * 40.), 0., cos(time * .7 + at.z * 40.)) : -d * position.y * .62 + s * position.x * (.004 + .0006 * l));
+  vec2 h = p.xz - pit.xy; bool in_ = abs(h.x * pit.w - h.y * pit.z) < pitS.x + .3 && abs(h.x * pit.z + h.y * pit.w) < pitS.y + .3; vA = smoothstep(.6, 2., l) * smoothstep(14., flake ? 10. : 8., l); vQ = vec3(position.x, y, float(flake)); gl_Position = in_ || none ? vec4(0., 0., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.); }`;
 export const RAIN_F = /* glsl */ `
 ${AIR}
-uniform float fall; varying float vA; void main() { gl_FragColor = vec4(mix(hor, amb, .5) * 1.25 + vec3(1., .6, .3) * lit * .04, vA * .30 * fall);${END}
+uniform float fall; varying float vA; varying vec3 vQ; void main() { gl_FragColor = vec4(mix(hor, amb, .5) * mix(1.25, 1.9, vQ.z) + vec3(1., .6, .3) * lit * .04, vA * fall * mix(.30, .95 * smoothstep(1., .3, length(vQ.xy)), vQ.z));${END}
 }`;
 export const BEAM_V = /* glsl */ `varying vec3 vW, vN; varying float vL; void main() { vec4 p = modelMatrix * vec4(position, 1.); vW = p.xyz; vN = mat3(modelMatrix) * normal; vL = uv.y; gl_Position = projectionMatrix * viewMatrix * p; }`;
 export const BEAM_F = /* glsl */ `

@@ -238,9 +238,13 @@ class Export:
         self.stone, tenth = stone, np.round(self.floors() * 10).astype(int).clip(0, 32000)
         _raw(
             out / "relief.bin",
-            np.dstack([tenth & 255, np.where(self.shut, 255, tenth >> 8), 64 * self.wild]).astype(
-                np.uint8
-            ),
+            np.dstack(
+                [
+                    tenth & 255,
+                    np.where(self.shut, 255, tenth >> 8),
+                    64 * self.wild + 32 * self.snow,
+                ]
+            ).astype(np.uint8),
         )
 
         def r1(pts):
@@ -469,9 +473,11 @@ class Export:
 
     def tint(self, frame: list, kinds: list, out: Path) -> dict | None:
         """The painted colors of the ground, and in a land with mountains also of all land around. Ink on paper has no such colors."""
+        self.snow = np.zeros(self.w.shape, bool)
         if "paper" in self.w.place["drawn"]:
             return None
         colors, around = Tint(self, kinds), None
+        self.snow = colors.snow(~kinds[0] & ~kinds[1])
         if self.peaks:
             around = (*self.high_land[:2], colors.far(*self.high_land))
             _raw(out / "land.bin", around[2])

@@ -2,7 +2,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEAN } from "./rules.mjs";
-import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, MEADOW, painted, points, SHADED, SUNNY, undo, usual } from "./tune.mjs";
+import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, margin, MEADOW, painted, points, SHADED, SUNNY, undo, usual } from "./tune.mjs";
+
+// The tone curve of the page (ACES in three.js), with the brightness of the hour
+const mixed = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]),
+  screen = (light, bright) =>
+    mixed(
+      [
+        [1.60475, -0.53108, -0.07367],
+        [-0.10208, 1.10813, -0.00605],
+        [-0.00327, -0.07276, 1.07602],
+      ],
+      mixed(
+        [
+          [0.59719, 0.35458, 0.04823],
+          [0.076, 0.90834, 0.01566],
+          [0.0284, 0.13383, 0.83777],
+        ],
+        light.map((v) => (v * bright) / 0.6),
+      ).map((v) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081)),
+    ).map((v) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
 
 const curve = (v) => {
   const y = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081),
@@ -124,4 +143,28 @@ test("a large picture is compared at every second point, and its lowest row come
   assert.deepEqual([all.w, all.h, all.least, ...all.up.subarray(0, 3)], [8, 4, 60, 24, 25, 26]);
   const some = points(seen, w, h, 8);
   assert.deepEqual([some.w, some.h, some.least, ...some.up], [4, 2, 15, 25, 27, 29, 31, 9, 11, 13, 15]);
+});
+test("the mist beside the painting is blue over the sea and green over the meadow", () => {
+  const w = 200,
+    h = 112,
+    at = (x, y) => (y > 90 ? [53, 93, 114] : x < 40 ? [140, 160, 90] : y < 20 ? [120, 120, 125] : [200, 60, 40]), // the sea below, a meadow at the left, mountains above, red roofs in the middle
+    rgba = Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [...at((i >> 2) % w, Math.floor((i >> 2) / w)), 255][i & 3]);
+  const lens = { tilt: 38, fov: 24, width: 1664, height: 928, distance: 600 },
+    bright = 1.02,
+    got = margin(rgba, w, h, lens, [0, -60], Array(33).fill(230), bright),
+    like = (k, c) => screen(got[k], bright).forEach((v, i) => assert.ok(Math.abs(v - c[i]) < 6, `direction ${k}: ${screen(got[k], bright)} on the screen for ${c}`));
+  assert.equal(got.length, 33);
+  like(8, [53, 93, 114]); // toward the painter
+  like(16, [140, 160, 90]);
+  like(24, [120, 120, 125]);
+  assert.deepEqual(got[0], got[32]);
+});
+test("one small field at the edge of the painting does not color that whole side", () => {
+  const w = 200,
+    h = 112,
+    [grass, wheat] = [[140, 160, 90], [235, 190, 100]],
+    at = (x, y) => (x > 187 && y > 35 && y < 47 ? wheat : grass),
+    rgba = Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [...at((i >> 2) % w, Math.floor((i >> 2) / w)), 255][i & 3]),
+    [red] = screen(margin(rgba, w, h, { tilt: 38, fov: 24, width: 1664, height: 928, distance: 600 }, [0, -60], Array(33).fill(230), 1)[0], 1);
+  assert.ok(red < grass[0] + (wheat[0] - grass[0]) * 0.4, `${red} is the wheat`);
 });
