@@ -11,6 +11,7 @@ from city.materials import linear
 from city.painted import CELL
 
 LEAST, MOST = 0.1, 7.9  # grass beside snow, and snow on grass, against the usual color
+SNOW, COLD = 0.35, 0.9  # snow is at least this light, and nearly as blue as it is red. Sand is not
 ROCK = np.array([0.3, 0.27, 0.23])  # the mountains of the page, if the painting shows no rock
 
 
@@ -55,6 +56,12 @@ class Tint:
         m = nd.binary_erosion(m & self.b.seen_ground & self.b.gin)
         enough = m.sum() * CELL**2 > 40
         return np.median(self.both[:, m], 1, keepdims=True) if enough else None, m & enough
+
+    def snow(self, loose: np.ndarray) -> np.ndarray:
+        """Where snow lies on loose ground: what no mason paved and the painter left white. A hidden point is like the ground around it."""
+        seen = loose & self.seen
+        color = spread(self.both[0], seen, (8 / CELL, 1 / CELL), np.zeros(self.both[0].shape))
+        return loose & (color.min(-1) > SNOW) & (color[..., 2] > COLD * color[..., 0])
 
     def mixed(self, both: Any, land: Any, seen: tuple, bare: np.ndarray, sizes: tuple) -> Any:
         """How much the colors differ from the usual ones, as the page reads it: the third root, 128 is equal. Rock takes its colors from rock, and other land from other land."""

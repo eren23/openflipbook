@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEAN } from "./rules.mjs";
-import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, MEADOW, painted, points, SHADED, SUNNY, undo, usual } from "./tune.mjs";
+import { apart, BRIGHT, DARK, fit, groups, LEAVES, linear, margin, MEADOW, painted, points, SHADED, SUNNY, undo, usual } from "./tune.mjs";
 
 const curve = (v) => {
   const y = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081),
@@ -124,4 +124,27 @@ test("a large picture is compared at every second point, and its lowest row come
   assert.deepEqual([all.w, all.h, all.least, ...all.up.subarray(0, 3)], [8, 4, 60, 24, 25, 26]);
   const some = points(seen, w, h, 8);
   assert.deepEqual([some.w, some.h, some.least, ...some.up], [4, 2, 15, 25, 27, 29, 31, 9, 11, 13, 15]);
+});
+test("the mist beside the painting is blue over the sea and green over the meadow", () => {
+  const w = 200,
+    h = 112,
+    at = (x, y) => (y > 90 ? [53, 93, 114] : x < 40 ? [140, 160, 90] : y < 20 ? [120, 120, 125] : [200, 60, 40]), // the sea below, a meadow at the left, mountains above, red roofs in the middle
+    rgba = Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [...at((i >> 2) % w, Math.floor((i >> 2) / w)), 255][i & 3]);
+  const lens = { tilt: 38, fov: 24, width: 1664, height: 928, distance: 600 },
+    got = margin(rgba, w, h, lens, [0, -60], Array(33).fill(230)),
+    like = (k, c) => got[k].forEach((v, i) => assert.ok(Math.abs(v - undo(c)[i]) < 0.02, `direction ${k}: ${got[k]} for ${undo(c)}`));
+  assert.equal(got.length, 33);
+  like(8, [53, 93, 114]); // toward the painter
+  like(16, [140, 160, 90]);
+  like(24, [120, 120, 125]);
+  assert.deepEqual(got[0], got[32]);
+});
+test("one small field at the edge of the painting does not color that whole side", () => {
+  const w = 200,
+    h = 112,
+    [grass, wheat] = [[140, 160, 90], [235, 190, 100]],
+    at = (x, y) => (x > 187 && y > 35 && y < 47 ? wheat : grass),
+    rgba = Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [...at((i >> 2) % w, Math.floor((i >> 2) / w)), 255][i & 3]),
+    red = margin(rgba, w, h, { tilt: 38, fov: 24, width: 1664, height: 928, distance: 600 }, [0, -60], Array(33).fill(230))[0][0];
+  assert.ok(red < undo(grass.map((v, i) => v + (wheat[i] - v) * 0.4))[0], `${red} is the wheat`);
 });

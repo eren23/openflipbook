@@ -3,15 +3,15 @@
 import { MIST } from "./rules.mjs";
 const AIR = /* glsl */ `
 #include <common>
-uniform float time, haze, lit, late, rain, night, cloud; uniform vec3 sun, sunC, top, hor, low, amb, puffs, soft, leafs; uniform vec4 mist; uniform vec2 isle; uniform float rim[33]; /* mist: color and strength of the mist around a painted city, isle: its middle, rim: how far its wall is in 32 directions */ uniform vec4 lamps[8];
+uniform float time, haze, lit, late, rain, night, cloud; uniform vec3 sun, sunC, top, hor, low, amb, puffs, soft, leafs; uniform float mist, rim[33]; uniform vec2 isle; uniform vec3 mists[33]; /* mist: how thick the mist around a painted city is, isle: its middle, rim: how far its edge is in 32 directions, mists: the colors of the painting there */ uniform vec4 lamps[8];
 float spot(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float puff(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(spot(i), spot(i + vec2(1, 0)), f.x), mix(spot(i + vec2(0, 1)), spot(i + 1.), f.x), f.y); }
 vec3 air(vec3 d) { float s = max(dot(d, sun), 0.); return mix(hor, top, pow(max(d.y, 0.), .55)) + sunC * (.07 * pow(s, 3.) + .16 * pow(s, 24.)); }
 // smog is thick at the ground and thin above the roofs. Lamps light the smog around them.
-float outside(vec2 d) { float a = fract(atan(d.y, d.x) / 6.283185) * 32., i = floor(a); return length(d) - mix(rim[int(i)], rim[int(i) + 1], a - i); }
+vec4 beside(vec2 d) { float a = fract(atan(d.y, d.x) / 6.283185) * 32.; int i = int(a); return vec4(mix(mists[i], mists[i + 1], fract(a)), length(d) - mix(rim[i], rim[i + 1], fract(a))); }
 vec3 smog(vec3 c, vec3 p) {
   vec3 v = p - cameraPosition; float l = length(v); vec3 d = v / l; float k = d.y * .014 * l, f = 1. - exp(-haze * l * exp(-.014 * max(cameraPosition.y, 0.)) * (abs(k) < .001 ? 1. : (1. - exp(-k)) / k));
-  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist.w > 0.) c = mix(c, mix(mist.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist.w * smoothstep(6., ${MIST}., outside(p.xz - isle)) * smoothstep(25., 200., cameraPosition.y));
+  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist > 0.) { vec4 e = beside(p.xz - isle); c = mix(c, mix(e.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist * (1. - pow(1. - clamp((e.w + 14.) / ${MIST + 14}., 0., 1.), 3.)) * smoothstep(25., 200., cameraPosition.y)); } // it begins where the paint fades out
   for (int i = 0; i < 8; i++) { vec3 q = lamps[i].xyz - cameraPosition; float b = dot(q, d), h = sqrt(max(dot(q, q) - b * b, .004)); c += vec3(1., .55, .2) * (max(lamps[i].w, 0.) * lit + max(-lamps[i].w, 0.) * .3) * .0075 * (atan((l - b) / h) + atan(b / h)) / h; }
   return c; }`;
 const LIGHT = /* glsl */ `
@@ -140,7 +140,7 @@ void main() { vec2 p = vW.xz, h = p - pit.xy; if (abs(h.x * pit.w - h.y * pit.z)
   float wild = town * smoothstep(-.6, -1.6, street) * smoothstep(.4, .6, m.a / 255.), tame = town * (1. - wild), sandy = max(tame, dry); /* the same picture says where the ground has large light stones (on a street) and where it is wild land (beside it) */ if (vO.x < 10. && water > .1 + mix(1., .3, beach) * vO.w) discard; /* a wild bank goes on below the water. At a beach only a little: a stream there is narrower than the squares of the ground. And a little outside, where these squares go down into the sea */ const float keep = 1.; rural = mix(1. - smoothstep(18., 48., vO.x), 1., smoothstep(20., 110., cameraPosition.y)); // from the street the painting ends behind the wall
   vec2 dx = dFdx(p) / 3.3, dy = dFdy(p) / 3.3; vec3 rock = pic(p / 3.3, 4.), earth = pic(p / 3.3, 9.), herb = pic(p / 3.1, 8.), shore = pic(p / 4.3, 9.); rock = mix(vec3(.12, .11, .10), rock, mix(.42, 1., bare)); // before a painted pixel ends here: its neighbors need it to find the size of a texture
   ${SKIN}
-  float snowy = (1. - tame) * smoothstep(5., 9., max(mead.r, max(mead.g, mead.b)) / max(min(mead.r, min(mead.g, mead.b)), .001)); herb = mix(herb, vec3(.141, .165, .036) * dot(herb, vec3(.3, .55, .15)) / .1385, snowy); // under snow the picture of the grass gives only light and dark. In so much blue light its colors would shout
+  vec3 dye = textureLod(tint, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.).rgb * 255. / 128.; dye *= mead * dye * dye; float snowy = (1. - tame) * smoothstep(3.6, 5., max(dye.r, max(dye.g, dye.b)) / max(min(dye.r, min(dye.g, dye.b)), .001)); herb = mix(herb, vec3(.141, .165, .036) * dot(herb, vec3(.3, .55, .15)) / .1385, snowy); // under snow the picture of the grass gives only light and dark. In so much blue light its colors would shout
   float n1 = puff(p * 1.1), n2 = puff(p * .23 + 7.), n3 = puff(p * .05 + 3.), far = length(vW - cameraPosition), mud = vO.y;
   vec3 stones = rock * pave, dirt = earth * mix(vec3(.50, .47, .45), vec3(.40, .36, .32), mud) * mix(mead, soil, sandy), grass = herb * vec3(.92, .80, .74) * mix(mead, lawn, tame); dirt = mix(grass * (.72 + .5 * n1), mix(grass * dot(earth, vec3(2.2)), dirt, mix(.35 - .35 * snowy, 1., sandy)), max(sandy, bare)); /* on paper the land outside has one color. And a bare spot in a meadow is a darker meadow, not brown earth in the light of a meadow */
   float paved = smoothstep(-.35, .3, street + (n1 - .5) * .7) * town * cobble, green = tame > .5 ? smoothstep(.34, .62, m.b / 255. + (n1 - .5) * .5) * (1. - .6 * mud * cobble) * (1. - beach * smoothstep(-4., -2., water)) : smoothstep(.16, .36, n2 * .5 + n3 * .5) * (1. - dry);
@@ -293,11 +293,13 @@ ${LIGHT}
 varying vec3 vW; varying vec4 vQ;
 void main() { float k = vQ.y / vQ.z, w = vQ.w * (k < .5 ? mix(.13, .20, k * 2.) : k < .82 ? .22 : .11), e = .02 + .10 * max(k, 0.), body = smoothstep(w + e, w - e, abs(vQ.x)) * smoothstep(-.06, .02, k) * smoothstep(1.03, .96, k), spot = smoothstep(.46, .04, length(vQ.xy) / vQ.w) * .5, l = dot(sunC, vec3(.33)) * max(sun.y, 0.), share = l / (l + dot(amb, vec3(.33)) * .72 + .02);
   float a = max(spot, body * share * .9 * (body > .01 ? shade() : 0.)) * exp(-haze * length(vW - cameraPosition)); gl_FragColor = vec4(.02, .02, .03, a); }`;
-export const RAIN_V = /* glsl */ `attribute vec4 at; uniform float time; uniform vec4 pit; uniform vec2 pitS; varying float vA;
-void main() { vec3 B = vec3(28., 17., 28.), v = vec3(1.1, -12. - 3. * at.w, .6), q = mod(at.xyz * B + v * time - cameraPosition + B * .5, B) - B * .5, d = normalize(v), s = normalize(cross(d, q)); vec3 p = cameraPosition + q - d * position.y * .62 + s * position.x * (.004 + .0006 * length(q)); vec2 h = p.xz - pit.xy; bool in_ = abs(h.x * pit.w - h.y * pit.z) < pitS.x + .3 && abs(h.x * pit.z + h.y * pit.w) < pitS.y + .3; vA = smoothstep(.6, 2., length(q)) * smoothstep(14., 8., length(q)); gl_Position = in_ ? vec4(0., 0., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.); }`;
+export const RAIN_V = /* glsl */ `attribute vec4 at; uniform float time, snow; uniform vec4 pit; uniform vec2 pitS; varying float vA; varying vec3 vQ; // vQ: the place in a flake, and 1 for a flake
+void main() { bool flake = fract(at.x * 61.) < snow; vec3 B = flake ? vec3(20., 12., 20.) : vec3(28., 17., 28.), v = flake ? vec3(.5, -1. - .5 * at.w, .3) : vec3(1.1, -12. - 3. * at.w, .6), q = mod(at.xyz * B + v * time - cameraPosition + B * .5, B) - B * .5, d = normalize(v), s = normalize(cross(d, q)); float l = length(q), y = position.y * 2. - 1.;
+  vec3 p = cameraPosition + q + (flake ? (s * position.x + normalize(cross(s, q)) * y) * (.009 + .0011 * l) + .3 * vec3(sin(time * .8 + at.y * 40.), 0., cos(time * .7 + at.z * 40.)) : -d * position.y * .62 + s * position.x * (.004 + .0006 * l));
+  vec2 h = p.xz - pit.xy; bool in_ = abs(h.x * pit.w - h.y * pit.z) < pitS.x + .3 && abs(h.x * pit.z + h.y * pit.w) < pitS.y + .3; vA = smoothstep(.6, 2., l) * (flake ? smoothstep(10., 7., l) : smoothstep(14., 8., l)); vQ = vec3(position.x, y, float(flake)); gl_Position = in_ ? vec4(0., 0., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.); }`;
 export const RAIN_F = /* glsl */ `
 ${AIR}
-uniform float fall; varying float vA; void main() { gl_FragColor = vec4(mix(hor, amb, .5) * 1.25 + vec3(1., .6, .3) * lit * .04, vA * .30 * fall);${END}
+uniform float fall; varying float vA; varying vec3 vQ; void main() { gl_FragColor = vec4(mix(hor, amb, .5) * mix(1.25, 1.9, vQ.z) + vec3(1., .6, .3) * lit * .04, vA * fall * mix(.30, .95 * smoothstep(1., .3, length(vQ.xy)), vQ.z));${END}
 }`;
 export const BEAM_V = /* glsl */ `varying vec3 vW, vN; varying float vL; void main() { vec4 p = modelMatrix * vec4(position, 1.); vW = p.xyz; vN = mat3(modelMatrix) * normal; vL = uv.y; gl_Position = projectionMatrix * viewMatrix * p; }`;
 export const BEAM_F = /* glsl */ `

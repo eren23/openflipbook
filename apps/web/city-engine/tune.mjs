@@ -76,6 +76,22 @@ export function usual(rgba, points, part = 0.4) {
     return v;
   });
 }
+export function margin(rgba, w, h, { tilt, fov, width, height, distance }, [x0, z0], rim) {
+  // the light of the painting near its edge, in the 32 directions of the rim around [x0, z0]: what lies beside the painting takes these colors. A large spot, so that one field does not color a whole side
+  const a = (tilt * Math.PI) / 180,
+    half = Math.tan((fov * Math.PI) / 360);
+  return rim.map((r, k) => {
+    const z = z0 + r * Math.sin((k * Math.PI) / 16),
+      deep = (distance - z * Math.cos(a)) * half,
+      u = clamp((((x0 + r * Math.cos((k * Math.PI) / 16)) / deep) * height) / width, -0.86, 0.86),
+      v = clamp((z * Math.sin(a)) / deep, -0.86, 0.86), // down
+      sum = [0, 0, 0];
+    let n = 0;
+    for (let y = Math.floor((v * 0.5 + 0.43) * h); y < (v * 0.5 + 0.57) * h; y++)
+      for (let x = Math.floor((u * 0.5 + 0.43) * w); x < (u * 0.5 + 0.57) * w; x++, n++) for (let i = 0; i < 3; i++) sum[i] += rgba[(y * w + x) * 4 + i];
+    return undo(sum.map((s) => s / n));
+  });
+}
 function first(city) {
   return {
     ...Object.fromEntries(GROUND.map((n) => [n, [1, 1, 1]])),

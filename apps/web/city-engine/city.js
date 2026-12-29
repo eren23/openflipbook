@@ -35,7 +35,7 @@ import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { across, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { along, detour, straight } from "./way.mjs";
 import { trail } from "./trail.js";
-import { apart, fit, groups, points, usual } from "./tune.mjs";
+import { apart, fit, groups, margin, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, plates, tell, unzip } from "./files.js";
 import * as V from "./views.mjs";
@@ -105,7 +105,8 @@ const U = {
   soft: v3(1, 1, 1),
   leafs: v3(1, 1, 1),
   bright: { value: 1 },
-  mist: { value: new THREE.Vector4() },
+  mist: { value: 0 },
+  mists: { value: Array.from({ length: 33 }, () => new THREE.Vector3()) },
   isle: { value: new THREE.Vector2() },
   rim: { value: Array(33).fill(1e5) },
   scum: { value: 1 },
@@ -115,6 +116,8 @@ const U = {
   lit: { value: 1 },
   late: { value: 0 },
   rain: { value: 0 },
+  fall: { value: 0 },
+  snow: { value: 0 },
   night: { value: 0 },
   cloud: { value: 0 },
   sun: v3(-0.6, 0.4, 0.69),
@@ -221,7 +224,7 @@ function aim(force) {
 }
 
 // ---- the hour and the weather. A day takes 48 minutes
-const air = { T: 17, turn: 0, rate: 1, pick: 0, now: [0, 0, 0], haze: 1, names: Object.keys(SKIES) }; // pick: 0 the weather of the hour, or a sky that you chose
+const air = { T: 17, turn: 0, rate: 1, pick: 0, now: [0, 0, 0], snow: 0, haze: 1, names: Object.keys(SKIES) }; // pick: 0 the weather of the hour, or a sky that you chose
 const hourly = () => clamp(1.7 - Math.abs(((air.T - (city.scene.hour ?? 17) + 36) % 24) - 12) / 1.4, 0, 1) * (1 - Math.max(...air.now)); // the painting is one hour of one clear day
 function hour(dt, jump = false) {
   air.T += (dt * air.rate) / HOUR;
@@ -234,7 +237,7 @@ function hour(dt, jump = false) {
   if (city?.scene.sky || tone.light) {
     const k = hourly(),
       { sky = {} } = city.scene;
-    U.mist.value.w = city.scene.mist ? k : 0;
+    U.mist.value = city.scene.mist ? k : 0;
     for (const n of ["top", "hor", "amb"]) if (sky[n]) U[n].value.lerp(new THREE.Vector3(...tint(sky[n])), k);
     U.puffs.value.set(1, 1, 1).lerp(new THREE.Vector3(...tint(sky.clouds ?? "#ffffff")), k);
     {
@@ -255,7 +258,10 @@ function hour(dt, jump = false) {
   }
   U.haze.value = q.haze * air.haze * (art ? ease(0.85, 1, trip.k) : 1); // a painter leaves it out, so the sea beside the painting must not be paler than the painted sea
   for (const n of ["lit", "cloud", "night", "late"]) U[n].value = q[n];
-  U.rain.value = air.now[1];
+  air.snow += (high.snow(me.x, me.z) - air.snow) * k;
+  U.fall.value = air.now[1];
+  U.snow.value = air.snow;
+  U.rain.value = air.now[1] * (1 - air.snow); // what makes the ground wet
   renderer.toneMappingExposure = U.bright.value = q.bright;
   if (rain) rain.visible = air.now[1] > 0.02;
   U.later.value = +(Math.abs(air.T - painted()[0]) > 0.01 || Math.max(...air.now) > 0.01);
@@ -1613,7 +1619,7 @@ function who() {
       $("who").lastChild.textContent = b;
     }
   }
-  const h = clock(air.T) + (air.now[1] > 0.4 ? ", rain" : air.now[2] > 0.4 ? ", smog" : air.now[0] > 0.4 ? ", clouds" : "");
+  const h = clock(air.T) + (air.now[1] > 0.4 ? (air.snow > 0.5 ? ", snow" : ", rain") : air.now[2] > 0.4 ? ", smog" : air.now[0] > 0.4 ? ", clouds" : "");
   if (h !== told) {
     told = h;
     $("hour").textContent = h[0].toUpperCase() + h.slice(1);
@@ -2439,7 +2445,7 @@ async function start() {
           }),
         );
       });
-      U.mist.value.set(...tint(q.mist), 1);
+      for (const v of U.mists.value) v.set(...tint(q.mist));
     }
     air.haze = q.haze ?? 1;
     air.T = q.hour ?? 17;
@@ -2475,6 +2481,11 @@ async function start() {
   } // the painted colors of the ground
   if (city.relief) high = floors(city.relief, await unzip("relief.bin"), city.relief.wide);
   const painted = city.painting ? await still() : null;
+  if (painted && city.scene.mist) {
+    const g = new OffscreenCanvas(208, 116).getContext("2d");
+    g.drawImage(painted, 0, 0, 208, 116);
+    margin(g.getImageData(0, 0, 208, 116).data, 208, 116, city.painting, U.isle.value.toArray(), U.rim.value).forEach((c, k) => U.mists.value[k].set(...c));
+  }
   await say(0.08, "Mixing the paint");
   {
     const names = Object.keys(L),
@@ -2647,7 +2658,7 @@ async function start() {
     rain = new THREE.Mesh(
       g,
       new THREE.ShaderMaterial({
-        uniforms: { ...U, fall: U.rain },
+        uniforms: U,
         vertexShader: G.RAIN_V,
         fragmentShader: G.RAIN_F,
         transparent: true,
