@@ -56,3 +56,16 @@ test("a place shows its painted views again when it opens, and opens without the
     assert.deepEqual(await plates(), []);
   }
 });
+
+test("one page with a whole city inside shows its painted views too, and asks for nothing that it does not have", async () => {
+  globalThis.location = { search: "", origin: "null" }; // this page has no address of a city
+  const files = await import("./files.js?alone"),
+    good = { id: "view-a1", at: [1, 2, 3], yaw: 0.5, pitch: 0, fov: 62, w: 1344, h: 768 },
+    asked = [];
+  globalThis.fetch = async (url) => (asked.push(url), Response.json([good]));
+  window.FILES = { "plates.json": "data:the list" };
+  assert.deepEqual([files.inApp, await files.plates(), asked], [false, [good], ["data:the list"]]);
+  window.FILES = {};
+  assert.deepEqual([await files.plates(), asked.length], [[], 1]);
+  delete window.FILES;
+});

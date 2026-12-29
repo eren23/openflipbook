@@ -51,9 +51,9 @@ export async function picture(name, into = new Image()) {
   return into;
 }
 
-/** The painted views that people added to this place in the app. It opens without them too. */
+/** The painted views that people added to this place. It opens without them too. */
 export async function plates() {
-  const list = inApp ? await json("plates.json").catch(() => []) : [];
+  const list = (window.FILES ? "plates.json" in window.FILES : inApp) ? await json("plates.json").catch(() => []) : [];
   return [list].flat().flatMap((p) => {
     try {
       return plate(p);
