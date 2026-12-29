@@ -15,7 +15,7 @@ from shapely.geometry import LineString, Point, Polygon
 import city
 from city import drafted, drawn, forms, mock, pictures, wild
 from city.areas import AREAS
-from city.build import plot
+from city.build import feet, plot
 from city.fit import accessor, load, unpack
 from city.materials import linear
 from city.painted import join
@@ -227,6 +227,10 @@ def test_each_wall_has_its_gates(place):
     assert arch["parts"][0]["open"] > 0.6 * gate["wide"], "a person and a cart go through it"
     beside = [t for t in things if t["at"][1] == 20 and t["size"][0] > 20]
     assert len(beside) == 2 and {round(t["a"] - arch["a"], 3) % 3.142 for t in beside} == {0}
+    stands = join([feet(t) for t in things])
+    street = LineString([(0, 10), (0, 30)]).buffer(0.3 * gate["wide"])
+    assert not stands.intersects(street), "a street goes through the gate"
+    assert stands.intersects(LineString([(4.8, 10), (4.8, 30)])), "but not through its post"
 
 
 def test_each_bridge_has_its_painted_color(walk):
