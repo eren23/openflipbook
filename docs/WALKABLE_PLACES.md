@@ -51,12 +51,13 @@ Only the browser that owns the world shows these buttons. The app paints one vie
 The app does not let a painter invent the place. It works in this order:
 
 1. **Plan.** A language model writes the place as numbers in meters: land, water, hills, walls, streets, squares and
-   districts, and each special building with its position, size and height.
+   districts, and each special building with its position, size and height. Then it says in words what each part of the
+   building is. A painter believes words more than a drawing, so the words name only parts that the plan has.
 2. **Check.** The app moves buildings out of the water, away from streets and away from each other. It connects each
    special building to a street.
 3. **Map from above.** The app draws the plan from straight above. You see this map while the painter works.
 4. **Drawing.** The app draws the same plan at an angle, with each house, tree and wall.
-5. **Painting.** An image model paints over this drawing. The app compares the painting with the drawing. If things moved,
+5. **Painting.** An image model paints over this drawing. It must keep the parts of each building. The app compares the painting with the drawing. If things moved,
    the app orders the painting one more time.
 6. **Walk.** The 3D place comes from the same plan. So nothing has to be guessed from the picture.
 

@@ -129,28 +129,16 @@ def test_the_trunk_of_a_tree_has_roots_and_limbs():
     assert wide(well, trunk, crown).min() > 0.95, "a well below a tree is no trunk"
 
 
-def test_a_brown_disk_is_a_mill_wheel_with_spokes():
-    """The color is all that tells it from a clock or a round window."""
-
-    def hides(q):
-        """The share of its square that hides what stands behind it."""
-        page = np.zeros((200, 200), np.uint8)
-        for f in q[..., :2]:
-            cv2.fillConvexPoly(page, np.int32(np.add(f, (3, 0)) / 6 * 199), 1)
-        return page.mean()
-
-    parts = [one("disk", color=c, size=[6, 1, 6]) for c in ("#5e3f26", "#27456b", "#f2d27a")]
-    wheel, window, clock = (forms.body(p)[0] for p in parts)
-    assert hides(wheel) < 0.6 and min(hides(window), hides(clock)) > 0.75
-    assert np.allclose(np.ptp(wheel.reshape(-1, 3), 0), (6, 6, 1))
-    out = np.cross(wheel[:, 2] - wheel[:, 0], wheel[:, 3] - wheel[:, 1]) / 2
-    assert np.abs(out.sum(0)).max() < 1e-6 * np.linalg.norm(out, axis=1).sum()
+def test_you_see_the_sky_between_spokes_and_between_sails():
+    """A clock and a round window are closed, also brown ones."""
+    parts = [one(f, color="#5e3f26", size=[6, 1, 6]) for f in ("disk", "wheel", "sails")]
+    disk, wheel, sails = (shape(forms.body(p)[0], 0) for p in parts)
+    assert disk.mean() > 0.75 and wheel.mean() < 0.6 and sails.mean() < 0.5
+    assert sails[95:105, 95:105].all(), "four arms around one axle"
+    assert not sails[:40, 95:105].any(), "no arm hangs before the door"
     body = forms.whole({"turn": 0, "parts": parts})
-    assert [set(body.on[body.part == n]) for n in range(3)] == [
-        {wild.WOOD},
-        {wild.PLAIN},
-        {wild.PLAIN},
-    ]
+    looks = [set(body.on[body.part == n]) for n in range(3)]
+    assert looks == [{wild.PLAIN}, {wild.WOOD}, {wild.WOOD}]
 
 
 def test_nobody_looks_through_the_beam_of_a_door():
