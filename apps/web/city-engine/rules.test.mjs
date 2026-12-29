@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, onDeck, plotter } from "./rules.mjs";
+import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, MIST, onDeck, plotter } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { rooms } from "./inside.mjs";
 import { slopes } from "./floors.mjs";
@@ -198,6 +198,18 @@ test("around a city in a desert there is sand: roads leave its gates, but there 
       assert.deepEqual([houses, trees, fields], [[], [], []]);
     }
   assert.equal(C.gates.length, city.edge ? 0 : city.gates.length);
+});
+test("no field shines through the mist around the painting", { skip: !city.scene.mist }, () => {
+  const C = country(city, L);
+  let far = 0;
+  for (let i = -20; i < 20; i++)
+    for (let j = -20; j < 20; j++)
+      for (const f of C.cell(i, j, 128).fields.filter((f) => f.tint === undefined)) {
+        const corners = [-1, 1].flatMap((a) => [-1, 1].map((b) => L.outside(f.x + a * f.w, f.z + b * f.h)));
+        assert.ok(Math.min(...corners) >= MIST, `a field ${Math.min(...corners).toFixed(0)} m from the edge`);
+        far++;
+      }
+  assert.ok(far > 20 || city.scene.dry, far + " fields behind the mist");
 });
 test("a forest at the edge of the picture goes on behind it", () => {
   const { edge, kinds, trees } = city.forest,
