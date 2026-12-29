@@ -1288,7 +1288,6 @@ function ascend() {
 function travel(dt) {
   if (!trip.go) return;
   trip.k = clamp(trip.k + (trip.go * dt * (trip.go < 0 ? 1.6 : 1)) / art.seconds, 0, 1); // up is faster: you only go there for the next place
-  document.body.classList.toggle("away", above()); // names and help belong to the street
   if (trip.k > 0 && trip.k < 1) return;
   document.body.classList.toggle("above", !trip.k);
   trip.go = 0;
@@ -2138,6 +2137,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - before) / 1000 || 0);
   before = now;
   travel(dt);
+  document.body.classList.toggle("away", !!above()); // names and help belong to the street
   if (!chart.on && !above()) {
     rest += dt;
     while (rest >= H) {

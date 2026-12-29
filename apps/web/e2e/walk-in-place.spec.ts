@@ -72,10 +72,15 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });
   await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
-  // The name of a street belongs to the street, not to the way up and down.
-  const named = await inPage(`(() => {
-    const { ascend, descend, travel, visit } = window.city, name = getComputedStyle(document.getElementById("name"));
-    return [() => {}, () => (ascend(), travel(0.1)), () => travel(9), () => (descend(visit()), travel(0.1)), () => travel(9)].map((go) => (go(), name.visibility));
+  // The name of a street belongs to the street, not to the way up and down and not to the picture.
+  const named = await inPage(`(async () => {
+    const { trip } = window.city, seen = [];
+    for (const k of [1, 0.5, 0, 0.5, 1]) {
+      trip.k = k;
+      await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
+      seen.push(getComputedStyle(document.getElementById("name")).visibility);
+    }
+    return seen;
   })()`);
   expect(named).toEqual(["visible", "hidden", "hidden", "hidden", "visible"]);
   const flies = () => inPage("window.city.me.fly");
