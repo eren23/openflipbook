@@ -68,6 +68,36 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   })()`)) as number[];
   expect(ahead.length).toBeGreaterThan(0);
   expect(Math.min(...ahead)).toBeGreaterThan(4);
+  // Paint turns with a door: one bright color on the shut door is still on its leaves when it opens.
+  const painted = (await inPage(`(() => {
+    const { inns: [inn], enter, leave, go, quick, paint, U } = window.city, [w, h] = [64, 36];
+    enter(inn);
+    const { x, z, w: a } = U.gate.value, yaw = a - Math.PI / 2; // the middle of the door, and the way in
+    const view = { at: [x + 4 * Math.cos(a), inn.ground + 1.6, z + 4 * Math.sin(a)], yaw, fov: 40, w, h };
+    const left = () => {
+      const { coated } = paint.see({ ...view, distance: false }), on = [];
+      for (let y = 12; y < 24; y++)
+        for (const u of [-6, -5, -4, 4, 5, 6]) {
+          const [red, green] = coated.slice((y * w + w / 2 + u) * 4);
+          on.push(red > 160 && green < 90);
+        }
+      return on.filter(Boolean).length / on.length;
+    };
+    leave();
+    const bare = left();
+    const rgba = Uint8Array.from({ length: w * h * 4 }, (_, i) => (i % 4 === 1 ? 0 : 255)); // no green
+    paint.add({ name: "bright", w, h, rgba, dist: paint.half(paint.see({ ...view, picture: false }).data), ...paint.lens(view) });
+    go(x + 2 * Math.cos(a), z + 2 * Math.sin(a), yaw);
+    const shut = left();
+    enter(inn);
+    for (let i = 0; i < 12; i++) quick();
+    const open = left();
+    leave();
+    paint.clear();
+    return { bare, shut, open };
+  })()`)) as { bare: number; shut: number; open: number };
+  expect(painted).toMatchObject({ bare: 0, shut: 1 });
+  expect(painted.open).toBeGreaterThan(0.5);
   // A tap in the last second of the way up counts: you land in the street again.
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });
