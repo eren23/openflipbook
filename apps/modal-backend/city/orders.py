@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -101,8 +102,22 @@ class Orders:
         self.prices: dict[str, tuple[float, dict]] = {}
         self.one = threading.Lock()
 
+    @contextmanager
+    def alone(self) -> Iterator[None]:
+        """Only one order at a time writes its records or adds up all of them. Else it can read a record that is half written."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with open(self.dir / ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
     def spent(self) -> Decimal:
         """Money that is gone or promised: the real cost if it is known, else the reserve. A lost order counts too."""
+        if not self.dir.exists():
+            return Decimal(0)
+        with self.alone():
+            return self._sum()
+
+    def _sum(self) -> Decimal:
         total = Decimal(0)
         for r in (*self.dir.glob("*.reserve"), *self.dir.glob("*.lost-*")):
             done = r.with_suffix(".done")
@@ -118,12 +133,13 @@ class Orders:
         old, ticket = self.dir / f"{name}.reserve", self.dir / f"{name}.ticket"
         n = len(list(self.dir.glob(f"{name}.lost-*"))) + 1
         sent = json.loads(ticket.read_text()) if ticket.exists() else None
-        once(
-            self.dir / f"{name}.lost-{n}",
-            {**json.loads(old.read_text()), "why": why, "ticket": sent},
-        )
-        old.unlink()
-        ticket.unlink(missing_ok=True)
+        with self.alone():
+            once(
+                self.dir / f"{name}.lost-{n}",
+                {**json.loads(old.read_text()), "why": why, "ticket": sent},
+            )
+            old.unlink()
+            ticket.unlink(missing_ok=True)
         print(f"{name}: {why}", file=sys.stderr, flush=True)
 
     def forget_lost(self) -> None:
@@ -133,12 +149,10 @@ class Orders:
                 self._lose(r.stem, "no answer is known")
 
     def reserve(self, name: str, model: str, usd: Decimal, why: str, sha: str) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        with open(self.dir / ".lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with self.alone():
             if not usd > 0:
                 raise NoAnswer(f"{name}: the service gives no price for this order.")
-            if self.spent() + usd > self.limit:
+            if self._sum() + usd > self.limit:
                 raise LimitReached(
                     f"The next step costs ${usd:.2f}, and that would pass the limit of ${self.limit} for this place."
                 )
@@ -155,13 +169,20 @@ class Orders:
         """The order was not taken: it costs nothing, and it can be sent later. The record keeps the reason."""
         old = self.dir / f"{name}.reserve"
         n = len(list(self.dir.glob(f"{name}.refused-*"))) + 1
-        once(
-            self.dir / f"{name}.refused-{n}",
-            dict(json.loads(old.read_text()), status=status, reason=text[:400]),
-        )
-        old.unlink()
+        with self.alone():
+            once(
+                self.dir / f"{name}.refused-{n}",
+                dict(json.loads(old.read_text()), status=status, reason=text[:400]),
+            )
+            old.unlink()
         print(f"{name}: refused ({status}): {text[:400]}", file=sys.stderr, flush=True)
         raise Refused(WHY.get(status, f"The service refused an order ({status}).") + f" [{name}]")
+
+    def _head(self, word: str, name: str) -> dict:
+        """What a service needs to take an order. Without it nothing gets reserved."""
+        if self.http is None:
+            raise Refused("No order can leave this computer.")
+        return {"Authorization": f"{word} {key(name)}"}
 
     def price(self, model: str, head: dict) -> dict:
         """The live price, read at most ten minutes ago. Many orders at the same time ask for it only once."""
@@ -247,7 +268,7 @@ class Orders:
         out = self.dir / name
         if (self.dir / f"{name}.done").exists():
             return json.loads((out / "answer.json").read_text())
-        head = {"Authorization": "Key " + key("FAL_KEY")}
+        head = self._head("Key", "FAL_KEY")
         ticket = self.dir / f"{name}.ticket"
         if not ticket.exists():
             self._send(name, model, payload, units, head)
@@ -275,7 +296,8 @@ class Orders:
         )  # the units that fal really billed
         real = str((body.get("usage") or {}).get("cost") or cost or counted or r["usd"])
         files = sorted(p.name for p in (self.dir / name).iterdir())
-        once(self.dir / f"{name}.done", {"cost": real, "units": units, "files": files})
+        with self.alone():
+            once(self.dir / f"{name}.done", {"cost": real, "units": units, "files": files})
         print(name, "done, $" + real, f"| all ${self.spent()} of ${self.limit}", flush=True)
 
     def ask(
@@ -310,9 +332,7 @@ class Orders:
             }
         if effort:
             body["reasoning"] = {"effort": effort}
-        head = {
-            "Authorization": "Bearer " + key("OPENROUTER_API_KEY")
-        }  # before the record: without a key nothing is reserved
+        head = self._head("Bearer", "OPENROUTER_API_KEY")
         self.reserve(name, model, Decimal(reserve_usd), "upper limit for one question", _sha(body))
         r = self.http.post(ROUTER, json=body, timeout=600, headers=head)
         if r.status_code in NO:
@@ -327,9 +347,10 @@ class Orders:
         out.write_text(first["message"]["content"] or "")
         cost = str(round(Decimal(str(use.get("cost") or reserve_usd)), 5))
         tokens = [use["prompt_tokens"], use["completion_tokens"]]
-        once(
-            self.dir / f"{name}.done",
-            {"cost": cost, "finish": first.get("finish_reason"), "tokens": tokens},
-        )
+        with self.alone():
+            once(
+                self.dir / f"{name}.done",
+                {"cost": cost, "finish": first.get("finish_reason"), "tokens": tokens},
+            )
         print(name, "answered, $" + cost, f"| all ${self.spent()} of ${self.limit}", flush=True)
         return out.read_text()
