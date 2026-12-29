@@ -77,10 +77,15 @@ def twigs(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def rock(w: float, d: float, h: float, color: tuple) -> Faces:
-    """A stone between a ball and a block, with a flat foot. A high one gets narrower to its top."""
-    dice = _dice(w, d, h, *color)
-    p = dice.normal(size=(round(float(np.clip(5 * max(w, d, h), 26, 80))), 3))
-    p *= dice.uniform(0.85, 1, (len(p), 1)) / (np.abs(p) ** 5).sum(1, keepdims=True) ** 0.2
+    """A stone between a ball and a block, with a flat foot and a round top. A high one gets narrower to its top."""
+    dice, n = _dice(w, d, h, *color), round(float(np.clip(5 * max(w, d, h), 30, 80)))
+    k = (
+        np.arange(n) + 0.5
+    )  # corners in even directions: by chance alone, one stone gets a needle and one a flat cut
+    y, a = 1 - 2 * k / n, 2.4 * k + dice.uniform(0, 2 * np.pi)
+    p = np.stack([np.sin(a) * np.sqrt(1 - y * y), y, np.cos(a) * np.sqrt(1 - y * y)], 1)
+    p += dice.normal(0, 0.09, (n, 3))
+    p *= dice.uniform(0.9, 1, (n, 1)) / (np.abs(p) ** 3).sum(1, keepdims=True) ** (1 / 3)
     p[:, 1] = np.maximum(p[:, 1], -0.6)
     p[:, [0, 2]] *= 1 - 0.13 * min(1.6, h / max(w, d)) * (p[:, 1:2] + 1)
     return _filled(faces(p[ConvexHull(p).simplices][:, [0, 1, 2, 2]], color), w, d, h)
@@ -171,4 +176,6 @@ def surface(part: dict, parts: list[dict]) -> int:
         return WOOD
     if part["form"] == "disk" and _wooden(rgb(part["color"])):
         return WOOD
+    if part["form"] == "box" and {p["form"] for p in parts} == {"box", "rock"}:
+        return STONE  # an altar among standing stones is no masonry
     return SURFACE.get(part["form"], PLAIN if part["form"] in FORMS else 0)

@@ -3,6 +3,7 @@
 import cv2
 import numpy as np
 import pytest
+from scipy.spatial import ConvexHull
 
 from city import drawn, forms, layout, wild
 from city.fit import Camera
@@ -45,6 +46,30 @@ def test_dice_give_the_same_stone_each_time():
     a, b, other = (forms.body(one("rock", size=s))[0] for s in ([3, 2, 6], [3, 2, 6], [3, 2, 7]))
     assert np.array_equal(a, b)
     assert a.shape != other.shape or not np.allclose(a / (3, 6, 2), other / (3, 7, 2), atol=0.05)
+
+
+def test_a_stone_has_a_round_top():
+    """With points in random directions one stone was a needle, and the top of the next one was cut off."""
+
+    def area(q: np.ndarray, share: float) -> float:
+        y, ends = share * q[..., 1].max(), []
+        for a, b in ((q[:, i], q[:, i - 1]) for i in range(4)):
+            m = (a[:, 1] - y) * (b[:, 1] - y) < 0
+            k = (y - a[m, 1]) / (b[m, 1] - a[m, 1])
+            ends.append(a[m] + (b[m] - a[m]) * k[:, None])
+        return ConvexHull(np.concatenate(ends)[:, [0, 2]]).volume
+
+    for size in ((2.5, 2.0, 6.0), (15.0, 11.0, 11.0)):
+        for i in range(60):
+            q, _ = wild.rock(*(v + i / 100 for v in size), (140, 137, 128))
+            assert 0.07 < area(q, 0.93) / area(q, 0.4) < 0.4, (size, i)
+
+
+def test_an_altar_among_standing_stones_is_no_masonry():
+    slab, stone = dict(form="box", up=1.6), dict(form="rock", up=0.0)
+    assert wild.surface(slab, [slab, stone]) == wild.STONE
+    house = [slab, stone, dict(form="gable", up=3.0)]
+    assert wild.surface(slab, house) == 0  # a house beside a stone keeps its walls
 
 
 def test_the_sun_reaches_each_side_of_a_ball_that_looks_to_it():
