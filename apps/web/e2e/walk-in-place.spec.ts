@@ -8,7 +8,9 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   test.setTimeout(900_000); // The build is real work. A machine without a graphics card draws the page in 4 to 8 minutes.
   const places = page.waitForResponse((r) => /\/api\/world\/[^/]+\/extract$/.test(r.url()) && r.ok(), { timeout: 120_000 });
   await page.goto("/play?q=" + encodeURIComponent("a small harbor town"));
-  await expect(page.getByText(/This is the plan of "Reed Bank" from straight above/)).toBeVisible({ timeout: 60_000 });
+  // The free painter needs only a second, so this looks at each frame and not once a second.
+  const planned = 'This is the plan of "Reed Bank" from straight above';
+  await page.waitForFunction((text) => document.body.innerText.includes(text), planned, { timeout: 60_000 });
   const offer = page.getByRole("button", { name: "Walk in this place" });
   await expect(offer).toBeInViewport(); // above the picture: nobody has to scroll for it
   await offer.click();
