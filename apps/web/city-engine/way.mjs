@@ -1,4 +1,5 @@
 // On foot around walls and water. can(x0, z0, x1, z1): is this short step possible? No drawing here.
+import { near } from "./rules.mjs";
 const ROUND = [
   [1, 0],
   [0, 1],
@@ -59,4 +60,30 @@ export function detour(from, lines, can, far = 100) {
     }
   }
   return open.length > 1 ? corners(open.at(-1), at, can) : null;
+}
+
+/** A line that begins at a place and joins another line at the nearest point that it can reach, or null. */
+function join(from, line, can) {
+  const at = line
+    .slice(1)
+    .map((b, i) => {
+      const a = line[i],
+        [far, t] = near(...from, ...a, ...b);
+      return { far, next: i + 1, p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
+    })
+    .sort((p, q) => p.far - q.far)
+    .find(({ p }) => straight(from, p, can));
+  if (at) return [from, at.p, ...line.slice(at.next)];
+  const around = detour(from, [line], can),
+    end = around?.at(-1),
+    rest = end && line.findIndex((b, i) => i && near(...end, ...line[i - 1], ...b)[0] < 1);
+  return rest > 0 ? [...around, ...line.slice(rest)] : null;
+}
+
+/** The walk from a to b as one line: along these streets, or straight if nothing stands between. No way: null. */
+export function along(streets, a, b, can) {
+  if (straight(a, b, can)) return [a, b];
+  const there = join(a, streets.length ? streets.flat() : [b, b], can),
+    line = there && join(b, there.reverse(), can);
+  return line && line.reverse().filter(([x, z], i, all) => !i || Math.hypot(x - all[i - 1][0], z - all[i - 1][1]) > 0.01);
 }

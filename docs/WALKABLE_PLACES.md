@@ -21,6 +21,7 @@ The place shows the picture first. Click a building to land in front of it, or s
 | W A S D or arrows | Walk |
 | Drag | Look around |
 | Shift | Run |
+| Draw a line between two places in the picture | A golden line shows the way along the streets. You land at the first place and walk to the second. Hold Shift to go faster |
 | F | Walk without your help |
 | V | Rise and fly over the place, or land |
 | M | Map |

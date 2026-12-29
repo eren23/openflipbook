@@ -11,7 +11,7 @@
   html, body { height: 100%; overflow: hidden; background: #1c140c; color: var(--ink); font: 17px/1.45 "Hoefler Text", Palatino, "Palatino Linotype", Georgia, serif; -webkit-user-select: none; user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #view { cursor: grab; opacity: 0; transition: opacity .7s; } #view:active { cursor: grabbing; } .ready #view { opacity: 1; }
-  #art { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; opacity: 0; transition: opacity 1.1s; } body:not(.ready) #art, .above #art { opacity: 1; }
+  #art { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; opacity: 0; transition: opacity 1.1s; } body:not(.ready) #art, .above #art { opacity: 1; } .above.line #art { opacity: 0; transition-duration: .2s; }
   #sign { position: fixed; left: 16px; top: -34px; pointer-events: none; color: #fff4d8; font: 700 22px/1.2 "Big Caslon", "Hoefler Text", Palatino, Georgia, serif; text-shadow: 0 1px 3px #000, 0 0 16px #000; opacity: 0; } .above #sign { opacity: 1; }
   #hint { position: fixed; left: 50%; bottom: 26px; translate: -50% 0; color: #f7ecd2; text-shadow: 0 1px 3px #000c, 0 0 14px #0009; opacity: 0; transition: opacity .5s; pointer-events: none; } .walk.above #hint { opacity: 1; } .walk.away #help, .walk.away #name, .walk.away #who { opacity: 0; visibility: hidden; }
   #hint { display: flex; align-items: center; gap: 14px; white-space: nowrap; } #hint button { font: inherit; padding: 5px 16px 6px; border: 0; background: var(--ink); color: var(--paper); cursor: pointer; } .walk.above #hint button { pointer-events: auto; } #hint button:hover, #hint button:focus-visible { background: #4a2f16; }
@@ -38,13 +38,13 @@
   #chart { cursor: crosshair; }
   /* inside an app: no start card, only the name and the bar while the city loads */
   .app #card { left: 50%; translate: -50% 0; bottom: 26px; width: min(340px, calc(100vw - 32px)); padding: 16px 20px; cursor: default; } .app h1 { font-size: 24px; } .app #load { height: 30px; margin-top: 10px; font-size: 15px; } .app #intro, .app #go { display: none; } .app #name { top: 58px; }
-  @media (max-width: 640px) { .app #name { top: 88px; } .app #note { top: 146px; } } /* the buttons of the app need more lines on a phone */
+  @media (max-width: 640px) { #hint { width: calc(100vw - 32px); white-space: normal; justify-content: center; } .app #name { top: 88px; } .app #note { top: 146px; } } /* the buttons of the app need more lines on a phone */
 </style>
 </head>
 <body>
 <canvas id="view" aria-label="A street"></canvas>
 <img id="art" alt="" hidden>
-<div id="sign"></div><div id="hint"><span>Tap a place in the picture to fly there</span><button id="walk">Walk</button></div>
+<div id="sign"></div><div id="hint"><span>Tap a place to fly there. Draw a line between two places to walk it</span><button id="walk">Walk</button></div>
 <canvas id="chart" hidden></canvas>
 <div id="tip" hidden>Click a place to stand there. Drag to move the map, scroll to zoom. M closes it.</div>
 <div id="name" aria-live="polite"><div id="street"></div><div id="part"></div></div>

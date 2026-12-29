@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detour, straight } from "./way.mjs";
+import { along, detour, straight } from "./way.mjs";
 // one letter is one metre. #: wall or water
 const ground = (text) => {
     const rows = text.trim().split("\n");
@@ -52,4 +52,34 @@ test("on an islet you walk to its far end, and in a closed yard nowhere", () => 
 });
 test("nobody looks farther than told", () => {
   assert.ok(detour([1, 1], [street], yard, 6).at(-1)[0] < 9);
+});
+test("a drawn line follows the streets, and leaves them at the nearest point", () => {
+  const lanes = [
+      [
+        [0, 4],
+        [8, 4],
+      ],
+      [
+        [8, 4],
+        [13, 4],
+        [13, 0],
+      ],
+    ],
+    way = along(lanes, [3, 1], [11, 1], yard);
+  assert.deepEqual(way, [
+    [3, 1],
+    [3, 4],
+    [8, 4],
+    [13, 4],
+    [13, 1],
+    [11, 1],
+  ]);
+  way.slice(1).forEach((p, n) => assert.ok(straight(way[n], p, yard)));
+});
+test("two places without a wall between them need no street, and a closed yard has no way", () => {
+  assert.deepEqual(along([], [1, 1], [5, 3], yard), [
+    [1, 1],
+    [5, 3],
+  ]);
+  assert.equal(along([[[5, 0], [5, 2]]], [1, 1], [5, 1], ground("###..#\n#.#..#\n###..#")), null);
 });
