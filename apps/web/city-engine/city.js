@@ -1472,7 +1472,7 @@ function enter(h) {
     }
     const o = D3.take(),
       [hx, hz] = global(h, q.door.m + (s * w) / 2, h.d / 2 - 0.15);
-    for (let i = 3; i < o.K.length; i += 4) o.K[i] = 255;
+    for (let i = 3; i < o.K.length; i += 4) o.K[i] = 254; // it takes the paint of the shut door along (LEAF in glsl.mjs)
     return { m: shape(o, 0, 0), s, hx, hz };
   });
   swing();

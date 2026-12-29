@@ -47,7 +47,7 @@ const ART = /* glsl */ `
 #ifndef CRISP
 #define CRISP 1.
 #endif
-float rural = 1., loose = 0., lucid = 0., worn = 0., fine = 1.; // how much of the painting lies on the land outside the wall, 1 for leaves: they take the color of what the painter saw behind them, 1 for crystals that you can see through. worn: 1 where paint is blurred and needs the grain of the material below, fine: this grain, 1 on average
+float rural = 1., loose = 0., lucid = 0., worn = 0., fine = 1., ajar = 0.; // ajar: how many metres behind its painted face a point may lie. The leaf of a real door lies deeper in its wall than the painted door did. how much of the painting lies on the land outside the wall, 1 for leaves: they take the color of what the painter saw behind them, 1 for crystals that you can see through. worn: 1 where paint is blurred and needs the grain of the material below, fine: this grain, 1 on average
 uniform sampler2D art; uniform highp sampler2D artD; uniform mat4 artM; uniform vec4 artP; uniform float artF, mode, bare; uniform vec2 focal; /* bare: 0 if a pen draws the picture again (ink.js), so that it can leave out what is already painted */
 vec4 drawn(vec3 p, vec3 n, out float dens) { dens = 0.; if (artP.w <= 0.) return vec4(0.); vec4 q = artM * vec4(p, 1.); vec2 s = q.xy / q.w; if (q.w < 1. || max(abs(s.x), abs(s.y)) > .999) return vec4(0.);
   vec3 v = artP.xyz - p, e = cameraPosition - p; if (loose > .5) { n = normalize(v); if (cameraPosition.y < 25.) return vec4(0.); } float face = dot(n, v) / length(v); if (face < .04) return vec4(0.);
@@ -70,7 +70,7 @@ vec4 coat(vec3 p, vec3 n, out float thick) {
   vec3 sum = vec3(0.), e = cameraPosition - p; float all = 0., most = 0., blurred = 0., own = focal.y * gl_FragCoord.w * max(abs(dot(n, e)) / length(e), .05); thick = 0.;
   for (int i = 0; i < USE; i++) { vec4 k = plateP[i]; if (k.w < 0. || lucid > .5) break; vec4 q = plateM[i] * vec4(p, 1.); if (q.w < .15) continue; vec2 s = q.xy / q.w; float rim = max(abs(s.x), abs(s.y)); if (rim > .998) continue;
     vec3 v = k.xyz - p, at = vec3(s.x * .5 + .5, .5 - s.y * .5, k.w); float face = dot(n, v) / length(v); if (face < .03) continue;
-    float gap = min(abs(textureLod(dists, at, 0.).r * q.w - 1.), abs(texelFetch(dists, ivec3(at.xy * vec2(textureSize(dists, 0).xy), k.w), 0).r * q.w - 1.)) * q.w, slack = .10 + .008 * q.w, fits = smoothstep(slack, slack * .6, gap); if (fits < .01) continue;
+    float gap = min(abs(textureLod(dists, at, 0.).r * q.w - 1.), abs(texelFetch(dists, ivec3(at.xy * vec2(textureSize(dists, 0).xy), k.w), 0).r * q.w - 1.)) * q.w, slack = .10 + .008 * q.w + ajar, fits = smoothstep(slack, slack * .6, gap); if (fits < .01) continue;
     float dens = focal.x / q.w * face; vec4 c = textureLod(paints, at, max(0., log2(dens / own))); float big = own / dens, here = fits * c.a * smoothstep(.998, .9, rim) * ${STAYS}, w = here * pow(dens * .01, 6.);
     sum += c.rgb * w; all += w; blurred += smoothstep(BLUR, BLUR * 1.8, big) * w; most = max(most, here); if (here > .5) thick = max(thick, dens); }
   if (all > 0.) worn = blurred / all; if (mode < .5) most *= coats; float d2; vec4 a = most < .996 ? drawn(p, n, d2) : vec4(0.); if (a.a > .5) thick = max(thick, d2); a.a *= 1. - most; float full = most + a.a; // the painting lies under the plates
@@ -80,13 +80,14 @@ const DONE = /* glsl */ `
 const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996 && worn < .01) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
 const SWAY = /* glsl */ `vec3 sway(vec3 p, float s) { return s * vec3(.11 * sin(time * 1.3 + p.x * .7 + p.z * .4), .035 * sin(time * 2.3 + p.x * 1.9), .09 * sin(time * 1.7 + p.z * .9)); }`;
 
+const LEAF = "vI > .995 && vI < .998"; // the leaf of a door that opens (254 of 255, city.js)
 export const SOLID_V = /* glsl */ `
 #include <common>
 #include <shadowmap_pars_vertex>
-attribute vec2 T; attribute vec4 C, K; uniform float time; varying vec3 vW, vN; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; uniform vec4 gate; uniform vec2 gateS; // gate: middle of the open door and the direction of its house, and half its size. A surface number above 15 is the leaf of a door
+attribute vec2 T; attribute vec4 C, K; uniform float time; varying vec3 vW, vN, vP, vM; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; uniform vec4 gate; uniform vec2 gateS; // vP, vM: where this point was and how it looked when a view was painted. Only the leaf of an open door has moved since then. gate: middle of the open door and the direction of its house, and half its size. A surface number above 15 is the leaf of a door
 ${SWAY}
 void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); vI = K.w / 255.; vH = vI * K.z / 170.; worldPosition.xyz += sway(worldPosition.xyz, vI > .5 ? 0. : K.z / 255.); vec3 transformedNormal = normalMatrix * normal; vec4 mvPosition = viewMatrix * worldPosition;
-  vW = worldPosition.xyz; vN = normal; vT = T; vC = vec4(C.rgb * C.rgb * C.rgb * 27., C.a); bool leaf = K.x > 15.5; vL = leaf ? K.x - 16. : K.x; vG = K.y / 255.; gl_Position = projectionMatrix * mvPosition;
+  vW = worldPosition.xyz; vN = mat3(modelMatrix) * normal; vP = vW; vM = vN; if (${LEAF}) { float c = cos(gate.w), s = sin(gate.w); mat3 shut = mat3(c, 0., s, 0., 1., 0., -s, 0., c); vP = modelMatrix[3].xyz + shut * position; vM = shut * normal; } vT = T; vC = vec4(C.rgb * C.rgb * C.rgb * 27., C.a); bool leaf = K.x > 15.5; vL = leaf ? K.x - 16. : K.x; vG = K.y / 255.; gl_Position = projectionMatrix * mvPosition;
   if ((leaf || vL == 11.) && vI < .5) { vec2 g = vW.xz - gate.xz; float c = cos(gate.w), s = sin(gate.w); if (abs(g.x * s - g.y * c) < gateS.x && abs(g.x * c + g.y * s) < .45 && abs(vW.y - gate.y) < gateS.y) gl_Position = vec4(0., 0., 2., 1.); } // the painted door goes away when the real one opens
   #include <shadowmap_vertex>
 }`;
@@ -98,13 +99,13 @@ ${AIR}
 ${LIGHT}
 ${COAT}
 ${OPEN}
-uniform sampler2DArray pics; uniform float dry; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
+uniform sampler2DArray pics; uniform float dry; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN, vP, vM; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
 void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5 && open_(vW)) discard;
 #ifdef CUT
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
 #endif
-  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
+  bool moved = ${LEAF}; if (moved) ajar = .5; float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 || painted > .5 && mode < .5 && moved ? coat(vP, normalize(vM), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
   if (vL == 4.) t.rgb *= pave;
   if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors, and on the mud walls of a dry land
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
