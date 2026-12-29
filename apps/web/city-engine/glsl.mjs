@@ -80,6 +80,7 @@ const DONE = /* glsl */ `
 const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996 && worn < .01) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
 const SWAY = /* glsl */ `vec3 sway(vec3 p, float s) { return s * vec3(.11 * sin(time * 1.3 + p.x * .7 + p.z * .4), .035 * sin(time * 2.3 + p.x * 1.9), .09 * sin(time * 1.7 + p.z * .9)); }`;
 
+const CALM = ".42"; // of the stains of plaster: indoors, in a dry land and on a landmark
 const LEAF = "vI > .995 && vI < .998"; // the leaf of a door that opens (254 of 255, city.js)
 export const SOLID_V = /* glsl */ `
 #include <common>
@@ -107,8 +108,9 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5
 #endif
   bool moved = ${LEAF}; if (moved) ajar = .5; float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 || painted > .5 && mode < .5 && moved ? coat(vP, normalize(vM), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
   if (vL == 4.) t.rgb *= pave;
-  if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors, and on the mud walls of a dry land
+  if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, ${CALM}); // calm plaster indoors, and on the mud walls of a dry land
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
+  if (own == 1) { vec3 m = textureLod(pics, vec3(vT, vL), 10.).rgb, c = m * vC.rgb; t.rgb = mix(t.rgb, m * (.86 + .28 * puff(vW.xz * .9 + vW.y)), .85 * smoothstep(.3, .4, min(c.r, min(c.g, c.b))) * step(.9 * c.r, c.b)); } // under snow nobody sees the tiles. Snow is light and nearly as blue as red, as the builder says (tint.py)
   bool glass = vL == 10. && vI < .5; if (glass) t.rgb = mix(dot(t.rgb, vec3(.3, .55, .15)) * vec3(.62, .8, 1.), t.rgb, vG > 0. ? smoothstep(.15, .9, lit) : smoothstep(.5, 1., lit)); // the picture shows a lit room. By day a window is dark and shows the sky
   float wet = vI > .5 ? 0. : rain * smoothstep(-.2, .5, vN.y + .15) * (1. - leaf); vec3 n = normalize(vN), a = t.rgb * vC.rgb * (1. - .42 * wet); if (own > 0 && own < 5) a *= gain[own - 1]; /* a color of the painting: OWN in mesh.mjs */ float s = leaf < .5 && dot(n, sun) < 0. ? 0. : shade();
   vec3 c = a * light(vW, n, vC.a, s, leaf * .55, vI) * mix(vec3(1.), leafs, leaf) + t.rgb * vec3(1., .74, .40) * vG * mix(lit, 1., vI) * 1.35 * mix(smoothstep(late - .015, late + .015, vG), 1., vI); // late at night one window after the other goes dark
@@ -227,7 +229,7 @@ void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2
   float wood = smoothstep(2.4, 3.6, t.r / max(t.b, .004)) * bare, slope = smoothstep(.2, .45, n.y) * (1. - smoothstep(.93, .99, n.y)), rough; vec3 q = w * w * w; q /= q.x + q.y + q.z;
   if (vK > 0.) rough = vK == 5. ? grain(w, 3., dx, dy) / .073 : rock(w, dx, dy);
   else if (stuff.x < 0.) { rough = grain(w, 1., dx, dy) / .207; if (wood > .01) rough = mix(rough, mix(grain(w, 3., dx, dy) / .073, grain(q, 2., dx, dy) / .102, slope), wood); } /* brown walls are boards, brown slopes are tiles */
-  else { float free = stuff.z > 1.5 ? 1. : stuff.z * smoothstep(.07, .16, abs(n.y)); rough = free > .99 ? rock(w, dx, dy) : mix(mix(grain(q, stuff.x, dx, dy) / usual.x, grain(q, stuff.y, dx, dy) / usual.y, slope), rock(w, dx, dy), free); } /* a castle on a rock: only what stands upright is a wall */
+  else { float free = stuff.z > 1.5 ? 1. : stuff.z * smoothstep(.07, .16, abs(n.y)), wall = grain(q, stuff.x, dx, dy) / usual.x; if (stuff.x < .5) wall = mix(1., wall, ${CALM}); rough = free > .99 ? rock(w, dx, dy) : mix(mix(wall, grain(q, stuff.y, dx, dy) / usual.y, slope), rock(w, dx, dy), free); } /* a castle on a rock: only what stands upright is a wall */
   fine = mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85); a *= fine;
   float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35 * glow.a) * (clear < 0. ? shine : vec3(1.)), vec3(.95)), bright), c = a * light(vW, n, 1., s, soft_, 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
   gl_FragColor = vec4(smog(c, vW), see);${END}${DONE}

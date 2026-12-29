@@ -12,6 +12,7 @@ const lifted = (color) =>
     tint(color).reduce((s, v, i) => s + v * [0.3, 0.55, 0.15][i], 0),
   ) ** -0.5;
 
+const ARCH = 17; // meters of a bridge for each arch, as painters draw it: one arch for 10 to 21 meters, three for 49
 export function places(city, land, up = () => 0) {
   // up: floors above the ground, from the picture of the builder
   const GREY = city.colors?.walls ? { ...paint("stone", city.colors.walls, 0.8), o: OWN.walls } : PLAIN,
@@ -469,7 +470,7 @@ export function places(city, land, up = () => 0) {
       wd = b.wide / 2,
       fine = b.kind === "lanterns",
       old = b.kind === "houses",
-      n = fine ? 6 : old ? 9 : 6;
+      n = fine ? 6 : old ? 9 : Math.max(1, Math.round(l / ARCH));
     b.from = A;
     b.to = B;
     b.length = l;
@@ -493,7 +494,7 @@ export function places(city, land, up = () => 0) {
         M.frame(A[0], 0, A[1], a);
         const st = l / n,
           m = old ? mat(L.stone, [0.84, 0.8, 0.74]) : b.color ? paint("stone", b.color, 0.8) : PIER,
-          S = 8,
+          S = Math.max(8, Math.round(st)),
           y = (v) => deck(v / l),
           e = wd + 0.3,
           r0 = dice(A[0], A[1], 4);
@@ -732,7 +733,7 @@ export function places(city, land, up = () => 0) {
   });
   city.boats.forEach(([x, z, a, s, mast], i) => {
     if (land.river(x, z) < -5)
-      add("Boat", x, z, 14, (M) =>
+      add("Boat", x, z, Math.max(14, 6 * s), (M) =>
         boat(
           M,
           x,

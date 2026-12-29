@@ -41,14 +41,17 @@ export function floors(info, data, wide) {
     return on(i, j) && (data[put(i, j) + 2] & 64) > 0;
   };
   const snow = (x, z) => {
-    let n = 0;
+    let n = 0,
+      open = 0;
     for (let k = 0; k < 49; k++) {
       const i = Math.floor((x - 39 + 13 * (k % 7) - info.x) / info.cell),
-        j = Math.floor((z - 39 + 13 * Math.floor(k / 7) - info.z) / info.cell);
-      n += on(i, j) && (data[put(i, j) + 2] & 160) === 32;
+        j = Math.floor((z - 39 + 13 * Math.floor(k / 7) - info.z) / info.cell),
+        of = on(i, j) ? data[put(i, j) + 2] & 224 : 0;
+      n += of < 128 && (of & 32) > 0;
+      open += of > 0 && of < 128;
     }
-    return ease(0.05, 0.3, n / 49);
-  }; // does it snow here? 1 as soon as a third of the land around you is white
+    return ease(0.05, 0.3, n / (open || 1));
+  }; // does it snow here? 1 as soon as a third of the open land around you is white. Streets and houses say nothing: people walk the snow off them
   const wall = (x, z) => {
     const y = up(x, z);
     let m = 0;

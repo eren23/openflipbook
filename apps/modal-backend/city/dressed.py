@@ -25,6 +25,8 @@ GAP = 2  # points around each face in the texture
 BEND = math.cos(math.radians(40))  # a round tower has no edges between its faces
 WALL = 0.45  # how far a wall can lean. The page has the same number (glsl.mjs)
 APART = 0.12  # tones that differ more than this belong to two things
+LINE = 2  # pixels of the painting: a line of the pen, or how far the painter is beside the plan
+ENOUGH = 0.25  # this share of a face says how it looks
 
 
 class Model(NamedTuple):
@@ -129,13 +131,24 @@ class Paint:
         self.tex = np.zeros((sheet.wide, sheet.wide, 3), np.float32)
         self.known = np.zeros((sheet.wide, sheet.wide), bool)
 
+    def even(self, which: np.ndarray, narrow: np.ndarray) -> None:
+        """All narrow faces of one part that have one color in the plan get one color of the painting, or count as hidden if it shows only a seam of them. which: the face of each point."""
+        kinds = np.unique(np.column_stack([self.part, self.colors])[narrow], axis=0)
+        for part, *color in kinds.tolist():
+            mine = narrow & (self.part == part) & (self.colors == color).all(1)
+            on = (which >= 0) & mine[which]
+            known = on & self.known
+            self.known[on] = known.sum() > ENOUGH * on.sum()
+            if self.known[on].any():
+                self.tex[on] = nearest(self.tex[known], np.array(color))
+
     def fill(self) -> None:
-        """What the painter did not see: from the face that looks to them in its place, then from a face of the same color, then from beside it."""
+        """What the painter did not see: from the face that looks to them in its place, then from another one with its color in the plan, then from beside it."""
         s = self.sheet
         full, on = np.array(
             [[m[s.cut(i)].mean() for i in range(len(s.out))] for m in (self.known, s.covered())]
         )
-        self.share = full / max(0.01, full.max(initial=0))
+        self.share = full / np.maximum(on, 0.01)
         self.triangle = on * s.box.prod(1) < 0.75 * (s.box - 2 * GAP).prod(1)
         first, usual = self.known.copy(), self.usual()
         for i in np.flatnonzero(full < 0.999):
@@ -153,10 +166,10 @@ class Paint:
         s, n = self.sheet, self.sheet.out[i]
         n = n - 2 * min(0.0, float(n @ self.to)) * self.to  # a back looks as the front does
         size = np.abs(np.log(np.maximum(s.size, 0.1) / np.maximum(s.size[i], 0.1))).sum(1)
-        good = self.share > 0.4
+        good = (self.share > ENOUGH) & (self.colors == self.colors[i]).all(1)
         good[i] = False
         score = s.out @ n + 0.4 * self.share - 0.3 * size
-        same = (self.colors == self.colors[i]).all(1) & (np.abs(s.out[:, 1] - n[1]) < 0.4)
+        same = np.abs(s.out[:, 1] - n[1]) < 0.4
         same &= self.triangle == self.triangle[i]  # no door of a wall on its gable
         out = []
         for m in (good & (self.part == self.part[i]) & (s.out @ n > 0.6), good & same):
@@ -202,14 +215,21 @@ def seen(cam: Any, p: np.ndarray, out: np.ndarray, of: np.ndarray, shown: np.nda
     return s, ok
 
 
-def inner(shown: np.ndarray) -> np.ndarray:
-    """The same surfaces without a small edge: a painter does not stop at the very pixel. Thin ones keep it."""
-    low, high = (f(shown, 2 * K + 1) for f in (nd.minimum_filter, nd.maximum_filter))
-    deep = (low == high) & (shown >= 0)
-    n = shown.max() + 1
-    all_, left = (np.bincount(shown[m], minlength=n) for m in (shown >= 0, deep))
-    thin = left < 0.25 * all_
-    return np.where(deep | ((shown >= 0) & thin[shown]), shown, -1)
+def inner(shown: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The same surfaces without their edges: there lies a line of the pen, and a painter does not stop at the very pixel. And the narrow surfaces, which are hardly more than two edges: they keep all pixels."""
+
+    def deep(px: int) -> np.ndarray:
+        low, high = (f(shown, 2 * px * K + 1) for f in (nd.minimum_filter, nd.maximum_filter))
+        return (low == high) & (shown >= 0)
+
+    narrow = np.setdiff1d(shown[shown >= 0], shown[deep(2 * LINE)])
+    return np.where(deep(LINE) | np.isin(shown, narrow), shown, -1), narrow
+
+
+def nearest(colors: np.ndarray, to: np.ndarray) -> np.ndarray:
+    """The usual color of that half of the pixels which comes near to the color of the plan. The others are lines of the pen, shadows and what lies beside the part."""
+    away = np.linalg.norm(colors - to, axis=1)
+    return np.median(colors[away <= np.median(away)], 0)
 
 
 def _tone(color: np.ndarray) -> np.ndarray:
@@ -250,12 +270,12 @@ def dress(
 ) -> Model:
     """One body at its place. face: which of its faces each pixel of the drawing shows, else -1."""
     sheet, of = Sheet(q), surfaces(q, body.part)
-    shown = np.where(face >= 0, of[face], -1)
+    shown, narrow = np.where(face >= 0, of[face], -1), of[:0]
     y, x = (np.flatnonzero((shown >= 0).any(k)) for k in (1, 0))
     box = np.s_[:0, :0]
     if len(y):  # only around the body: the whole picture would cost a second for each one
         box = slice(max(0, y[0] - 9), y[-1] + 10), slice(max(0, x[0] - 9), x[-1] + 10)
-        shown[box] = inner(shown[box])
+        shown[box], narrow = inner(shown[box])
     p, which = sheet.places()
     s, ok = seen(cam, p, sheet.out[which], of[which], shown)
     ok &= which >= 0
@@ -270,6 +290,7 @@ def dress(
         tree = np.unique(body.part[np.isin(body.on, (wild.LEAVES, wild.WOOD))]).tolist()
         beside = cv2.resize(art, face.shape[::-1], interpolation=cv2.INTER_AREA)[box][face[box] < 0]
         paint.known &= ~strays(paint.tex, np.where(ok, body.part[which], -1), tree, beside)
+    paint.even(which, np.isin(of, narrow))
     paint.fill()
     return _model(
         q,

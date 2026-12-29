@@ -58,6 +58,10 @@ test("near white land all of it falls as snow, and in a green valley it rains", 
   assert.equal(f.snow(240, 150), 0);
   assert.ok(f.snow(178, 150) > 0.1 && f.snow(178, 150) < 0.9, "both of them where the snow ends: " + f.snow(178, 150));
   assert.ok(!f.wild(75, 150) && !f.made(75, 150));
+  for (let i = 0; i < wide * wide; i++) d[i * 3 + 2] = (i * 7) % 10 < 2 ? 32 : 0;
+  assert.equal(f.snow(75, 150), 1, "a village in the snow: houses and lanes cover most of the land, and all the rest is white");
+  d.fill(0);
+  assert.equal(f.snow(75, 150), 0, "a town without any open land");
   d.fill(255);
   assert.equal(f.snow(75, 150), 0, "a garden from before");
   assert.equal(FLAT.snow(0, 0), 0);
