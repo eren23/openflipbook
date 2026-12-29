@@ -37,6 +37,25 @@ interface Props {
   setDomLabels: (on: boolean) => void;
 }
 
+/** One line for a question. It grows with a long description, so that people see all of their text. Enter presses Go. */
+function WishBox({ t, input, onInputChange }: Pick<Props, "t" | "input" | "onInputChange">) {
+  return (
+    <textarea
+      autoFocus
+      rows={1}
+      className={`max-h-[40vh] min-w-[8rem] flex-1 resize-none bg-transparent outline-none [field-sizing:content] placeholder:opacity-60 ${input.length > 60 ? "basis-full" : ""}`}
+      placeholder={t.placeholder}
+      value={input}
+      onChange={(e) => onInputChange(e.target.value.replace(/\s*\n\s*/g, " "))}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        e.currentTarget.form?.querySelector<HTMLButtonElement>("[type=submit]")?.click();
+      }}
+    />
+  );
+}
+
 export function QueryToolbar({
   t,
   input,
@@ -67,15 +86,9 @@ export function QueryToolbar({
     <>
       <form
         onSubmit={onSubmit}
-        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)]/80 px-4 py-2 shadow-sm sm:rounded-full"
+        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)]/80 px-4 py-2 shadow-sm sm:rounded-[3rem]"
       >
-        <input
-          autoFocus
-          className="min-w-[8rem] flex-1 bg-transparent outline-none placeholder:opacity-60"
-          placeholder={t.placeholder}
-          value={input}
-          onChange={(e) => onInputChange(e.target.value)}
-        />
+        <WishBox t={t} input={input} onInputChange={onInputChange} />
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
