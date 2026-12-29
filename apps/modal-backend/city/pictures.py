@@ -22,7 +22,7 @@ TEXT = """This picture is a simple 3D model of a place, made of plain blocks. Pa
 
 Keep the camera and every position. Each building, roof, wall, tower, gate, street, bridge, shore, hill and group of trees stays exactly where it is, with its size, its height and its outline. Do not move, add, join or leave out buildings. Streets and squares stay open. Do not zoom, crop or turn the picture.
 
-Only the surface changes: each plain block becomes the real thing with its material, windows, ornaments and small details. Later people walk through this model and look for what they saw in your picture. So each landmark keeps exactly the parts that the model and its words show, each with its own form: a square porch stays square, and a closed door stays closed. It gets no other way in, and no new roof, tower, bay or annex. The landmarks, walls and hills:
+Only the surface changes: each plain block becomes the real thing with its material, windows, ornaments and small details. Later people walk through this model and look for what they saw in your picture. So each landmark keeps exactly the parts that the model and its words show, each with its own form: a square porch stays square, and a closed door stays closed. It gets no other way in, and no new roof, tower, bay or annex. The landmarks, walls, hills, water and bridges:
 {marks}
 The houses:
 {houses}
@@ -80,7 +80,8 @@ def wish(place: Any) -> str:
         x, y = (s.min(0) + s.max(0)) / 2
         marks.append(f"{x:.0%} from the left, {y:.0%} from the top: {m['look']}")
     marks += [f"wall: {w['look']}" for w in place.walls]
-    marks += [f"hill: {h['look']}" for h in plan["hills"]]
+    for kind, group in (("hill", "hills"), ("water", "waters"), ("bridge", "bridges")):
+        marks += [f"{kind}: {t['look']}" for t in plan[group] if t.get("look")]
     return TEXT.format(
         marks="\n".join(f"- {m}" for m in marks),
         houses="\n".join(f"- {d['look']}" for d in place.parts),

@@ -492,7 +492,7 @@ export function places(city, land, up = () => 0) {
       (M) => {
         M.frame(A[0], 0, A[1], a);
         const st = l / n,
-          m = old ? mat(L.stone, [0.84, 0.8, 0.74]) : PIER,
+          m = old ? mat(L.stone, [0.84, 0.8, 0.74]) : b.color ? paint("stone", b.color, 0.8) : PIER,
           S = 8,
           y = (v) => deck(v / l),
           e = wd + 0.3,

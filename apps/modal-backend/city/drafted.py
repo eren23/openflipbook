@@ -30,12 +30,12 @@ from city import (
     woods,
 )
 from city.areas import AREAS
-from city.build import Build
+from city.build import Build, plot
 from city.drawn import SUN
 from city.fit import Camera
 from city.masks import K
 from city.materials import bright, linear
-from city.painted import CELL, City, join
+from city.painted import CELL, City, join, parts
 from city.planned import FOV, SIZE, TILT, Planned
 
 OUTSIDE = {
@@ -170,6 +170,28 @@ def about(place: Planned) -> dict:
         "hour": 15,  # then the sun of the page stands as high as the sun of the drawing
         "sun": SUN.round(3).tolist(),
     }
+
+
+def patches(shape: Any) -> list:
+    """The fields of an outline: middle, half sizes, turn. Each one lies inside it, so an outline that bends around a town is cut in two until its parts are straight."""
+    out, todo = [], parts(shape)
+    while todo:
+        piece = todo.pop()
+        if piece.area < 100:
+            continue
+        q = np.array(piece.minimum_rotated_rectangle.exterior.coords)[:4]
+        if math.dist(q[0], q[1]) < math.dist(q[1], q[2]):
+            q = np.roll(q, -1, 0)  # its long side first
+        (a, b), long, wide = q[1] - q[0], math.dist(q[0], q[1]), math.dist(q[1], q[2])
+        x, y = piece.centroid.coords[0]
+        row = [round(v, 1) for v in (x, y, 0.42 * long, 0.42 * wide)] + [round(math.atan2(b, a), 2)]
+        if piece.buffer(1).contains(plot(row)):
+            out.append(row)
+            continue
+        m, n = (q[0] + q[1]) / 2, (q[2] + q[3]) / 2
+        for half in ([q[0], m, n, q[3]], [m, q[1], q[2], n]):
+            todo += parts(piece.intersection(Polygon(half)))
+    return out
 
 
 def _planted(folder: Path) -> tuple[Planned, np.ndarray, np.ndarray]:
@@ -398,22 +420,13 @@ class Drafted(Build):
         seen = self.seen_ground
         meadow = bright(art[seen & self.out], 0.4, (132, 148, 96))
         fields = []
+        land = self.land.buffer(-3).difference(self.water_.buffer(5))
         for z in self.place.zones:
-            shape = z["shape"].intersection(self.land.buffer(-3)).difference(self.water_.buffer(5))
-            if z["kind"] != "field" or shape.area < 100:
+            if z["kind"] != "field":
                 continue
-            q = np.array(shape.minimum_rotated_rectangle.exterior.coords)[:3]
-            (a, b), (x, y) = q[1] - q[0], shape.centroid.coords[0]
-            size = 0.42 * np.linalg.norm(np.diff(q, axis=0), axis=1)
-            tint = linear(bright(art[seen & w.grid(shape)], 0.4)) / linear(meadow)
-            row = [x, y, *size]
-            fields.append(
-                [
-                    *(round(float(v), 1) for v in row),
-                    round(math.atan2(b, a), 2),
-                    tint.round(3).tolist(),
-                ]
-            )
+            for row in patches(z["shape"].intersection(land)):
+                tint = linear(bright(art[seen & w.grid(plot(row))], 0.4)) / linear(meadow)
+                fields.append([*row, tint.round(3).tolist()])
         return meadow, fields
 
     # ---- houses

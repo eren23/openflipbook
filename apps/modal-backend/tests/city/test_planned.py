@@ -63,6 +63,35 @@ def test_the_words_for_the_painter_name_the_parts_of_the_plan(place):
     assert "each landmark keeps exactly the parts" in pictures.wish(place)
 
 
+def test_water_and_bridges_look_as_the_plan_says(place):
+    """Somebody typed a muddy brown river and a bridge of brass. The drawing had both in the usual colors, no word named them, and the painter painted a blue river."""
+    mud, brass = [122, 90, 52], [201, 162, 62]
+    river, bay = PLAN["waters"]
+    odd = built(
+        waters=[{**river, "color": "#7a5a34", "look": "slow muddy-brown river"}, bay],
+        bridges=[{**b, "color": "#c9a23e", "look": "arched brass"} for b in PLAN["bridges"]],
+    )
+    old = built(
+        waters=[{k: w[k] for k in ("name", "kind", "line", "wide")} for w in PLAN["waters"]],
+        bridges=[{k: b[k] for k in ("name", "ends", "wide")} for b in PLAN["bridges"]],
+    )
+
+    def seen(p: Planned, at: list) -> np.ndarray:
+        """The usual color of the ground at these places of the plan."""
+        q = ((p.xz(at) - p.ground.zero) * p.ground.scale).astype(int)
+        return np.median(p.ground.colors[q[:, 1], q[:, 0]], 0)
+
+    stream, sea = [[x, 8 - 0.14 * (x + 60)] for x in range(-50, 30, 8)], [[300, -90], [300, 60]]
+    assert np.abs(seen(odd, stream) - mud).max() < 8
+    assert np.abs(seen(odd, sea) - seen(place, sea)).max() == 0, "the bay stays as it is"
+    assert np.abs(seen(old, stream) - seen(place, sea)).max() == 0, "an older plan: water"
+    bridge = next(t for t in odd.things if t.kind == "bridge")
+    assert np.abs(np.median(bridge.colors, 0) - brass).max() < 8
+    told = pictures.wish(odd)
+    assert "water: slow muddy-brown river" in told and "bridge: arched brass" in told
+    assert "water:" not in pictures.wish(old)
+
+
 def test_all_that_people_built_lies_inside_the_picture(place):
     """Also the tops of the highest towers. A painter squeezes into the picture what the drawing cuts off."""
     q = np.concatenate([t.q for t in place.things if t.kind not in ("woods", "green")])

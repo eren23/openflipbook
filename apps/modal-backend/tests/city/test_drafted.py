@@ -14,8 +14,10 @@ from shapely.geometry import LineString, Point, Polygon
 import city
 from city import drawn, forms, mock, pictures, wild
 from city.areas import AREAS
+from city.build import plot
 from city.fit import accessor, load, unpack
 from city.materials import linear
+from city.painted import join
 from city.planned import GROUNDS, Planned, draft
 from city.wanted import BRIGHT, DARK
 
@@ -31,6 +33,7 @@ HORN = {  # so far away that the painting ends before it
 PLAN["hills"].append(HORN)
 TREE = next(m for m in PLAN["landmarks"] if m["name"] == "Old Linden")["parts"]
 TREE[1]["color"] = "#eab6c4"  # it blossoms
+PLAN["bridges"][0]["color"] = "#c9a23e"  # of brass
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
 WIDER = 2.5  # and draws it this much wider than the plan
 SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the meadow
@@ -52,8 +55,18 @@ MOUND = {
     "high": 14,
     "side": "steep",
 }
+TOWN = Polygon(PLAN["walls"][0]["line"])
+AROUND = (  # the fields of a town lie around it: this outline is open only in the south
+    TOWN.buffer(45, join_style="mitre")
+    .difference(TOWN.buffer(12))
+    .difference(shapely.box(-12, -400, 12, 0))
+)
 DRY = {
     **PLAN,
+    "zones": [
+        *PLAN["zones"],
+        {"kind": "field", "outline": [*map(list, AROUND.exterior.coords[:-1])]},
+    ],
     "ground": "sand",
     "hills": [MOUND],
     "street_ground": "sand or earth",
@@ -175,6 +188,14 @@ def test_trees_that_the_painter_added_stand_in_the_walk(walk, place):
     assert far(new, GROVE + place.trees).max() < 8, "and no tree where it shows none"
 
 
+def test_a_field_lies_inside_its_outline(desert):
+    """A field was one rectangle around its outline. So the fields around a town covered its streets, and hardly a house had a way to its door."""
+    got = [plot(f) for f in desert["painted"]["fields"]]
+    outline = join([z["shape"] for z in desert["place"].zones if z["kind"] == "field"])
+    assert all(outline.buffer(1).contains(q) for q in got)
+    assert join(got).area > 0.5 * outline.intersection(Polygon(desert["edge"])).area
+
+
 def test_a_way_leads_to_each_door(walk, place):
     ways, far = [LineString(e[3]) for e in walk["edges"]], []
     for r in place.rows:
@@ -190,6 +211,12 @@ def test_streets_bridges_and_gates_have_the_names_of_the_plan(walk, place):
     assert {s["name"] for s in place.plan["streets"]} <= names
     assert [b["name"] for b in walk["bridges"]] == [b["name"] for b in place.bridges]
     assert [g["name"] for g in walk["gates"]] == [g["name"] for g in place.walls[0]["gates"]]
+
+
+def test_each_bridge_has_its_painted_color(walk):
+    brass, stone = (forms.rgb(b["color"]) for b in walk["bridges"])
+    assert brass[0] > brass[1] > 1.4 * brass[2]
+    assert max(stone) < 1.2 * min(stone), "no plan has this bridge: a street needed it"
 
 
 def test_a_landmark_wears_the_painting(folder):
