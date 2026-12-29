@@ -34,7 +34,10 @@ STOREY = 2.65
 SKINS = {
     "wood": ("timber", "wood", "log", "plank", "board", "stick", "twig"),
     "brick": ("brick",),
-    "plaster": ("plaster", "stucco", "white", "cream", "clay", "mud", "color"),
+    "plaster": (
+        *("timber-frame", "timber frame", "half-timber"),  # the wall between the beams
+        *("plaster", "stucco", "white", "cream", "clay", "mud", "color"),
+    ),
     "stone": ("stone", "marble", "granite", "castle", "fort"),
     "cloth": ("bronze", "copper", "brass", "gold", "glass", "crystal", "tent", "canvas"),
 }
