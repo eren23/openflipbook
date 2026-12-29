@@ -68,6 +68,18 @@ def _tidy(water: np.ndarray, plan: np.ndarray, sure: np.ndarray) -> np.ndarray:
     return water | small[n]
 
 
+def _flowing(water: np.ndarray, plan: np.ndarray, deep: np.ndarray, half: np.ndarray) -> np.ndarray:
+    """Without dams. Where painted land cuts a river in two, it is the foot of a wall or a shadow, and the plan decides. deep: metres to the shore of the plan. half: half as wide as the river there."""
+    firm = nd.distance_transform_edt(water) * CELL > 0.3 * half
+    piece, (gap, n) = nd.label(firm)[0], nd.label(plan & ~firm & (deep > 0.5 * half))
+    for i in range(1, n + 1):
+        here = gap == i
+        if len(np.unique(piece[firm & nd.binary_dilation(here, iterations=3)])) > 1:
+            far = nd.distance_transform_edt(~here) * CELL
+            water = water | (plan & (far < half + 1))
+    return water
+
+
 def _colors(
     tint: tuple, waters: list, land: np.ndarray, hidden: np.ndarray, leaves: np.ndarray
 ) -> np.ndarray:
@@ -99,4 +111,4 @@ def painted(
         if not waters or (land & ~got).sum() * CELL**2 < 100:
             return wet
         got = np.where(near, _colors(tint, waters, land & ~got, hidden, leaves) > out * held, wet)
-    return _tidy(got, wet, deep > np.minimum(0.55 * half, 3))
+    return _flowing(_tidy(got, wet, deep > np.minimum(0.55 * half, 3)), wet, deep, half)
