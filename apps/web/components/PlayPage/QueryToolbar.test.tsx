@@ -71,16 +71,29 @@ describe("QueryToolbar", () => {
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the whole of a long description, on one line of words", () => {
-    const props = makeProps({ input: "A huge old twin city, cut in two by a wide, slow, muddy river." });
+  it("shows all of a long description until it is sent", () => {
+    const wish = "A huge old twin city, cut in two by a wide, slow, muddy river.";
+    const props = makeProps();
     const { rerender } = render(<QueryToolbar {...props} />);
     const box = () => screen.getByPlaceholderText(t.placeholder);
+    const tall = () => box().className.includes("basis-full");
     expect(box().tagName).toBe("TEXTAREA");
-    expect(box().className).toContain("basis-full");
     fireEvent.change(box(), { target: { value: "a port\n  with ships" } });
     expect(props.onInputChange).toHaveBeenCalledWith("a port with ships");
-    rerender(<QueryToolbar {...props} input="a port" />);
-    expect(box().className).not.toContain("basis-full");
+    rerender(<QueryToolbar {...props} input="a port with ships" />);
+    expect(tall()).toBe(false);
+    rerender(<QueryToolbar {...props} input={wish} />);
+    expect(tall()).toBe(true);
+    // The text stays in the box, but it must not push the picture down.
+    fireEvent.click(screen.getByRole("button", { name: t.go }));
+    expect(tall()).toBe(false);
+    rerender(<QueryToolbar {...props} input={wish + " With docks."} />);
+    expect(tall()).toBe(true);
+  });
+
+  it("keeps one line when the address of the page brought the text", () => {
+    render(<QueryToolbar {...makeProps({ input: "a port with ships and cranes ".repeat(5) })} />);
+    expect(screen.getByPlaceholderText(t.placeholder).className).not.toContain("basis-full");
   });
 
   it("gates Go on non-blank input and busy", () => {

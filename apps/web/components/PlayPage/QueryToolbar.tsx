@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChangeEvent, FormEvent, RefObject } from "react";
+import { useState, type ChangeEvent, type FormEvent, type RefObject } from "react";
 import type { Autonomy, ImageTier } from "@openflipbook/config";
 
 import { SUPPORTED_LOCALES, type SupportedLocale, type LocaleStrings } from "@/lib/i18n";
@@ -37,13 +37,13 @@ interface Props {
   setDomLabels: (on: boolean) => void;
 }
 
-/** One line for a question. It grows with a long description, so that people see all of their text. Enter presses Go. */
-function WishBox({ t, input, onInputChange }: Pick<Props, "t" | "input" | "onInputChange">) {
+/** One line for a question. A tall box shows all of a long description. Enter presses Go. */
+function WishBox({ t, input, onInputChange, tall }: Pick<Props, "t" | "input" | "onInputChange"> & { tall: boolean }) {
   return (
     <textarea
       autoFocus
       rows={1}
-      className={`max-h-[40vh] min-w-[8rem] flex-1 resize-none bg-transparent outline-none [field-sizing:content] placeholder:opacity-60 ${input.length > 60 ? "basis-full" : ""}`}
+      className={`max-h-[40vh] min-w-[8rem] flex-1 resize-none bg-transparent outline-none placeholder:opacity-60 ${tall ? "basis-full [field-sizing:content]" : "overflow-hidden"}`}
       placeholder={t.placeholder}
       value={input}
       onChange={(e) => onInputChange(e.target.value.replace(/\s*\n\s*/g, " "))}
@@ -82,13 +82,17 @@ export function QueryToolbar({
   domLabels,
   setDomLabels,
 }: Props) {
+  const [sent, setSent] = useState(input); // the page below shows this text
   return (
     <>
       <form
-        onSubmit={onSubmit}
+        onSubmit={(e) => {
+          setSent(input);
+          onSubmit(e);
+        }}
         className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)]/80 px-4 py-2 shadow-sm sm:rounded-[3rem]"
       >
-        <WishBox t={t} input={input} onInputChange={onInputChange} />
+        <WishBox t={t} input={input} onInputChange={onInputChange} tall={input.length > 60 && input !== sent} />
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
