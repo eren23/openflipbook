@@ -1278,11 +1278,10 @@ function descend(at) {
 }
 function ascend() {
   if (!art || trip.k < 1) return;
-  if (home) {
-    const h = home.h;
-    go(...global(h, home.q.door.m, h.d / 2 + 1.6));
-  }
+  const h = home?.h,
+    door = h && global(h, home.q.door.m, h.d / 2 + 1.6);
   leave();
+  if (h) go(...visit([door[0], h.ground, door[1]])); // from where a tap on this place takes you, not along the wall
   me.auto = false;
   trip.go = -1;
 }
@@ -1966,7 +1965,7 @@ function point(e) {
         city.gates.find((g) => Math.hypot(g.at[0] - p[0], g.at[1] - p[2]) < 20)),
     o = $("sign");
   o.textContent = m?.name ?? "";
-  o.style.translate = `${e.clientX}px ${e.clientY}px`;
+  o.style.translate = `${Math.min(e.clientX, innerWidth - o.offsetWidth - 32)}px ${Math.max(e.clientY, 44)}px`; // the whole name stays in the window
   $("view").style.cursor = p ? "pointer" : "";
 }
 {
@@ -2138,6 +2137,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - before) / 1000 || 0);
   before = now;
   travel(dt);
+  document.body.classList.toggle("away", !!above()); // names and help belong to the street
   if (!chart.on && !above()) {
     rest += dt;
     while (rest >= H) {

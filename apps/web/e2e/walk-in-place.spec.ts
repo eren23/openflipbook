@@ -52,10 +52,37 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   })()`)) as number[];
   expect(moved.length).toBeGreaterThan(0);
   expect(Math.max(...moved)).toBeLessThan(0.5);
+  // P in a room: the way up begins with free ground before you, not right at a wall.
+  const ahead = (await inPage(`(() => {
+    const { inns, enter, ascend, travel, trip, me, free } = window.city;
+    travel(9); // the rest of the flight
+    return inns.map((h) => {
+      me.yaw = h.a - Math.PI / 2; // as you walked in
+      enter(h);
+      ascend();
+      [trip.k, trip.go] = [1, 0];
+      let d = 0;
+      while (d < 20 && free(me.x + Math.sin(me.yaw) * d, me.z - Math.cos(me.yaw) * d)) d++;
+      return d;
+    });
+  })()`)) as number[];
+  expect(ahead.length).toBeGreaterThan(0);
+  expect(Math.min(...ahead)).toBeGreaterThan(4);
   // A tap in the last second of the way up counts: you land in the street again.
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });
   await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
+  // The name of a street belongs to the street, not to the way up and down and not to the picture.
+  const named = await inPage(`(async () => {
+    const { trip } = window.city, seen = [];
+    for (const k of [1, 0.5, 0, 0.5, 1]) {
+      trip.k = k;
+      await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
+      seen.push(getComputedStyle(document.getElementById("name")).visibility);
+    }
+    return seen;
+  })()`);
+  expect(named).toEqual(["visible", "hidden", "hidden", "hidden", "visible"]);
   const flies = () => inPage("window.city.me.fly");
   // The keys work without a click into the picture first. V lifts you over the roofs.
   await page.keyboard.press("v");
