@@ -35,7 +35,12 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await expect(engine).toHaveClass(/ready/, { timeout: 90_000 });
   // "above" goes away when the flight from the picture down to the street begins.
   await expect(engine).not.toHaveClass(/above/, { timeout: 30_000 });
-  const flies = () => page.frame({ url: /city-engine/ })?.evaluate("window.city.me.fly");
+  const inPage = (code: string) => page.frame({ url: /city-engine/ })?.evaluate(code);
+  // A tap in the last second of the way up counts: you land in the street again.
+  await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
+  await engine.click({ position: { x: 320, y: 200 } });
+  await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
+  const flies = () => inPage("window.city.me.fly");
   // The keys work without a click into the picture first. V lifts you over the roofs.
   await page.keyboard.press("v");
   await expect.poll(flies).toBe(true);
@@ -60,12 +65,6 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await expect.poll(walls, { timeout: 120_000 }).toBe(1);
   await page.getByRole("button", { name: "Take the last paint off" }).click();
   await expect.poll(plates).toEqual([]);
-
-  // A tap in the last second of the way up counts: you land in a street again.
-  const frame = page.frame({ url: /city-engine/ })!;
-  await frame.evaluate("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
-  await engine.click({ position: { x: 320, y: 200 } });
-  await expect.poll(() => frame.evaluate("window.city.travel(9), window.city.trip.k")).toBe(1);
 
   // The painted view is also a page, one step below the picture.
   const back = page.getByRole("link", { name: "Back to the picture" });
