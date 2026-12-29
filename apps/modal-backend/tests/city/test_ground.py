@@ -130,6 +130,13 @@ def test_the_surface_of_a_model_comes_from_the_words():
             (),
             ("plaster", "slate", 0),
         ),
+        (
+            "landmark",
+            "Timber-framed playhouse with cream walls and dark beams, a golden thatched roof",
+            (),
+            ("plaster", "straw", 0),
+        ),
+        ("landmark", "half-timbered inn, red tiled roof", (), ("plaster", "tiles", 0)),
         ("small building", "green bronze hippo on stone pedestal", (), ("cloth", "cloth", 0)),
         ("landmark", "domed lodge of brown sticks, stone chimney", (), ("wood", "tiles", 0)),
         ("hill", "chain of grey rocky peaks", (), ("plaster", "tiles", 2)),
