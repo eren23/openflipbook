@@ -14,6 +14,7 @@ interface Props {
 }
 
 const POLL_MS = 4000;
+const MAIN = "rounded-full bg-[var(--color-ink)] px-3 py-1 font-medium text-[var(--color-canvas)] hover:opacity-85";
 const BUTTON = "rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5 disabled:opacity-40";
 
 async function request(url: string, init?: RequestInit) {
@@ -136,35 +137,37 @@ function Panel({ city, onClose }: { city: City; onClose: () => void }) {
   const place = city.view!.place;
   if (!place) return <Offer city={city} onClose={onClose} />;
   if (place.state === "running") return <Progress city={city} place={place} />;
-  if (place.state !== "ready") return <Halted city={city} place={place} onClose={onClose} />;
+  return <Halted city={city} place={place} onClose={onClose} />;
+}
+
+/** The button. Its panel takes a line of its own below the row. */
+function Build({ city }: { city: City }) {
+  // null: the person has not chosen. The panel then shows while a build runs or waits.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const shown = open ?? Boolean(city.view!.place);
+  const close = () => { setOpen(false); trigger.current?.focus(); };
   return (
-    <div className="flex gap-2">
-      <a href={walkUrl(place.id)} className={`${BUTTON} font-medium`}>Walk in it</a>
-      <MapLink city={city} />
-    </div>
+    <>
+      <button ref={trigger} type="button" className={MAIN} aria-expanded={shown} onClick={() => setOpen(!shown)}>Walk in this place</button>
+      {shown && (
+        <section aria-label="Walk in this place" className="basis-full">
+          <div className="flex w-full max-w-md flex-col gap-2 rounded-lg border border-[var(--color-edge)] p-3">
+            <Panel city={city} onClose={close} />
+            {city.error && <p role="alert" className="text-red-700">{city.error}</p>}
+          </div>
+        </section>
+      )}
+    </>
   );
 }
 
+/** Stands in the row of buttons above the picture. One press goes into a place that is ready. */
 export function WalkablePlace({ sessionId, nodeId, onBuilt }: Props) {
   const city = useCity(sessionId, nodeId);
-  // null: the person has not chosen. The panel then shows when a place exists.
-  const [open, setOpen] = useState<boolean | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const place = city.view?.place;
   const cityId = place?.state === "ready" ? place.id : null;
   useEffect(() => { onBuilt(cityId ? { nodeId, cityId } : null); }, [nodeId, cityId, onBuilt]);
-  if (!city.view || (!city.view.enabled && !place)) return null;
-  const shown = open ?? Boolean(place);
-  const close = () => { setOpen(false); trigger.current?.focus(); };
-  return (
-    <section aria-label="Walk in this place" className="flex flex-col items-center gap-2 text-xs">
-      <button ref={trigger} type="button" className={BUTTON} aria-expanded={shown} onClick={() => setOpen(!shown)}>Walk in this place</button>
-      {shown && (
-        <div className="flex w-full max-w-md flex-col gap-2 rounded-lg border border-[var(--color-edge)] p-3">
-          <Panel city={city} onClose={close} />
-          {city.error && <p role="alert" className="text-red-700">{city.error}</p>}
-        </div>
-      )}
-    </section>
-  );
+  if (cityId) return <><a href={walkUrl(cityId)} className={MAIN}>Walk in this place</a><MapLink city={city} /></>;
+  return city.view && (city.view.enabled || place) ? <Build city={city} /> : null;
 }

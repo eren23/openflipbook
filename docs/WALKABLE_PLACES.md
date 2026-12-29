@@ -6,10 +6,10 @@ the picture, and each building stands where the picture shows it.
 ## Use it
 
 1. Type a place in Play, for example "a desert city". The app shows a map from straight above first, and then the picture.
-2. Select **Walk in this place** below the picture. The app shows the usual price and the maximum price.
+2. Select **Walk in this place** above the picture. The app shows the usual price and the maximum price.
 3. Select **Build it**. A place that you typed takes about one minute. Another picture takes 8 to 15 minutes. You can use
    Play or close the tab during the build.
-4. Select **Walk in it**.
+4. Select **Walk in this place** again.
 
 To fly to one place, right-click it in the picture and select **Fly there**. This works for each point of the picture
 after the build.
