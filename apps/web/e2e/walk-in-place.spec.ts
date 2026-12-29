@@ -61,6 +61,12 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await page.getByRole("button", { name: "Take the last paint off" }).click();
   await expect.poll(plates).toEqual([]);
 
+  // A tap in the last second of the way up counts: you land in a street again.
+  const frame = page.frame({ url: /city-engine/ })!;
+  await frame.evaluate("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
+  await engine.click({ position: { x: 320, y: 200 } });
+  await expect.poll(() => frame.evaluate("window.city.travel(9), window.city.trip.k")).toBe(1);
+
   // The painted view is also a page, one step below the picture.
   const back = page.getByRole("link", { name: "Back to the picture" });
   const at = new URL((await back.getAttribute("href"))!, page.url()).searchParams;

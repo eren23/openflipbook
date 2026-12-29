@@ -1171,7 +1171,7 @@ const targets = () => (city.targets ??= [...bodies].sort((a, b) => a.r - b.r)), 
     const high = p[1] > land.height(p[0], p[2]) + 1; // a point on a wall or a roof belongs to the building. A point on the ground beside it does not
     return targets().find((q) => Math.hypot(q.at[0] - p[0], q.at[1] - p[2]) < q.r * (high ? 1.1 : 0.72));
   };
-const trip = { k: 1, go: 0 },
+const trip = { k: 1, go: 0, to: null },
   above = () => art && trip.k < 1; // k: 0 at the painter's place, 1 in the street
 function sight(x, z, tx, tz) {
   const l = Math.hypot(tx - x, tz - z),
@@ -1274,6 +1274,7 @@ function beside(x, z) {
 function descend(at) {
   go(...at);
   trip.go = 1;
+  trip.to = null;
   document.body.classList.remove("above");
 }
 function ascend() {
@@ -1288,11 +1289,12 @@ function ascend() {
 }
 function travel(dt) {
   if (!trip.go) return;
-  trip.k = clamp(trip.k + (trip.go * dt) / art.seconds, 0, 1);
+  trip.k = clamp(trip.k + (trip.go * dt * (trip.go < 0 ? 1.6 : 1)) / art.seconds, 0, 1); // up is faster: you only go there for the next place
   if (trip.k > 0 && trip.k < 1) return;
   document.body.classList.toggle("above", !trip.k);
   trip.go = 0;
   last.x = 1e9;
+  if (trip.to) descend(trip.to);
 }
 
 const H = 1 / 120;
@@ -1976,10 +1978,12 @@ function point(e) {
   document.addEventListener("pointerdown", (e) => {
     if (e.button || e.target.closest("button,a")) return;
     if (loaded && above()) {
-      if (!trip.k && !trip.go && !e.target.closest("#card")) {
+      if (trip.go < 1 && trip.k < 0.15 && !e.target.closest("#card")) {
         const to = visit(under_(e));
         started || begin();
-        descend(to);
+        if (trip.go < 0)
+          trip.to = to; // in the last second of the way up: first the picture comes to rest
+        else descend(to);
         $("sign").textContent = "";
       } else if (!trip.go) begin();
       return;
