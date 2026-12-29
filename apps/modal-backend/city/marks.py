@@ -21,7 +21,9 @@ def landmarks(w: City, most: float = 2.1) -> tuple:
         base = float(w.height(np.array([m["q"][0], 0, m["q"][1]])))  # of the ground, on a hill
         p = place(v, m["q"])
         c = w.cam.at - p.mean(0)
-        p[:, 1] -= base
+        p[:, 1] -= (
+            w.height(p) if m["kit"] else base
+        )  # a stone of a planned landmark can stand on a slope
         view = (-c[0] / c[1], -c[2] / c[1])
         deep = 0.1 if m["kit"] else most  # its parts stand on the ground
         s, hi, sh = relief.settle(p, f, w.zero, w.shape, CELL, view, deep)
