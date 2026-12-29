@@ -101,6 +101,12 @@ class Sheet:
             face[self.cut(i)] = i
         return p, face
 
+    def covered(self) -> np.ndarray:
+        """The points that lie on a face. A triangle has only half of its rectangle."""
+        out = np.zeros((self.wide, self.wide), np.uint8)
+        corners = np.round((self.spots() * self.wide - 0.5) * 16).astype(np.int32)
+        return cv2.fillPoly(out, list(corners), 1, cv2.LINE_8, 4) > 0
+
     def spots(self) -> np.ndarray:
         """The place of each corner in the texture, as shares."""
         x = self.at[:, None, 0] + GAP + self.corners[..., 0] * self.per
@@ -126,8 +132,11 @@ class Paint:
     def fill(self) -> None:
         """What the painter did not see: from the face that looks to them in its place, then from a face of the same color, then from beside it."""
         s = self.sheet
-        full = np.array([self.known[s.cut(i)].mean() for i in range(len(s.out))])
+        full, on = np.array(
+            [[m[s.cut(i)].mean() for i in range(len(s.out))] for m in (self.known, s.covered())]
+        )
         self.share = full / max(0.01, full.max(initial=0))
+        self.triangle = on * s.box.prod(1) < 0.75 * (s.box - 2 * GAP).prod(1)
         first, usual = self.known.copy(), self.usual()
         for i in np.flatnonzero(full < 0.999):
             for j in self.like(i):
@@ -148,6 +157,7 @@ class Paint:
         good[i] = False
         score = s.out @ n + 0.4 * self.share - 0.3 * size
         same = (self.colors == self.colors[i]).all(1) & (np.abs(s.out[:, 1] - n[1]) < 0.4)
+        same &= self.triangle == self.triangle[i]  # no door of a wall on its gable
         out = []
         for m in (good & (self.part == self.part[i]) & (s.out @ n > 0.6), good & same):
             if m.any():
@@ -227,6 +237,7 @@ def strays(tex: np.ndarray, part: np.ndarray, tree: list[int], land: np.ndarray)
 def usual(sheet: Sheet, which: np.ndarray, tex: np.ndarray, part: np.ndarray) -> np.ndarray:
     """For each face the usual painted color of the walls of its part. The page gives a wall this color up close."""
     out, wall = np.zeros((len(part), 3)), np.abs(sheet.out[:, 1]) < WALL
+    which = np.where(sheet.covered(), which, -1)
     for p in np.unique(part):
         mine = part == p
         some = mine & wall if (mine & wall).any() else mine

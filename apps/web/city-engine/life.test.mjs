@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { chamber, global, house, inside, land, near, plotter } from "./rules.mjs";
-import { ACTS, HOUR, JOBS, life } from "./life.mjs";
+import { ACTS, HOUR, JOBS, life, past } from "./life.mjs";
 import { GEAR } from "./figures.mjs";
 import { MOVES } from "./body.mjs";
 
@@ -125,6 +125,30 @@ test("whoever arrives somewhere stays there for a while", () => {
   }
   if (process.env.SHOW) console.log(name, n, short.length, short.slice(0, 6));
   assert.ok(short.length < n * 0.01, `${short.length} of ${n} turn round at once, as ${short[0]}`);
+});
+test("somebody who meets you walks past beside you, and nobody jumps", () => {
+  const dt = 1 / 60;
+  for (const [yours, theirs] of [
+    [1.6, 1.4],
+    [5, 1.4],
+    [0, 1.4],
+    [1.6, 0],
+  ])
+    for (const beside of [0, 0.05, -0.3, 0.8, 2]) {
+      const v = {};
+      let old = null,
+        near = 9;
+      for (let t = -4; t < 4; t += dt) {
+        const [ox, oz] = past(v, beside, (yours + theirs) * t, dt), // from you to them, as you walk to each other
+          at = [beside + ox, (yours + theirs) * t + oz];
+        near = Math.min(near, Math.hypot(...at));
+        if (old)
+          assert.ok(Math.hypot(at[0] - old[0], at[1] - old[1]) < (yours + theirs) * dt + 0.11, `a jump: ${[yours, theirs, beside, t]}`);
+        old = at;
+      }
+      assert.ok(near > 0.75, `${near.toFixed(2)} m away: ${[yours, theirs, beside]}`);
+      assert.ok(Math.hypot(...past(v, beside, 40, dt)) < 0.05, "they go back to their way");
+    }
 });
 test("nobody walks through walls or water, and nobody jumps", () => {
   const l = start(),

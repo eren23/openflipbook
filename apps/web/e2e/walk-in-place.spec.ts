@@ -73,16 +73,17 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await engine.click({ position: { x: 320, y: 200 } });
   await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
   // The name of a street belongs to the street, not to the way up and down and not to the picture.
+  // Up there the air is clear: haze on the land beside the painting, and none on the painting, would show its edge.
   const named = await inPage(`(async () => {
-    const { trip } = window.city, seen = [];
+    const { trip, U } = window.city, seen = [];
     for (const k of [1, 0.5, 0, 0.5, 1]) {
       trip.k = k;
       await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
-      seen.push(getComputedStyle(document.getElementById("name")).visibility);
+      seen.push(getComputedStyle(document.getElementById("name")).visibility + (U.haze.value > 0 ? ", haze" : ""));
     }
     return seen;
   })()`);
-  expect(named).toEqual(["visible", "hidden", "hidden", "hidden", "visible"]);
+  expect(named).toEqual(["visible, haze", "hidden", "hidden", "hidden", "visible, haze"]);
   const flies = () => inPage("window.city.me.fly");
   // The keys work without a click into the picture first. V lifts you over the roofs.
   await page.keyboard.press("v");

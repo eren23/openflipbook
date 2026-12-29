@@ -6,6 +6,21 @@ import { ROW } from "./body.mjs";
 import { gear, GEAR } from "./figures.mjs";
 
 export const HOUR = 120; // seconds in an hour of the city
+// Two that meet pass each other a step apart. dx, dz: from you to somebody. v keeps how far aside they are, and where they were
+export function past(v, dx, dz, dt) {
+  const { aside: a = [0, 0], was = [dx, dz] } = v,
+    x = dx - was[0],
+    z = dz - was[1],
+    way = Math.hypot(x, z);
+  v.was = [dx, dz];
+  if (way <= 0.2 * dt) return a; // both stand still
+  const n = [-z / way, x / way], // across the way on which they come nearer. How far they would miss you on it does not change
+    miss = dx * n[0] + dz * n[1],
+    side = miss + a[0] * n[0] + a[1] * n[1] < 0 ? -1 : 1,
+    by = side * Math.max(0, 1 - side * miss) * ease(3.5, 1.5, Math.hypot(dx, dz)),
+    k = 1 - Math.exp(-dt * 6);
+  return (v.aside = a.map((o, i) => o + (n[i] * by - o) * k));
+}
 // ---- what somebody does at a place: movements of body.mjs, things to hold, how they move around their spot (roam: metres, metres a second), and the furniture they use (inside)
 export const ACTS = {
   stand: { say: "looks around" },

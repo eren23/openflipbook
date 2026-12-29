@@ -177,6 +177,14 @@ def _owners(b: forms.Body, parts: list[dict]) -> tuple[np.ndarray, np.ndarray]:
     return of, np.where(roof, up > 0.1, ~block | (up < 0.5))
 
 
+def walled(b: forms.Body, parts: list[dict]) -> forms.Body:
+    """The same body, with the walls below its gables in the colors of their blocks."""
+    of, colors = _owners(b, parts)[0], b.colors.copy()
+    for i in np.flatnonzero(of != b.part):
+        colors[i] = forms.rgb(parts[of[i]]["color"])
+    return b._replace(colors=colors)
+
+
 Colors = tuple[str | None, str | None]
 
 
