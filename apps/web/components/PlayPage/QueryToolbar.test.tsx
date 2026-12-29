@@ -55,6 +55,47 @@ describe("QueryToolbar", () => {
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("sends with Enter, but never an empty box or twice", () => {
+    const props = makeProps({ input: "a port" });
+    const { rerender } = render(<QueryToolbar {...props} />);
+    const box = () => screen.getByPlaceholderText(t.placeholder);
+    fireEvent.keyDown(box(), { key: "a" });
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+    for (const over of [{ input: " " }, { busy: true }]) {
+      rerender(<QueryToolbar {...props} {...over} />);
+      fireEvent.keyDown(box(), { key: "Enter" });
+    }
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows all of a long description until it is sent", () => {
+    const wish = "A huge old twin city, cut in two by a wide, slow, muddy river.";
+    const props = makeProps();
+    const { rerender } = render(<QueryToolbar {...props} />);
+    const box = () => screen.getByPlaceholderText(t.placeholder);
+    const tall = () => box().className.includes("basis-full");
+    expect(box().tagName).toBe("TEXTAREA");
+    fireEvent.change(box(), { target: { value: "a port\n  with ships" } });
+    expect(props.onInputChange).toHaveBeenCalledWith("a port with ships");
+    rerender(<QueryToolbar {...props} input="a port with ships" />);
+    expect(tall()).toBe(false);
+    rerender(<QueryToolbar {...props} input={wish} />);
+    expect(tall()).toBe(true);
+    // The text stays in the box, but it must not push the picture down.
+    fireEvent.click(screen.getByRole("button", { name: t.go }));
+    expect(tall()).toBe(false);
+    rerender(<QueryToolbar {...props} input={wish + " With docks."} />);
+    expect(tall()).toBe(true);
+  });
+
+  it("keeps one line when the address of the page brought the text", () => {
+    render(<QueryToolbar {...makeProps({ input: "a port with ships and cranes ".repeat(5) })} />);
+    expect(screen.getByPlaceholderText(t.placeholder).className).not.toContain("basis-full");
+  });
+
   it("gates Go on non-blank input and busy", () => {
     const { rerender } = render(<QueryToolbar {...makeProps({ input: "   " })} />);
     const go = () => screen.getByRole("button", { name: t.go }) as HTMLButtonElement;
