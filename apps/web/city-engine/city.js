@@ -2223,7 +2223,7 @@ function take({ id }) {
   lighted(...painted());
   const from = { at: camera.position.toArray(), yaw: me.yaw, pitch: me.pitch, fov: Math.min(camera.fov, 62), ...V.SIZE },
     bare = paint.see(from),
-    all = paint.see({ ...from, all: true }),
+    all = paint.see({ ...from, all: true, distance: false }),
     got = V.view(from, { bare, all, half: paint.half(bare.data), shows: shows(bare) }, png);
   folk.clearing(0);
   lighted(...keep);
@@ -2815,7 +2815,7 @@ window.city = {
       at = paint.place(v),
       own = m.mesh ? m.mesh.parent.children.filter((o) => o.geometry === m.mesh.geometry) : [];
     own.forEach((o) => (o.visible = false));
-    const b = own.length && paint.see(v).data;
+    const b = own.length && paint.see({ ...v, picture: false }).data;
     own.forEach((o) => (o.visible = true));
     for (let i = 0; i < out.length; i++)
       if (b) out[i] = Math.abs(v.data[i * 4] - b[i * 4]) > 1e-6;
