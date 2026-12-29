@@ -46,33 +46,37 @@ const ART = /* glsl */ `
 #ifndef CRISP
 #define CRISP 1.
 #endif
-float rural = 1., loose = 0., lucid = 0.; // how much of the painting lies on the land outside the wall, 1 for leaves: they take the color of what the painter saw behind them, 1 for crystals that you can see through
+float rural = 1., loose = 0., lucid = 0., worn = 0., fine = 1.; // how much of the painting lies on the land outside the wall, 1 for leaves: they take the color of what the painter saw behind them, 1 for crystals that you can see through. worn: 1 where paint is blurred and needs the grain of the material below, fine: this grain, 1 on average
 uniform sampler2D art; uniform highp sampler2D artD; uniform mat4 artM; uniform vec4 artP; uniform float artF, mode, bare; uniform vec2 focal; /* bare: 0 if a pen draws the picture again (ink.js), so that it can leave out what is already painted */
 vec4 drawn(vec3 p, vec3 n, out float dens) { dens = 0.; if (artP.w <= 0.) return vec4(0.); vec4 q = artM * vec4(p, 1.); vec2 s = q.xy / q.w; if (q.w < 1. || max(abs(s.x), abs(s.y)) > .999) return vec4(0.);
   vec3 v = artP.xyz - p, e = cameraPosition - p; if (loose > .5) { n = normalize(v); if (cameraPosition.y < 25.) return vec4(0.); } float face = dot(n, v) / length(v); if (face < .04) return vec4(0.);
   vec2 at = s * .5 + .5; vec3 d = texelFetch(artD, ivec2(at * vec2(textureSize(artD, 0))), 0).rgb; float fits = smoothstep(2.4, 1.2, abs(d.r * q.w - 1.) * q.w - 14. * loose) * d.g * (1. - d.b * smoothstep(6., 60., distance(cameraPosition, artP.xyz))); if (fits < .01) return vec4(0.);
   dens = artF / q.w * sqrt(face); float own = focal.y * gl_FragCoord.w * max(sqrt(abs(dot(n, e)) / length(e)), .2);
   return vec4(textureLod(art, vec2(at.x, 1. - at.y), max(0., log2(dens / own))).rgb, rural * smoothstep(1., .93, max(abs(s.x), abs(s.y))) * fits * artP.w * smoothstep(.04, .14, face) * smoothstep(1.6, .8, CRISP * own / dens)); }`; // CRISP: how much sharper the own picture of a thing is
-// REACH: how blurred paint may get before the material below is better. The picture of a 3D model is coarse, so there the paint reaches farther
+// How much of the paint of a view (paint.js) is left on a point. big: so many points of the screen one of its points covers. dens: its points per metre
+// Blurred paint with few points goes away. Paint with enough points to show a door and its bands stays, however near you are, and takes the grain of the material below. Without this the old door comes back right before you
+export const STAYS = "max(smoothstep(BLUR * 1.8, BLUR, big), smoothstep(8., 16., dens))";
+// BLUR: how large the points of paint may get before the material below comes in. The picture of a 3D model is coarse, so there it comes in later
 // Paint of the plates (paint.js) on this point. Each plate that sees the point gives its color, the plate with the most points per metre wins. "thick" is that number
 const COAT = /* glsl */ `${ART}
 #define USE 12
-#ifndef REACH
-#define REACH 2.4
+#ifndef BLUR
+#define BLUR 2.4
 #endif
 uniform float painted, coats; uniform highp sampler2DArray paints, dists; uniform mat4 plateM[USE]; uniform vec4 plateP[USE];
+vec3 aged(vec3 c) { return c * mix(1., pow(fine, .3), worn); } // paint has the colors of the screen, and the grain is a measure of light
 vec4 coat(vec3 p, vec3 n, out float thick) {
-  vec3 sum = vec3(0.), e = cameraPosition - p; float all = 0., most = 0., own = focal.y * gl_FragCoord.w * max(abs(dot(n, e)) / length(e), .05); thick = 0.;
+  vec3 sum = vec3(0.), e = cameraPosition - p; float all = 0., most = 0., blurred = 0., own = focal.y * gl_FragCoord.w * max(abs(dot(n, e)) / length(e), .05); thick = 0.;
   for (int i = 0; i < USE; i++) { vec4 k = plateP[i]; if (k.w < 0. || lucid > .5) break; vec4 q = plateM[i] * vec4(p, 1.); if (q.w < .15) continue; vec2 s = q.xy / q.w; float rim = max(abs(s.x), abs(s.y)); if (rim > .998) continue;
     vec3 v = k.xyz - p, at = vec3(s.x * .5 + .5, .5 - s.y * .5, k.w); float face = dot(n, v) / length(v); if (face < .03) continue;
     float gap = min(abs(textureLod(dists, at, 0.).r * q.w - 1.), abs(texelFetch(dists, ivec3(at.xy * vec2(textureSize(dists, 0).xy), k.w), 0).r * q.w - 1.)) * q.w, slack = .10 + .008 * q.w, fits = smoothstep(slack, slack * .6, gap); if (fits < .01) continue;
-    float dens = focal.x / q.w * face; vec4 c = textureLod(paints, at, max(0., log2(dens / own))); float here = fits * c.a * smoothstep(.998, .9, rim) * smoothstep(REACH * 1.8, REACH, own / dens), w = here * pow(dens * .01, 6.);
-    sum += c.rgb * w; all += w; most = max(most, here); if (here > .5) thick = max(thick, dens); }
-  if (mode < .5) most *= coats; float d2; vec4 a = most < .996 ? drawn(p, n, d2) : vec4(0.); if (a.a > .5) thick = max(thick, d2); a.a *= 1. - most; float full = most + a.a; // the painting lies under the plates
+    float dens = focal.x / q.w * face; vec4 c = textureLod(paints, at, max(0., log2(dens / own))); float big = own / dens, here = fits * c.a * smoothstep(.998, .9, rim) * ${STAYS}, w = here * pow(dens * .01, 6.);
+    sum += c.rgb * w; all += w; blurred += smoothstep(BLUR, BLUR * 1.8, big) * w; most = max(most, here); if (here > .5) thick = max(thick, dens); }
+  if (all > 0.) worn = blurred / all; if (mode < .5) most *= coats; float d2; vec4 a = most < .996 ? drawn(p, n, d2) : vec4(0.); if (a.a > .5) thick = max(thick, d2); a.a *= 1. - most; float full = most + a.a; // the painting lies under the plates
   return vec4(full > 0. ? (a.rgb * a.a + (all > 0. ? relit(sum / all, p, n) * most : vec3(0.))) / full : vec3(0.), full); }`;
 const DONE = /* glsl */ `
-  if (mode > 1.5) gl_FragColor = vec4(gl_FragCoord.w, keep, 0., 1.); else if (mode > .5) gl_FragColor = vec4(gl_FragCoord.w, thick, focal.y * gl_FragCoord.w * max(dot(normalize(vN), normalize(cameraPosition - vW)), 0.), 1.); else { gl_FragColor.rgb = mix(gl_FragColor.rgb, skin.rgb, skin.a); gl_FragColor.a *= mix(1., bare, skin.a); }`;
-const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
+  if (mode > 1.5) gl_FragColor = vec4(gl_FragCoord.w, keep, 0., 1.); else if (mode > .5) gl_FragColor = vec4(gl_FragCoord.w, thick, focal.y * gl_FragCoord.w * max(dot(normalize(vN), normalize(cameraPosition - vW)), 0.), 1.); else { gl_FragColor.rgb = mix(gl_FragColor.rgb, aged(skin.rgb), skin.a); gl_FragColor.a *= mix(1., bare, skin.a); }`;
+const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996 && worn < .01) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
 const SWAY = /* glsl */ `vec3 sway(vec3 p, float s) { return s * vec3(.11 * sin(time * 1.3 + p.x * .7 + p.z * .4), .035 * sin(time * 2.3 + p.x * 1.9), .09 * sin(time * 1.7 + p.z * .9)); }`;
 
 export const SOLID_V = /* glsl */ `
@@ -99,7 +103,7 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
 #endif
-  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(skin.rgb, bare); return; }
+  float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
   if (vL == 4.) t.rgb *= pave;
   if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, .42); // calm plaster indoors, and on the mud walls of a dry land
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
@@ -149,7 +153,7 @@ void main() { vec2 p = vW.xz, h = p - pit.xy; if (abs(h.x * pit.w - h.y * pit.z)
   vec3 a = mix(dirt, grass * mix(vec3(1.), vec3(1.12, 1.02, .8), n3), green);
   a = mix(a, shore * vec3(1.9, 1.75, 1.5) * (.55 + .6 * n1), rocks * (1. - town) * smoothstep(-13., -8., water + (n2 - .5) * 7.)); // a rocky shore
   a = mix(a, stones * mix(1.08, .82, mud) * (.86 + .28 * n3), paved);
-  float dirty = smoothstep(.55 - .25 * mud, .95 - .2 * mud, n2 * .7 + n1 * .3 + .35 * smoothstep(1.6, .1, street)) * paved; a = mix(a, dirt * .9, dirty * .75); a *= mix(vec3(1.), road, paved); float flat_ = smoothstep(.35, .65, m.a / 255. + (n1 - .5) * .15) * paved; if (flat_ > .01) a = mix(a, flag * slabs(p, smoothstep(90., 25., far)) * (.92 + .16 * n3), flat_); vec2 in_ = clamp((p - frame.xy) / frame.zw, 0., 1.); vec3 own = textureLod(tint, in_, 0.).rgb; if (peaks > .5) { vec4 land = textureLod(around, (p - aroundAt.xy) / aroundAt.zw, 0.); float rest = step(1.5, peaks); own = mix(own, land.rgb, rest * smoothstep(.47, .5, max(abs(in_.x - .5), abs(in_.y - .5)))); a = mix(a, crag * mix(cliff(normalize(vN)), 1., .65 * smoothstep(80., 350., far)), mix(smoothstep(.5, 3., vO.z + (n1 - .5) * 2.), smoothstep(.2, .8, land.a + (n1 - .5) * .5), rest)); } own *= 255. / 128.; a *= own * own * own; /* the painted color of this place against the usual color of its kind */
+  fine = clamp(dot(mix(mix(earth * 3.2, herb * 2.9, green), rock * 3., paved), vec3(1.)), .4, 1.7); float dirty = smoothstep(.55 - .25 * mud, .95 - .2 * mud, n2 * .7 + n1 * .3 + .35 * smoothstep(1.6, .1, street)) * paved; a = mix(a, dirt * .9, dirty * .75); a *= mix(vec3(1.), road, paved); float flat_ = smoothstep(.35, .65, m.a / 255. + (n1 - .5) * .15) * paved; if (flat_ > .01) a = mix(a, flag * slabs(p, smoothstep(90., 25., far)) * (.92 + .16 * n3), flat_); vec2 in_ = clamp((p - frame.xy) / frame.zw, 0., 1.); vec3 own = textureLod(tint, in_, 0.).rgb; if (peaks > .5) { vec4 land = textureLod(around, (p - aroundAt.xy) / aroundAt.zw, 0.); float rest = step(1.5, peaks); own = mix(own, land.rgb, rest * smoothstep(.47, .5, max(abs(in_.x - .5), abs(in_.y - .5)))); a = mix(a, crag * mix(cliff(normalize(vN)), 1., .65 * smoothstep(80., 350., far)), mix(smoothstep(.5, 3., vO.z + (n1 - .5) * 2.), smoothstep(.2, .8, land.a + (n1 - .5) * .5), rest)); } own *= 255. / 128.; a *= own * own * own; /* the painted color of this place against the usual color of its kind */
   float hem = 1. - smoothstep(.05, .25, m.b / 255.); /* 0 where the stones end at grass: it grows over the last ones, and nothing gathers there */ float gutter = hem * paved * smoothstep(.5, .0, abs(street - .85)), wet = (paved * smoothstep(.50, .62, n2 * .62 + puff(p * .6 + 30.) * .38 + .12 * mud) + .55 * gutter) * damp; // damp: puddles without rain
    wet = max(wet, .8 * vO.w * town * smoothstep(-2.6, -.5, water + (n1 - .5) * 1.2)); a *= 1. - .3 * vO.w * town * smoothstep(-3.2, -1.2, water + (n1 - .5)); /* the sand that the last wave reached */ wet = min(max(wet, rain * (.45 + .55 * smoothstep(.30, .62, n2 * .6 + n1 * .4)) * (.25 + .75 * paved)), 1.);
   a *= mix(1., .58, wet) * mix(1., .55, hem * smoothstep(1.5, -.5, street) * town * cobble * step(-.8, street)); /* the dirty edge of a paved street: sand has none */
@@ -198,7 +202,7 @@ void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.); if (_kind.x
 }`;
 export const MODEL_F = /* glsl */ `
 #define CRISP 1.5
-#define REACH 3.
+#define BLUR 3.
 ${AIR}
 ${LIGHT}
 ${OPEN}
@@ -222,7 +226,7 @@ void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2
   if (vK > 0.) rough = vK == 5. ? grain(w, 3., dx, dy) / .073 : rock(w, dx, dy);
   else if (stuff.x < 0.) { rough = grain(w, 1., dx, dy) / .207; if (wood > .01) rough = mix(rough, mix(grain(w, 3., dx, dy) / .073, grain(q, 2., dx, dy) / .102, slope), wood); } /* brown walls are boards, brown slopes are tiles */
   else { float free = stuff.z > 1.5 ? 1. : stuff.z * smoothstep(.07, .16, abs(n.y)); rough = free > .99 ? rock(w, dx, dy) : mix(mix(grain(q, stuff.x, dx, dy) / usual.x, grain(q, stuff.y, dx, dy) / usual.y, slope), rock(w, dx, dy), free); } /* a castle on a rock: only what stands upright is a wall */
-  a *= mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85);
+  fine = mix(1., clamp(mix(rough, bunch(w, dx, dy), leaf), .3, 1.8), close * (1. - k) * (1. - glass) * .85); a *= fine;
   float lum = max(t.g, t.b); vec3 own = untone(min(mix(t, glow.rgb * lum / max(glow.g, max(glow.b, .01)), .35 * glow.a) * (clear < 0. ? shine : vec3(1.)), vec3(.95)), bright), c = a * light(vW, n, 1., s, soft_, 0.) * (1. - .95 * g) + own * k * mix(1., 1.1, night); /* what shines keeps the color of its light */
   gl_FragColor = vec4(smog(c, vW), see);${END}${DONE}
   gl_FragColor.rgb *= mix(1., mix(see, 1., .3), lucid * step(mode, .5)); // crystals: they shine more than they hide

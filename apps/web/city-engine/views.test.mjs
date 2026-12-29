@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { STAYS } from "./glsl.mjs";
 import { asked, pack, part, plate, SIZE, unpack, view } from "./views.mjs";
 
 const app = {},
@@ -80,4 +81,13 @@ test("only a plate with a safe name and real numbers can hang", () => {
   ])
     assert.throws(() => plate({ ...good, ...wrong }), /cannot hang/, JSON.stringify(wrong));
   assert.throws(() => plate(undefined), /cannot hang/);
+});
+
+test("a painted door stays when you stand before it, and coarse paint goes away", () => {
+  const step = (a, b, x) => ((t) => t * t * (3 - 2 * t))(Math.min(1, Math.max(0, (x - a) / (b - a)))),
+    left = new Function("big", "dens", "smoothstep", "max", "BLUR", `return ${STAYS};`), // the words that the drawing program has, too
+    stays = (big, dens) => left(big, dens, step, Math.max, 2.4);
+  for (const big of [0.5, 3, 12, 40]) assert.equal(stays(big, 30), 1, `30 points per metre, each ${big} points wide on the screen`);
+  assert.equal(stays(1, 4), 1, "far away coarse paint is as good as any");
+  assert.equal(stays(6, 4), 0, "up close it is only a stain");
 });
