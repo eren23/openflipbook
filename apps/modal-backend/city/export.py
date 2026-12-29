@@ -162,6 +162,16 @@ class Export:
         first, second = np.median(c[a], 0), np.median(c[b], 0)
         return (first, second) if far[a].mean() <= far[b].mean() else (second, first)
 
+    def bridge_color(self, bridge: str) -> dict:
+        """The color that a bridge has in the painting. The page builds a bridge of plain stone when the painting does not show it."""
+        for t in self.w.things("bridge"):
+            x0, y0, x1, y1 = (int(v) for v in t["box"])
+            here = np.s_[y0 : y1 + 1, x0 : x1 + 1]
+            on = self.w.label[::K, ::K][here] == AREAS["bridge"][0]
+            if t["name"] == bridge and on.any():
+                return {"color": hexa(bright(self.w.art[here][on]))}
+        return {}
+
     def tops(self) -> dict:
         """The usual color of the pointed roofs of the wall towers."""
         w, got = self.w, []
@@ -340,6 +350,7 @@ class Export:
                     "kind": "stone",
                     "wide": round(b["wide"], 1),
                     "line": r1(b["line"]),
+                    **self.bridge_color(b["name"]),
                 }
                 for b in self.spans
             ],

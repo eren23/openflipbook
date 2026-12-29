@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as nd
+from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
@@ -71,6 +72,12 @@ def skin(thing: dict, place: dict, on: Sequence[str] = ()) -> tuple[str, str, in
         walls if walls == "cloth" else tops or named(place["house_roofs"], TOPS) or "tiles",
         2 if thing["kind"] == "hill" else int("hill" in on),
     )
+
+
+def plot(field: list) -> Polygon:
+    """The ground of a field: its middle, half sizes and turn."""
+    x, z, wide, deep, turn = field[:5]
+    return affinity.rotate(box(x - wide, z - deep, x + wide, z + deep), turn, use_radians=True)
 
 
 def usual(colors: np.ndarray, size: np.ndarray) -> np.ndarray:
@@ -782,9 +789,7 @@ class Build(Export):
         return meadow, fields
 
     def farmed(self, grow: float = 0.0) -> np.ndarray:
-        return self.w.grid(
-            join([box(x - e, z - h, x + e, z + h) for x, z, e, h, *_ in self.fields]), grow
-        )
+        return self.w.grid(join([plot(f) for f in self.fields]), grow)
 
     def grassy(self) -> np.ndarray:
         """Squares of the ground whose color is nearer to the painted lawns than to the painted streets."""
