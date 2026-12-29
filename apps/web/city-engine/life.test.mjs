@@ -79,7 +79,10 @@ test("people buy and sell inside a market hall, not in a row before its door", (
   const { A, place } = withHall("market hall"),
     acts = A.people.flatMap((p) => p.day.filter((e) => e.q === place).map((e) => e.act));
   assert.ok(acts.length > 20, "people come here");
-  assert.deepEqual([...new Set(acts)].filter((act) => /sell|buy/.test(act) && !ACTS[act].inside), []);
+  assert.deepEqual(
+    [...new Set(acts)].filter((act) => /sell|buy/.test(act) && !ACTS[act].inside),
+    [],
+  );
 });
 test("where something is built on the yard before a shop, people wait on the street beside it", () => {
   const shop = life(city, homes, { table: city.life }).places.find((q) => q.tags.includes("shop")),
