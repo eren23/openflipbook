@@ -21,13 +21,14 @@ TOWN = (
 )  # metres: up to here the town needs the shore of the plan, from here on the painter is free
 
 
-def _tint(art: np.ndarray) -> tuple:
+def shades(art: np.ndarray) -> tuple:
+    """The place of each color in a box of 24 x 24 x 24 colors."""
     low, wide = np.array([0, -60, -60]), np.array([100, 120, 120])
     bins = ((rgb2lab(art) - low) / wide * 24).astype(int).clip(0, 23)
     return tuple(np.moveaxis(bins, -1, 0))
 
 
-def _usual(tint: tuple, where: np.ndarray) -> np.ndarray:
+def common(tint: tuple, where: np.ndarray) -> np.ndarray:
     """How usual the color of each square is in this part of the painting."""
     got = np.zeros((24, 24, 24))
     np.add.at(got, tuple(t[where] for t in tint), 1.0)
@@ -71,8 +72,8 @@ def _colors(
     tint: tuple, waters: list, land: np.ndarray, hidden: np.ndarray, leaves: np.ndarray
 ) -> np.ndarray:
     """Do the colors around each square say water (more than 0) or land?"""
-    wet, dry = np.mean([_usual(tint, m) for m in waters], 0) + 1e-6, _usual(tint, land) + 1e-6
-    leaf = _usual(tint, leaves & ~hidden)
+    wet, dry = np.mean([common(tint, m) for m in waters], 0) + 1e-6, common(tint, land) + 1e-6
+    leaf = common(tint, leaves & ~hidden)
     sure = ~hidden * np.where(leaves, (wet + dry) / (wet + dry + leaf), 1.0)
     return _around(np.log(wet / dry).clip(-SURE, SURE), sure)
 
@@ -92,7 +93,7 @@ def painted(
     town = np.clip((TOWN[1] - room) / (TOWN[1] - TOWN[0]), 0, 1) ** 2
     held = (1 - town) / np.clip(half / 2, 1.5, 8) + 2 * town  # the price of a metre beside the plan
     near = np.abs(out) < np.minimum(FAR, 1.2 * half + 1)
-    tint, got = _tint(art), wet
+    tint, got = shades(art), wet
     for _ in range(3):  # what the plan calls water may hold some painted land, and then less of it
         waters = [m for m in (core & got & river, core & got & ~river) if m.sum() * CELL**2 > 100]
         if not waters or (land & ~got).sum() * CELL**2 < 100:

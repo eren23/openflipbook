@@ -21,6 +21,7 @@ from city import (
     dressed,
     entrances,
     forms,
+    grove,
     homes,
     pictures,
     rim,
@@ -35,7 +36,7 @@ from city.fit import Camera
 from city.masks import K
 from city.materials import bright, linear
 from city.painted import CELL, City, join
-from city.planned import FOV, TILT, Planned
+from city.planned import FOV, SIZE, TILT, Planned
 
 OUTSIDE = {
     "sand": "desert",
@@ -53,7 +54,11 @@ def planned(folder: Path) -> bool:
 
 
 def read(folder: Path) -> Planned:
-    return Planned(json.loads((Path(folder) / "draft.json").read_text()))
+    """The plan, with the trees that the painter added (added.json)."""
+    draft, more = json.loads((Path(folder) / "draft.json").read_text()), Path(folder) / "added.json"
+    if more.exists():
+        draft["trees"] = draft["trees"] + json.loads(more.read_text())
+    return Planned(draft)
 
 
 def main_wall(place: Planned) -> dict | None:
@@ -166,12 +171,26 @@ def about(place: Planned) -> dict:
     }
 
 
+def _planted(folder: Path) -> tuple[Planned, np.ndarray, np.ndarray]:
+    """The plan with the trees that the painter added, and what each pixel shows: the kind of area, and the thing."""
+    (folder / "added.json").unlink(missing_ok=True)
+    place = read(folder)
+    label, own, _ = pictures.areas(place, K)
+    art = Image.open(folder / "city-4x.png").convert("RGB").resize(SIZE, Image.Resampling.BOX)
+    wet = label == AREAS["water"][0]
+    more = grove.added(place, np.asarray(art), own[::K, ::K], wet[::K, ::K])
+    if not more:
+        return place, label, own
+    (folder / "added.json").write_text(json.dumps(more))
+    place = read(folder)
+    return place, *pictures.areas(place, K)[:2]
+
+
 def files(folder: Path) -> None:
     """The painting is there. Writes the plan in the form of the reader, the areas, the camera and the 3D models."""
     folder = Path(folder)
     shutil.copy(folder / "city-4x.png", folder / "clean-4x.png")
-    place = read(folder)
-    label, own, _ = pictures.areas(place, K)
+    place, label, own = _planted(folder)
     code = np.zeros((10, 3), np.uint8)
     for n, color, *_ in AREAS.values():
         code[n] = forms.rgb(color)

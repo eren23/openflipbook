@@ -588,8 +588,8 @@ class Planned:
         }
 
     # ---- 8. trees
-    def grow(self) -> list:
-        """Rows: x, z, size, kind of the page, 1 in a closed forest."""
+    def open(self) -> np.ndarray:
+        """Each meter of the land where a tree can stand."""
         built = join([Polygon(_box(r)) for r in self.rows])
         stop = [
             self.street.buffer(2),
@@ -598,13 +598,17 @@ class Planned:
             self.feet.buffer(4),
             self.fronts,
         ]
-        no, out = grid_of(join([*stop, built.buffer(1.5), self.ramparts(3)]), 1.0), []
-        ground = grid_of(self.cam_land(), 1.0)
+        no = grid_of(join([*stop, built.buffer(1.5), self.ramparts(3)]), 1.0)
+        return grid_of(self.cam_land(), 1.0) & ~no
+
+    def grow(self) -> list:
+        """Rows: x, z, size, kind of the page, 1 in a closed forest."""
+        ground, out = self.open(), []
         for z in self.zones:
             if z["kind"] not in PLANTS:
                 continue
             apart, kinds, size, closed = PLANTS[z["kind"]]
-            room = grid_of(z["shape"], 1.0) & ~no & ground
+            room = grid_of(z["shape"], 1.0) & ground
             apart = max(apart, math.sqrt(room.sum() / 1500))  # a very large forest gets fewer trees
             for x, y in woods.spots(np.kron(room, np.ones((2, 2), bool)), apart, self.dice) + ZERO:
                 one = float(self.dice.uniform(*size))
@@ -612,7 +616,7 @@ class Planned:
                 out.append(
                     [round(float(x), 1), round(float(y), 1), round(one, 2), kind, int(closed)]
                 )
-            no = no | grid_of(z["shape"], 1.0)
+            ground &= ~grid_of(z["shape"], 1.0)
         return out
 
     def cam_land(self) -> Polygon:

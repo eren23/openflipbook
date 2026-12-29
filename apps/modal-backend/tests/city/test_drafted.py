@@ -34,6 +34,9 @@ SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the
 DRIFT = (160, -60)
 COVE = shapely.box(150, -210, 260, -110)  # here the painter gives the sea 8 m more
 WILLOW = [191.0, -165.0, 1.0, 0, 0]  # a tree that the painter forgot there
+GROVE = [  # and trees that the painter added
+    [float(x), float(z), 1.4, 4, 0] for x in range(95, 126, 6) for z in range(132, 151, 6)
+]
 
 
 MUD = "#c2794e"
@@ -57,12 +60,12 @@ DRY = {
 
 
 def built(at: Path, plan: dict) -> Path:
-    """The usual steps, for the drawing itself as the painting. Only the castle has another color there, some land lies under snow, and the sea has a cove."""
+    """The usual steps, for the drawing itself as the painting. Only the castle has another color there, some land lies under snow, the sea has a cove, and there is one wood more."""
     (at / "orders").mkdir(parents=True)
     plan = draft(plan)
     plan["trees"].append(WILLOW)
     place = Planned(plan)
-    picture, owner = pictures.view(place)
+    picture, owner = pictures.view(Planned({**plan, "trees": plan["trees"] + GROVE}))
     first = next(i for i, m in enumerate(place.marks) if m["name"] == "Leven Castle")
     picture = np.where((owner == first)[..., None], np.uint8(STONE), picture)
     x, y, z = np.moveaxis(pictures.areas(place, 1)[2].at, 2, 0)
@@ -144,6 +147,18 @@ def test_no_tree_stands_in_the_painted_water(walk):
     water = shapely.symmetric_difference_all([Polygon(q) for q in walk["water"]])
     trees = [(t[0] / 10, t[1] / 10) for t in walk["trees"]]
     assert not [t for t in trees if water.contains(Point(t))]
+
+
+def test_trees_that_the_painter_added_stand_in_the_walk(walk, place):
+    def far(some, others) -> np.ndarray:
+        a, b = (np.array(q)[:, :2] for q in (some, others))
+        return np.linalg.norm(a[:, None] - b[None], axis=2).min(1)
+
+    got = np.array([t[:2] for t in walk["trees"]]) / 10
+    assert (far(GROVE, got) < 5).mean() > 0.8, "a wood of the painting"
+    new = got[far(got, place.trees) > 0.5]
+    assert 15 < len(new) < 35, "about as many as the painter added"
+    assert far(new, GROVE + place.trees).max() < 8, "and no tree where it shows none"
 
 
 def test_a_way_leads_to_each_door(walk, place):
