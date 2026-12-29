@@ -1278,17 +1278,17 @@ function descend(at) {
 }
 function ascend() {
   if (!art || trip.k < 1) return;
-  if (home) {
-    const h = home.h;
-    go(...global(h, home.q.door.m, h.d / 2 + 1.6));
-  }
+  const h = home?.h,
+    door = h && global(h, home.q.door.m, h.d / 2 + 1.6);
   leave();
+  if (h) go(...visit([door[0], h.ground, door[1]])); // from where a tap on this place takes you, not along the wall
   me.auto = false;
   trip.go = -1;
 }
 function travel(dt) {
   if (!trip.go) return;
   trip.k = clamp(trip.k + (trip.go * dt * (trip.go < 0 ? 1.6 : 1)) / art.seconds, 0, 1); // up is faster: you only go there for the next place
+  document.body.classList.toggle("away", above()); // names and help belong to the street
   if (trip.k > 0 && trip.k < 1) return;
   document.body.classList.toggle("above", !trip.k);
   trip.go = 0;
@@ -1966,7 +1966,7 @@ function point(e) {
         city.gates.find((g) => Math.hypot(g.at[0] - p[0], g.at[1] - p[2]) < 20)),
     o = $("sign");
   o.textContent = m?.name ?? "";
-  o.style.translate = `${e.clientX}px ${e.clientY}px`;
+  o.style.translate = `${Math.min(e.clientX, innerWidth - o.offsetWidth - 32)}px ${Math.max(e.clientY, 44)}px`; // the whole name stays in the window
   $("view").style.cursor = p ? "pointer" : "";
 }
 {
