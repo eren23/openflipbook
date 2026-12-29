@@ -111,6 +111,24 @@ def test_a_tree_has_leaves_on_a_trunk_of_wood():
     assert [set(body.on[body.part == n]) for n in range(3)] == [{wild.WOOD}, {wild.LEAVES}, {0}]
 
 
+def test_the_trunk_of_a_tree_has_roots_and_limbs():
+    """A plain cylinder below a crown looks like the pillar of a building."""
+
+    def wide(*parts: dict) -> np.ndarray:
+        """From its left to its right side, at each height."""
+        body = forms.whole({"turn": 0, "parts": parts})
+        return np.array([np.ptp(np.flatnonzero(r)) for r in shape(body.q[body.part == 0], 0)]) / 199
+
+    trunk, crown = one("cylinder", size=[4, 4, 8]), one("crown", up=6, size=[19, 17, 13])
+    got = wide(trunk, crown)
+    foot, middle, top = got[:4].max(), got[70:100].max(), got[-6:].max()
+    assert min(foot, top) > 1.4 * middle and middle > 0.4
+    door = one("door", size=[1.4, 0.3, 2.4], at=[0, -2])
+    assert wide(trunk, crown, door).min() > 0.95, "a house in a tree has a round wall"
+    well = one("cylinder", size=[3, 3, 1.2], at=[4, 0])
+    assert wide(well, trunk, crown).min() > 0.95, "a well below a tree is no trunk"
+
+
 def test_a_brown_disk_is_a_mill_wheel_with_spokes():
     """The color is all that tells it from a clock or a round window."""
 

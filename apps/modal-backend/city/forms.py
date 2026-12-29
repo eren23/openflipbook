@@ -167,7 +167,7 @@ def body(part: dict) -> Faces:
 def whole(mark: dict) -> Body:
     """All parts of a landmark, turned, with its foot at height 0 around (0, 0)."""
     got, part, on = [], [], []
-    for n, p in enumerate(mark["parts"]):
+    for n, p in enumerate(wild.grown(mark["parts"])):
         x, y = (*p["at"], 0, 0)[:2]
         q, c = body(p)
         one = np.add(_turn(q, float(p["turn"] or 0)), (x, max(0.0, float(p["up"])), -y))

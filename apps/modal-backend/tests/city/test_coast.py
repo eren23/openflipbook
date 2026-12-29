@@ -96,6 +96,14 @@ def test_a_brook_stays_a_brook():
     assert np.abs(got.sum(1) * CELL - 4).max() < 1.6
 
 
+def test_a_wall_across_a_river_is_no_dam():
+    """The painter draws the foot of a wall over the water, and wider than the plan."""
+    for half, foot in ((2.5, 6), (2.5, 20), (5, 6), (8, 14)):
+        river, wall = np.abs(X - 100) < half, np.abs(Z - 100) < foot / 2
+        got = coast.painted(paint(river & ~wall), river, NONE, NONE, FREE)
+        assert (got & river).sum(1).min() * CELL > 1.2 * half, "the water goes on below it"
+
+
 def test_between_a_new_bank_and_the_old_one_no_ditch_is_left():
     river, here = np.abs(X - 100) < 10, np.abs(Z - 100) < 30
     tongue = here & (X > 98) & (X < 107)  # snow on the ice, and the shade of the old bank behind it

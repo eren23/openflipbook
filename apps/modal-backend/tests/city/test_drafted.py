@@ -29,12 +29,15 @@ HORN = {  # so far away that the painting ends before it
     "side": "steep",
 }
 PLAN["hills"].append(HORN)
+TREE = next(m for m in PLAN["landmarks"] if m["name"] == "Old Linden")["parts"]
+TREE[1]["color"] = "#eab6c4"  # it blossoms
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
 WIDER = 2.5  # and draws it this much wider than the plan
 SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the meadow
 DRIFT = (160, -60)
 COVE = shapely.box(150, -210, 260, -110)  # here the painter gives the sea 8 m more
 WILLOW = [191.0, -165.0, 1.0, 0, 0]  # a tree that the painter forgot there
+BARE = 0.4  # in this share of the crown of the plan, the painter shows the trunk and the meadow
 GROVE = [  # and trees that the painter added
     [float(x), float(z), 1.4, 4, 0] for x in range(95, 126, 6) for z in range(132, 151, 6)
 ]
@@ -72,6 +75,13 @@ def built(at: Path, plan: dict) -> Path:
     x, y, z = np.moveaxis(pictures.areas(place, 1)[2].at, 2, 0)
     picture[(owner < 0) & shapely.contains_xy(place.marks[first]["foot"].buffer(WIDER), x, z)] = (
         STONE
+    )
+    tree = next(i for i, m in enumerate(place.marks) if m["name"] == "Old Linden")
+    low = place.marks[tree]["up"] + TREE[1]["up"]
+    under = (owner == tree) & (y > low) & (y < low + BARE * TREE[1]["size"][2])
+    left = x[under] < place.marks[tree]["at"][0]
+    picture[under] = np.where(
+        left[:, None], forms.rgb(TREE[0]["color"]), forms.rgb(GROUNDS["grass"])
     )
     white = (np.hypot(x - DRIFT[0], z - DRIFT[1]) < 15) | ((z < -220) & (y > 3) & (x > 90))
     picture[(owner < 0) & white] = SNOW
@@ -249,6 +259,18 @@ def test_a_large_tree_has_real_leaves_in_the_painted_colors(folder, place):
     assert far.max() < 1.5
     trunk = p[kind == wild.WOOD]
     assert p[cards][..., 1].min() > trunk[:, 1].min() + 0.2, "they do not lie on the ground"
+
+
+def test_leaves_have_no_stains_of_what_stands_behind_them(folder, place):
+    """A painter draws a crown smaller than the plan. Its lower part got the brown of the trunk and the green of the meadow."""
+    i = next(i for i, m in enumerate(place.marks) if m["name"] == "Old Linden")
+    j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
+    kind = accessor(j, data, j["meshes"][0]["primitives"][0]["attributes"]["_KIND"])[:, 0]
+    got, pink = linear(load(folder / f"slim/m{i}.glb")[2]), linear(forms.rgb(TREE[1]["color"]))
+    away = np.abs(got / got.sum(1, keepdims=True) - pink / pink.sum()).max(1)
+    leaves, trunk = np.isin(kind, (wild.LEAVES, wild.TWIG)), kind == wild.WOOD
+    assert (away[leaves] > 0.06).mean() < 0.02
+    assert np.median(away[trunk]) > 0.06, "the trunk stays brown"
 
 
 def spread(houses: list, rows: list, color: int) -> float:
