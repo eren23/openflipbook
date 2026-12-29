@@ -33,7 +33,8 @@ import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { across, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
-import { detour, straight } from "./way.mjs";
+import { along, detour, straight } from "./way.mjs";
+import { trail } from "./trail.js";
 import { apart, fit, groups, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bytes, inApp, json, moved, picture, plates, tell, unzip } from "./files.js";
@@ -372,7 +373,8 @@ let city,
   plot,
   list = [],
   high = FLAT,
-  art = null;
+  art = null,
+  gold = null;
 const bodies = []; // plan: distances on every metre of the city, plot: their value at a place, high: floors above the ground, art: the painting that the city was read from, bodies: landmarks that came as 3D models
 const cells = new Map(),
   grounds = new Map(),
@@ -1015,18 +1017,20 @@ function steer() {
   // sets the wanted direction
   let r = me.road;
   if (!r) {
-    r = me.road = toRoad();
+    r = me.road = me.to ? walkway([me.x, me.z], me.to) : toRoad();
     me.leg = 1;
     if (!r) return (me.auto = false);
   }
+  if (me.to && me.leg >= r.line.length) return face();
   let q = r.line[me.leg];
   while (Math.hypot(q[0] - me.x, q[1] - me.z) < 1.6) {
     if (++me.leg >= r.line.length) {
+      if (me.to) return face();
       ways.seen.set(r.key, (ways.seen.get(r.key) ?? 0) + 1);
       const a = r.line.at(-2) ?? [me.x, me.z],
         b = r.line.at(-1),
         l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-        n = me.plan?.length ? me.plan.shift() : (nextRoad(b, [(b[0] - a[0]) / l, (b[1] - a[1]) / l]) ?? toRoad());
+        n = nextRoad(b, [(b[0] - a[0]) / l, (b[1] - a[1]) / l]) ?? toRoad();
       if (!n) return (me.auto = false);
       r = me.road = n;
       me.leg = 1;
@@ -1056,6 +1060,7 @@ function route(from, to) {
     open.delete(a);
     if (a === to) break;
     for (const r of city.near.get(a) ?? []) {
+      if (!(r.open ??= r.line.slice(1).every((q, i) => straight(r.line[i], q, can)))) continue; // a painter or a builder put something on this street
       const b = Math.round(r.line.at(-1)[0]) + ":" + Math.round(r.line.at(-1)[1]),
         n = d + r.long;
       if (n < (D.get(b) ?? 1e9)) {
@@ -1082,22 +1087,23 @@ const corner = (x, z) => {
   }
   return best;
 };
-function lead(x, z) {
-  const way = route(corner(me.x, me.z), corner(x, z));
-  if (!way.length) return false;
-  const [a, b] = way[0].line[0];
-  me.road = {
-    line: [
-      [me.x, me.z],
-      [a, b],
-    ],
-    wide: 4,
-    key: "start",
-  };
-  me.leg = 1;
-  me.plan = way;
-  me.auto = true;
-  return true;
+function walkway(a, b) {
+  // the walk between two places along the streets, or null
+  const streets = route(corner(...a), corner(...b)).map((r) => r.line),
+    line = along(streets, a.slice(0, 2), b.slice(0, 2), can);
+  return line && { line, wide: 2, key: "drawn" };
+}
+function face() {
+  // the end of a drawn line: you turn to the place
+  const [, , yaw, pitch] = me.to,
+    a = Math.atan2(Math.sin(yaw - goal.yaw), Math.cos(yaw - goal.yaw)),
+    k = 1 - Math.exp(-H * 1.7);
+  goal.yaw += a * k;
+  goal.pitch += (pitch - goal.pitch) * k;
+  if (Math.abs(a) < 0.01) {
+    me.auto = false;
+    me.to = null;
+  }
 }
 
 // ---- up: V lifts you over the roofs, and sets you down again in the street below
@@ -1276,6 +1282,12 @@ function descend(at) {
   trip.to = null;
   document.body.classList.remove("above");
 }
+function wander(way) {
+  // down to the start of a drawn line, and along it
+  const [a, b] = way.line;
+  descend([...a, Math.atan2(b[0] - a[0], a[1] - b[1])]);
+  Object.assign(me, { road: way, leg: 1, to: way.to, auto: true });
+}
 function ascend() {
   if (!art || trip.k < 1) return;
   const h = home?.h,
@@ -1292,7 +1304,7 @@ function travel(dt) {
   document.body.classList.toggle("above", !trip.k);
   trip.go = 0;
   last.x = 1e9;
-  if (trip.to) descend(trip.to);
+  if (trip.to) (trip.to.line ? wander : descend)(trip.to);
 }
 
 const H = 1 / 120;
@@ -1343,7 +1355,6 @@ function step() {
       me.stuck = Math.hypot(me.x - x, me.z - z) < 0.004 ? (me.stuck ?? 0) + H : 0;
       if (me.stuck > 1.2) {
         me.road = null;
-        me.plan = null;
         me.stuck = 0;
         me.vx = me.vz = 0;
       }
@@ -1368,7 +1379,7 @@ function go(x, z, yaw, pitch = 0.02) {
   me.foot = floor(me.x, me.z);
   me.y = me.foot + EYE;
   me.vx = me.vz = 0;
-  me.road = me.plan = null;
+  me.road = me.to = null;
   old = { x: me.x, y: me.y, z: me.z };
   last.x = 1e9;
   folk?.again();
@@ -1941,7 +1952,7 @@ function toggle() {
     go(...global(h, home.q.door.m, h.d / 2 + 1.6), h.a + Math.PI / 2);
   }
   me.auto = !me.auto;
-  me.road = me.plan = null;
+  me.road = me.to = null;
 } // from a room it starts in front of the door
 addEventListener("keyup", (e) => {
   keys.delete(e.code);
@@ -1969,8 +1980,17 @@ function point(e) {
   o.style.translate = `${Math.min(e.clientX, innerWidth - o.offsetWidth - 32)}px ${Math.max(e.clientY, 44)}px`; // the whole name stays in the window
   $("view").style.cursor = p ? "pointer" : "";
 }
+function drawn(from, to) {
+  // the line of the walk between two points of the painting, or null
+  const at = from && to && visit(to),
+    way = at && walkway(visit(from), at);
+  if (way) gold.show(way.line);
+  document.body.classList.toggle("line", !!way);
+  return way && { ...way, to: at };
+}
 {
   let p = null,
+    from = null,
     moved = 0;
   const v = $("view"),
     c = $("chart");
@@ -1978,12 +1998,9 @@ function point(e) {
     if (e.button || e.target.closest("button,a")) return;
     if (loaded && above()) {
       if (trip.go < 1 && trip.k < 0.15 && !e.target.closest("#card")) {
-        const to = visit(under_(e));
-        started || begin();
-        if (trip.go < 0)
-          trip.to = to; // in the last second of the way up: first the picture comes to rest
-        else descend(to);
-        $("sign").textContent = "";
+        from = { p: under_(e), x: e.clientX, y: e.clientY };
+        gold?.hide();
+        document.body.classList.remove("line");
       } else if (!trip.go) begin();
       return;
     }
@@ -1995,6 +2012,7 @@ function point(e) {
   addEventListener("pointermove", (e) => {
     if (loaded && above()) {
       if (!trip.k && !trip.go) point(e);
+      if (from && (from.long ||= Math.hypot(e.clientX - from.x, e.clientY - from.y) > 14)) drawn(from.p, under_(e));
       return;
     }
     if (!p) return;
@@ -2013,6 +2031,16 @@ function point(e) {
     }
   });
   const up = (e) => {
+    if (from && e.type === "pointerup" && loaded && above()) {
+      const way = from.long && drawn(from.p, under_(e)),
+        to = way || visit(under_(e));
+      started || begin();
+      if (trip.go < 0)
+        trip.to = to; // in the last second of the way up: first the picture comes to rest
+      else (way ? wander : descend)(to);
+      $("sign").textContent = "";
+    }
+    from = null;
     if (p && chart.on && moved < 5 && e.type === "pointerup" && e.target === c) {
       go((e.clientX - innerWidth / 2) / chart.k + chart.x, (e.clientY - innerHeight / 2) / chart.k + chart.z);
       openChart(false);
@@ -2138,6 +2166,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - before) / 1000 || 0);
   before = now;
   travel(dt);
+  gold?.tick(dt, trip.k);
   document.body.classList.toggle("away", !!above()); // names and help belong to the street
   if (!chart.on && !above()) {
     rest += dt;
@@ -2660,6 +2689,7 @@ async function start() {
     const far = new Set([...cells.values()].filter((c) => c.S === BIG).flatMap((c) => c.mesh));
     art = artwork({ renderer, scene, U, solid: (m) => isSolid(m) || m.userData.water, info: city.painting, picture: painted });
     art.measure((m) => far.has(m));
+    gold = trail(scene, floor, city.painting.distance * Math.tan((city.painting.fov * Math.PI) / 360) * 0.011);
     hour(0, true);
     if (city.painting.want) {
       await say(0.94, "Matching the colors");
@@ -2775,7 +2805,8 @@ window.city = {
   suns,
   go,
   front,
-  lead,
+  walkway,
+  wander,
   begin,
   floor,
   free,

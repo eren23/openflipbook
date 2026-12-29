@@ -72,6 +72,26 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });
   await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
+  // A line between two places in the picture is a walk along the streets, from the first place to the second.
+  const walked = (await inPage(`(() => {
+    const { ascend, travel, spots, step, me } = window.city, view = document.getElementById("view");
+    ascend();
+    travel(9);
+    window.city.look();
+    const [a, b] = spots().filter((q) => Math.abs(q.x) < 0.9 && Math.abs(q.y) < 0.9);
+    const touch = (type, q) =>
+      view.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: ((q.x + 1) / 2) * innerWidth, clientY: ((1 - q.y) / 2) * innerHeight }));
+    touch("pointerdown", a);
+    touch("pointermove", b);
+    const line = document.body.classList.contains("line");
+    touch("pointerup", b);
+    const to = me.to;
+    travel(9);
+    for (let n = 0; me.auto && n < 120 * 400; n++) step(); // at most 400 seconds of the city
+    return { line, off: Math.hypot(me.x - to[0], me.z - to[1]) };
+  })()`)) as { line: boolean; off: number };
+  expect(walked.line).toBe(true);
+  expect(walked.off).toBeLessThan(2.5);
   // The name of a street belongs to the street, not to the way up and down and not to the picture.
   // Up there the air is clear: haze on the land beside the painting, and none on the painting, would show its edge.
   const named = await inPage(`(async () => {
