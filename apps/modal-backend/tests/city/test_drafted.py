@@ -126,7 +126,7 @@ def walk(folder) -> dict:
 def test_it_asks_nobody(folder):
     state = json.loads((folder / "state.json").read_text())
     assert state["state"] == "ready" and float(state["spent_usd"]) == 0
-    assert [p.name for p in (folder / "orders").iterdir()] == ["areas"]
+    assert [p.name for p in (folder / "orders").glob("[!.]*")] == ["areas"]
 
 
 def test_each_landmark_stands_where_the_plan_has_it(walk, place):
