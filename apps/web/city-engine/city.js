@@ -32,7 +32,7 @@ import { clock, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
-import { across, facing, hide, inPicture, lookout, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
+import { across, facing, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { detour, straight } from "./way.mjs";
 import { apart, fit, groups, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -1950,7 +1950,12 @@ addEventListener("blur", () => {
   keys.clear();
   air.rate = 1;
 });
-const under_ = (e) => art.pick((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); // the point of the city under the mouse
+const under_ = (e) =>
+  meant(
+    (x, y) => art.pick(((e.clientX + x) / innerWidth) * 2 - 1, 1 - ((e.clientY + y) / innerHeight) * 2),
+    target,
+    e.pointerType === "mouse" ? 8 : 20,
+  ); // the point of the city under the mouse or the finger
 function point(e) {
   const p = under_(e),
     m =
@@ -2699,7 +2704,7 @@ window.city = {
           .map((k) => {
             const p = new THREE.Vector3(m.at[0], m.foot + m.high * k, m.at[1]).project(camera),
               at = art.pick(p.x, p.y);
-            return at && Math.hypot(at[0] - m.at[0], at[2] - m.at[1]) < m.r * 0.7 ? { name: m.name, x: p.x, y: p.y } : null;
+            return at && target(at) === m ? { name: m.name, x: p.x, y: p.y } : null;
           })
           .find(Boolean) ?? { name: m.name, x: NaN, y: NaN },
     ), // where the landmarks are on the screen in the painting

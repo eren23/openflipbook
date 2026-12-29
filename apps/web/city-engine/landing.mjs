@@ -14,6 +14,18 @@ export function facing(free, step, x, z, mx, mz) {
   return wall + back < LEAST ? null : [...at(-back), a];
 }
 
+const ROUND = [0, 1, 2, 3].flatMap((r) =>
+  Array.from({ length: r ? 8 : 1 }, (_, i) => [Math.cos, Math.sin].map((f) => (f((i * Math.PI) / 4) * r) / 3)),
+);
+// The point that a tap means: right under it, or on the nearest thing up to "reach" points of the screen away. A lamp is only a few points wide
+export function meant(at, hit, reach) {
+  for (const [i, j] of ROUND) {
+    const p = at(i * reach, j * reach);
+    if (p && hit(p)) return p;
+  }
+  return at(0, 0);
+}
+
 // Points on the surface of a landmark, each one for the same area. get(i, k): number k of corner i. index: three corners for each triangle
 export function spread(get, index, n = 300) {
   const ends = [],
