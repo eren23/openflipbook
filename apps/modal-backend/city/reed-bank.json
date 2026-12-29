@@ -82,6 +82,8 @@
  "waters": [
   {
    "name": "River Leven",
+   "look": "calm blue-green river between low banks",
+   "color": "#4a8496",
    "kind": "river",
    "line": [
     [
@@ -113,6 +115,8 @@
   },
   {
    "name": "Crescent Bay",
+   "look": "wide blue-green bay with a pale beach",
+   "color": "#4a8496",
    "kind": "sea",
    "line": [
     [
@@ -1043,6 +1047,8 @@
  "bridges": [
   {
    "name": "Leven Bridge",
+   "look": "grey stone bridge with low walls",
+   "color": "#96928a",
    "ends": [
     [
      1,

@@ -71,6 +71,11 @@ def unit(v: Any) -> np.ndarray:
     return np.asarray(v, float) / max(1e-9, float(np.linalg.norm(v)))
 
 
+def dye(thing: dict, usual: tuple) -> tuple:
+    """The color of a thing in the plan. An older plan has none."""
+    return forms.rgb(thing["color"]) if thing.get("color") else usual
+
+
 def lines(shape: Any) -> list:
     return blocks.pieces(
         shapely.line_merge(shape) if shape.geom_type == "MultiLineString" else shape, "LineString"
@@ -158,9 +163,11 @@ class Planned:
         hills = join([self.area(h["outline"]) for h in p["hills"]])
         seas = [w for w in p["waters"] if w["kind"] != "river"]
         rivers = [w for w in p["waters"] if w["kind"] == "river" and len(w["line"]) > 1]
-        still = join([self.area(w["line"]) for w in seas]).difference(hills)  # an island is a hill
+        lakes = [self.area(w["line"]).difference(hills) for w in seas]  # an island is a hill
         flows = [LineString(self.xz(w["line"])).buffer(max(4.0, w["wide"]) / 2) for w in rivers]
+        still = join(lakes)
         self.still, self.rivers = still, join(flows)
+        self.dyed = [(q, dye(w, WATER)) for q, w in zip(lakes + flows, seas + rivers, strict=True)]
         self.water = join([still, *flows])
         self.zones = [{**z, "shape": self.area(z["outline"])} for z in p["zones"]]
         self.squares = [
@@ -423,7 +430,7 @@ class Planned:
     def spans(self) -> list:
         """One bridge for each place where a street crosses water. The plan gives its name."""
         planned = [
-            (LineString(self.xz(b["ends"])).centroid, b["name"])
+            (LineString(self.xz(b["ends"])).centroid, b["name"], dye(b, small.STONE))
             for b in self.plan["bridges"]
             if len(b["ends"]) > 1
         ]
@@ -436,12 +443,15 @@ class Planned:
                     middle.distance(LineString(o["line"])) < 6 for o in out
                 ):
                     continue
-                far, name = min(((middle.distance(c), n) for c, n in planned), default=(99, ""))
+                far, name, color = min(
+                    ((middle.distance(c), *own) for c, *own in planned), default=(99, "", None)
+                )
                 own = f"{s['name']} Bridge" if s["name"] else "Bridge"
                 line = [(a - 2.5 * way).tolist(), (b + 2.5 * way).tolist()]
                 out.append(
                     {
                         "name": name if far < 25 else own,
+                        "color": color if far < 25 else small.STONE,
                         "line": line,
                         "wide": min(11.0, s["wide"] + 1),
                     }
@@ -655,7 +665,8 @@ class Planned:
             _fill(p, shape, color)
             _fill(kinds, shape, KIND["ground"])
             _fill(bare, shape, 0)
-        _fill(p, self.water, WATER)
+        for shape, color in self.dyed:
+            _fill(p, shape, color)
         _fill(kinds, self.water, KIND["water"])
         self.ground = Ground(ZERO, STEP, self.rise, p, SCALE)
         self.kinds, self.bare = kinds, bare
@@ -673,7 +684,7 @@ class Planned:
         ]
         out += self.wall_bodies()
         for b in self.bridges:
-            wide, stone = b["wide"], small.STONE
+            wide, stone = b["wide"], b["color"]
             deck = forms.slab(*b["line"], wide, 0.4, 1.7, stone)
             side = [
                 forms.slab(*_beside(b["line"], s * wide / 2), 0.5, 1.7, 2.7, stone) for s in (-1, 1)

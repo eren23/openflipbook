@@ -125,6 +125,29 @@ test("a quay holds the ground only where the town stands at the water", () => {
     for (let z = -60; z < 60; z += 0.5) assert.ok(Math.abs(L.height(90, z) - L.height(90, z + 0.5)) < 0.9, `${what}: a step at z = ${z}`);
   }
 });
+test("a bridge has the color that the painter gave it", () => {
+  const stones = (more) => {
+    const got = [],
+      M = new Proxy(
+        {},
+        {
+          get:
+            () =>
+            (...a) => (got.push(...a.filter((m) => m?.c && m.l === L.stone).map((m) => m.c)), 0),
+        },
+      ),
+      line = [
+        [-20, 0],
+        [20, 0],
+      ];
+    for (const e of name(island({ bridges: [{ name: "Brass Bridge", kind: "stone", wide: 6, line, ...more }] }), "Brass Bridge")) e.draw(M);
+    return got;
+  };
+  const [r, g, b] = stones({ color: "#c9a23e" })[0];
+  assert.ok(r > g && g > 1.4 * b, `brass: ${[r, g, b]}`);
+  const [x, y, z] = stones({})[0];
+  assert.ok(Math.max(x, y, z) < 1.5 * Math.min(x, y, z), `stone: ${[x, y, z]}`);
+});
 const plot = (paved, shore) => (x, z, c) => (c ? -6 * shore(x, z) : -10 * paved(x, z)); // the picture of the ground
 test("a short gap between two houses stays stone, and a small island stays above the water", () => {
   const row = (z) => [850, z * 10, 0, 800, 800, 2, 0, 0],
