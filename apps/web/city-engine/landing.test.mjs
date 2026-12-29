@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { facing, hide, inPicture, lookout, meets, SIGHTS, spread } from "./landing.mjs";
+import { facing, hide, inPicture, lookout, meant, meets, SIGHTS, spread } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -137,4 +137,18 @@ test("a thin wall right before you is a wall too", () => {
   const thin = (x, z) => !(z < -0.8 && z > -1.7 && Math.abs(x) < 6); // a garden wall with the space that your body needs
   const a = lookout(thin, 0, 0);
   assert.ok(Math.abs(a) > 1.3, "you do not stand with your nose at it: " + a);
+});
+
+test("a tap beside a thin lamp finds the lamp, and other taps stay where they are", () => {
+  const at = (x, y) => (y < -40 ? null : [x, y]), // no city in the sky
+    lamp = ([x, y]) => Math.abs(x - 7) < 2 && Math.abs(y) < 30;
+  assert.ok(lamp(meant(at, lamp, 8)), "it is seven points to the right");
+  assert.deepEqual(meant(at, lamp, 4), [0, 0], "too far away");
+  const near = (x, y) => at(x + 7, y);
+  assert.deepEqual(meant(near, lamp, 8), [7, 0], "right on it");
+  assert.equal(
+    meant((x, y) => at(x, y - 90), lamp, 8),
+    null,
+    "the sky",
+  );
 });

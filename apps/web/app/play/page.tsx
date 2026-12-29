@@ -1239,8 +1239,9 @@ export default function PlayPage() {
           {worldEnabled && (
             <SpatialPath crumbs={breadcrumb} onNavigate={selectFromMap} />
           )}
+          <div className="flex flex-wrap items-center gap-2 text-xs empty:hidden">
           {worldEnabled && (page?.parentId == null || ascendPending) && (
-            <div className="flex items-center gap-2 text-xs">
+            <>
               <button
                 type="button"
                 onClick={handleAscend}
@@ -1255,8 +1256,12 @@ export default function PlayPage() {
                   couldn’t zoom out
                 </span>
               )}
-            </div>
+            </>
           )}
+          {page.nodeId && !isFailedCheckPage(page) && (!page.sceneView || page.sceneView.level === "map") && (
+            <WalkablePlace key={page.nodeId} sessionId={page.sessionId ?? sessionId} nodeId={page.nodeId} onBuilt={setBuiltPlace} />
+          )}
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs opacity-80">
           <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
             <button
@@ -2044,10 +2049,6 @@ export default function PlayPage() {
 
       {STREET_WALK_ENABLED && page?.nodeId && page.imageDataUrl && page.sceneView?.level === "street" && (
         <StreetWalkPlayer key={page.nodeId} nodeId={page.nodeId} imageUrl={page.imageDataUrl} title={page.title} disabled={phase === "generating" || spatialPending || isFailedCheckPage(page)}/>
-      )}
-
-      {page?.nodeId && page.imageDataUrl && !isFailedCheckPage(page) && (!page.sceneView || page.sceneView.level === "map") && (
-        <WalkablePlace key={page.nodeId} sessionId={page.sessionId ?? sessionId} nodeId={page.nodeId} onBuilt={setBuiltPlace} />
       )}
 
       {page?.nodeId && (

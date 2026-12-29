@@ -15,7 +15,20 @@ from PIL import Image
 from scipy import ndimage as nd
 from shapely.geometry import LineString, Point, Polygon
 
-from city import blocks, dressed, entrances, forms, homes, pictures, rim, small, wild, woods
+from city import (
+    blocks,
+    coast,
+    dressed,
+    entrances,
+    forms,
+    grove,
+    homes,
+    pictures,
+    rim,
+    small,
+    wild,
+    woods,
+)
 from city.areas import AREAS
 from city.build import Build
 from city.drawn import SUN
@@ -23,7 +36,7 @@ from city.fit import Camera
 from city.masks import K
 from city.materials import bright, linear
 from city.painted import CELL, City, join
-from city.planned import FOV, TILT, Planned
+from city.planned import FOV, SIZE, TILT, Planned
 
 OUTSIDE = {
     "sand": "desert",
@@ -34,6 +47,7 @@ FOREST = {"forest": "mixed", "firs": "pointed"}
 STEEPEST = 0.6  # meters up on one meter of a way
 DIMMEST = 0.75  # a wall that is darker than this part of the usual one stands in a shadow
 SUNNY = 0.2  # more of the sun than this is no shade
+SPILL = 6.0  # meters: a painter draws a landmark wider than the plan, and the ground there has its colors
 
 
 def planned(folder: Path) -> bool:
@@ -41,7 +55,11 @@ def planned(folder: Path) -> bool:
 
 
 def read(folder: Path) -> Planned:
-    return Planned(json.loads((Path(folder) / "draft.json").read_text()))
+    """The plan, with the trees that the painter added (added.json)."""
+    draft, more = json.loads((Path(folder) / "draft.json").read_text()), Path(folder) / "added.json"
+    if more.exists():
+        draft["trees"] = draft["trees"] + json.loads(more.read_text())
+    return Planned(draft)
 
 
 def main_wall(place: Planned) -> dict | None:
@@ -154,12 +172,26 @@ def about(place: Planned) -> dict:
     }
 
 
+def _planted(folder: Path) -> tuple[Planned, np.ndarray, np.ndarray]:
+    """The plan with the trees that the painter added, and what each pixel shows: the kind of area, and the thing."""
+    (folder / "added.json").unlink(missing_ok=True)
+    place = read(folder)
+    label, own, _ = pictures.areas(place, K)
+    art = Image.open(folder / "city-4x.png").convert("RGB").resize(SIZE, Image.Resampling.BOX)
+    wet = label == AREAS["water"][0]
+    more = grove.added(place, np.asarray(art), own[::K, ::K], wet[::K, ::K])
+    if not more:
+        return place, label, own
+    (folder / "added.json").write_text(json.dumps(more))
+    place = read(folder)
+    return place, *pictures.areas(place, K)[:2]
+
+
 def files(folder: Path) -> None:
     """The painting is there. Writes the plan in the form of the reader, the areas, the camera and the 3D models."""
     folder = Path(folder)
     shutil.copy(folder / "city-4x.png", folder / "clean-4x.png")
-    place = read(folder)
-    label, own, _ = pictures.areas(place, K)
+    place, label, own = _planted(folder)
     code = np.zeros((10, 3), np.uint8)
     for n, color, *_ in AREAS.values():
         code[n] = forms.rgb(color)
@@ -285,6 +317,26 @@ class Drafted(Build):
         ]
         self.water_ = join(got).simplify(0.3).buffer(0)
         self.wet = w.grid(self.water_)
+        self.shored()
+
+    def shored(self) -> None:
+        """The shore moves to where the painter drew it, but not where the town needs the shore of the plan."""
+        w, p = self.w, self.place
+        rows = [[r[k] for k in ("x", "z", "a", "deep", "front")] for r in p.rows]
+        crossed = [LineString(v["line"]).buffer(v["wide"] / 2 + 2) for v in p.bridges + p.piers]
+        moored = [Point(s["at"]).buffer(s["long"] / 2) for s in p.ships]
+        houses = [Polygon(homes.corners(r)) for r in rows]
+        firm = [p.street, p.square, p.feet, p.ramparts(0), *houses, *crossed, *moored]
+        room = nd.distance_transform_edt(self.gin & ~w.grid(join(firm))) * CELL
+        tree = np.array([*(t.kind == "woods" for t in p.things), False])[w.own]
+        seen = (w.art, (w.own >= 0) & ~tree, tree)
+        art, hidden, leaves = (w.top(np.repeat(np.repeat(m, K, 0), K, 1)) for m in seen)
+        got = coast.painted(art, self.wet, hidden | ~self.gin, leaves, room)
+        got = np.where(self.gin, got, self.wet)
+        self.say(round((got != self.wet).sum() * CELL**2), "m2 of the shore as painted")
+        drawn = w.shapes(got, least=coast.SPECK).intersection(self.inside)
+        self.water_ = join([self.water_.difference(self.inside), drawn]).buffer(0.3).buffer(-0.3)
+        self.wet = w.grid(self.water_)
 
     def bridges(self) -> None:
         self.spans = [b for b in self.place.bridges if self.land.contains(LineString(b["line"]))]
@@ -298,7 +350,7 @@ class Drafted(Build):
     # ---- the ground
     def ground(self) -> None:
         w, p = self.w, self.place
-        self.seen_ground = self.visible()
+        self.seen_ground = self.visible() & ~w.grid(p.feet, SPILL)
         free = self.gin & ~self.wet & ~self.under
 
         def zones(*kinds: str) -> np.ndarray:
@@ -427,7 +479,8 @@ class Drafted(Build):
         p, here = self.place, self.land.buffer(-1)
         self.things = [t for t in (*self.walls(), *self.domes()) if here.contains(Point(t["at"]))]
         self.fence = np.zeros(self.w.shape, bool)
-        trees = [t for t in p.trees if here.contains(Point(t[:2]))]
+        dry = here.difference(self.water_)
+        trees = [t for t in p.trees if dry.contains(Point(t[:2]))]
         self.trees = [t[:4] for t in trees if not t[4]]
         self.forest = [t[:4] for t in trees if t[4]]
         self.seen_trees = self.trees[:]

@@ -7,20 +7,13 @@ from itertools import pairwise
 import numpy as np
 from scipy.spatial import ConvexHull
 
+from city.materials import rgb
 from city.small import Faces, box, faces, join, turned
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
 LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
 SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD}
-
-
-def rgb(code: str) -> tuple:
-    c = str(code).lstrip("#")
-    try:
-        return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return (200, 180, 150)
 
 
 def _wooden(color: Sequence[float]) -> bool:
@@ -84,10 +77,15 @@ def twigs(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def rock(w: float, d: float, h: float, color: tuple) -> Faces:
-    """A stone between a ball and a block, with a flat foot. A high one gets narrower to its top."""
-    dice = _dice(w, d, h, *color)
-    p = dice.normal(size=(round(float(np.clip(5 * max(w, d, h), 26, 80))), 3))
-    p *= dice.uniform(0.85, 1, (len(p), 1)) / (np.abs(p) ** 5).sum(1, keepdims=True) ** 0.2
+    """A stone between a ball and a block, with a flat foot and a round top. A high one gets narrower to its top."""
+    dice, n = _dice(w, d, h, *color), round(float(np.clip(5 * max(w, d, h), 30, 80)))
+    k = (
+        np.arange(n) + 0.5
+    )  # corners in even directions: by chance alone, one stone gets a needle and one a flat cut
+    y, a = 1 - 2 * k / n, 2.4 * k + dice.uniform(0, 2 * np.pi)
+    p = np.stack([np.sin(a) * np.sqrt(1 - y * y), y, np.cos(a) * np.sqrt(1 - y * y)], 1)
+    p += dice.normal(0, 0.09, (n, 3))
+    p *= dice.uniform(0.9, 1, (n, 1)) / (np.abs(p) ** 3).sum(1, keepdims=True) ** (1 / 3)
     p[:, 1] = np.maximum(p[:, 1], -0.6)
     p[:, [0, 2]] *= 1 - 0.13 * min(1.6, h / max(w, d)) * (p[:, 1:2] + 1)
     return _filled(faces(p[ConvexHull(p).simplices][:, [0, 1, 2, 2]], color), w, d, h)
@@ -143,6 +141,48 @@ def _wheel(color: tuple) -> Faces:
     )
 
 
+def _blob(at: Sequence, size: Sequence, color: tuple) -> Faces:
+    """A ball at its place: its middle, and its width, height and depth."""
+    q, c = _ball(12, 8, color)
+    return q * np.divide(size, 2) + at, c
+
+
+def _limb(low: Sequence, high: Sequence, thin: float, thick: float, color: tuple) -> Faces:
+    """A leg, an arm or a tail between two places, thin at its low end."""
+    q, c = _turned([(0, 0), (thin, 0), (thick, 1), (0, 1)], 8, color)
+    return q * (1, 0, 1) + low + q[..., 1:2] * np.subtract(high, low), c
+
+
+def beast(w: float, d: float, h: float, color: tuple) -> Faces:
+    legs = [
+        _limb((x, 0, z), (0.8 * x, 0.55, 0.9 * z), 0.08, 0.13, color)
+        for x in (-0.22, 0.22)
+        for z in (-0.5, 0.45)
+    ]
+    trunk, neck = (0, 0.6, 0), (0, 0.84, 0.5)
+    return _filled(
+        join(
+            *legs,
+            _blob(trunk, (0.6, 0.5, 1.35), color),
+            _blob(neck, (0.6, 0.66, 0.5), color),
+            _blob((0, 1.04, 0.72), (0.38, 0.4, 0.44), color),
+            _blob((0, 0.96, 0.94), (0.22, 0.22, 0.28), color),
+            _limb((0, 0.35, -0.82), (0, 0.72, -0.6), 0.08, 0.05, color),
+        ),
+        *(w, d, h),
+    )
+
+
+def figure(w: float, d: float, h: float, color: tuple) -> Faces:
+    line = [(0, 0), (0.2, 0), (0.16, 0.3), (0.13, 0.55), (0.19, 0.74), (0.17, 0.8), (0.05, 0.86)]
+    q, c = _turned([*line, (0, 0.86)], 14, color)
+    arms = [_limb((x, 0.42, 0.06), (0.8 * x, 0.77, 0), 0.045, 0.06, color) for x in (-0.24, 0.24)]
+    return _filled(
+        join((q * (1, 1, 0.75), c), *arms, _blob((0, 0.92, 0.01), (0.15, 0.17, 0.17), color)),
+        *(w, d, h),
+    )
+
+
 def disk(w: float, d: float, h: float, color: tuple) -> Faces:
     q, c = _wheel(color) if _wooden(color) else _turned([(0, 0), (1, 0), (1, 1), (0, 1)], 20, color)
     return _filled((np.stack([q[..., 0], -q[..., 2], q[..., 1]], -1), c), w, d, h)
@@ -163,7 +203,7 @@ def flag(w: float, _: float, h: float, color: tuple) -> Faces:
 
 
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
-    f.__name__: f for f in (crown, rock, needles, rings, flag, lamp, disk, ball)
+    f.__name__: f for f in (crown, rock, needles, rings, flag, lamp, disk, ball, beast, figure)
 }
 
 
@@ -178,4 +218,6 @@ def surface(part: dict, parts: list[dict]) -> int:
         return WOOD
     if part["form"] == "disk" and _wooden(rgb(part["color"])):
         return WOOD
+    if part["form"] == "box" and {p["form"] for p in parts} == {"box", "rock"}:
+        return STONE  # an altar among standing stones is no masonry
     return SURFACE.get(part["form"], PLAIN if part["form"] in FORMS else 0)

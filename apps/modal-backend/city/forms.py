@@ -8,8 +8,8 @@ from typing import NamedTuple
 import numpy as np
 
 from city import small, wild
+from city.materials import rgb
 from city.small import Faces, box, faces, join, ring, turned
-from city.wild import rgb
 from city.woods import CROWN, FIR, HIGH, PALM, ROUND, SLIM
 
 TRUNK, DOOR = (112, 88, 66), (74, 58, 48)

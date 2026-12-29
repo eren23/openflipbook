@@ -23,9 +23,10 @@ import shapely
 from PIL import Image
 
 from city import drafted, keep
+from city.materials import color_name
 from city.orders import LimitReached, OrderError, Orders, Refused, result
 
-PAINTER, UNITS = "google/nano-banana-3/edit", 0.10  # dollars. Real pictures cost 0.07 to 0.08
+PAINTER, UNITS = "google/nano-banana-3/edit", 0.10  # dollars. Real pictures cost 0.05 to 0.08
 TRIES = 2
 LEAST_WALL = 0.05  # share of the picture that must be walls and ground
 STILL, WELL, MENDED = 0.95, 0.85, 0.15  # what a good picture has. See Checked
@@ -35,8 +36,8 @@ EXAMPLES = 3
 TEXT = (
     "Image 1 is a plain 3D view of a place in a painted fantasy city, seen by a person who stands there. {others} "
     "Paint image 1 as a finished picture by the artist of the example: the same fine dark ink outlines, hand-painted stone, clear colours and light. "
-    "Image 1 alone decides the camera, the horizon, the sky and the background, and where everything stands: every building, tower, crystal, roof, stair, wall, tree, stall and person keeps exactly its position, size and outline. Add nothing, move nothing, remove nothing. Do not show the city from above. "
-    "The example decides materials, colours and small details. {what} "
+    "Image 1 alone decides the camera, the horizon, the sky and the background, and where everything stands: every building, tower, crystal, roof, stair, wall, tree, stall and person keeps exactly its position, size, outline and colour. Add nothing, move nothing, remove nothing. Do not show the city from above. "
+    "The example decides the stonework, the small details and the light. Its colours belong to its own building: all other walls, roofs and doors have the colours of image 1. {what} "
     "Blurred, dark or blank stone in image 1 becomes clear masonry with the stonework and the colour of the example. No text, no frame."
 )
 ONE = "Image 2 is the example: one building of this city from the original painting, seen from above, alone on grey."
@@ -70,11 +71,13 @@ def _where(box: Sequence[float]) -> str:
 
 
 def _houses(place: Path, about: dict, at: Sequence[float]) -> str:
-    """What the houses around the painter are made of. A plan knows it for each part of the town. Its own words also tell of nets and flowers, and a painter hangs them on every wall."""
+    """What the houses around the painter are made of. A plan knows it for each part of the town. Its own words also tell of nets and flowers, and a painter hangs them on every wall. The colors stand here too: an example with a red roof makes all roofs red."""
     parts = drafted.read(place).parts if drafted.planned(place) else []
     if parts:
         here = shapely.Point(at[0], at[2])
-        return min(parts, key=lambda d: d["shape"].distance(here))["walls"] + " walls"
+        d = min(parts, key=lambda d: d["shape"].distance(here))
+        wall, roof = (color_name(d[k]) for k in ("wall_color", "roof_color"))
+        return f"{wall} walls ({d['walls']}), {roof} roofs"
     return ", ".join(v for k in ("house_walls", "house_roofs") if (v := about.get(k)))
 
 

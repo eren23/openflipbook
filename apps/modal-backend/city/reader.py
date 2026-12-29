@@ -5,6 +5,7 @@ Everything that a special place needs comes from this answer. No code knows a si
 """
 
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -221,11 +222,13 @@ def enlarge(folder: Path, orders: Orders) -> tuple[int, int]:
     """Four times the size without a change of form, and smaller copies for the questions."""
     big = folder / "city-4x.png"
     if not big.exists():
+        with Image.open(folder / "city.png") as small:
+            started = math.ceil(small.width * small.height / 1e6)  # megapixels that are billed
         orders.order(
             "big",
             "bria/upscale/image/exact",
             {"image_url": png(folder / "city.png"), "upscale_factor": 4, "output_format": "png"},
-            units=1,
+            units=started,
         )
         shutil.copy(result(folder, "big", "*.png"), big)
     im = Image.open(big).convert("RGB")

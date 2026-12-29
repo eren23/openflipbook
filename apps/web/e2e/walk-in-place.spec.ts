@@ -9,7 +9,9 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   const places = page.waitForResponse((r) => /\/api\/world\/[^/]+\/extract$/.test(r.url()) && r.ok(), { timeout: 120_000 });
   await page.goto("/play?q=" + encodeURIComponent("a small harbor town"));
   await expect(page.getByText(/This is the plan of "Reed Bank" from straight above/)).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Walk in this place" }).click();
+  const offer = page.getByRole("button", { name: "Walk in this place" });
+  await expect(offer).toBeInViewport(); // above the picture: nobody has to scroll for it
+  await offer.click();
   await waitForStableImage(page);
   // The plan knows each place in the picture. Nobody has to look for them.
   expect(JSON.stringify(await (await places).json())).toContain("Lantern Tower");
@@ -18,7 +20,7 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   const map = page.getByRole("link", { name: "Map from above" });
   expect((await page.request.get((await map.getAttribute("href"))!)).headers()["content-type"]).toBe("image/jpeg");
   await page.getByRole("button", { name: "Build it" }).click();
-  const walk = page.getByRole("link", { name: "Walk in it" });
+  const walk = page.getByRole("link", { name: "Walk in this place" });
   await expect(walk).toBeVisible({ timeout: 180_000 });
 
   await page.reload();

@@ -88,10 +88,11 @@ it("shows a refused request", async () => {
   expect(screen.getByRole("alert").textContent).toContain("The price changed.");
 });
 
-it("links to the ready place and tells Play about it", async () => {
+it("is one link when the place is ready, and tells Play about it", async () => {
   current = view({ enabled: false, quote: null, place: place({ state: "ready" }) });
   const onBuilt = await show();
-  expect(screen.getByRole("link", { name: "Walk in it" }).getAttribute("href")).toBe("/walk/city_1");
+  expect(screen.getByRole("link", { name: "Walk in this place" }).getAttribute("href")).toBe("/walk/city_1");
+  expect(screen.queryByRole("button")).toBeNull();
   expect(onBuilt).toHaveBeenLastCalledWith({ nodeId: "node1", cityId: "city_1" });
 });
 
@@ -106,6 +107,6 @@ it("says that a place has a plan, and shows its map from above, before and after
   await click("Build it");
   current = view({ quote, place: place({ state: "ready" }) });
   await wait(4_000);
-  expect(screen.getByRole("link", { name: "Walk in it" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Walk in this place" })).toBeTruthy();
   expect(map()).toBe("/api/sessions/world/city/map?node=node1");
 });

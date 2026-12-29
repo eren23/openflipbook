@@ -54,8 +54,22 @@ const wave = (x, z) =>
   11 * Math.sin(x / 520 + z / 610 + 2) +
   2 * Math.sin(z / 61 + 1) * Math.sin(x / 73);
 
-export function land(city, rise = () => 0) {
-  // hills, water and the edge of the city are data: rings of points in metres. rise: the height of the mountains (floors.mjs)
+// The picture of the ground from above, three numbers for each square metre: metres inside a street × 10, metres inside the water × 6, how green it is. The page has it as "plot"
+export const plotter =
+  ([x0, z0, w, h], data) =>
+  (x, z, c) => {
+    const a = clamp(x - x0 - 0.5, 0, w - 1.001),
+      b = clamp(z - z0 - 0.5, 0, h - 1.001),
+      i = a | 0,
+      j = b | 0,
+      u = a - i,
+      v = b - j,
+      n = (j * w + i) * 3 + c,
+      m = w * 3;
+    return mix(mix(data[n], data[n + 3], u), mix(data[n + m], data[n + m + 3], u), v) - 128;
+  };
+export function land(city, rise = () => 0, plot) {
+  // hills, water and the edge of the city are data: rings of points in metres. rise: the height of the mountains (floors.mjs). plot: the picture of the ground, which knows the shore and the streets better
   const [gx, gz, gw, gh] = city.ground,
     { hills, water, wall, edge = wall, stream: way } = city,
     beach = city.scene?.beach,
@@ -98,25 +112,25 @@ export function land(city, rise = () => 0) {
   };
   const outside = (x, z) => grid(g0, x, z) ?? toWall(x, z);
   const river = (x, z) => {
+    const seen = !plot || beach || outside(x, z) > 0 ? 99 : -plot(x, z, 1) / 6;
+    if (Math.abs(seen) < 20) return seen;
     if (!way || (x >= west + 6 && x <= east - 6)) return grid(g1, x, z) ?? toWater(x, z, rough);
     const slope = (stream(x + 2) - stream(x - 2)) / 4;
     return Math.abs(z - stream(x)) / Math.hypot(1, slope) - way.half;
   }; // metres to the water, negative in it
   let tall = 1;
-  const raw = (x, z) => base(x, z) + rise(x, z);
-  function base(x, z) {
+  function raw(x, z, r = river(x, z)) {
+    // the ground without the water, r metres from it
     let h = 0.15;
     for (const [a, b, w, t] of hills) h += tall * t * Math.exp(-((x - a) ** 2 + (z - b) ** 2) / (2 * w * w));
-    const o = outside(x, z),
-      r = river(x, z);
+    const o = outside(x, z);
     h *= ease(8, 110, r);
     if (o > 0) {
       h = h * (1 - ease(0, 260, o)) + (wave(x, z) + 9) * ease(4, 320, o) * ease(12, 170, r);
       const u = h + 1.4;
       if (u < 3) h = mix(h, (u < -3 ? 0 : (u + 3) ** 2 / 12) - 1.4, ease(0, 60, o));
     } // valleys end above the water
-    if (beach) return mix(-4.2, h, ease(-9, 10, r)); // the shore is where the ground meets the water
-    return o > -2 ? mix(-4.2, h, ease(-14, 9, r)) : h; // outside the walls the ground itself goes down into the river
+    return h + rise(x, z);
   }
   {
     let most = 0;
@@ -164,8 +178,8 @@ export function land(city, rise = () => 0) {
         q.y += k;
       }
     }
-  const height = level.length
-    ? (x, z) => {
+  const flat = level.length
+    ? (x, z, r) => {
         let lo = -1e3,
           hi = 1e3;
         for (const q of level) {
@@ -173,10 +187,76 @@ export function land(city, rise = () => 0) {
           if (q.y - e > lo) lo = q.y - e;
           if (q.y + e < hi) hi = q.y + e;
         }
-        return clamp(raw(x, z), lo, hi);
+        return clamp(raw(x, z, r), lo, hi);
       }
     : raw;
-  return { height, rise, outside, river, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country };
+  // ---- the shore. The ground goes down into the water by itself, on up to 10 m of free land. Where the town stands at the water, there is no such land, and a quay holds the ground
+  const square = (x, z) => Math.floor(x / 32) * 9999 + Math.floor(z / 32),
+    post = (map, x, z, R, q) => {
+      for (let i = x - R; i < x + R + 32; i += 32)
+        for (let j = z - R; j < z + R + 32; j += 32) map.get(square(i, j))?.push(q) ?? map.set(square(i, j), [q]);
+    }; // each square of 32 m knows what is near
+  const firm = new Map(),
+    box = (x, z, a, w, d, r = 0) => post(firm, x, z, Math.hypot(w, d) + r + 12, { x, z, c: Math.cos(a), s: Math.sin(a), w, d, r }),
+    rod = ([ax, az], [bx, bz], d) => box((ax + bx) / 2, (az + bz) / 2, Math.atan2(bx - ax, az - bz), Math.hypot(bx - ax, bz - az) / 2, d);
+  for (const [x, z, a, front, deep] of city.houses ?? []) box(x / 10, z / 10, a / 1000, front / 200, deep / 200);
+  for (const { at, size, a = Math.PI / 2 } of [...(city.places ?? []), ...(city.things ?? [])])
+    if (at && size) box(...at, a, size[0] / 2, size[1] / 2);
+  for (const { at, r } of city.models ?? []) box(...at, 0, 0, 0, r);
+  for (const { line } of city.squares ?? []) line.forEach((p, i) => rod(line.at(i - 1), p, 0));
+  wall.forEach((p, i) => city.open?.includes(i) || rod(p, wall[(i + 1) % wall.length], 2));
+  for (const [p, q, wide = 3.4] of city.piers ?? []) rod(p, q, wide / 2 + 3);
+  for (const { line, wide } of city.bridges ?? []) rod(line[0], line.at(-1), wide / 2 + 3);
+  const free = ([x, z]) => {
+    const o = outside(x, z);
+    if (o > 8) return 10;
+    let d = plot ? -plot(x, z, 0) / 10 : 11;
+    for (const q of firm.get(square(x, z)) ?? []) d = Math.min(d, away(q, x, z) - q.r);
+    return mix(clamp(d - 1, 0, 10), 10, ease(-3, 8, o));
+  }; // metres of free land behind a point of the shore
+  const banks = new Map();
+  for (const q of beach ? [] : water) {
+    const p = q.flatMap((a, i) => {
+        const b = q[(i + 1) % q.length],
+          n = Math.min(outside(...a), outside(...b)) > 99 ? 1 : Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4);
+        return Array.from({ length: n }, (_, k) => [mix(a[0], b[0], k / n), mix(a[1], b[1], k / n)]);
+      }),
+      w = p.map(free),
+      N = p.length;
+    for (const way of [1, N - 1])
+      for (let i = 0, a = 0; i < 2 * N; i++) {
+        const b = (a + way) % N;
+        w[b] = Math.min(w[b], w[a] + 0.3 * Math.hypot(p[b][0] - p[a][0], p[b][1] - p[a][1]));
+        a = b;
+      } // 3 m more on 10 m of shore: a quay ends as a ramp, and a short gap in it stays stone
+    p.forEach((a, i) => {
+      const j = (i + 1) % N,
+        b = p[j];
+      post(banks, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.min(200, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) + 22, [
+        ...a,
+        ...b,
+        w[i],
+        w[j],
+      ]);
+    });
+  }
+  const room = (x, z, r) => {
+    if (beach || r < -12 || r > 10 || outside(x, z) > 8) return 10;
+    let w = 10;
+    for (const [ax, az, bx, bz, a, b] of banks.get(square(x, z)) ?? []) {
+      const [d, t] = near(x, z, ax, az, bx, bz);
+      w = Math.min(w, mix(a, b, t) + d - Math.abs(r));
+    }
+    return Math.max(0, w);
+  };
+  const quay = (x, z) => (outside(x, z) > 8 ? 0 : 1 - ease(2, 5, room(x, z, river(x, z))));
+  const height = (x, z) => {
+    const r = river(x, z),
+      h = flat(x, z, r),
+      w = room(x, z, r);
+    return r > 10 || w <= 2 ? h : mix(h, mix(-4.2, 0.15, ease(-0.9 * w, w, r)) + (h - 0.15) * ease(0, w, r), ease(2, 5, w));
+  }; // the shore is where the ground meets the water, also below a mountain
+  return { height, rise, outside, river, quay, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country };
 }
 
 // ---- houses
