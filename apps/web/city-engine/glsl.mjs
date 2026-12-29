@@ -80,7 +80,7 @@ const DONE = /* glsl */ `
 const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5 ? coat(vW, normalize(vN), thick) : vec4(0.); if (mode < .5 && skin.a > .996 && worn < .01) { gl_FragColor = vec4(skin.rgb, bare); return; }`;
 const SWAY = /* glsl */ `vec3 sway(vec3 p, float s) { return s * vec3(.11 * sin(time * 1.3 + p.x * .7 + p.z * .4), .035 * sin(time * 2.3 + p.x * 1.9), .09 * sin(time * 1.7 + p.z * .9)); }`;
 
-const CALM = ".42"; // of the stains of plaster: indoors, in a dry land and on a landmark
+const CALM = ".42"; // of the stains of plaster. The picture repeats, so strong stains look like a stamp
 const LEAF = "vI > .995 && vI < .998"; // the leaf of a door that opens (254 of 255, city.js)
 export const SOLID_V = /* glsl */ `
 #include <common>
@@ -100,7 +100,7 @@ ${AIR}
 ${LIGHT}
 ${COAT}
 ${OPEN}
-uniform sampler2DArray pics; uniform float dry; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN, vP, vM; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
+uniform sampler2DArray pics; uniform vec2 cut; uniform vec3 pave, gain[4]; varying vec3 vW, vN, vP, vM; varying vec2 vT; varying vec4 vC; varying float vG, vH; flat varying float vL, vI; const float keep = 1.;
 void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5 && open_(vW)) discard;
 #ifdef CUT
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
@@ -108,7 +108,7 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5
 #endif
   bool moved = ${LEAF}; if (moved) ajar = .5; float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 || painted > .5 && mode < .5 && moved ? coat(vP, normalize(vM), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
   if (vL == 4.) t.rgb *= pave;
-  if (vL == 0. && (vI > .5 || dry > .5)) t.rgb = mix(vec3(.529, .406, .281), t.rgb, ${CALM}); // calm plaster indoors, and on the mud walls of a dry land
+  if (vL == 0.) t.rgb = mix(vec3(.529, .406, .281), t.rgb, ${CALM});
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
   if (own == 1) { vec3 m = textureLod(pics, vec3(vT, vL), 10.).rgb, c = m * vC.rgb; t.rgb = mix(t.rgb, m * (.86 + .28 * puff(vW.xz * .9 + vW.y)), .85 * smoothstep(.3, .4, min(c.r, min(c.g, c.b))) * step(.9 * c.r, c.b)); } // under snow nobody sees the tiles. Snow is light and nearly as blue as red, as the builder says (tint.py)
   bool glass = vL == 10. && vI < .5; if (glass) t.rgb = mix(dot(t.rgb, vec3(.3, .55, .15)) * vec3(.62, .8, 1.), t.rgb, vG > 0. ? smoothstep(.15, .9, lit) : smoothstep(.5, 1., lit)); // the picture shows a lit room. By day a window is dark and shows the sky
@@ -150,7 +150,7 @@ void main() { vec2 p = vW.xz, h = p - pit.xy; if (abs(h.x * pit.w - h.y * pit.z)
   float wild = town * smoothstep(-.6, -1.6, street) * smoothstep(.4, .6, m.a / 255.), tame = town * (1. - wild), sandy = max(tame, dry); /* the same picture says where the ground has large light stones (on a street) and where it is wild land (beside it) */ if (vO.x < 10. && water > .1 + mix(1., .3, beach) * vO.w) discard; /* a wild bank goes on below the water. At a beach only a little: a stream there is narrower than the squares of the ground. And a little outside, where these squares go down into the sea */ const float keep = 1.; rural = mix(1. - smoothstep(18., 48., vO.x), 1., smoothstep(20., 110., cameraPosition.y)); // from the street the painting ends behind the wall
   vec2 dx = dFdx(p) / 3.3, dy = dFdy(p) / 3.3; vec3 rock = pic(p / 3.3, 4.), earth = pic(p / 3.3, 9.), herb = pic(p / 3.1, 8.), shore = pic(p / 4.3, 9.); rock = mix(vec3(.12, .11, .10), rock, mix(.42, 1., bare)); // before a painted pixel ends here: its neighbors need it to find the size of a texture
   ${SKIN}
-  vec3 dye = textureLod(tint, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.).rgb * 255. / 128.; dye *= mead * dye * dye; float snowy = (1. - tame) * smoothstep(3.6, 5., max(dye.r, max(dye.g, dye.b)) / max(min(dye.r, min(dye.g, dye.b)), .001)); herb = mix(herb, vec3(.141, .165, .036) * dot(herb, vec3(.3, .55, .15)) / .1385, snowy); // under snow the picture of the grass gives only light and dark. In so much blue light its colors would shout
+  vec3 dye = textureLod(tint, clamp((p - frame.xy) / frame.zw, 0., 1.), 0.).rgb * 255. / 128.; dye *= mead * dye * dye; float turned = max(dye.r, max(dye.g, dye.b)) / max(min(dye.r, min(dye.g, dye.b)), .001), snowy = (1. - tame) * smoothstep(3.6, 5., turned); herb = mix(herb, vec3(.141, .165, .036) * dot(herb, vec3(.3, .55, .15)) / .1385, smoothstep(1.5, 2.6, turned)); // under snow, or where the painting has a path, the picture of the grass gives only light and dark. In a color so far from green its blue and yellow spots would shout
   float n1 = puff(p * 1.1), n2 = puff(p * .23 + 7.), n3 = puff(p * .05 + 3.), far = length(vW - cameraPosition), mud = vO.y; { float k = .9 * smoothstep(34., 150., far); rock = mix(rock, vec3(.12, .11, .10), k); earth = mix(earth, vec3(.161, .102, .051), k); herb = mix(herb, vec3(.141, .165, .036), k); } // far away only the mean color of a texture is left, or everybody sees how it repeats
   vec3 stones = rock * pave, dirt = earth * mix(vec3(.50, .47, .45), vec3(.40, .36, .32), mud) * mix(mead, soil, sandy), grass = herb * vec3(.92, .80, .74) * mix(mead, lawn, tame); dirt = mix(grass * (.72 + .5 * n1), mix(grass * dot(earth, vec3(2.2)), dirt, mix(.35 - .35 * snowy, 1., sandy)), max(sandy, bare)); /* on paper the land outside has one color. And a bare spot in a meadow is a darker meadow, not brown earth in the light of a meadow */
   float paved = smoothstep(-.35, .3, street + (n1 - .5) * .7) * town * cobble, green = tame > .5 ? smoothstep(.34, .62, m.b / 255. + (n1 - .5) * .5) * (1. - .6 * mud * cobble) * (1. - beach * smoothstep(-4., -2., water)) : smoothstep(.16, .36, n2 * .5 + n3 * .5) * (1. - dry);
