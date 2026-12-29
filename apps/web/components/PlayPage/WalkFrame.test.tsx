@@ -10,7 +10,7 @@ vi.mock("@/lib/city-views", () => ({ paintPrice, paintsOf: (place: { views?: Cit
 vi.mock("@/lib/session-owner", () => ({ verifyOwnerReadonly: owner }));
 import WalkPage, { generateMetadata } from "@/app/walk/[id]/page";
 
-const doc = { _id: "city_1", session_id: "world", node_id: "node1", name: "Crescent Bay", state: "ready" };
+const doc = { _id: "city_1", session_id: "world", node_id: "node1", name: "Crescent Bay", state: "ready", attempt: 2 };
 beforeEach(() => {
   viewCity.mockReset().mockResolvedValue(doc);
   owner.mockReset().mockResolvedValue({ ok: true });
@@ -26,21 +26,21 @@ const say = (data: unknown, extra: Partial<MessageEventInit> = {}) => act(async 
   window.dispatchEvent(new MessageEvent("message", { data, origin: window.location.origin, source: frame.contentWindow, ...extra }));
 });
 
-it("shows the engine for a ready place, with a way back to the picture", async () => {
+it("shows the engine for the last build of a ready place, with a way back to the picture", async () => {
   await open();
-  expect(src()).toBe("/city-engine/index.html?world=/api/city/city_1");
+  expect(src()).toBe("/city-engine/index.html?world=/api/city/city_1&v=2");
   expect(screen.getByRole("link", { name: "Back to the picture" }).getAttribute("href")).toBe("/play?continue=world&node=node1");
   expect((await generateMetadata({ params: Promise.resolve({ id: "city_1" }) })).title).toBe("Crescent Bay");
 });
 
 it("hands a point of the picture on to the engine", async () => {
   await open({ at: "0.42,0.5" });
-  expect(src()).toBe("/city-engine/index.html?world=/api/city/city_1&at=0.42,0.5");
+  expect(src()).toBe("/city-engine/index.html?world=/api/city/city_1&v=2&at=0.42,0.5");
 });
 
 it.each(["0.4", "2,0.5", "0.1,0.2&world=//x"])("drops anything else (%s)", async at => {
   await open({ at });
-  expect(src()).toBe("/city-engine/index.html?world=/api/city/city_1");
+  expect(src()).toBe("/city-engine/index.html?world=/api/city/city_1&v=2");
 });
 
 it("listens only to its own engine", async () => {
