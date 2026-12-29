@@ -80,6 +80,18 @@ def plot(field: list) -> Polygon:
     return affinity.rotate(box(x - wide, z - deep, x + wide, z + deep), turn, use_radians=True)
 
 
+def feet(t: dict) -> Any:
+    """The ground that a small thing takes. An arch takes only the ground of its posts."""
+    (x, z), a, (wide, deep) = t["at"], t["a"], t["size"][:2]
+    ground = Polygon(homes.corners([x, z, a, deep, wide]))
+    for p in t.get("parts", []):
+        for i in range(p["n"] if p["shape"] == "arches" else 0):
+            u = ((i + 0.5) / p["n"] - 0.5) * p["w"]
+            middle = (x - math.sin(a) * u, z + math.cos(a) * u)
+            ground = ground.difference(Polygon(homes.corners([*middle, a, deep + 1, p["open"]])))
+    return ground
+
+
 def usual(colors: np.ndarray, size: np.ndarray) -> np.ndarray:
     """The color in the middle. Each triangle counts as much as its size: a small flag can have more of them than a wall."""
     order = np.argsort(colors, axis=0)
@@ -1136,9 +1148,7 @@ class Build(Export):
         w = self.w
         blocked = np.zeros(w.shape, bool)
         for t in self.things:
-            blocked |= w.grid(
-                Polygon(homes.corners([t["at"][0], t["at"][1], t["a"], t["size"][1], t["size"][0]]))
-            )
+            blocked |= w.grid(feet(t))
         walk = (
             self.gin & ~w.grid(self.water_, 1.5) & ~w.grid(self.built, 0.35) & ~self.shut & ~blocked
         )

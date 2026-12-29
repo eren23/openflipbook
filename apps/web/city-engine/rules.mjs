@@ -621,6 +621,7 @@ export function site(i, j) {
       r.pick(["ham", " End", "ford", "wick", " Green", "ton", " Cross"]),
   };
 }
+export const MIST = 75; // metres from the edge of the painting to the place where the mist hides everything, as seen from above. Fields begin there
 export function country(city, land) {
   const own = city.painted,
     seen = (x, z) => own && inside(own.area, x, z); // the land that the painting shows: its houses, fields and trees stand where the painter put them, and no others
@@ -840,7 +841,7 @@ export function country(city, land) {
           if (
             r.is(0.72) &&
             !seen(x, z) &&
-            land.outside(x, z) > (city.scene?.fields ?? 45) &&
+            land.outside(x, z) > (city.scene?.mist ? MIST + Math.hypot(w, h) : (city.scene?.fields ?? 45)) &&
             land.river(x, z) > 60 &&
             level(x, z, w, h) &&
             off(x, z, list) > Math.max(w, h) * 1.25 &&

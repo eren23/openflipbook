@@ -4,6 +4,7 @@ import gzip
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,9 +13,9 @@ from PIL import Image
 from shapely.geometry import LineString, Point, Polygon
 
 import city
-from city import drawn, forms, mock, pictures, wild
+from city import drafted, drawn, forms, mock, pictures, wild
 from city.areas import AREAS
-from city.build import plot
+from city.build import feet, plot
 from city.fit import accessor, load, unpack
 from city.materials import linear
 from city.painted import join
@@ -211,6 +212,25 @@ def test_streets_bridges_and_gates_have_the_names_of_the_plan(walk, place):
     assert {s["name"] for s in place.plan["streets"]} <= names
     assert [b["name"] for b in walk["bridges"]] == [b["name"] for b in place.bridges]
     assert [g["name"] for g in walk["gates"]] == [g["name"] for g in place.walls[0]["gates"]]
+
+
+def test_each_wall_has_its_gates(place):
+    """A garden or a school has a wall of its own. Its gate was a gap."""
+    gate = {"name": "Garden Gate", "at": np.array([0.0, 20.0]), "along": (1.0, 0.0), "wide": 8.0}
+    plan = {"name": "Garden Wall", "look": "brick wall", "color": "#a0523d", "high": 6.0}
+    line = np.array([[-30.0, 20.0], [30.0, 20.0], [30.0, 50.0], [-30.0, 50.0]])
+    inner = place.wall({**plan, "closed": True}, line, [gate])
+    both = SimpleNamespace(walls=[*place.walls, inner], pieces=place.pieces)
+    things = drafted.Drafted.walls(SimpleNamespace(place=both))
+    (arch,) = [t for t in things if t["parts"][0]["shape"] == "arches"]
+    assert arch["at"] == [0, 20] and arch["parts"][0]["h"] > inner["high"]
+    assert arch["parts"][0]["open"] > 0.6 * gate["wide"], "a person and a cart go through it"
+    beside = [t for t in things if t["at"][1] == 20 and t["size"][0] > 20]
+    assert len(beside) == 2 and {round(t["a"] - arch["a"], 3) % 3.142 for t in beside} == {0}
+    stands = join([feet(t) for t in things])
+    street = LineString([(0, 10), (0, 30)]).buffer(0.3 * gate["wide"])
+    assert not stands.intersects(street), "a street goes through the gate"
+    assert stands.intersects(LineString([(4.8, 10), (4.8, 30)])), "but not through its post"
 
 
 def test_each_bridge_has_its_painted_color(walk):

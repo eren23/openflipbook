@@ -23,6 +23,7 @@ from city import (
     forms,
     grove,
     homes,
+    kit,
     pictures,
     rim,
     small,
@@ -542,6 +543,7 @@ class Drafted(Build):
                     {"sides": 16, "r": side / 2} if w["round"] else {}
                 )
                 out.append(_small("garden wall", (x, z), a, [side, side, tall], part))
+            out += [_gate(g, w, stuff) for g in w["gates"]]
         return out
 
     def domes(self) -> list:
@@ -586,6 +588,14 @@ class Drafted(Build):
 
 def _code(color: Any) -> str:
     return "#" + "".join(f"{int(v):02x}" for v in color)
+
+
+def _gate(g: dict, wall: dict, stuff: dict) -> dict:
+    """An arch in a wall, as large as in the drawing for the painter (Planned.wall_bodies)."""
+    size = [g["wide"] + 2.4, 2 * wall["thick"], 1.15 * wall["high"]]
+    part = kit.SHAPES["arch"]({"size": size, "count": 1}, kit.Look(stuff, stuff, None))
+    turn = math.atan2(g["along"][1], g["along"][0]) + math.pi / 2
+    return _small("garden wall", g["at"], turn, size, {**part, "at": [0, 0]})
 
 
 def _small(kind: str, at: Any, turn: float, size: list, part: dict) -> dict:
