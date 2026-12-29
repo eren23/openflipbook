@@ -32,7 +32,7 @@ import { clock, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
-import { across, facing, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
+import { across, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { detour, straight } from "./way.mjs";
 import { apart, fit, groups, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -937,18 +937,17 @@ function move(dx, dz) {
     me.walked += Math.hypot(me.x - ox, me.z - oz);
   }
 }
+const stands = (x, z) =>
+  free(x, z) &&
+  !high.tight(x, z) &&
+  (land.outside(x, z) > 4 || street(x, z) > 0.5 || deck(x, z) !== null || high.up(x, z) > 0.2 || high.wild(x, z));
 function stand(x, z) {
   for (let r = 0; r < 90; r += 0.7)
     for (let k = 0; k < Math.max(1, r * 6); k++) {
       const a = (k / Math.max(1, r * 6)) * 6.283,
         p = x + Math.cos(a) * r,
         q = z + Math.sin(a) * r;
-      if (
-        free(p, q) &&
-        !high.tight(p, q) &&
-        (land.outside(p, q) > 4 || street(p, q) > 0.5 || deck(p, q) !== null || high.up(p, q) > 0.2 || high.wild(p, q))
-      )
-        return [p, q];
+      if (stands(p, q)) return [p, q];
     }
   return [x, z];
 }
@@ -1233,7 +1232,7 @@ function front(m) {
     for (let d = m.r * 0.8; d < m.r + 110; d += 5) {
       const x = cx + Math.sin(a) * d,
         z = cz + Math.cos(a) * d;
-      if (land.outside(x, z) > -6 || !free(x, z)) continue;
+      if (land.outside(x, z) > -6 || !stands(x, z)) continue;
       const { eye, yaw, below, rays } = sights(m, x, z),
         close = rays.filter((l) => l.some(([d, top]) => d < 8 && top > 0)).length / SIGHTS; // walls right before your eyes
       places.push({ x, z, a, close, below, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays, doors) });
@@ -2118,7 +2117,7 @@ function lens(fov) {
 }
 function look(f = 1) {
   let c = { x: mix(old.x, me.x, f), y: mix(old.y, me.y, f), z: mix(old.z, me.z, f), yaw: me.yaw, pitch: me.pitch, fov: me.fov };
-  if (above()) c = art.way(trip.k, art.pose(camera.aspect), c);
+  if (above()) c = flight(trip.k, art.pose(camera.aspect), c);
   if (c.fov !== camera.fov) lens(c.fov);
   const n = nearest(c.y),
     f_ = Math.max(2600, Math.hypot(c.x, c.y, c.z) + 1800);

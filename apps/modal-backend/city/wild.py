@@ -7,19 +7,13 @@ from itertools import pairwise
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from city.materials import rgb
 from city.small import Faces, box, faces, join, turned
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
 LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
-SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD, "trunk": WOOD}
-
-
-def _wooden(color: Sequence[float]) -> bool:
-    """A dark brown. The planner has one word for a mill wheel, a clock and a round window, so the color tells them apart."""
-    r, g, b = color
-    return 40 < r < 170 and r > g > b and r - b > 30
+SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT}
+SURFACE |= dict.fromkeys(("door", "trunk", "wheel", "sails"), WOOD)
 
 
 def _dice(*seed: float) -> np.random.Generator:
@@ -136,7 +130,25 @@ def _beam(turn: float, wide: float, far: Sequence, low: float, high: float, colo
     return turned((np.add(q, (0, 0, sum(far) / 2)), np.concatenate([c, c[-1:]])), turn)
 
 
-def _wheel(color: tuple) -> Faces:
+def _upright(got: Faces, w: float, d: float, h: float) -> Faces:
+    """A flat round thing that looks to the front."""
+    q, c = got
+    return _filled((np.stack([q[..., 0], -q[..., 2], q[..., 1]], -1), c), w, d, h)
+
+
+def disk(w: float, d: float, h: float, color: tuple) -> Faces:
+    return _upright(_turned([(0, 0), (1, 0), (1, 1), (0, 1)], 20, color), w, d, h)
+
+
+def sails(w: float, d: float, h: float, color: tuple) -> Faces:
+    """Four arms around an axle, each with a cloth. None hangs before the door of the mill."""
+    arms = [_beam(45 + 90 * i, 0.06, (0, 1), 0.2, 0.7, color) for i in range(4)]
+    cloths = [_beam(45 + 90 * i, 0.26, (0.28, 0.98), 0.35, 0.55, color) for i in range(4)]
+    axle = _turned([(0, 0), (0.1, 0), (0.1, 1), (0, 1)], 10, color)
+    return _upright(join(*arms, *cloths, axle), w, d, h)
+
+
+def wheel(w: float, d: float, h: float, color: tuple) -> Faces:
     """Two rims with eight spokes each, boards between them for the water, and an axle."""
     rims = [
         _turned([(0.84, a), (1, a), (1, b), (0.84, b), (0.84, a)], 24, color)
@@ -146,12 +158,8 @@ def _wheel(color: tuple) -> Faces:
         _beam(45 * i, 0.09, (0.05, 0.86), a, a + 0.1, color) for i in range(8) for a in (0.03, 0.87)
     ]
     boards = [_beam(22.5 * i + 11, 0.03, (0.8, 0.99), 0.02, 0.98, color) for i in range(16)]
-    return join(
-        *rims,
-        *spokes,
-        *boards,
-        _turned([(0, -0.1), (0.13, -0.1), (0.13, 1.1), (0, 1.1)], 10, color),
-    )
+    axle = _turned([(0, -0.1), (0.13, -0.1), (0.13, 1.1), (0, 1.1)], 10, color)
+    return _upright(join(*rims, *spokes, *boards, axle), w, d, h)
 
 
 def _blob(at: Sequence, size: Sequence, color: tuple) -> Faces:
@@ -196,11 +204,6 @@ def figure(w: float, d: float, h: float, color: tuple) -> Faces:
     )
 
 
-def disk(w: float, d: float, h: float, color: tuple) -> Faces:
-    q, c = _wheel(color) if _wooden(color) else _turned([(0, 0), (1, 0), (1, 1), (0, 1)], 20, color)
-    return _filled((np.stack([q[..., 0], -q[..., 2], q[..., 1]], -1), c), w, d, h)
-
-
 def flag(w: float, _: float, h: float, color: tuple) -> Faces:
     """A pole at x = 0, and a cloth of this width that the wind holds to its right side."""
     r = min(0.12, 0.02 * h)
@@ -217,7 +220,10 @@ def flag(w: float, _: float, h: float, color: tuple) -> Faces:
 
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     f.__name__: f
-    for f in (crown, trunk, rock, needles, rings, flag, lamp, disk, ball, beast, figure)
+    for f in (
+        *(crown, trunk, rock, needles, rings, flag, lamp),
+        *(disk, wheel, sails, ball, beast, figure),
+    )
 }
 
 
@@ -245,8 +251,6 @@ def grown(parts: list[dict]) -> list[dict]:
 def surface(part: dict, parts: list[dict]) -> int:
     """The look of a part up close."""
     if _carries(part, parts):
-        return WOOD
-    if part["form"] == "disk" and _wooden(rgb(part["color"])):
         return WOOD
     if part["form"] == "box" and {p["form"] for p in parts} == {"box", "rock"}:
         return STONE  # an altar among standing stones is no masonry

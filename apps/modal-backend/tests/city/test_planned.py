@@ -10,7 +10,7 @@ from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon
 
 import city
-from city import pictures
+from city import layout, pictures
 from city.homes import corners
 from city.layout import complete
 from city.painted import join, parts
@@ -53,6 +53,14 @@ def test_any_answer_of_a_language_model_becomes_a_plan():
         len(got["streets"]) == 400
         and complete({"hills": [{"high": 1e9}]})["hills"][0]["high"] == 2000
     )
+
+
+def test_the_words_for_the_painter_name_the_parts_of_the_plan(place):
+    """A painter believes words more than a drawing. "An open-air wardrobe" got open doors, and "a round-cosy porch" a round one: the words were older than the parts."""
+    landmark = list(layout.SCHEMA["properties"]["landmarks"]["items"]["properties"])
+    assert landmark.index("parts") < landmark.index("look")
+    assert "Name nothing that has no part" in layout.question("a town")
+    assert "each landmark keeps exactly the parts" in pictures.wish(place)
 
 
 def test_all_that_people_built_lies_inside_the_picture(place):

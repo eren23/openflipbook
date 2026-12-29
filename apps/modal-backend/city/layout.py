@@ -43,7 +43,9 @@ WILD = {  # what no mason builds (wild.py)
     "rings": "a round body of steps that get narrower to its top",
     "flag": "a pole with a cloth at its top. width: of the cloth, height: of the pole",
     "lamp": "a glass body with a light in it, that shines by day and by night",
-    "disk": "a round disk that stands upright and looks to the front: a clock, a round window. A dark brown one is a mill wheel with spokes",
+    "disk": "a round disk that stands upright and looks to the front: a clock, a round window",
+    "wheel": "a mill wheel with spokes. It stands upright and looks to the front",
+    "sails": "the four sails of a windmill around one axle. They stand upright and look to the front. width, height: from tip to tip",
     "ball": "a whole ball",
     "beast": "a statue of an animal that stands on four legs and looks to the front: a lion, a horse, a bull. depth: its length",
     "figure": "a statue of a person who stands and looks to the front",
@@ -91,7 +93,6 @@ SCHEMA = words(
     squares=many("name", outline=LINE),
     landmarks=many(
         "name",
-        "look",
         at=AT,
         turn=NUMBER,
         parts=many(
@@ -102,6 +103,7 @@ SCHEMA = words(
             up=NUMBER,
             turn=NUMBER,
         ),
+        look=TEXT_,  # after the parts, because it describes them
     ),
     districts=many(
         "name",
@@ -143,13 +145,14 @@ Plan in this order
 3. Walls, when the place needs one: the line of its middle. A tower stands at each point of the line. Each gate lies on the line between two points, where a street goes through.
 4. Streets and squares: each gate, square, bridge, pier and landmark lies at a street. All streets hang together. They bend a little, as old streets do. The most important street leads from the main gate or from the harbor to the main landmark. A street climbs a hill in long bends: it needs 5 m of way for each meter up.
 5. Landmarks: 8 to 14, each with another outline against the sky, the main one first. Small special things count too. at: the middle of its foot. turn: 0 = its front looks south to the painter, 90 = east, 180 = north, 270 = west. Most fronts look south, southeast or southwest, so that the painter sees them. It stands on a square or beside a street, never on it, and never in water.
-   parts: 3 to 14 simple bodies that together give its true outline, from large to small. at and turn are counted from the middle of the landmark, before the landmark itself is turned: x to its right side when you look at it from the front as the painter does, y to its back. up: height of the lower side of the part above the ground. A roof lies exactly on the block under it: its up is the up of the block plus the height of the block, and it is as wide as the block. Trees, natural stones, ice, lamps, flags and statues have forms of their own: never build them from blocks or balls. A castle or a palace carries flags. Each building that people can enter has a door at the foot of its front wall, also when an arch, a porch or stairs lead to it: visitors walk through it into a hall.
+   parts: 3 to 14 simple bodies that together give its true outline, from large to small. at and turn are counted from the middle of the landmark, before the landmark itself is turned: x to its right side when you look at it from the front as the painter does, y to its back. up: height of the lower side of the part above the ground. A roof lies exactly on the block under it: its up is the up of the block plus the height of the block, and it is as wide as the block. Trees, natural stones, ice, lamps, flags, mill wheels, sails and statues have forms of their own: never build them from blocks or balls. A castle or a palace carries flags. Each building that people can enter has a door at the foot of its front wall, also when an arch, a porch or stairs lead to it: visitors walk through it into a hall.
+   look: at most 40 words, written after the parts. The painter gets your blocks as a picture, and these words. He believes the words more than the blocks, so both must say the same: what each part is, where it is, its material and its color, and the way in. Name nothing that has no part. Use no word that can mean another form: from "an open-air wardrobe" he paints open doors, and from "a round-cosy porch" a round door. Say it when a door is closed or a roof is flat.
 6. Districts: 2 to 6 outlines that fill all land between the streets with ordinary houses. They may lie over streets, squares and landmarks: the houses keep free of them. dense: 0.3 for loose houses with gardens to 1 for closed rows. walls: what most walls of its houses are made of. Mud, clay and lime are plaster. Brick is only burnt red brick.
 7. bridges: one for each place where a street crosses water, with its two ends on land. piers begin on land and end in the water. ships lie in the water.
 
 What the painter sees: a thing hides the ground directly north of it, for 1.3 times its height. So high things stand in the north or have free ground or low houses in the south of them. No landmark stands in front of another one.
 
-Colors are codes like "#d8b27a". look: shape, material and colors in at most 16 words, without the name. Neighbors have different colors.
+Colors are codes like "#d8b27a". look: shape, material and colors, without the name. Only a landmark needs more than 16 words. Neighbors have different colors.
 house_walls, house_roofs: material and color of the usual house, at most 8 words. style: the kind of houses that fits best.
 medium: how the picture is painted, at most 14 words. When the text above says it, it stays so.
 title: the name of the place, 1 to 3 words. intro: one sentence of at most 22 words that makes a visitor curious.

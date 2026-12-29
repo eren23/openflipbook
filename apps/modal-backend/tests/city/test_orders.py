@@ -1,5 +1,7 @@
 """The rules that protect the money. All answers are fake: no network."""
 
+import json
+import threading
 from decimal import Decimal
 
 import httpx
@@ -71,6 +73,25 @@ def test_a_refusal_frees_the_name_and_keeps_a_record(tmp_path):
         orders.ask("a", "m", "q")
     assert orders.spent() == 0 and (orders.dir / "a.refused-1").exists()
     assert orders.ask("a", "m", "q") == "yes"
+
+
+def test_nobody_adds_up_the_orders_while_a_record_is_half_written(tmp_path, monkeypatch):
+    """Six questions ran at the same time. One of them read the empty record of another one, and was never sent."""
+    orders, write, others, sums = make(tmp_path, Service(200, 429)), json.dump, [], []
+
+    def slow(body, file, **more):
+        others.append(threading.Thread(target=lambda: sums.append(orders.spent())))
+        others[-1].start()
+        others[-1].join(0.2)
+        write(body, file, **more)
+
+    monkeypatch.setattr(json, "dump", slow)
+    orders.ask("a", "m", "q", reserve_usd="0.5")
+    with pytest.raises(Refused):
+        orders.ask("b", "m", "q", reserve_usd="0.1")
+    for t in others:
+        t.join()
+    assert len(sums) == len(others) == 4 and orders.spent() == Decimal("0.07")
 
 
 def test_without_a_key_nothing_is_reserved(tmp_path, monkeypatch):

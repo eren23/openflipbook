@@ -99,3 +99,9 @@ def test_a_row_of_arches_is_no_door_and_each_room_has_only_one():
     assert entrances.of({**mark, "parts": [HALL, row]}) == []
     doors = entrances.of({**mark, "parts": [HALL, row, front, back]})
     assert [d["at"] for d in doors] == [[0, 10]]
+
+
+def test_there_is_a_cave_behind_the_porch_of_a_rock():
+    rock, porch = part("rock", [0, 0], [16, 12, 8]), part("box", [0, -6], [3.4, 2, 3.4])
+    door = one(rock, porch, part("door", [0, -7], [2, 0.3, 2.6]))
+    assert 3 < entrances.room(door, [rock, porch])["r"] < 6

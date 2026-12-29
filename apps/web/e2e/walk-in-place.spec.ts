@@ -8,7 +8,9 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   test.setTimeout(900_000); // The build is real work. A machine without a graphics card draws the page in 4 to 8 minutes.
   const places = page.waitForResponse((r) => /\/api\/world\/[^/]+\/extract$/.test(r.url()) && r.ok(), { timeout: 120_000 });
   await page.goto("/play?q=" + encodeURIComponent("a small harbor town"));
-  await expect(page.getByText(/This is the plan of "Reed Bank" from straight above/)).toBeVisible({ timeout: 60_000 });
+  // The free painter needs only a second, so this looks at each frame and not once a second.
+  const planned = 'This is the plan of "Reed Bank" from straight above';
+  await page.waitForFunction((text) => document.body.innerText.includes(text), planned, { timeout: 60_000 });
   const offer = page.getByRole("button", { name: "Walk in this place" });
   await expect(offer).toBeInViewport(); // above the picture: nobody has to scroll for it
   await offer.click();
@@ -36,6 +38,20 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   // "above" goes away when the flight from the picture down to the street begins.
   await expect(engine).not.toHaveClass(/above/, { timeout: 30_000 });
   const inPage = (code: string) => page.frame({ url: /city-engine/ })?.evaluate(code);
+  // You land exactly where the page found the best view, not on the next street. Behind each yard stands a pretend landmark.
+  const moved = (await inPage(`(() => {
+    const { land, free, front, go, me } = window.city, off = (x, z) => (go(x, z), Math.hypot(me.x - x, me.z - z)), all = [];
+    for (let x = -200; x <= 200; x += 10)
+      for (let z = -200; z <= 200; z += 10)
+        if (land.outside(x, z) < -6 && free(x, z) && off(x, z) > 0.5) {
+          const at = [x, z - 14.8], foot = land.height(...at);
+          const points = [1, 3, 5, 7, 9].flatMap((y) => [-4, 0, 4].map((s) => [x + s, foot + y, at[1]]));
+          all.push(off(...front({ at, foot, high: foot + 9, r: 6, points })));
+        }
+    return all;
+  })()`)) as number[];
+  expect(moved.length).toBeGreaterThan(0);
+  expect(Math.max(...moved)).toBeLessThan(0.5);
   // A tap in the last second of the way up counts: you land in the street again.
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });

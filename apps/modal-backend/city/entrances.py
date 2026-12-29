@@ -59,8 +59,9 @@ def _inner(b: dict, out: np.ndarray) -> tuple[float, float, float] | None:
     if b["form"] == "cylinder":
         side = w * math.cos(math.pi / forms.corners(w))
         return side, side, h
-    if b["form"] == "dome":
-        return 0.75 * w, 0.75 * w, 0.6 * h
+    if b["form"] in ("dome", "rock"):
+        side = 0.75 * min(w, d)
+        return side, side, 0.6 * h
     along = abs(kit.front(b["turn"]) @ out)
     if b["form"] != "box" or 0.09 < along < 0.996:
         return None

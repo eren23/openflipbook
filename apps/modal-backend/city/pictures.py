@@ -22,7 +22,7 @@ TEXT = """This picture is a simple 3D model of a place, made of plain blocks. Pa
 
 Keep the camera and every position. Each building, roof, wall, tower, gate, street, bridge, shore, hill and group of trees stays exactly where it is, with its size, its height and its outline. Do not move, add, join or leave out buildings. Streets and squares stay open. Do not zoom, crop or turn the picture.
 
-Only the surface changes. Each plain block becomes the real thing with its material, doors, windows, roofs, ornaments and small details:
+Only the surface changes: each plain block becomes the real thing with its material, windows, ornaments and small details. Later people walk through this model and look for what they saw in your picture. So each landmark keeps exactly the parts that the model and its words show, each with its own form: a square porch stays square, and a closed door stays closed. It gets no other way in, and no new roof, tower, bay or annex. The landmarks, walls and hills:
 {marks}
 The houses:
 {houses}
