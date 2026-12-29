@@ -1272,8 +1272,8 @@ const DRAW = {
     M.quad(
       [-w / 2 + 0.3, h, b + 0.1],
       [w / 2 - 0.3, h, b + 0.1],
-      [w / 2 - 0.3, top_, b + 0.1],
-      [-w / 2 + 0.3, top_, b + 0.1],
+      [w / 2 - 0.3, H, b + 0.1],
+      [-w / 2 + 0.3, H, b + 0.1], // from the ceiling: nobody looks over it at a window of the wall
       cloth([0.55, 0.85, 1.05]),
     );
     for (let i = 0; i < 3; i++)
