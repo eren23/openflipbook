@@ -26,6 +26,11 @@ The place shows the picture first. Click a building to land in front of it, or s
 | V | Rise and fly over the place, or land |
 | M | Map |
 | P | Go back to the picture |
+| T | Hold it to let the time run. A day takes 48 seconds then |
+| Z | Change the weather: the usual weather of the hour, clear, clouds, rain or smog. Over white land the rain falls as snow |
+| N | Sound on or off |
+| R | Record what you see. Press it again to stop. The browser saves a video file with sound. This is free |
+| H | Hide or show the list of keys |
 
 To go into a building, walk up to its door. Each house has rooms. Behind the door of a special building is a hall that
 fits it, for example a throne room in a castle or millstones in a mill. People work and eat there during the day.
@@ -40,7 +45,8 @@ fits it, for example a throne room in a castle or millstones in a mill. People w
 The painter gets your view and paints exactly these walls. The app compares the painting with the 3D place. It refuses a
 painting that moved a wall. Then nothing changes, and the page tells you why.
 
-The paint stays on the walls. You see it from each side, and also when you open the place again. The painting is also a
+The paint stays on the walls. You see it from each side, and also when you open the place again. A painted door keeps its
+paint when it opens. The painting is also a
 new page in Play, one step below the picture.
 
 **Take the last paint off** removes the newest paint from the walls. The page in Play stays, and you do not get money back.
