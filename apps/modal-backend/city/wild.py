@@ -13,7 +13,7 @@ from city.small import Faces, box, faces, join, turned
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
 LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
-SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD}
+SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD, "trunk": WOOD}
 
 
 def _wooden(color: Sequence[float]) -> bool:
@@ -57,6 +57,19 @@ def crown(w: float, d: float, h: float, color: tuple) -> Faces:
     lumps /= np.linalg.norm(lumps, axis=1)[:, None]
     q, c = _ball(24, 12, color)
     return _filled((q * (0.6 + 0.4 * np.exp(8 * (q @ lumps.T - 1)).max(-1))[..., None], c), w, d, h)
+
+
+def trunk(w: float, d: float, h: float, color: tuple) -> Faces:
+    """An old tree below its leaves: roots, a waist that turns, and limbs that spread."""
+    line = [(0, 0), (0.42, 0), (0.35, 0.06), (0.3, 0.18), (0.28, 0.42), (0.31, 0.64), (0, 0.7)]
+    q, c = _turned(line, 25, color)
+    a, y = np.arctan2(q[..., 0], q[..., 2]), q[..., 1]
+    knots = 1 + (0.05 + 0.2 * np.exp(-9 * y)) * np.cos(5 * a + 4 * y)
+    limbs = [
+        _limb((0, 0.48, 0), (0.44 * math.sin(t), 1, 0.44 * math.cos(t)), 0.19, 0.08, color)
+        for t in (0.4, 1.7, 3.2, 4.8)
+    ]
+    return _filled(join((q * np.stack([knots, y**0, knots], -1), c), *limbs), w, d, h)
 
 
 def twigs(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -203,18 +216,35 @@ def flag(w: float, _: float, h: float, color: tuple) -> Faces:
 
 
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
-    f.__name__: f for f in (crown, rock, needles, rings, flag, lamp, disk, ball, beast, figure)
+    f.__name__: f
+    for f in (crown, trunk, rock, needles, rings, flag, lamp, disk, ball, beast, figure)
 }
 
 
-def surface(part: dict, parts: list[dict]) -> int:
-    """The look of a part up close. What stands below leaves and carries them is the trunk of a tree."""
-    if part["form"] in ("cylinder", "cone") and any(
+def _carries(part: dict, parts: list[dict]) -> bool:
+    """What stands below leaves and reaches them is the trunk of a tree."""
+    if part["form"] not in ("cylinder", "cone"):
+        return False
+    foot = float(part["up"])
+    top = foot + float((*part["size"], 1, 1)[2])
+    return any(
         p["form"] == "crown"
-        and float(part["up"]) < float(p["up"])
+        and foot < float(p["up"]) < top + 0.5
         and math.dist(part["at"], p["at"]) < 0.4 * float(p["size"][0])
         for p in parts
-    ):
+    )
+
+
+def grown(parts: list[dict]) -> list[dict]:
+    """The parts as they are built: each tree gets a real trunk. A house in a tree keeps its round wall."""
+    if any(p["form"] == "door" for p in parts):
+        return parts
+    return [{**p, "form": "trunk"} if _carries(p, parts) else p for p in parts]
+
+
+def surface(part: dict, parts: list[dict]) -> int:
+    """The look of a part up close."""
+    if _carries(part, parts):
         return WOOD
     if part["form"] == "disk" and _wooden(rgb(part["color"])):
         return WOOD

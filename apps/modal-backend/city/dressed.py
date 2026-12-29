@@ -18,11 +18,13 @@ from city import pictures, slim, small, wild
 from city.drawn import SUN, draw, normals
 from city.forms import Body
 from city.masks import K
+from city.materials import linear
 
 PER, MOST = 14.0, 2048  # points of a texture on each meter, and on each of its sides
 GAP = 2  # points around each face in the texture
 BEND = math.cos(math.radians(40))  # a round tower has no edges between its faces
 WALL = 0.45  # how far a wall can lean. The page has the same number (glsl.mjs)
+APART = 0.12  # tones that differ more than this belong to two things
 
 
 class Model(NamedTuple):
@@ -200,6 +202,28 @@ def inner(shown: np.ndarray) -> np.ndarray:
     return np.where(deep | ((shown >= 0) & thin[shown]), shown, -1)
 
 
+def _tone(color: np.ndarray) -> np.ndarray:
+    """A color without its light: the shade of a thing has the tone of the thing."""
+    c = linear(color) + 1e-4
+    return c / c.sum(-1, keepdims=True)
+
+
+def strays(tex: np.ndarray, part: np.ndarray, tree: list[int], land: np.ndarray) -> np.ndarray:
+    """Points of a tree with the tone of something else: a painter draws a crown smaller than the plan, and the trunk and the meadow show below it.
+    part: which part each point shows, else -1. tree: the crowns and trunks. land: painted colors beside the body."""
+    known, out = part >= 0, np.zeros(part.shape, bool)
+    tone, of = _tone(cv2.blur(tex, (5, 5))[known]), part[known]
+    tones, bad = {n: np.median(tone[of == n], 0) for n in np.unique(of).tolist()}, of < 0
+    if len(land):
+        tones[-1] = np.median(_tone(land), 0)
+    for n in tones.keys() & set(tree):
+        others = [t for t in tones.values() if np.linalg.norm(t - tones[n]) > APART]
+        away = [np.linalg.norm(tone[of == n] - t, axis=1) for t in (tones[n], *others)]
+        bad[of == n] = np.argmin(away, 0) > 0
+    out[known] = bad
+    return cv2.dilate(out.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0  # with a mixed edge
+
+
 def usual(sheet: Sheet, which: np.ndarray, tex: np.ndarray, part: np.ndarray) -> np.ndarray:
     """For each face the usual painted color of the walls of its part. The page gives a wall this color up close."""
     out, wall = np.zeros((len(part), 3)), np.abs(sheet.out[:, 1]) < WALL
@@ -217,6 +241,7 @@ def dress(
     sheet, of = Sheet(q), surfaces(q, body.part)
     shown = np.where(face >= 0, of[face], -1)
     y, x = (np.flatnonzero((shown >= 0).any(k)) for k in (1, 0))
+    box = np.s_[:0, :0]
     if len(y):  # only around the body: the whole picture would cost a second for each one
         box = slice(max(0, y[0] - 9), y[-1] + 10), slice(max(0, x[0] - 9), x[-1] + 10)
         shown[box] = inner(shown[box])
@@ -230,6 +255,10 @@ def dress(
     light = (0.6 + 0.5 * np.maximum(0, sheet.out @ SUN)) ** 0.6  # the page has its own sun
     paint.tex /= light[which][..., None]
     paint.known[:] = ok
+    if (body.on == wild.LEAVES).any():
+        tree = np.unique(body.part[np.isin(body.on, (wild.LEAVES, wild.WOOD))]).tolist()
+        beside = cv2.resize(art, face.shape[::-1], interpolation=cv2.INTER_AREA)[box][face[box] < 0]
+        paint.known &= ~strays(paint.tex, np.where(ok, body.part[which], -1), tree, beside)
     paint.fill()
     return _model(
         q,
