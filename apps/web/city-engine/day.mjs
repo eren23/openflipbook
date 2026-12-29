@@ -94,6 +94,12 @@ export function turned(hour, [x, , z]) {
   const q = light(hour).sun;
   return Math.atan2(q[0], q[2]) - Math.atan2(x, z);
 }
+export function descent(k, y) {
+  // from the painter's place (k = 0) down into the street (k = 1), y meters high: how much is left of the painting, and how much of the haze in its colors.
+  // The haze goes on where the painting ends, so it is never weaker than the painting. Without a painting it hides from high above where the land ends
+  const left = 1 - ease(0.6, 1, k);
+  return { left, mist: Math.max(left, ease(25, 200, y)) };
+}
 const NUMBER = ["twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"];
 export function clock(T) {
   const h = ((T % 24) + 24) % 24,

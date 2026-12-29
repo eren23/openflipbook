@@ -1,6 +1,7 @@
 // The drawing programs of the city. Eleven in all: walls, leaves and fading parts, ground, water, sky, smoke, shadows, people, their shadows, rain, the beam of the Long Lamp.
 // Everything that differs from object to object is data, never program text, so that a first visit prepares these programs and no more.
 import { MIST, REACH } from "./rules.mjs";
+import { AHEAD, BACK } from "./tune.mjs";
 // how much of a color the air hides, l metres away. high: how high you are, k: how much higher the other end is. Written so that a test can read it, too
 export const HIDDEN = `1. - exp(-haze * (l * exp(-.014 * high) * (abs(k) < .001 ? 1. : (1. - exp(-k)) / k) + 12500. * pow(l / ${REACH}., 6.)))`;
 const AIR = /* glsl */ `
@@ -13,7 +14,7 @@ vec3 air(vec3 d) { float s = max(dot(d, sun), 0.); return mix(hor, top, pow(max(
 vec4 beside(vec2 d) { float a = fract(atan(d.y, d.x) / 6.283185) * 32.; int i = int(a); return vec4(mix(mists[i], mists[i + 1], fract(a)), length(d) - mix(rim[i], rim[i + 1], fract(a))); }
 vec3 smog(vec3 c, vec3 p) {
   vec3 v = p - cameraPosition; float l = length(v); vec3 d = v / l; float k = d.y * .014 * l, high = max(cameraPosition.y, 0.), f = ${HIDDEN};
-  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist > 0.) { vec4 e = beside(p.xz - isle); c = mix(c, mix(e.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist * (1. - pow(1. - clamp((e.w + 14.) / ${MIST + 14}., 0., 1.), 3.)) * smoothstep(25., 200., cameraPosition.y)); } // it begins where the paint fades out
+  c = mix(c, air(normalize(vec3(d.x, max(d.y, 0.) * .4, d.z))), f); if (mist > 0.) { vec4 e = beside(p.xz - isle); c = mix(c, mix(e.rgb, air(normalize(vec3(d.x, 0., d.z))), smoothstep(700., 2300., l)), mist * (1. - pow(1. - clamp((e.w + 14.) / ${MIST + 14}., 0., 1.), 3.))); } // it begins where the paint fades out
   for (int i = 0; i < 8; i++) { vec3 q = lamps[i].xyz - cameraPosition; float b = dot(q, d), h = sqrt(max(dot(q, q) - b * b, .004)); c += vec3(1., .55, .2) * (max(lamps[i].w, 0.) * lit + max(-lamps[i].w, 0.) * .3) * .0075 * (atan((l - b) / h) + atan(b / h)) / h; }
   return c; }`;
 const LIGHT = /* glsl */ `
@@ -25,8 +26,8 @@ float shade() { vec4 a = vDirectionalShadowCoord[0], b = vDirectionalShadowCoord
 uniform vec3 sun0, sunC0, low0, amb0; uniform float bright0, lit0, later; // the light at the hour of the paint. later: 0 at this hour
 vec3 street(vec3 p, vec3 n) { vec3 l = vec3(0.); for (int i = 0; i < 8; i++) { vec3 d = lamps[i].xyz - p; float q = dot(d, d); l += vec3(1., .56, .22) * max(lamps[i].w, 0.) * 2.6 * (max(dot(n, d) / sqrt(q), 0.) * .8 + .2) / (.7 + q); } return l; } // the lamps of the street, all of them on
 vec3 untone(vec3 c, float bright) { // the light that the tone curve (ACES) turns into this color
-  c = clamp(mat3(.643038, .059269, .005962, .311187, .931436, .063929, .045775, .009295, .930118) * c, 0., .97); vec3 b = .0245786 - .432951 * c, a = 1. - .983729 * c;
-  return mat3(1.764741, -.147028, -.036337, -.675778, 1.160252, -.162436, -.088963, -.013224, 1.198773) * ((sqrt(b * b + 4. * a * (.000090537 + .238081 * c)) - b) / (2. * a)) * .6 / bright; }
+  c = clamp(mat3(${BACK}) * c, 0., .97); vec3 b = .0245786 - .432951 * c, a = 1. - .983729 * c;
+  return mat3(${AHEAD}) * ((sqrt(b * b + 4. * a * (.000090537 + .238081 * c)) - b) / (2. * a)) * .6 / bright; }
 vec3 relit(vec3 c, vec3 p, vec3 n) { // paint at another hour: take the light of its own hour away, and give it the light of now. ponytail: a shadow that the painter painted stays, a shadow map of that hour would take it away too
   if (later < .5) return c; float up = n.y * .5 + .5; vec3 l = street(p, n), then = mix(low0, amb0, up) + sunC0 * max(dot(n, sun0), 0.) + l * lit0, now = mix(low, amb, up) + sunC * max(dot(n, sun), 0.) + l * lit;
   vec3 o = max(untone(sRGBTransferEOTF(vec4(c, 1.)).rgb, bright0), 0.) * now / then;

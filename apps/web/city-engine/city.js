@@ -29,7 +29,7 @@ import { HOUR, life } from "./life.mjs";
 import { prepare, sound } from "./sound.js";
 import { crowd } from "./crowd.js";
 import { painting, paintUniforms, nearest } from "./paint.js";
-import { clock, light, SKIES, turned, weather } from "./day.mjs";
+import { clock, descent, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
@@ -231,13 +231,14 @@ function hour(dt, jump = false) {
   const want = air.pick ? SKIES[air.names[air.pick - 1]] : weather(air.T),
     k = jump ? 1 : 1 - Math.exp(-dt * 0.3 * Math.sqrt(air.rate));
   air.now = air.now.map((v, i) => v + (want[i] - v) * k);
-  const q = light(air.T, air.now, air.turn);
+  const q = light(air.T, air.now, air.turn),
+    way = descent(art ? trip.k : 1, camera.position.y);
   U.sun.value.set(...q.sun).normalize();
   for (const n of ["sunC", "top", "hor", "low", "amb"]) U[n].value.set(...q[n]);
   if (city?.scene.sky || tone.light) {
     const k = hourly(),
       { sky = {} } = city.scene;
-    U.mist.value = city.scene.mist ? k : 0;
+    U.mist.value = city.scene.mist ? k * way.mist : 0;
     for (const n of ["top", "hor", "amb"]) if (sky[n]) U[n].value.lerp(new THREE.Vector3(...tint(sky[n])), k);
     U.puffs.value.set(1, 1, 1).lerp(new THREE.Vector3(...tint(sky.clouds ?? "#ffffff")), k);
     {
@@ -268,7 +269,7 @@ function hour(dt, jump = false) {
   U.later.value = +(Math.abs(air.T - painted()[0]) > 0.01 || Math.max(...air.now) > 0.01);
   U.coats.value = (1 - Math.max(air.now[1], air.now[2])) * (art ? ease(0.3, 0.85, trip.k) : 1); // no paint in rain and smog
   /* painted views belong to the street, from the painter's place you see the painting */ if (art)
-    art.strength(hourly() * (1 - ease(0.6, 1, trip.k)));
+    art.strength(hourly() * way.left);
   /* it carries its own light, so in the street the city has only its own paint */ beams.visible = U.night.value > 0.02 || !loaded;
   for (const q of beams.children) q.rotation.y = -U.time.value * 0.42 + q.position.x;
 }
@@ -2487,7 +2488,7 @@ async function start() {
   if (painted && city.scene.mist) {
     const g = new OffscreenCanvas(208, 116).getContext("2d");
     g.drawImage(painted, 0, 0, 208, 116);
-    margin(g.getImageData(0, 0, 208, 116).data, 208, 116, city.painting, U.isle.value.toArray(), U.rim.value).forEach((c, k) => U.mists.value[k].set(...c));
+    margin(g.getImageData(0, 0, 208, 116).data, 208, 116, city.painting, U.isle.value.toArray(), U.rim.value, light(city.scene.hour ?? 17).bright).forEach((c, k) => U.mists.value[k].set(...c));
   }
   await say(0.08, "Mixing the paint");
   {
@@ -2936,6 +2937,7 @@ window.city = {
     this.still();
     trip.k = 0;
     trip.go = 0;
+    hour(0, true);
     const h = U.haze.value;
     U.painted.value = +painted;
     if (!painted) U.haze.value = 0;

@@ -1,7 +1,7 @@
 // usage: node --test day.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { light, SKIES, turned } from "./day.mjs";
+import { descent, light, SKIES, turned } from "./day.mjs";
 import { HIDDEN } from "./glsl.mjs";
 import { REACH } from "./rules.mjs";
 
@@ -30,4 +30,18 @@ test("the haze closes before the land ends, and the middle of the view stays cle
     assert.ok(at(450, T, 90) < 0.3, `${T} h: ${at(450, T, 90)} at 450 m`);
   }
   assert.equal(hidden(0, REACH, 90, 0), 0, "the view of the painter has no haze");
+});
+test("on the way down the haze beside the painting is as strong as the painting", () => {
+  for (const [k, y] of [
+    [0, 400],
+    [0.5, 160],
+    [0.6, 100],
+    [0.8, 40],
+    [0.95, 5],
+  ]) {
+    const { left, mist } = descent(k, y);
+    assert.ok(mist >= left, `${k} of the way, ${y} m high: ${left} of the painting, ${mist} of the haze`);
+  }
+  assert.deepEqual(descent(1, 1.7), { left: 0, mist: 0 }, "the street has neither");
+  assert.equal(descent(1, 250).mist, 1, "from high above the haze hides where the land ends");
 });
