@@ -5,7 +5,7 @@ import { clickAtImageFraction, waitForStableImage } from "./helpers";
 // Type a place, press one button, see the price, walk in it. In the mock stack the plan of the place is ready, and its
 // drawing is the painting. The map, the price, the build, the save, the walk page and the flight are the real ones.
 test("a typed place is planned from above, painted, and becomes a place to walk in", async ({ page }) => {
-  test.setTimeout(600_000); // the build and the page without a graphics card are real work
+  test.setTimeout(900_000); // The build is real work. A machine without a graphics card draws the page in 4 to 8 minutes.
   const places = page.waitForResponse((r) => /\/api\/world\/[^/]+\/extract$/.test(r.url()) && r.ok(), { timeout: 120_000 });
   await page.goto("/play?q=" + encodeURIComponent("a small harbor town"));
   await expect(page.getByText(/This is the plan of "Reed Bank" from straight above/)).toBeVisible({ timeout: 60_000 });
@@ -35,7 +35,12 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await expect(engine).toHaveClass(/ready/, { timeout: 90_000 });
   // "above" goes away when the flight from the picture down to the street begins.
   await expect(engine).not.toHaveClass(/above/, { timeout: 30_000 });
-  const flies = () => page.frame({ url: /city-engine/ })?.evaluate("window.city.me.fly");
+  const inPage = (code: string) => page.frame({ url: /city-engine/ })?.evaluate(code);
+  // A tap in the last second of the way up counts: you land in the street again.
+  await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
+  await engine.click({ position: { x: 320, y: 200 } });
+  await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
+  const flies = () => inPage("window.city.me.fly");
   // The keys work without a click into the picture first. V lifts you over the roofs.
   await page.keyboard.press("v");
   await expect.poll(flies).toBe(true);

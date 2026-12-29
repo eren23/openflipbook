@@ -98,42 +98,51 @@ export function painting({ renderer, scene, U, solid }) {
     const cam = look(at, yaw, pitch, fov, w / h);
     return {
       at,
-      focal: h / 2 / Math.tan((fov * Math.PI) / 360),
+      focal: focal(fov, h),
       M: new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).toArray(),
     };
   }; // what a plate needs of its camera
-  // One view for the painter. plain: the city as it is drawn, coated: with the paint that is already there. r: 1 / distance, g: points per metre of the best paint, b: points per metre of this view, a: 1 on a wall or ground
-  function see({ at, yaw, pitch = 0, fov = 62, w, h, sharp = 2, all = false }) {
-    // all: with people and leaves in the pictures
+  // One view for the painter. coated: the picture, with the paint that is already there. r: 1 / distance, g: points per metre of the best paint, b: points per metre of this view, a: 1 on a wall or ground
+  // The picture and the distance are a drawing each. Without a graphics card a picture takes half a minute, so ask only for what you use
+  function see({ at, yaw, pitch = 0, fov = 62, w, h, sharp = 2, all = false, picture = true, distance = true }) {
+    // all: with people and leaves in the picture
     const cam = look(at, yaw, pitch, fov, w / h),
       hidden = [],
-      back = [renderer.getPixelRatio(), renderer.getSize(new THREE.Vector2()), U.painted.value, U.focal.value.y, U.coats.value],
-      c = document.createElement("canvas"),
-      g = c.getContext("2d", { willReadFrequently: true });
-    c.width = w;
-    c.height = h;
+      got = {},
+      back = [U.painted.value, U.focal.value.y, U.coats.value];
     near(at[0], at[2]);
-    U.coats.value = 1;
+    U.coats.value = U.painted.value = 1;
     scene.traverse((o) => {
       if (o.isMesh && o.visible && !solid(o)) {
         hidden.push(o);
         if (!o.userData.sky && !all) o.visible = false;
       }
     });
+    if (picture) got.coated = photo(cam, w, h, sharp);
+    for (const o of hidden) o.visible = false;
+    if (distance) got.data = reach(cam, w, h);
+    for (const o of hidden) o.visible = true;
+    [U.painted.value, U.focal.value.y, U.coats.value] = back;
+    return { ...got, w, h, at, yaw, pitch, fov, ...lens({ at, yaw, pitch, fov, w, h }) };
+  }
+  const focal = (fov, h) => h / 2 / Math.tan((fov * Math.PI) / 360);
+  function photo(cam, w, h, sharp) {
+    const back = [renderer.getPixelRatio(), renderer.getSize(new THREE.Vector2())],
+      c = document.createElement("canvas"),
+      g = c.getContext("2d", { willReadFrequently: true });
+    c.width = w;
+    c.height = h;
     renderer.setPixelRatio(1);
     renderer.setSize(w * sharp, h * sharp, false);
-    U.focal.value.y = (h * sharp) / 2 / Math.tan((fov * Math.PI) / 360);
-    const pic = {};
-    for (const [name, on] of [
-      ["plain", 0],
-      ["coated", 1],
-    ]) {
-      U.painted.value = on;
-      renderer.render(scene, cam);
-      g.imageSmoothingQuality = "high";
-      g.drawImage(renderer.domElement, 0, 0, w, h);
-      pic[name] = g.getImageData(0, 0, w, h).data;
-    }
+    U.focal.value.y = focal(cam.fov, h * sharp);
+    renderer.render(scene, cam);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(renderer.domElement, 0, 0, w, h);
+    renderer.setPixelRatio(back[0]);
+    renderer.setSize(back[1].x, back[1].y, false);
+    return g.getImageData(0, 0, w, h).data;
+  }
+  function reach(cam, w, h) {
     float ??= new THREE.WebGLRenderTarget(w, h, {
       type: THREE.FloatType,
       format: THREE.RGBAFormat,
@@ -141,9 +150,8 @@ export function painting({ renderer, scene, U, solid }) {
       magFilter: THREE.NearestFilter,
     });
     float.setSize(w, h);
-    for (const o of hidden) o.visible = false;
     U.mode.value = 1;
-    U.focal.value.y = h / 2 / Math.tan((fov * Math.PI) / 360);
+    U.focal.value.y = focal(cam.fov, h);
     const raw = new Float32Array(w * h * 4),
       data = new Float32Array(w * h * 4),
       col = renderer.getClearColor(new THREE.Color()),
@@ -157,24 +165,7 @@ export function painting({ renderer, scene, U, solid }) {
     renderer.setClearColor(col, al);
     U.mode.value = 0;
     for (let y = 0; y < h; y++) data.set(raw.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
-    for (const o of hidden) o.visible = true;
-    U.painted.value = back[2];
-    U.coats.value = back[4];
-    renderer.setPixelRatio(back[0]);
-    renderer.setSize(back[1].x, back[1].y, false);
-    U.focal.value.y = back[3];
-    return {
-      ...pic,
-      data,
-      w,
-      h,
-      at,
-      yaw,
-      pitch,
-      fov,
-      focal: h / 2 / Math.tan((fov * Math.PI) / 360),
-      M: new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).toArray(),
-    };
+    return data;
   }
   const place = (v) => {
     const c = Math.cos(v.pitch),
