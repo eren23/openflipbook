@@ -157,13 +157,16 @@ export function flight(k, from, to) {
       (n, i) => q * q * q * from[n] + 3 * q * q * e * a[i] + 3 * q * e * e * (to[n] + (n === "y" ? 100 : 0)) + e * e * e * to[n],
     ),
     turn = Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw)),
-    [p, h, s] = ahead(to, 50);
+    [p, h, s] = ahead(to, 50),
+    half = (fov) => Math.tan((fov * Math.PI) / 360),
+    away = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z),
+    most = (away * half(from.fov) * (1 - 0.7 * e)) / Math.hypot(to.x - x, to.y - y, to.z - z); // a wider lens must not make the place smaller again: a painter can stand kilometres away
   return {
     x,
     y,
     z,
     yaw: from.yaw + turn * ease(0.25, 0.95, e),
     pitch: mix(from.pitch, Math.atan2(h - y, Math.hypot(p - x, s - z)), ease(0.35, 0.9, e)),
-    fov: mix(from.fov, to.fov, ease(0.05, 0.8, e)),
+    fov: Math.min(mix(from.fov, to.fov, ease(0.05, 0.8, e)), (Math.atan(most) * 360) / Math.PI),
   };
 }
