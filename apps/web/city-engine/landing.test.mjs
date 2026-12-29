@@ -165,3 +165,17 @@ test("the flight begins with the painter's view, ends with yours, and comes down
     }
   }
 });
+test("on the way down the picture only grows, also when the painter stood far away with a narrow lens", () => {
+  const to = { x: 30, y: 1.7, z: 40, yaw: 0.6, pitch: 0.1, fov: 62 };
+  for (const [far, fov] of [
+    [690, 24],
+    [3234, 6],
+  ]) {
+    const from = { x: 0, y: far * 0.6, z: 40 + far * 0.8, yaw: 0, pitch: -0.64, fov },
+      wide = (k) => {
+        const c = flight(k, from, to);
+        return Math.hypot(c.x - to.x, c.y - to.y, c.z - to.z) * Math.tan((c.fov * Math.PI) / 360); // half of the metres that you see at the place where you land
+      };
+    for (let k = 0.01; k <= 1; k += 0.01) assert.ok(wide(k) <= wide(k - 0.01) * 1.01, `lens ${fov}: at ${k.toFixed(2)} you see ${wide(k).toFixed(0)} m, before it ${wide(k - 0.01).toFixed(0)} m`);
+  }
+});
