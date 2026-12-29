@@ -4,7 +4,9 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from PIL import Image
 
+from city import reader
 from city.orders import LimitReached, NoAnswer, Orders, Refused
 
 
@@ -88,7 +90,7 @@ class Fal:
     def __call__(self, request):
         path = request.url.path
         if path.endswith("/pricing"):
-            price = {"currency": "USD", "endpoint_id": "m", "unit": "image", "unit_price": 0.2}
+            price = {"currency": "USD", "unit": "image", "unit_price": 0.2, **request.url.params}
             return httpx.Response(200, json={"prices": [price]})
         if path == "/m":
             self.ordered += 1
@@ -115,6 +117,15 @@ def test_an_order_to_fal_keeps_its_files_and_pays_the_billed_units(tmp_path):
     assert orders.order("big", "m", {"x": 1}, units=1) == body and fal.ordered == 1
     assert (orders.dir / "big" / "a.png").read_bytes() == b"png"
     assert orders.spent() == Decimal("0.4")
+
+
+def test_the_enlarged_picture_reserves_each_started_megapixel(tmp_path):
+    """The service bills them all, so the limit must stop the order before it goes out."""
+    fal = Fal()
+    Image.new("RGB", (1376, 768)).save(tmp_path / "city.png")
+    with pytest.raises(LimitReached):
+        reader.enlarge(tmp_path, make(tmp_path, fal, limit="0.30"))
+    assert fal.ordered == 0
 
 
 def test_a_new_run_may_repeat_a_lost_order_and_still_counts_it(tmp_path):
