@@ -53,7 +53,7 @@ import { readyPlaces } from "./city-build";
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const content: Record<string, Buffer> = { "city.json": Buffer.from("{}"), "ground.bin": Buffer.from("ground"), "m0.glb": Buffer.from("model") };
 const goodFiles = () => Object.entries(content).map(([name, b]) => ({ name, bytes: b.length, type: "x/y", sha256: sha(b) }));
-const backend = { enabled: true, state: null as Document | null, calls: [] as { method: string; path: string; body?: Document }[], down: false, reject: 0, served: content, plan: false };
+const backend = { enabled: true, state: null as Document | null, calls: [] as { method: string; path: string; body?: Document }[], down: false, reject: 0, served: content, plan: false, builder: "one" };
 const running = (extra: Document = {}) => ({ state: "running", step: "areas", done: ["read"], spent_usd: "0.10", max_usd: "2.00", message: "", files: [], ...extra });
 const ready = (extra: Document = {}) => running({ state: "ready", spent_usd: "0.90", files: goodFiles(), ...extra });
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
@@ -62,7 +62,7 @@ async function fakeFetch(input: string | URL, init: RequestInit = {}) {
   const path = new URL(String(input)).pathname, method = init.method ?? "GET";
   backend.calls.push({ method, path, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
   if (backend.down) throw new TypeError("fetch failed");
-  if (path === "/city/capabilities") return json({ enabled: backend.enabled, reason: backend.enabled ? null : "No key", steps: [{ id: "read", label: "Reading the picture" }] });
+  if (path === "/city/capabilities") return json({ enabled: backend.enabled, reason: backend.enabled ? null : "No key", builder: backend.builder, steps: [{ id: "read", label: "Reading the picture" }] });
   if (path === "/city/quote") return json(backend.plan ? { expected_usd: "0.16", max_usd: "0.32", planned: true } : { expected_usd: "1.10", max_usd: "2.00" });
   if (/^\/city\/plans\/[0-9a-f]{64}\/map$/.test(path)) return backend.plan ? new Response("map from above") : json({}, 404);
   const file = /\/files\/(.+)$/.exec(path)?.[1];
@@ -97,7 +97,7 @@ beforeEach(() => {
   memory.node = { id: "node1", session_id: "world", page_title: "Crescent Bay", image_key: "world/a.jpg" };
   memory.files.set("world/a.jpg", Buffer.from("jpeg"));
   memory.entities = [];
-  Object.assign(backend, { enabled: true, state: null, calls: [], down: false, reject: 0, served: content, plan: false });
+  Object.assign(backend, { enabled: true, state: null, calls: [], down: false, reject: 0, served: content, plan: false, builder: "one" });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
   vi.stubEnv("MODAL_API_URL", "http://backend"); vi.stubEnv("MONGODB_URI", "mongodb://x"); vi.stubEnv("MONGODB_DB", "x");
 });
@@ -242,8 +242,9 @@ it("copies the files, and then needs no builder", async () => {
   expect(body.place).toMatchObject({ state: "ready" });
   const id = body.place.id;
   expect(memory.files.get(`world/city/${id}/m0.glb`)).toEqual(content["m0.glb"]);
-  backend.down = true; backend.calls = [];
+  backend.down = true;
   expect((await read()).body.place.state).toBe("ready");
+  backend.calls = [];
   const served = await file(id, "city.json");
   expect(served.status).toBe(200);
   expect(served.headers.get("Content-Type")).toBe("application/json");
@@ -259,6 +260,52 @@ it("refuses a file with the wrong size or hash, then fetches it again on Go on",
   backend.served = content; memory.uploads = [];
   expect((await start()).body.place.state).toBe("ready");
   expect(memory.uploads.map(k => k.split("/").at(-1))).toEqual(["ground.bin", "m0.glb"]);
+});
+
+it("offers a finished place a new build when the builder has changed, and takes no money for it", async () => {
+  await start(); settleStart(); backend.state = ready({ builder: "one" });
+  expect((await read()).body.place).toMatchObject({ state: "ready", older: false });
+  backend.builder = "two";
+  expect((await read()).body.place).toMatchObject({ state: "ready", older: true });
+  expect((await start()).body.place.state).toBe("ready");
+  expect(puts()).toHaveLength(1); // only "again" starts it
+  backend.state = running({ spent_usd: "0.90" });
+  expect((await start({ again: true })).body.place.state).toBe("running");
+  expect(puts()[1]!.body!.again).toBe(true); expect(spent()).toBeCloseTo(0.9);
+  settleStart(); backend.state = ready({ builder: "two" });
+  expect((await read()).body.place).toMatchObject({ state: "ready", older: false });
+  expect(spent()).toBeCloseTo(0.9);
+});
+
+it("offers no new build while the builder is away", async () => {
+  await start(); settleStart(); backend.state = ready(); await read();
+  backend.down = true;
+  expect((await read()).body.place).toMatchObject({ state: "ready", older: false });
+});
+
+it("builds nothing again that was never finished", async () => {
+  expect((await start({ again: true })).status).toBe(409);
+  await start(); settleStart(); backend.state = running({ state: "failed" }); await read();
+  expect((await start({ again: true })).status).toBe(409);
+  expect(puts()).toHaveLength(1);
+});
+
+it("keeps the old place open when its new build ends early", async () => {
+  await start(); settleStart(); backend.state = ready(); await read();
+  backend.state = running({ spent_usd: "0.90" }); await start({ again: true }); settleStart();
+  backend.state = running({ state: "failed", spent_usd: "0.90", message: "The builder stopped at: Building the place." });
+  const { place } = (await read()).body;
+  expect(place).toMatchObject({ state: "ready", older: true, message: "The builder stopped at: Building the place." });
+  expect((await file(place.id, "m0.glb")).status).toBe(200);
+});
+
+it("does not open a place with old and new files in it", async () => {
+  await start(); settleStart(); backend.state = ready(); await read();
+  backend.state = running(); await start({ again: true }); settleStart();
+  backend.state = ready({ files: goodFiles().map(f => ({ ...f, sha256: "0".repeat(64) })) });
+  expect((await read()).body.place.state).toBe("failed");
+  backend.state = ready();
+  expect((await start()).body.place.state).toBe("ready");
 });
 
 it("keeps trying when a copy stops in the middle", async () => {

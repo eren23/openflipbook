@@ -71,7 +71,8 @@ def _stand(p: Place) -> None:
 
 def _empty(out: Path) -> Path:
     for old in out.glob("*"):  # files of an older run would stay otherwise
-        old.unlink()
+        if not old.name.startswith("view-"):  # somebody paid for these painted views
+            old.unlink()
     return out
 
 
@@ -175,7 +176,9 @@ def run(folder: Path, steps: Sequence[Step] = STEPS, http: Any = httpx) -> int:
 
 def main(argv: Sequence[str] = ()) -> int:
     args = list(argv) or sys.argv[1:]
-    if len(args) != 1:
-        print("usage: python -m city <folder>", file=sys.stderr)
+    names = [a for a in args if a != "--free"]
+    if len(names) != 1:
+        print("usage: python -m city [--free] <folder>", file=sys.stderr)
         return 2
-    return run(Path(args[0]))
+    # --free: only the saved answers count
+    return run(Path(names[0]), http=httpx if names == args else None)

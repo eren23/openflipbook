@@ -53,6 +53,8 @@ BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
 ViewId = Annotated[str, InPath(pattern=r"^view-[a-z0-9-]{1,35}$")]  # a file name too, and no other file begins like this
 Share = Annotated[float, Field(ge=0, le=1)]
 _starting = threading.Lock()
+# A changed builder has another sign. It can make a finished place again from the saved answers.
+BUILDER = hashlib.sha256(b"".join(p.read_bytes() for p in sorted((HERE / "city").glob("*.py")))).hexdigest()[:12]
 
 
 def missing_packages() -> list[str]:
@@ -165,6 +167,7 @@ def _state(folder: Path) -> dict[str, Any]:
         "done": state.get("done", []),
         "spent_usd": f"{spent if alive else max(spent, _spent(folder)):.2f}",
         "max_usd": job.get("max_usd", "0.00"),
+        "builder": job.get("builder", ""),
         "message": state.get("message") or ("The build stopped. Press Go on." if name == "stopped" else ""),
         "files": _files(folder / "out") if ready else [],
     }
@@ -192,6 +195,7 @@ class Order(BaseModel):
     name: str = Field(default="", max_length=120)
     max_usd: Decimal = Field(gt=0, le=MAX_USD, allow_inf_nan=False)
     places: list[Place] = Field(default_factory=list, max_length=60)
+    again: bool = False  # makes a finished place again, and no order can leave
 
 
 class Size(BaseModel):
@@ -240,18 +244,21 @@ def _write_job(folder: Path, image: Image.Image, sign: str, body: Order) -> None
         "name": body.name.strip(),
         "max_usd": f"{body.max_usd:.2f}",
         "places": [p.model_dump(mode="json") for p in body.places],
+        "builder": BUILDER,
     }
     (folder / "job.json").write_text(json.dumps(job))
 
 
-def _launch(folder: Path) -> None:
+def _launch(folder: Path, free: bool) -> None:
     lock = _try_lock(folder)
     if not lock:
         return
     before = _read(folder / "state.json")
     fresh = {"state": "running", "step": "", "done": [], "spent_usd": "0.00", **before}
     (folder / "state.json").write_text(json.dumps({**fresh, "state": "running", "message": ""}))
-    _run(folder, COMMAND, lock)
+    if free:
+        (folder / "out" / "city.json").unlink(missing_ok=True)  # the last step makes this file, so it runs again
+    _run(folder, [*COMMAND, "--free"] if free else COMMAND, lock)
 
 
 def _run(folder: Path, command: list[str], lock: IO[str]) -> None:
@@ -277,7 +284,7 @@ def capabilities() -> dict[str, object]:
 
     reason = _why_off()
     view = {"expected_usd": f"{VIEW_USD}", "max_usd": f"{VIEW_MAX_USD}"}
-    return {"enabled": reason is None, "reason": reason, "steps": [{"id": s[0], "label": s[1]} for s in STEPS], "view": view}
+    return {"enabled": reason is None, "reason": reason, "builder": BUILDER, "steps": [{"id": s[0], "label": s[1]} for s in STEPS], "view": view}
 
 
 @router.post("/quote")
@@ -308,12 +315,15 @@ def start(build_id: BuildId, body: Order) -> dict[str, Any]:
     folder = _folder(build_id)
     with _starting:
         _same_job(folder, sign, body)
-        if folder.exists() and _state(folder)["state"] in ("running", "ready"):
+        known = _state(folder)["state"] if folder.exists() else ""
+        if body.again and not known:
+            raise HTTPException(409, "The saved answers of this place are gone, so it cannot be built again for free.")
+        if known == "running" or (known == "ready" and not body.again):
             return _state(folder)
         if _another_runs(folder):
             raise HTTPException(409, "Another place is being built now. Try again when it is ready.")
         _write_job(folder, image, sign, body)
-        _launch(folder)
+        _launch(folder, body.again)
     return _state(folder)
 
 

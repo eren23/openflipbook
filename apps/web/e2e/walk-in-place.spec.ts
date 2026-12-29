@@ -29,6 +29,18 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await waitForStableImage(page);
   await expect(walk).toBeVisible();
 
+  // Built once more, from the saved answers. The flight below goes into this second build.
+  const built = (await map.getAttribute("href"))!.replace("/map", "");
+  const again = await page.evaluate(async (url) => {
+    const { pathname, searchParams } = new URL(url, location.href);
+    const body = { node_id: searchParams.get("node"), max_usd: "0.32", confirmed: true, again: true };
+    const r = await fetch(pathname, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return ((await r.json()) as { place: { state: string } }).place.state;
+  }, built);
+  expect(again).toBe("running");
+  const state = async () => ((await (await page.request.get(built)).json()) as { place: { state: string } }).place.state;
+  await expect.poll(state, { timeout: 180_000 }).toBe("ready");
+
   await clickAtImageFraction(page, 0.5, 0.5, "right");
   await page.getByRole("button", { name: "Fly there" }).click();
   await expect(page).toHaveURL(/\/walk\/city_[0-9a-f]+\?at=/);

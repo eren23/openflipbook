@@ -89,6 +89,17 @@ You can stop a build. **Go on** continues it later. The app keeps the finished s
 `CITY_DAILY_CAP_USD` limits the sum of all builds and painted views in one day. The default is $4. The app counts the
 maximum of a build or a view while it runs, and the real cost after that.
 
+## Build a finished place again
+
+A place keeps the files of the builder that made it. Each new version of the builder can do more. For example, places
+from before December 29, 2026 have no halls behind the doors of their special buildings.
+
+If the builder has changed since it made a place, Play shows **Build again (free)** next to **Walk in this place**. The
+builder then does its last step again with the saved answers. This takes about a minute. No order can leave the computer.
+
+You cannot walk in the place while the builder works. If the build fails or you stop it, the old place opens again.
+Painted views stay.
+
 ## Which pictures work
 
 This part is about pictures without a plan. The builder needs one whole place, painted from above at an angle. A model looks at the picture first. If the picture is a
@@ -123,7 +134,7 @@ Play keeps your picture. The page that you walk in shows the new one, and **Fly 
 ## How it works
 
 The builder is the Python package `apps/modal-backend/city`. It runs as its own process: `python -m city <folder>`.
-Each step writes a file. A second run does only the steps that have no file. A place with a plan needs only one order,
+Each step writes a file. A second run does only the steps that have no file. With `--free` it can send no order. A place with a plan needs only one order,
 for a larger copy of the painting, and the last step. Another picture needs all steps:
 
 | Step | What it does | Model |

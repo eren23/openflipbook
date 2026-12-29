@@ -1,4 +1,4 @@
-"""python -m city <folder of one place>"""
+"""python -m city [--free] <folder of one place>"""
 
 import os
 import sys

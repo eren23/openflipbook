@@ -13,8 +13,8 @@ export async function cityBackend(path: string, init: RequestInit = {}, timeout 
   });
 }
 
-export async function cityBackendJson(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await cityBackend(path, init);
+export async function cityBackendJson(path: string, init?: RequestInit, timeout?: number): Promise<unknown> {
+  const response = await cityBackend(path, init, timeout);
   if (!response.ok) throw new CreatorError("The builder is not available", 503);
   return response.json();
 }

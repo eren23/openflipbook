@@ -15,7 +15,13 @@ export interface CityQuote {
   /** The place was planned in meters before somebody painted it. It has a map from above. */
   planned: boolean;
 }
-export interface CityCapabilities { enabled: boolean; reason: string | null; steps: CityStep[] }
+export interface CityCapabilities {
+  enabled: boolean;
+  reason: string | null;
+  steps: CityStep[];
+  /** The sign of the builder. A changed builder has another one. */
+  builder: string;
+}
 
 /** The state of a build, as the builder reports it. */
 export interface CityBuild {
@@ -24,6 +30,7 @@ export interface CityBuild {
   done: string[];
   spent_usd: number;
   message: string;
+  builder: string;
   /** null means that the list of files is not acceptable. */
   files: CityFile[] | null;
 }
@@ -37,9 +44,11 @@ export interface CityPlace {
   spent_usd: string;
   max_usd: string;
   message: string;
+  /** The builder has changed since it made this place. It can make the place again for free. */
+  older: boolean;
 }
 
-export interface CityView extends CityCapabilities {
+export interface CityView extends Omit<CityCapabilities, "builder"> {
   quote: CityQuote | null;
   place: CityPlace | null;
 }
@@ -81,7 +90,7 @@ export function money(v: unknown): number {
 export function parseCapabilities(value: unknown): CityCapabilities {
   const raw = record(value);
   const steps = list(raw.steps).map(record).map(s => ({ id: text(s.id, 40), label: text(s.label, 120) }));
-  return { enabled: raw.enabled === true, reason: text(raw.reason) || null, steps: steps.filter(s => s.id && s.label) };
+  return { enabled: raw.enabled === true, reason: text(raw.reason) || null, builder: text(raw.builder, 40), steps: steps.filter(s => s.id && s.label) };
 }
 
 export function parseQuote(value: unknown): CityQuote | null {
@@ -111,6 +120,7 @@ export function parseBuild(value: unknown): CityBuild | null {
     done: list(raw.done).map(d => text(d, 40)),
     spent_usd: money(raw.spent_usd),
     message: text(raw.message),
+    builder: text(raw.builder, 40),
     files: raw.state === "ready" ? parseFiles(raw.files) : [],
   };
 }

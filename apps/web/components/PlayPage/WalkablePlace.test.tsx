@@ -103,6 +103,16 @@ it("is one link when the place is ready, and tells Play about it", async () => {
   expect(onBuilt).toHaveBeenLastCalledWith({ nodeId: "node1", cityId: "city_1" });
 });
 
+it("offers a free new build of a place from an older builder", async () => {
+  current = view({ place: place({ state: "ready", older: true, max_usd: "0.32", message: "Stopped." }) });
+  await show();
+  expect(screen.getByRole("link", { name: "Walk in this place" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Stopped."); // the new build before this one
+  await click("Build again (free)");
+  expect(calls.find(c => c.method === "POST")!.body).toEqual({ node_id: "node1", max_usd: "0.32", confirmed: true, again: true });
+  expect(screen.getByText(/^Building\./)).toBeTruthy();
+});
+
 it("says that a place has a plan, and shows its map from above, before and after the build", async () => {
   const quote = { expected_usd: "0.16", max_usd: "0.32", planned: true };
   current = view({ quote });
