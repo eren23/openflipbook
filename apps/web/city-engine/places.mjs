@@ -415,7 +415,7 @@ export function places(city, land, up = () => 0) {
     Object.assign(e, { lamps: o.lamps, smoke: o.smoke, kind: t.kind ?? o.kind });
     if (t.doors) unlock(e, rooms(t));
   } // and small things without a name on the map
-  // ---- quays: stone down to the water, and a row of stones on the edge
+  // ---- quays: stone down to the water, and a row of stones on the edge. Only where the town stands at the water
   if (!city.scene?.beach)
     for (const q of city.water) {
       const N = q.length;
@@ -423,9 +423,13 @@ export function places(city, land, up = () => 0) {
         const [ax, az] = q[i],
           [bx, bz] = q[(i + 1) % N],
           l = Math.hypot(bx - ax, bz - az),
-          cx = (ax + bx) / 2,
-          cz = (az + bz) / 2;
-        if (l < 0.05 || land.outside(cx, cz) > -3) continue;
+          n = Math.max(1, Math.round(l / 2.5)),
+          at = (k) => [mix(ax, bx, k / n), mix(az, bz, k / n)],
+          end = (k) => at(k + ((k === n) - (k === 0)) * ((0.25 * n) / l)), // a little too long, so that no corner is open
+          held = (k) => land.quay(...at(k)),
+          own = Array.from({ length: n }, (_, k) => k).filter((k) => land.outside(...at(k + 0.5)) < 4 && held(k) + held(k + 1) > 0.02);
+        if (l < 0.05 || !own.length) continue;
+        const [cx, cz] = at((own[0] + own.at(-1) + 1) / 2);
         let nx = (bz - az) / l,
           nz = -(bx - ax) / l;
         if (land.river(cx + nx * 3, cz + nz * 3) > land.river(cx - nx * 3, cz - nz * 3)) {
@@ -433,14 +437,13 @@ export function places(city, land, up = () => 0) {
           nz = -nz;
         }
         const flip = (bx - ax) * nz - (bz - az) * nx > 0; // n looks at the water
-        add("Quay", cx, cz, l / 2 + 4, (M) => {
+        add("Quay", cx, cz, ((own.at(-1) + 1 - own[0]) * l) / n / 2 + 4, (M) => {
           M.frame(0, 0, 0, 0);
-          const n = Math.max(1, Math.round(l / 7));
-          for (let k = 0; k < n; k++) {
-            const A = [mix(ax, bx, k / n), mix(az, bz, k / n)],
-              B = [mix(ax, bx, (k + 1) / n), mix(az, bz, (k + 1) / n)],
-              ya = H(...A),
-              yb = H(...B),
+          for (const k of own) {
+            const A = end(k),
+              B = end(k + 1),
+              ya = H(...A) - 0.26 * (1 - held(k)),
+              yb = H(...B) - 0.26 * (1 - held(k + 1)),
               P = (e, s, y) => W(e[0] + nx * s, y, e[1] + nz * s),
               F = (a, b, c, d, m, ao) =>
                 flip ? M.quad(b, a, d, c, m, null, ao && [ao[1], ao[0], ao[3], ao[2]]) : M.quad(a, b, c, d, m, null, ao);

@@ -15,6 +15,7 @@ import {
   mix,
   near,
   onDeck,
+  plotter,
   WATER,
   ease,
 } from "./rules.mjs";
@@ -368,10 +369,11 @@ let city,
   land,
   country,
   plan,
+  plot,
   list = [],
   high = FLAT,
   art = null;
-const bodies = []; // plan: distances on every metre of the city, high: floors above the ground, art: the painting that the city was read from, bodies: landmarks that came as 3D models
+const bodies = []; // plan: distances on every metre of the city, plot: their value at a place, high: floors above the ground, art: the painting that the city was read from, bodies: landmarks that came as 3D models
 const cells = new Map(),
   grounds = new Map(),
   walls = new Map(),
@@ -380,20 +382,8 @@ const cells = new Map(),
   chimneys = []; // squares with houses, squares of ground, solid things by squares of 32 m, bridges and piers, lamps of the big places
 const id = (x, z, s) => s + ":" + Math.floor(x / s) + ":" + Math.floor(z / s),
   W = (x, y, z) => [-z, y, x];
-const plot = (x, z, c) => {
-  const [x0, z0, w, h] = city.ground,
-    a = clamp(x - x0 - 0.5, 0, w - 1.001),
-    b = clamp(z - z0 - 0.5, 0, h - 1.001),
-    i = a | 0,
-    j = b | 0,
-    u = a - i,
-    v = b - j,
-    n = (j * w + i) * 3 + c,
-    m = w * 3;
-  return mix(mix(plan[n], plan[n + 3], u), mix(plan[n + m], plan[n + m + 3], u), v) - 128;
-};
 const street = (x, z) => plot(x, z, 0) / 10,
-  water = (x, z) => (land.outside(x, z) < 0 && !city.scene.beach ? plot(x, z, 1) / 6 : land.height(x, z) < -1.7 ? 1 : -1); // metres inside a street, metres inside the river
+  water = (x, z) => Math.max(land.outside(x, z) < 0 && !city.scene.beach ? plot(x, z, 1) / 6 : -1, land.height(x, z) < -1.7 ? 1 : -1); // metres inside a street, metres inside the river or 1 where the ground is low
 function deck(x, z) {
   for (const d of decks) {
     const t = onDeck(d, x, z);
@@ -466,18 +456,22 @@ function shape(q, x, z, material = SOLID, o = {}) {
   return m;
 }
 function dirt(cx, cz) {
-  // one square of ground, a point every 8 m, or every 4 m where a beach goes down into the water and on a mountain
+  // one square of ground, a point every 8 m, every 4 m on a mountain and at a beach, and every 2 m at a wild bank
   const x0 = cx * BIG,
     z0 = cz * BIG,
-    steep = Array.from({ length: 324 }, (_, i) => land.rise(x0 + ((i % 18) - 0.5) * 8, z0 + (Math.floor(i / 18) - 0.5) * 8)).some(
-      (h) => h > 0.2,
-    ),
-    m_ = city.scene.beach || steep ? 32 : 16,
+    some = (f) => Array.from({ length: 324 }, (_, i) => f(x0 + ((i % 18) - 0.5) * 8, z0 + (Math.floor(i / 18) - 0.5) * 8)).some(Boolean),
+    m_ = city.scene.beach
+      ? 32
+      : some((x, z) => land.outside(x, z) < 8 && Math.abs(land.river(x, z)) < 10 && land.quay(x, z) < 1)
+        ? 64
+        : some((x, z) => land.rise(x, z) > 0.2)
+          ? 32
+          : 16,
     n = m_ + 1,
     D = BIG / m_,
     P = new Float32Array(n * n * 3),
     N = new Int8Array(n * n * 4),
-    O = new Float32Array(n * n * 3),
+    O = new Float32Array(n * n * 4),
     H = new Float32Array((n + 2) * (n + 2)),
     kinds = [0, 1].map((j) => [0, 1].map((i) => land.look(partAt(x0 + BIG * (i + 0.02) * 0.98, z0 + BIG * (j + 0.02) * 0.98)).mud));
   for (let j = 0; j < n + 2; j++) for (let i = 0; i < n + 2; i++) H[j * (n + 2) + i] = land.height(x0 + (i - 1) * D, z0 + (j - 1) * D);
@@ -490,9 +484,10 @@ function dirt(cx, cz) {
         l = Math.hypot(nx, 1, nz);
       P.set([i * D, h(0, 0), j * D], k * 3);
       N.set([(nx / l) * 127, 127 / l, (nz / l) * 127], k * 4);
-      O[k * 3] = land.outside(x0 + i * D, z0 + j * D);
-      O[k * 3 + 1] = mix(mix(kinds[0][0], kinds[0][1], i / m_), mix(kinds[1][0], kinds[1][1], i / m_), j / m_);
-      O[k * 3 + 2] = land.rise(x0 + i * D, z0 + j * D);
+      O[k * 4] = land.outside(x0 + i * D, z0 + j * D);
+      O[k * 4 + 1] = mix(mix(kinds[0][0], kinds[0][1], i / m_), mix(kinds[1][0], kinds[1][1], i / m_), j / m_);
+      O[k * 4 + 2] = land.rise(x0 + i * D, z0 + j * D);
+      O[k * 4 + 3] = 1 - land.quay(x0 + i * D, z0 + j * D);
     }
   dirt.index ??= {};
   if (!dirt.index[m_]) {
@@ -509,7 +504,7 @@ function dirt(cx, cz) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(P, 3));
   g.setAttribute("normal", new THREE.BufferAttribute(N, 4, true));
-  g.setAttribute("O", new THREE.BufferAttribute(O, 3));
+  g.setAttribute("O", new THREE.BufferAttribute(O, 4));
   g.setIndex(dirt.index[m_]);
   g.computeBoundingSphere();
   const o = new THREE.Mesh(g, GROUND);
@@ -2340,7 +2335,7 @@ function cover(line, y) {
     g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(line.flatMap(([x, z]) => [x, land.height(x, z) + y, z])), 3));
   g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(line.flatMap(() => [0, 1, 0])), 3));
-  g.setAttribute("O", new THREE.BufferAttribute(new Float32Array(line.flatMap(([x, z]) => [land.outside(x, z), 0, 0])), 3));
+  g.setAttribute("O", new THREE.BufferAttribute(new Float32Array(line.flatMap(([x, z]) => [land.outside(x, z), 0, 0, 0])), 4));
   g.setIndex(X);
   const o = new THREE.Mesh(g, GROUND);
   o.receiveShadow = true;
@@ -2354,10 +2349,11 @@ async function start() {
   city = a;
   sign();
   plan = b;
+  plot = plotter(city.ground, plan);
   if (city.terrain) {
-    land = makeLand(city, slopes(city.terrain, await unzip("terrain.bin")));
+    land = makeLand(city, slopes(city.terrain, await unzip("terrain.bin")), plot);
     U.peaks.value = 1;
-  } else land = makeLand(city);
+  } else land = makeLand(city, undefined, plot);
   if (city.scene.ink) {
     ink = inking(renderer, U);
     for (const n of ["wash", "lift"]) if (city.scene.ink[n]) ink.u[n].value = city.scene.ink[n];

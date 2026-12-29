@@ -45,7 +45,7 @@ test("land between the wall and the edge belongs to the city", () => {
   assert.ok(L.outside(180, 0) > 20);
   assert.ok(land(island({ edge: undefined })).outside(60, 0) > 10, "without an edge the wall is the edge");
 });
-test("a beach goes down into the water, a quay does not", () => {
+test("a beach goes down into the water", () => {
   const L = land(island()),
     at = (x) => L.height(x, 0);
   assert.ok(at(60) > 0 && at(76) > -0.6, "dry land " + at(76));
@@ -53,8 +53,117 @@ test("a beach goes down into the water, a quay does not", () => {
   assert.ok(at(102) < WATER - 1.2, "deep: " + at(102));
   for (let x = 60; x < 110; x += 0.5) assert.ok(at(x) - at(x + 0.5) < 0.3, "no step at " + x);
   assert.equal(name(island(), "Quay").length, 0);
-  assert.ok(name(island({ scene: {} }), "Quay").length > 0);
-  assert.ok(land(island({ scene: {} })).height(88, 0) > -0.1, "a quay stands high");
+});
+// ---- a shore that nobody calls a beach
+const river = (more = {}) =>
+  island({
+    scene: {},
+    water: [
+      [
+        [90, -140],
+        [110, -140],
+        [110, 140],
+        [90, 140],
+      ],
+    ],
+    ...more,
+  }); // a river of 20 m through a meadow
+test("a wild bank goes down into the water by itself", () => {
+  const L = land(river());
+  for (const z of [-60, 0, 60]) {
+    assert.ok(Math.abs(L.height(90, z) - WATER) < 0.35 && Math.abs(L.height(110, z) - WATER) < 0.35, "the shore: " + L.height(90, z));
+    assert.ok(L.height(79, z) > 0 && L.height(100, z) < WATER - 1, "a dry meadow, and deep water");
+    for (let x = 70; x < 100; x += 0.5) assert.ok(L.height(x, z) - L.height(x + 0.5, z) < 0.3, "no step at " + x);
+  }
+  assert.equal(name(river(), "Quay").length, 0);
+});
+test("a mountain at the water ends as a cliff, and nobody looks below the ground", () => {
+  const L = land(river(), () => 12);
+  assert.ok(L.height(90, 0) < WATER + 0.35, "the shore: " + L.height(90, 0));
+  assert.ok(L.height(79, 0) > 11.9, "and its top stays: " + L.height(79, 0));
+});
+test("a quay holds the ground only where the town stands at the water", () => {
+  const at = (v, l) => ({ name: "Thing", at: v, size: [6, 6], ...l });
+  for (const [what, more] of Object.entries({
+    house: { houses: [[850, 0, 0, 800, 800, 2, 0, 0]] },
+    square: { squares: [{ name: "Square", line: square(10).map(([x, z]) => [x + 79, z]) }] },
+    landmark: { models: [{ name: "Tower", at: [83, 0], r: 6, high: 9 }] },
+    thing: { things: [at([86, 0], { kind: "well" })] },
+    wall: { wall: square(88), ring: { tall: 8, thick: 3, smooth: false, towers: [] }, open: [0, 2, 3] },
+    pier: {
+      piers: [
+        [
+          [88, 0],
+          [104, 0],
+        ],
+      ],
+    },
+    bridge: {
+      bridges: [
+        {
+          name: "Bridge",
+          kind: "stone",
+          wide: 5,
+          line: [
+            [88, 0],
+            [112, 0],
+          ],
+        },
+      ],
+    },
+  })) {
+    const city = river(more),
+      L = land(city),
+      quays = places(city, L, null).filter((e) => e.name === "Quay" && e.x < 100);
+    assert.ok(L.height(89.6, 0) > -0.1, `${what}: the ground stays high, ${L.height(89.6, 0)}`);
+    assert.ok(
+      quays.some((e) => Math.abs(e.z) < e.r),
+      what + ": stones hold it",
+    );
+    if (what === "wall") continue;
+    assert.ok(Math.abs(L.height(90, 60) - WATER) < 0.35, what + ": far from it the bank is wild");
+    for (let z = -60; z < 60; z += 0.5) assert.ok(Math.abs(L.height(90, z) - L.height(90, z + 0.5)) < 0.9, `${what}: a step at z = ${z}`);
+  }
+});
+const plot = (paved, shore) => (x, z, c) => (c ? -6 * shore(x, z) : -10 * paved(x, z)); // the picture of the ground
+test("a short gap between two houses stays stone, and a small island stays above the water", () => {
+  const row = (z) => [850, z * 10, 0, 800, 800, 2, 0, 0],
+    gap = land(river({ houses: [row(-11), row(11)] }));
+  for (let z = -11; z <= 11; z += 1) assert.ok(gap.height(89.6, z) > -0.2, `at ${z}: ${gap.height(89.6, z)}`);
+  const small = land(
+    island({ scene: {}, wall: [], water: [square(far), square(6)] }),
+    undefined,
+    plot(
+      () => 12,
+      (x, z) => 6 - Math.max(Math.abs(x), Math.abs(z)),
+    ),
+  );
+  assert.ok(
+    small.height(0, 0) > WATER + 1.5 && Math.abs(small.height(6, 0) - WATER) < 0.35,
+    `its middle: ${small.height(0, 0)}, its shore: ${small.height(6, 0)}`,
+  );
+});
+test("paved ground at the water has a quay, and the picture of the ground knows where the water begins", () => {
+  const paved = (x, z) => Math.hypot(Math.max(0, Math.abs(x - 79) - 10), Math.max(0, Math.abs(z) - 20)), // metres to a paved place of 20 × 40 m
+    L = land(
+      river(),
+      undefined,
+      plot(paved, (x) => Math.abs(x - 100) - 9),
+    );
+  assert.ok(L.height(90.5, 0) > -0.1 && L.height(90.5, 15) > -0.1);
+  assert.ok(Math.abs(L.height(91, 60) - WATER) < 0.35 && L.height(90, 60) > WATER + 0.1, "the shore is at 91 m");
+});
+test("a quay ends softly: its stones follow the ground down to the water", () => {
+  const city = river({ houses: [[850, 0, 0, 800, 800, 2, 0, 0]] }),
+    M = mesher(9000);
+  for (const e of name(city, "Quay")) e.draw(M);
+  const { P } = M.take(),
+    tops = [];
+  for (let i = 0; i < P.length; i += 3) if (P[i + 1] > -4) tops.push([Math.abs(P[i + 2]), P[i + 1]]);
+  assert.ok(Math.max(...tops.filter(([z]) => z < 3).map(([, y]) => y)) > 0.2, "high at the house");
+  const far = Math.max(...tops.map(([z]) => z));
+  assert.ok(far > 12 && far < 28, "it ends as a ramp: " + far);
+  assert.ok(Math.max(...tops.filter(([z]) => z > far - 0.1).map(([, y]) => y)) < WATER + 0.7, "and it ends at the water");
 });
 test("the wall looks away from the city when the edge is far away", () => {
   for (const ring of [square(40), [...square(40)].reverse()]) {

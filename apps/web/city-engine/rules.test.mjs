@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, onDeck } from "./rules.mjs";
+import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, onDeck, plotter } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { rooms } from "./inside.mjs";
 import { slopes } from "./floors.mjs";
@@ -15,7 +15,8 @@ import { gunzipSync } from "node:zlib";
 const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));
 const city = JSON.parse(readFileSync(FOLDER + "/city.json", "utf8")),
   rise = city.terrain ? slopes(city.terrain, gunzipSync(readFileSync(FOLDER + "/terrain.bin"))) : undefined,
-  L = land(city, rise),
+  plot = plotter(city.ground, gunzipSync(readFileSync(FOLDER + "/ground.bin"))),
+  L = land(city, rise, plot),
   wet = (x, z) => city.water.reduce((on, q) => on !== inside(q, x, z), false);
 
 test("each house is the same in any order", () => {
@@ -120,16 +121,40 @@ test("the ground has no steps, and streets are easy to climb", () => {
         climb = Math.abs(L.height(...a) - L.height(...b));
       /* less than a metre is the short ramp of a bank */
       if (l > 3 && climb > 1)
-        steep = Math.max(steep, (climb / l) * (Math.min(L.river(...a), L.river(...b)) < 10 && city.scene.beach ? 0.45 : 1));
+        steep = Math.max(
+          steep,
+          (climb / l) * (Math.min(L.river(...a), L.river(...b)) < 10 && Math.min(L.quay(...a), L.quay(...b)) < 1 ? 0.4 : 1),
+        );
     }
-  /* a beach goes down to the water */ assert.ok(steep < 0.16, "steepest street " + steep.toFixed(3));
+  /* a wild bank goes down to the water */ assert.ok(steep < 0.16, "steepest street " + steep.toFixed(3));
   for (let x = -3000; x < 3000; x += 37)
     for (let z = -2500; z < 2500; z += 41)
       assert.ok(Math.abs(L.height(x, z) - L.height(x + 1, z)) < (L.rise(x, z) > 0.1 ? 2.5 : 0.75), `${x} ${z}`);
 });
+test("no street and no house goes down into the water", { skip: !!city.scene.beach }, () => {
+  const [x0, z0, w, h] = city.ground,
+    low = [];
+  for (let x = x0 + 1; x < x0 + w - 1; x += 2)
+    for (let z = z0 + 1; z < z0 + h - 1; z += 2)
+      if (plot(x, z, 0) > 0 && plot(x, z, 1) < 0 && L.outside(x, z) < -3 && L.height(x, z) < -0.3) low.push([x, z, L.height(x, z)]);
+  for (const q of city.houses) {
+    const { x, z, a, f, d } = house(q, L);
+    for (const [i, j] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ]) {
+      const at = [x + (Math.sin(a) * i * f + Math.cos(a) * j * d) / 2, z + (Math.sin(a) * j * d - Math.cos(a) * i * f) / 2];
+      if (plot(...at, 1) < 0 && L.height(...at) < -0.3) low.push(at);
+    }
+  }
+  assert.equal(low.length, 0, JSON.stringify(low.slice(0, 5)));
+});
 test("nobody builds a house or a field on a mountain", { skip: !city.terrain }, () => {
   const { x, z, cell, wide } = city.terrain,
     C = country(city, L),
+    flat = land(city, undefined, plot),
     high = [];
   for (let i = 0; i < 400 * wide; i += 7) {
     const at = [x + (i % wide) * cell, z + Math.floor(i / wide) * cell];
@@ -137,7 +162,8 @@ test("nobody builds a house or a field on a mountain", { skip: !city.terrain }, 
   }
   assert.ok(high.length > 30, "there are mountains");
   for (const at of high)
-    assert.ok(Math.abs(L.height(...at) - land(city).height(...at) - L.rise(...at)) < 1e-6, "the ground is that much higher");
+    if (L.river(...at) > 10)
+      assert.ok(Math.abs(L.height(...at) - flat.height(...at) - L.rise(...at)) < 1e-6, "the ground is that much higher");
   for (const k of new Set(high.map((p) => p.map((v) => Math.floor(v / 128)).join(":")))) {
     const { houses, fields } = C.cell(...k.split(":").map(Number), 128);
     for (const h of houses) assert.ok(L.rise(h[0] / 10, h[1] / 10) < 1, "a house");

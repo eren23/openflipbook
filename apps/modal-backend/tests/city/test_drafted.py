@@ -7,8 +7,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import shapely
 from PIL import Image
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
 
 import city
 from city import drawn, forms, mock, pictures, wild
@@ -31,6 +32,8 @@ PLAN["hills"].append(HORN)
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
 SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the meadow
 DRIFT = (160, -60)
+COVE = shapely.box(150, -210, 260, -110)  # here the painter gives the sea 8 m more
+WILLOW = [191.0, -165.0, 1.0, 0, 0]  # a tree that the painter forgot there
 
 
 MUD = "#c2794e"
@@ -54,15 +57,22 @@ DRY = {
 
 
 def built(at: Path, plan: dict) -> Path:
-    """The usual steps, for the drawing itself as the painting. Only the castle has another color there, and some land lies under snow."""
+    """The usual steps, for the drawing itself as the painting. Only the castle has another color there, some land lies under snow, and the sea has a cove."""
     (at / "orders").mkdir(parents=True)
-    place = Planned(plan := draft(plan))
+    plan = draft(plan)
+    plan["trees"].append(WILLOW)
+    place = Planned(plan)
     picture, owner = pictures.view(place)
     first = next(i for i, m in enumerate(place.marks) if m["name"] == "Leven Castle")
     picture = np.where((owner == first)[..., None], np.uint8(STONE), picture)
     x, y, z = np.moveaxis(pictures.areas(place, 1)[2].at, 2, 0)
     white = (np.hypot(x - DRIFT[0], z - DRIFT[1]) < 15) | ((z < -220) & (y > 3) & (x > 90))
     picture[(owner < 0) & white] = SNOW
+    sea, more = (
+        (owner < 0) & shapely.contains_xy(place.still.buffer(by).intersection(COVE), x, z)
+        for by in (-3, 8)
+    )
+    picture[more] = np.median(picture[sea], 0)
     Image.fromarray(picture).save(at / "city.png")
     (at / "draft.json").write_text(json.dumps(plan))
     (at / "job.json").write_text(json.dumps({"name": "Reed Bank", "max_usd": "0", "places": []}))
@@ -115,6 +125,25 @@ def test_all_houses_are_the_houses_of_the_plan(walk, place):
     got = np.array([h[:2] for h in walk["houses"]]) / 10
     want = np.array([[r["x"], r["z"]] for r in place.rows])
     assert np.linalg.norm(got[:, None] - want[None], axis=2).min(0).max() < 0.2
+
+
+def test_the_shore_is_where_the_painter_drew_it(walk, place):
+    water = shapely.symmetric_difference_all([Polygon(q) for q in walk["water"]])
+    for z in range(-195, -120, 15):
+        shore = place.still.intersection(LineString([(150, z), (260, z)])).bounds[0]
+        assert water.contains(Point(shore - 6, z)), "the sea of the painting"
+        assert not water.contains(Point(shore - 10, z)), "and its beach"
+    crossed = [LineString(q["line"]) for q in place.bridges + place.piers]
+    town = shapely.union_all([place.street, place.feet, *crossed]).buffer(4)
+    shore = shapely.get_coordinates(water.boundary.intersection(town).segmentize(1))
+    assert len(shore) > 50
+    assert place.water.boundary.distance(shapely.points(shore)).max() < 1, "the town stays dry"
+
+
+def test_no_tree_stands_in_the_painted_water(walk):
+    water = shapely.symmetric_difference_all([Polygon(q) for q in walk["water"]])
+    trees = [(t[0] / 10, t[1] / 10) for t in walk["trees"]]
+    assert not [t for t in trees if water.contains(Point(t))]
 
 
 def test_a_way_leads_to_each_door(walk, place):

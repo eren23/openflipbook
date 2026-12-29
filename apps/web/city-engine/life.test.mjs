@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chamber, global, house, inside, land, near } from "./rules.mjs";
+import { gunzipSync } from "node:zlib";
+import { chamber, global, house, inside, land, near, plotter } from "./rules.mjs";
 import { ACTS, HOUR, JOBS, life } from "./life.mjs";
 import { GEAR } from "./figures.mjs";
 import { MOVES } from "./body.mjs";
@@ -22,7 +23,7 @@ test("each act, job and thing names only movements and things that exist", () =>
 // The usual one costs nothing: cd apps/modal-backend && python -m city.mock .city-builds/small
 const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));
 const city = JSON.parse(readFileSync(FOLDER + "/city.json", "utf8")),
-  L = land(city),
+  L = land(city, undefined, plotter(city.ground, gunzipSync(readFileSync(FOLDER + "/ground.bin")))),
   homes = city.houses.map((q) => house(q, L)),
   start = () => life(city, homes, { table: city.life, hit: (x, z) => !!within(x, z, -0.25) || wet(x, z) });
 const C = 12,
