@@ -14,6 +14,7 @@ from scipy import ndimage as nd
 from shapely.geometry import Point
 
 from city import keep, mock, plate
+from city.materials import color_name
 
 W, H = 640, 384
 PLACE = {
@@ -121,6 +122,9 @@ def test_the_painter_gets_the_view_and_examples_but_no_names(ask):
     assert "Houses: cream plaster, red clay tiles; The ground: grey paving." in text
     for name in ("Small Harbor", "River Leven", "Reed", "Castle Hill"):
         assert name not in text
+    assert "keeps exactly its position, size, outline and colour" in text, (
+        "else a red example makes red roofs"
+    )
     assert got["image_size"] == {"width": W, "height": H}
 
 
@@ -145,15 +149,39 @@ def test_the_words_name_the_city_wall_and_water_only_where_the_view_shows_them(a
 
 
 def test_the_words_leave_out_the_loose_things_of_a_part_of_town(ask, monkeypatch):
-    look, walls = "white cottages, blue roofs, drying nets", "plaster"
+    colors = {"wall_color": "#ede6d6", "roof_color": "#4c6a85"}
+    near = {"look": "white cottages, drying nets", "walls": "plaster", **colors}
+    far = {"look": "stone huts", "walls": "stone", **colors}
     parts = [
-        {"shape": Point(0, 0).buffer(50), "look": look, "walls": walls},
-        {"shape": Point(900, 0).buffer(50), "look": "stone huts", "walls": "stone"},
+        {"shape": Point(0, 0).buffer(50), **near},
+        {"shape": Point(900, 0).buffer(50), **far},
     ]
     monkeypatch.setattr(plate.drafted, "planned", lambda _: True)
     monkeypatch.setattr(plate.drafted, "read", lambda _: SimpleNamespace(parts=parts))
     text = request(ask())["prompt"]
-    assert "Houses: plaster walls;" in text and "nets" not in text
+    assert "Houses: white walls (plaster), blue roofs;" in text and "nets" not in text
+
+
+def test_a_color_has_the_name_that_a_painter_knows():
+    names = {
+        "#ede6d6": "white",
+        "#f0d9a8": "cream",
+        "#d9bd8f": "beige",
+        "#e8c4b8": "pink",
+        "#a89c8c": "grey",
+        "#2c2f33": "black",
+        "#b65338": "red",
+        "#8f4a30": "red",
+        "#c4577a": "pink",
+        "#e08a2e": "orange",
+        "#8b603f": "brown",
+        "#e6c84a": "yellow",
+        "#7f8c3f": "green",
+        "#3f8c86": "teal",
+        "#4c6a85": "blue",
+        "#6d4c85": "purple",
+    }
+    assert {code: color_name(code) for code in names} == names
 
 
 def test_a_planned_place_has_its_examples_in_the_painting(place):

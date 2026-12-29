@@ -7,20 +7,13 @@ from itertools import pairwise
 import numpy as np
 from scipy.spatial import ConvexHull
 
+from city.materials import rgb
 from city.small import Faces, box, faces, join, turned
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
 LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
 SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT, "door": WOOD}
-
-
-def rgb(code: str) -> tuple:
-    c = str(code).lstrip("#")
-    try:
-        return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return (200, 180, 150)
 
 
 def _wooden(color: Sequence[float]) -> bool:
