@@ -55,6 +55,13 @@ it("builds after a yes, shows the steps, and asks again every few seconds", asyn
   expect(gets()).toBe(before + 1);
 });
 
+it("shows that the first step runs, before the builder tells anything", async () => {
+  current = view({ place: place({ step: "", done: [] }) });
+  await show();
+  expect(screen.getByText("Reading the picture").closest("li")!.getAttribute("aria-current")).toBe("step");
+  expect(screen.getByText("Finding water").closest("li")!.getAttribute("aria-current")).toBeNull();
+});
+
 it("does not ask while the tab is hidden", async () => {
   current = view({ place: place() });
   const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
