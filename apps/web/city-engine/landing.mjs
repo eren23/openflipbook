@@ -1,4 +1,6 @@
 // Where you stand and what you look at after a tap on the ground.
+import { ease, mix } from "./rules.mjs";
+
 const ROOM = 14, // metres to the wall that you look at
   LEAST = 8; // nearer than this you only see stone
 
@@ -138,4 +140,30 @@ export function lookout(free, x, z) {
     }
   }
   return yaw;
+}
+
+// The point some metres along a look
+const ahead = ({ x, y, z, yaw, pitch }, metres) => {
+  const flat = Math.cos(pitch) * metres;
+  return [x + Math.sin(yaw) * flat, y + Math.sin(pitch) * metres, z - Math.cos(yaw) * flat];
+};
+// The flight from the painter's place (k = 0) to a place in the street (k = 1): along the painter's look, then down from right above. A flat end would go through the houses behind you.
+// On the way you look at what you will stand before
+export function flight(k, from, to) {
+  const e = ease(0, 1, ease(0, 1, k) * 0.35 + k * 0.65),
+    q = 1 - e,
+    a = ahead(from, Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) * 0.42),
+    [x, y, z] = ["x", "y", "z"].map(
+      (n, i) => q * q * q * from[n] + 3 * q * q * e * a[i] + 3 * q * e * e * (to[n] + (n === "y" ? 100 : 0)) + e * e * e * to[n],
+    ),
+    turn = Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw)),
+    [p, h, s] = ahead(to, 50);
+  return {
+    x,
+    y,
+    z,
+    yaw: from.yaw + turn * ease(0.25, 0.95, e),
+    pitch: mix(from.pitch, Math.atan2(h - y, Math.hypot(p - x, s - z)), ease(0.35, 0.9, e)),
+    fov: mix(from.fov, to.fov, ease(0.05, 0.8, e)),
+  };
 }

@@ -32,7 +32,7 @@ import { clock, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
-import { across, facing, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
+import { across, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { detour, straight } from "./way.mjs";
 import { apart, fit, groups, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -2117,7 +2117,7 @@ function lens(fov) {
 }
 function look(f = 1) {
   let c = { x: mix(old.x, me.x, f), y: mix(old.y, me.y, f), z: mix(old.z, me.z, f), yaw: me.yaw, pitch: me.pitch, fov: me.fov };
-  if (above()) c = art.way(trip.k, art.pose(camera.aspect), c);
+  if (above()) c = flight(trip.k, art.pose(camera.aspect), c);
   if (c.fov !== camera.fov) lens(c.fov);
   const n = nearest(c.y),
     f_ = Math.max(2600, Math.hypot(c.x, c.y, c.z) + 1800);

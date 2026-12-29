@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { facing, hide, inPicture, lookout, meant, meets, SIGHTS, spread } from "./landing.mjs";
+import { facing, flight, hide, inPicture, lookout, meant, meets, SIGHTS, spread } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -151,4 +151,17 @@ test("a tap beside a thin lamp finds the lamp, and other taps stay where they ar
     null,
     "the sky",
   );
+});
+test("the flight begins with the painter's view, ends with yours, and comes down over the roofs, not through the houses behind you", () => {
+  const to = { x: 30, y: 1.7, z: 40, yaw: 0.6, pitch: 0.1, fov: 62 };
+  for (const far of [400, 3000]) {
+    const from = { x: 0, y: far * 0.6, z: 40 + far * 0.8, yaw: 0, pitch: -0.64, fov: 24 },
+      same = (p, q) => Object.keys(q).every((k) => Math.abs(p[k] - q[k]) < 1e-6);
+    assert.ok(same(flight(0, from, to), from) && same(flight(1, from, to), to));
+    for (let k = 0; k < 1; k += 0.002) {
+      const { x, y, z } = flight(k, from, to),
+        beside = Math.hypot(x - to.x, z - to.z);
+      assert.ok(y > 15 || beside < 5, `${beside.toFixed(1)} m beside your place at only ${y.toFixed(1)} m`);
+    }
+  }
 });

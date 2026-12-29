@@ -1,7 +1,7 @@
 // The painting that a city was read from. It lies as paint on everything that the painter saw, and you arrive through it.
 // From far the city is the painting. Where the screen needs more points than the painting has, the materials of the city take over (ART in glsl.mjs).
 import * as THREE from "three";
-import { clamp, ease, mix } from "./rules.mjs";
+import { clamp } from "./rules.mjs";
 
 const RAD = Math.PI / 180,
   SECONDS = 6.5;
@@ -113,35 +113,11 @@ export function artwork({ renderer, scene, U, solid, info, picture }) {
       .add(eye.position)
       .toArray();
   }
-  // The way from the painter's place (k = 0) to a place in the street (k = 1): along the painter's look, then down behind you
-  function way(k, from, to) {
-    const e = ease(0, 1, ease(0, 1, k) * 0.35 + k * 0.65),
-      q = 1 - e,
-      d = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z),
-      c = Math.cos(from.pitch);
-    const a = [
-        from.x + Math.sin(from.yaw) * c * d * 0.42,
-        from.y + Math.sin(from.pitch) * d * 0.42,
-        from.z - Math.cos(from.yaw) * c * d * 0.42,
-      ],
-      b = [to.x - Math.sin(to.yaw) * 46, to.y + 20, to.z + Math.cos(to.yaw) * 46];
-    const at = (i, p0, p3) => q * q * q * p0 + 3 * q * q * e * a[i] + 3 * q * e * e * b[i] + e * e * e * p3,
-      turn = Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw));
-    return {
-      x: at(0, from.x, to.x),
-      y: at(1, from.y, to.y),
-      z: at(2, from.z, to.z),
-      yaw: from.yaw + turn * ease(0.25, 0.95, e),
-      pitch: mix(from.pitch, to.pitch, ease(0.35, 1, e)),
-      fov: mix(from.fov, to.fov, ease(0.05, 0.8, e)),
-    };
-  }
   return {
     measure,
     pose,
     pick,
     point,
-    way,
     seconds: SECONDS,
     eye,
     strength: (v) => {
