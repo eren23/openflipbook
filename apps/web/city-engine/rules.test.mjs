@@ -24,6 +24,16 @@ test("each house is the same in any order", () => {
   for (let i = city.houses.length - 1; i >= 0; i -= 7) assert.equal(JSON.stringify(house(city.houses[i], L)), one[i]);
   assert.ok(new Set(one).size === one.length, "no two houses are equal");
 });
+test("the shops of a place have the trades of its plan, and without a plan the usual ones", () => {
+  const trades = [["net mender", "tailor"]],
+    own = land({ ...city, life: { trades } }, rise, plot),
+    shops = (on) => city.houses.map((q) => house(q, on)).filter((h) => h.trade);
+  assert.ok(shops(own).length > 0);
+  for (const h of shops(own)) assert.deepEqual([h.keeper, h.trade], trades[0]);
+  for (const h of shops(L)) assert.ok(city.life.trades || h.keeper === h.trade);
+  assert.equal(shops(own).length, shops(L).length, "as many shops as before");
+});
+
 test("every house has one door, and its windows do not touch each other", () => {
   for (const q of city.houses) {
     const h = house(q, L);

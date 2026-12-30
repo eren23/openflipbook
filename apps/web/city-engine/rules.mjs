@@ -268,7 +268,7 @@ export function land(city, rise = () => 0, plot) {
       w = room(x, z, r);
     return r > 10 || w <= 2 ? h : mix(h, mix(-4.2, 0.15, ease(-0.9 * w, w, r)) + (h - 0.15) * ease(0, w, r), ease(2, 5, w));
   }; // the shore is where the ground meets the water, also below a mountain
-  return { height, rise, outside, river, quay, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country };
+  return { height, rise, outside, river, quay, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country, trades: city.life?.trades };
 }
 
 // ---- houses
@@ -288,7 +288,7 @@ const PLASTER = [
     [0.88, 0.92, 0.72],
     [1.02, 0.88, 0.5],
   ];
-const TRADES = [
+const USUAL = [
   "baker",
   "potter",
   "chandler",
@@ -301,7 +301,7 @@ const TRADES = [
   "grocer",
   "clockmaker",
   "candle maker",
-];
+].map((t) => [t, t]);
 export const WALL = { timber: 0, stone: 1, brick: 5, planks: 3, plaster: 0 };
 
 // colors from a painting, [r, g, b] of 0 to 255, on a surface picture with its own mean color.
@@ -361,7 +361,7 @@ export function house(q, land) {
     plain = (r.is(s.bright) ? r.pick(BRIGHT) : r.pick(s.paint ?? PLASTER)).map((c) => c * s.shade * r.in(0.95, 1.05)),
     tone = q[12] ? dyed("plaster", q[12]) : plain;
   const shop = r.is(s.shops) && f > 4.8,
-    trade = shop ? r.pick(TRADES) : null,
+    [keeper, trade] = shop ? r.pick(land.trades ?? USUAL) : [null, null], // what people call the keeper, and the shop that it looks like
     tall = [r.in(2.75, 3.15) + (shop ? 0.15 : 0)];
   for (let i = 1; i < floors; i++) tall.push(r.in(2.4, 2.72));
   const seen = q.length > 8,
@@ -433,6 +433,7 @@ export function house(q, land) {
     door,
     shop,
     trade,
+    keeper,
     ground: g,
     low,
     top: y,

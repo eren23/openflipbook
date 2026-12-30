@@ -308,6 +308,7 @@ const GUESTS = {
   square: "talk",
   market: "buy",
 };
+const LABOR = new Set(["inside", "serve", "work", "build", "perform", "sell", "pray", "dig"]);
 const INDOORS = { work: "build", sit: "stroll", dig: "stroll", talk: "stroll", sell: "serve", buy: "browse" }; // what these become at a place that has a hall
 export const NAMES = {
   // of nobody in particular
@@ -612,7 +613,7 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
   homes.forEach((h, i) => {
     h.index = i;
     if (h.trade)
-      place(h.name ?? "the " + h.trade, [h.trade === "tavern" ? "tavern" : "shop"], front(h.x, h.z, h.a, h.f, h.d, 0.7), {
+      place(h.name ?? "the " + (h.keeper ?? h.trade), [h.trade === "tavern" ? "tavern" : "shop"], front(h.x, h.z, h.a, h.f, h.d, 0.7), {
         house: h,
         a: h.a,
       });
@@ -784,7 +785,7 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
       used: 0,
       a: h.a,
     };
-    if (h.trade) live(h.trade, jobs.keeper, r, home);
+    if (h.trade) live((!h.name && h.keeper) || h.trade, jobs.keeper, r, home);
     for (const [name, job] of list) live(name, job, r, home);
   }
   for (const [name, job] of DAY)
@@ -1072,11 +1073,37 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
     if (!p.name) baptize(p);
     return p.name;
   };
+  const inline = (name) => name.replace(/^The /, "the "); // in the middle of a sentence
   const says = (p, T) => {
     const s = state(p, T),
       q = s.e.q,
-      to = q === p.home ? "home" : q.name;
+      to = q === p.home ? "home" : inline(q.name);
     return s.on ? (to === "home" ? "on the way home" : "on the way to " + to) : (ACTS[s.act].say ?? "");
   };
-  return { people, places, state, pose, dress, carried, crew, called, says, guests, net: N, tagged };
+  // one sentence to a visitor: from the plan of the place, or something true about their own day
+  const sights = [...new Set([...(city.models ?? []), ...places.filter((q) => q.high)].map((q) => q.name).filter(Boolean))],
+    known = (q, p) => q && q !== p.home && !q.mine && !q.ring && !q.tags.some((t) => t === "street" || t === "quay");
+  function own(p, e, r) {
+    const l = p.day,
+      work = l.find((e) => LABOR.has(e.act) && known(e.q, p))?.q,
+      next = l[(l.indexOf(e) + 1) % l.length].q;
+    return [
+      work && `I work at ${inline(work.name)}.`,
+      next !== e.q && known(next, p) && `Later I go to ${inline(next.name)}.`,
+      e.act === "serve" && e.q === p.home && "Come in and look around.",
+      ...[1, 2, 3].map(() => sights.length && `Have you seen ${inline(r.pick(sights))}?`),
+      p.home.house && city.districts[p.home.house.part] && `I live in ${city.districts[p.home.house.part].name}.`,
+      `Welcome to ${city.name}.`,
+    ].filter(Boolean);
+  }
+  const talk = (p, T) => {
+    if (p.body !== "person") return "";
+    const { act, on, e } = state(p, T),
+      r = dice(p.id * 2.3, Math.floor(T / 3), 76), // something else every three hours
+      words = table.talk ?? [],
+      mine = own(p, e, r);
+    if (act === "sleep" && !on) return "";
+    return r.pick(words.length && r.is(0.7) ? words : mine);
+  };
+  return { people, places, state, pose, dress, carried, crew, called, says, talk, guests, net: N, tagged };
 }

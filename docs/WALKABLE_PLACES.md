@@ -38,6 +38,8 @@ teeth, a market has open stalls with goods, and a golden statue shines. A lamp i
 
 To go into a building, walk up to its door. Each house has rooms. Behind the door of a special building is a hall that
 fits it, for example a throne room in a castle or millstones in a mill. People work and eat there during the day.
+The plan of a place also has the trades of its shops and what its people say. Look at somebody near you, and they
+tell you something: a sentence of the plan, or where they work and where they go next.
 
 ## Paint what you see
 
@@ -144,7 +146,7 @@ for a larger copy of the painting, and the last step. Another picture needs all 
 | Step | What it does | Model |
 | --- | --- | --- |
 | View | Looks at the picture, and paints a map as a landscape | Gemini 3.7 Flash, Nano Banana 3 |
-| Read | Lists the special buildings, walls, gates, boats, mountains and districts, and gives names to people and streets | Claude Opus 5.6 |
+| Read | Lists the special buildings, walls, gates, boats, mountains and districts, gives names to people and streets, and says which trades the shops have and what people say | Claude Opus 5.6 |
 | Areas | Paints water, streets, houses, gardens and forests in flat colors | Nano Banana 3 |
 | Clean | Removes letters from the picture | Nano Banana 3 |
 | Cut out | Cuts out each special building | SAM 3.1 |

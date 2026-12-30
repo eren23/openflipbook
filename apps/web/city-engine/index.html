@@ -28,7 +28,7 @@
   #name, #help, #note, #tip { position: fixed; color: #f7ecd2; text-shadow: 0 1px 3px #000c, 0 0 14px #0009; opacity: 0; transition: opacity .5s; pointer-events: none; } .walk #name, .walk #help, .walk #note { opacity: 1; }
   #name { left: 26px; top: 20px; } #street { font: 700 27px/1.15 "Big Caslon", "Hoefler Text", Palatino, Georgia, serif; } #part { font-style: italic; font-size: 18px; }
   #note { right: 24px; top: 22px; font-size: 14px; } .rec #note::after { content: "  \25CF recording"; color: #ff8f7a; }
-  #who { position: fixed; left: 50%; bottom: 84px; translate: -50% 0; text-align: center; color: #f7ecd2; text-shadow: 0 1px 3px #000c, 0 0 14px #0009; opacity: 0; transition: opacity .25s; pointer-events: none; font-style: italic; font-size: 17px; } #who.on { opacity: 1; } #who b { display: block; font: 700 21px/1.2 "Big Caslon", "Hoefler Text", Palatino, Georgia, serif; }
+  #who { position: fixed; left: 50%; bottom: 84px; translate: -50% 0; text-align: center; color: #f7ecd2; text-shadow: 0 1px 3px #000c, 0 0 14px #0009; opacity: 0; transition: opacity .25s; pointer-events: none; font-style: italic; font-size: 17px; } #who.on { opacity: 1; } #who q { display: block; margin-top: 5px; font-size: 20px; } #who b { display: block; font: 700 21px/1.2 "Big Caslon", "Hoefler Text", Palatino, Georgia, serif; }
   #hour { font-size: 17px; text-align: right; }
   #help { left: 26px; bottom: 20px; font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 20px; max-width: calc(100vw - 52px); } .walk #help.gone { opacity: 0; }
   #help button { pointer-events: auto; all: unset; pointer-events: auto; cursor: pointer; } #help button:hover, #help button:focus-visible { color: #ffd88a; }
@@ -49,7 +49,7 @@
 <div id="tip" hidden>Click a place to stand there. Drag to move the map, scroll to zoom. M closes it.</div>
 <div id="name" aria-live="polite"><div id="street"></div><div id="part"></div></div>
 <div id="note"><div id="hour"></div><span class="note"></span></div>
-<div id="who"><b></b><span></span></div>
+<div id="who"><b></b><span></span><q></q></div>
 <div id="help"><span><kbd>W A S D</kbd> or arrows: walk</span><span>drag: look around</span><span><kbd>Shift</kbd> run</span><span>walk up to a door to go in</span><button id="self"><kbd>F</kbd> walk by itself</button><button id="fly"><kbd>V</kbd> fly, and land</button><button id="map"><kbd>M</kbd> map</button><button id="back"><kbd>P</kbd> back to the picture</button><span>hold <kbd>T</kbd> time runs</span><span><kbd>Z</kbd> weather</span><button id="mute"><kbd>N</kbd> sound</button><button id="rec"><kbd>R</kbd> record</button><span><kbd>H</kbd> hide this</span></div>
 <main id="card">
   <h1 id="title"></h1>

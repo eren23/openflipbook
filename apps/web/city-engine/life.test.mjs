@@ -63,6 +63,33 @@ test("nobody shares a name with somebody else, and a family shares its last one"
   }
 });
 
+test("everybody has something to say: the words of the place, or something true about their own day", () => {
+  const words = ["The tide is late today."],
+    [own, plan] = [undefined, words].map((talk) => life(city, homes, { table: { ...city.life, talk } })),
+    some = own.people.filter((p) => p.body === "person" && p.id % 23 === 0),
+    said = [];
+  for (const p of some)
+    for (const T of [4, 9.5, 12.5, 16, 19]) {
+      const s = own.talk(p, T);
+      assert.equal(own.talk(p, T + 0.01), s, "nobody changes the subject while you read");
+      if (own.state(p, T).act === "sleep" && !own.state(p, T).on) assert.equal(s, "");
+      const to = /^(?:Later I go|I work at) (?:to )?(.+)\.$/.exec(s)?.[1];
+      if (to) assert.ok(p.day.some((e) => e.q.name === to) && !/doorstep|next lamp/.test(to), s);
+      if (s) said.push(s);
+    }
+  assert.ok(said.length > some.length * 2, `${said.length} sentences of ${some.length} people`);
+  assert.ok(new Set(said).size > 2, "not all say the same");
+  assert.ok(some.filter((p) => plan.talk(plan.people[p.id], 12.5) === words[0]).length > some.length / 3);
+  assert.equal(own.talk(own.people.find((p) => p.body === "goose") ?? { body: "goose" }, 12), "");
+});
+test("a shop has the name of its trade, also when the place has trades of its own", () => {
+  const mine = homes.map((h) => (h.trade ? { ...h, trade: "tailor", keeper: "net mender" } : h)),
+    A = life(city, mine, { table: city.life }),
+    shop = A.tagged.shop.find((q) => q.house.keeper);
+  assert.equal(shop.name, "the net mender");
+  assert.ok(A.people.some((p) => p.job === "net mender" && p.home.house === shop.house));
+});
+
 test("people in a hot, dry land wear long robes and a cloth on the head", () => {
   const share = (scene, k) => {
     const A = life({ ...city, scene }, homes, { table: city.life }),

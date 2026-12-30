@@ -33,7 +33,7 @@ import { clock, descent, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
-import { across, blocked, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
+import { across, blocked, facing, flight, hide, inPicture, lookout, meant, meets, roomy, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { along, detour, straight } from "./way.mjs";
 import { trail } from "./trail.js";
 import { apart, fit, groups, margin, points, usual } from "./tune.mjs";
@@ -1385,6 +1385,7 @@ function go(x, z, yaw, pitch = 0.02) {
   if (yaw !== undefined) {
     me.yaw = goal.yaw = yaw;
     me.pitch = goal.pitch = pitch;
+    [me.x, me.z] = roomy(stands, folk?.around(me.x, me.z, air.T) ?? [], me.x, me.z, yaw);
   }
   me.foot = floor(me.x, me.z);
   me.y = me.foot + EYE;
@@ -1613,15 +1614,12 @@ let named = "",
 function who() {
   // the person that you look at, and the hour
   const p = chart.on || me.up > 3 ? null : folk.facing(view()),
-    t = p ? folk.life.called(p) + "|" + p.job + ", " + folk.life.says(p, air.T) : "";
+    lines = p ? [folk.life.called(p), p.job + ", " + folk.life.says(p, air.T), folk.life.talk(p, air.T)] : [],
+    t = lines.join();
   if (t !== named) {
     named = t;
-    const [a, b] = t.split("|");
     $("who").classList.toggle("on", !!p);
-    if (p) {
-      $("who").firstChild.textContent = a;
-      $("who").lastChild.textContent = b;
-    }
+    lines.forEach((s, i) => ($("who").children[i].textContent = s));
   }
   const h = clock(air.T) + (air.now[1] > 0.4 ? (air.snow > 0.5 ? ", snow" : ", rain") : air.now[2] > 0.4 ? ", smog" : air.now[0] > 0.4 ? ", clouds" : "");
   if (h !== told) {
@@ -1661,7 +1659,7 @@ function name() {
   if (me.up > 5) a = "";
   if (indoors(me.x, me.z)) {
     b = a || b;
-    a = home.h.name ?? CALLED[home.q.use];
+    a = home.h.name ?? (home.h.keeper && home.h.keeper !== home.q.use ? "The " + home.h.keeper : CALLED[home.q.use]);
   }
   const t = a && a !== b ? a + "|" + b : b;
   if (t !== where) {
@@ -2734,8 +2732,8 @@ async function start() {
   rain.visible = false;
   loaded = true;
   document.body.classList.add("ready");
+  if (above()) document.body.classList.add("walk"); // no start card: the picture is the start
   if (inApp) {
-    document.body.classList.add("walk"); // no start card: the picture is the start
     const [u, v] = (new URLSearchParams(location.search).get("at") ?? "").split(",").map(Number), // the app names a point of the picture, as shares
       [x, y] = moved(city.moved ?? [], u, v),
       p = v >= 0 && art?.point(2 * x - 1, 1 - 2 * y);
