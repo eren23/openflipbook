@@ -175,14 +175,6 @@ export async function reviewed(root, name) {
   return { latest, journal };
 }
 
-export async function inspectRejected(root, name, previous, journal) {
-  const pin = { path: name, sha256: sha256(await bytes(root, name)) };
-  const rejected = await checkPrefix(root, pin, journal, true);
-  inspectLink(rejected, previous);
-  await checkRepairs(root, rejected, previous, journal);
-  return rejected;
-}
-
 export async function observations(root, manifest) {
   const pin = manifest.reports.find((r) => r.scope === "source_identity");
   const report = JSON.parse(await verified(root, pin));

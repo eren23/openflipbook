@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ViewVerdict } from "@openflipbook/config";
 
-import { formatViewVerdict, verdictAxes, verdictBucket } from "./view-verdict";
+import { formatViewVerdict, verdictAxes } from "./view-verdict";
 
 const base: ViewVerdict = {
   same_place: 9.0,
@@ -15,11 +15,6 @@ const base: ViewVerdict = {
 };
 
 describe("view-verdict", () => {
-  it("buckets accepted vs keep-best", () => {
-    expect(verdictBucket(base)).toBe("verified");
-    expect(verdictBucket({ ...base, accepted: false })).toBe("best_effort");
-  });
-
   it("lists only the axes that ran — absent judges stay absent", () => {
     expect(verdictAxes(base)).toEqual(["same place 9.0/10", "medium 7.5/10"]);
   });

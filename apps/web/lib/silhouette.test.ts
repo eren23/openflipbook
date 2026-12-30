@@ -2,7 +2,7 @@ import type { ObserverPose, WorldEntityGeo } from "@openflipbook/config";
 import { describe, expect, it } from "vitest";
 
 import { renderLayoutControl } from "./layout-control";
-import { compareMasks, maskForVisible, maskFromGray, maskStats } from "./silhouette";
+import { compareMasks, maskForVisible, maskStats } from "./silhouette";
 
 const W = 64;
 const H = 48;
@@ -66,12 +66,6 @@ describe("mask metrics", () => {
   it("has no opinion when either mask is empty", () => {
     expect(compareMasks(rect(1, 1, 4, 4), new Uint8Array(W * H), W, H)).toBeNull();
     expect(maskStats(new Uint8Array(W * H), W, H)).toBeNull();
-  });
-
-  it("reads a segmenter's grayscale mask at the stated threshold", () => {
-    const gray = new Uint8Array([0, 127, 128, 255]);
-    expect(Array.from(maskFromGray(gray))).toEqual([0, 0, 1, 1]);
-    expect(Array.from(maskFromGray(gray, 200))).toEqual([0, 0, 0, 1]);
   });
 });
 

@@ -49,7 +49,6 @@ import {
   resolveEntitiesForPrompt,
   restoreDeletedEntity,
   setEntityAppearance,
-  undoDeleteEntity,
 } from "./world";
 
 // EntityDoc factory (the stored shape; entityToWire maps it to the wire Entity).
@@ -139,7 +138,7 @@ describe("user-override CRUD (optimistic mutate path)", () => {
     seed("s1", [doc("Alice"), doc("Bob")]);
     await deleteEntity("s1", "Bob");
     expect((await getWorldState("s1")).entities.map((e) => e.name)).toEqual(["Alice"]);
-    await undoDeleteEntity("s1", "Bob");
+    await restoreDeletedEntity("s1", "Bob");
     expect((await getWorldState("s1")).entities.map((e) => e.name).sort()).toEqual([
       "Alice",
       "Bob",

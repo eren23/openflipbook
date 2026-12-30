@@ -18,7 +18,6 @@ export type LocaleStrings = {
   moveIt: string;
   animatePrompt: string;
   descendClip: string;
-  animateStream: string;
   animateStop: string;
   generatingClip: string;
   edit: string;
@@ -43,7 +42,6 @@ const en: LocaleStrings = {
   moveIt: "Make it move",
   animatePrompt: "What should move? (optional)",
   descendClip: "Descend (5s clip)",
-  animateStream: "Animate (stream)",
   animateStop: "Stop",
   generatingClip: "Generating clip…",
   edit: "✎ Edit",
@@ -68,7 +66,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "Animar (5s)",
     moveIt: "Haz que se mueva",
     descendClip: "Descender (5s)",
-    animateStream: "Animar (stream)",
     animateStop: "Detener",
     generatingClip: "Generando clip…",
     edit: "✎ Editar",
@@ -90,7 +87,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "Animer (5s)",
     moveIt: "Animer le dessin",
     descendClip: "Descendre (5s)",
-    animateStream: "Animer (stream)",
     animateStop: "Arrêter",
     generatingClip: "Génération du clip…",
     edit: "✎ Modifier",
@@ -112,7 +108,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "Animieren (5s)",
     moveIt: "Zum Leben erwecken",
     descendClip: "Abstieg (5s)",
-    animateStream: "Animieren (Stream)",
     animateStop: "Stopp",
     generatingClip: "Erzeuge Clip…",
     edit: "✎ Bearbeiten",
@@ -134,7 +129,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "Animasyon (5s)",
     moveIt: "Hareket ettir",
     descendClip: "İniş (5s)",
-    animateStream: "Animasyon (akış)",
     animateStop: "Durdur",
     generatingClip: "Klip oluşturuluyor…",
     edit: "✎ Düzenle",
@@ -156,7 +150,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "アニメ化 (5s)",
     moveIt: "動かす",
     descendClip: "降下 (5s)",
-    animateStream: "アニメ化 (ストリーム)",
     animateStop: "停止",
     generatingClip: "クリップ生成中…",
     edit: "✎ 編集",
@@ -178,7 +171,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "动画 (5秒)",
     moveIt: "让它动起来",
     descendClip: "俯冲 (5秒)",
-    animateStream: "动画 (流式)",
     animateStop: "停止",
     generatingClip: "正在生成片段…",
     edit: "✎ 编辑",
@@ -200,7 +192,6 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     animateClip: "تحريك (٥ث)",
     moveIt: "اجعلها تتحرك",
     descendClip: "هبوط (٥ث)",
-    animateStream: "تحريك (بث)",
     animateStop: "إيقاف",
     generatingClip: "جارٍ توليد المقطع…",
     edit: "✎ تعديل",
@@ -239,14 +230,6 @@ function shortTag(locale: string): string {
 
 export function isRTL(locale: string): boolean {
   return RTL_LOCALES.has(shortTag(locale));
-}
-
-export function detectLocale(): SupportedLocale {
-  if (typeof navigator === "undefined") return "auto";
-  const short = shortTag(navigator.language || "en");
-  return (SUPPORTED_LOCALES as readonly string[]).includes(short)
-    ? (short as SupportedLocale)
-    : "auto";
 }
 
 /**

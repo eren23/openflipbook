@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { isPresetAnchor, presetNodeId, STYLE_PRESETS } from "@/lib/styles";
+import { presetNodeId, STYLE_PRESETS } from "@/lib/styles";
 
 import { useStyleAnchor } from "./useStyleAnchor";
 
@@ -54,10 +54,5 @@ describe("useStyleAnchor.setFromPreset", () => {
 
     expect(result.current.anchor).toBeNull();
     expect(window.localStorage.getItem(key())).toBeNull();
-  });
-
-  it("isPresetAnchor identifies preset-backed anchors", () => {
-    expect(isPresetAnchor(presetNodeId("noir"))).toBe(true);
-    expect(isPresetAnchor("4a9c1b2e-1234-...")).toBe(false);
   });
 });

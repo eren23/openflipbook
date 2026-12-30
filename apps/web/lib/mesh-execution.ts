@@ -346,7 +346,4 @@ export async function processNextAssetJob(db: Db, kind: AssetKind) {
   return submitScheduledAsset(db, kind);
 }
 
-export const meshBackend = (path: string, body?: unknown) => assetBackend("mesh", path, body);
-export const meshWorkerAvailable = (db: Db) => assetWorkerAvailable(db, "mesh");
-export const expireMeshSubmissions = (db: Db, sid?: string) => expireAssetSubmissions(db, "mesh", sid);
 export const processNextMeshJob = (db: Db) => processNextAssetJob(db, "mesh");

@@ -238,11 +238,6 @@ export interface ExtractEntitiesRequestBody {
   trace_id?: string;
 }
 
-export interface ExtractEntitiesResponse {
-  result: EntityExtractionResult;
-  trace_id?: string;
-}
-
 export interface WorldStateSnapshot {
   session_id: string;
   entities: Entity[];
@@ -287,11 +282,6 @@ export interface EditEntitiesRequestBody {
   >;
   references?: Record<string, string[]>;
   scene_view?: SceneView | null;
-  trace_id?: string;
-}
-
-export interface EditEntitiesResponse {
-  plan: EntityEditPlan;
   trace_id?: string;
 }
 

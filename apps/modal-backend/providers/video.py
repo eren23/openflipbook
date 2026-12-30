@@ -13,7 +13,6 @@ their own argument shapes.
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -121,15 +120,6 @@ def object_action_prompt(subject: str, action: str, x_pct: float, y_pct: float) 
 # already sends (camera-controls), and it keeps the shortest planned leg (a
 # 1.5 s turn on the spot) at the web retime's 0.5 limit. Tunable.
 LEG_MIN_SECONDS = 3
-
-
-def leg_seconds(planned: float) -> int:
-    """The H3 duration to ask for a leg planned to last `planned` seconds.
-
-    H3 moves for the whole clip (research 37), so a leg asks for its planned
-    length in whole seconds. The web side trims and retimes the clip to the
-    plan. The web mirror is legSeconds in apps/web/lib/path-video.ts."""
-    return max(LEG_MIN_SECONDS, min(15, math.ceil(round(planned, 6))))
 
 
 def _side(value: float) -> str:

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { detectLocale, getStrings, isRTL, resolveOutputLocale, SUPPORTED_LOCALES } from "./i18n";
+import { getStrings, isRTL, resolveOutputLocale, SUPPORTED_LOCALES } from "./i18n";
 
 function withNavigatorLanguage<T>(lang: string | undefined, fn: () => T): T {
   const orig = Object.getOwnPropertyDescriptor(navigator, "language");
@@ -24,19 +24,6 @@ describe("isRTL", () => {
   it("rejects LTR tags", () => {
     expect(isRTL("en-US")).toBe(false);
     expect(isRTL("ja")).toBe(false);
-  });
-});
-
-describe("detectLocale", () => {
-  it("returns supported short tag from navigator", () => {
-    withNavigatorLanguage("fr-CA", () => {
-      expect(detectLocale()).toBe("fr");
-    });
-  });
-  it("falls back to auto for unsupported locales", () => {
-    withNavigatorLanguage("xx-YY", () => {
-      expect(detectLocale()).toBe("auto");
-    });
   });
 });
 
