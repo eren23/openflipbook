@@ -35,56 +35,125 @@ export function footprintComponent(kind: PlaceComponent, start: { x: number; z: 
 }
 const safeId = (x: unknown): x is string => typeof x === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(x);
 const num = (x: unknown, min: number, max: number): x is number => typeof x === "number" && Number.isFinite(x) && x >= min && x <= max;
+const isLabel = (x: unknown, max: number): boolean => typeof x === "string" && !!x.trim() && x.length <= max;
+
+function checkPlaceHeader(d: PlaceSceneDefinition): void {
+  if (!d || ![1, 2].includes(d.version) || d.units !== "authored_metres" || !isLabel(d.label, 160) || !num(d.width, 4, 100) || !num(d.depth, 4, 100) || !Array.isArray(d.objects) || d.objects.length > 100) throw new Error("Invalid place dimensions or objects");
+}
+
+function checkPlacement(o: PlaceSceneObject): void {
+  if (o.placement !== undefined && (!o.placement || !safeId(o.placement.building_id) || !safeId(o.placement.floor_id))) throw new Error("Invalid floor placement");
+}
+
+const drawsMesh = (o: PlaceSceneObject): boolean => o.kind === "mesh" || o.kind === "building" && o.asset_id !== undefined;
+
+/** Checks the asset and the scale mode. Returns whether the object draws a mesh. */
+function checkMeshBinding(o: PlaceSceneObject): boolean {
+  const mesh = drawsMesh(o);
+  if (mesh ? !safeId(o.asset_id) : o.asset_id !== undefined) throw new Error("Invalid mesh asset binding");
+  if (o.mesh_scale !== undefined && (!mesh || !["uniform", "stretch"].includes(o.mesh_scale))) throw new Error("Invalid mesh scaling mode");
+  if (o.kind === "building" && o.asset_id && o.mesh_scale === undefined) throw new Error("Mesh shells require an explicit scaling mode");
+  return mesh;
+}
+
+function parseMeshFields(o: PlaceSceneObject): PlaceSceneObject["mesh_orientation"] {
+  const mesh = checkMeshBinding(o);
+  if (o.mesh_orientation !== undefined && !mesh) throw new Error("Only meshes have source orientation");
+  const orientation = parseMeshOrientation(o.mesh_orientation);
+  if (o.mesh_role !== undefined && (o.kind !== "mesh" || !["prop", "exterior"].includes(o.mesh_role) || o.mesh_role === "exterior" && o.placement)) throw new Error("Invalid mesh role");
+  return orientation;
+}
+
+const hasNewIds = (o: PlaceSceneObject, ids: Set<string>, entityIds: Set<string>): boolean =>
+  safeId(o.id) && safeId(o.entity_id) && !ids.has(o.id) && !entityIds.has(o.entity_id);
+
+const hasComponentLook = (o: PlaceSceneObject): boolean =>
+  (COMPONENTS.includes(o.kind) || o.kind === "mesh") && isLabel(o.label, 100) && /^#[0-9a-fA-F]{6}$/.test(o.color) && (o.drawing_element_id === undefined || safeId(o.drawing_element_id));
+
+/** A placed object has positions relative to its floor, so they can be negative. */
+const hasPlaceSizes = (o: PlaceSceneObject, d: PlaceSceneDefinition): boolean =>
+  num(o.x, o.placement ? -d.width : 0, d.width) && num(o.z, o.placement ? -d.depth : 0, d.depth) && num(o.width, 0.1, d.width) && num(o.depth, 0.1, d.depth) && num(o.height, 0.01, 20) && num(o.heading, -Math.PI * 2, Math.PI * 2);
+
+function checkInsidePlace(o: PlaceSceneObject, d: PlaceSceneDefinition): void {
+  const c = Math.abs(Math.cos(o.heading)), s = Math.abs(Math.sin(o.heading));
+  const hx = (o.width * c + o.depth * s) / 2, hz = (o.width * s + o.depth * c) / 2;
+  if (!o.placement && (o.x - hx < -0.001 || o.x + hx > d.width + 0.001 || o.z - hz < -0.001 || o.z + hz > d.depth + 0.001)) throw new Error(`${o.label} extends outside the place`);
+}
+
+function checkRoof(o: PlaceSceneObject): void {
+  const building = ["tavern", "house"].includes(o.kind);
+  if (o.eave_height !== undefined && (!building || !num(o.eave_height, 0.1, o.height - 0.05))) throw new Error("Invalid eave height");
+  if (o.roof_offset !== undefined && (!building || !num(o.roof_offset, -o.width * 0.45, o.width * 0.45))) throw new Error("Invalid roof offset");
+  if (o.roof_material !== undefined && (!building || !["terracotta", "teal"].includes(o.roof_material))) throw new Error("Invalid roof material");
+}
+
+function parseArchitecture(o: PlaceSceneObject, version: number): PlaceSceneObject["structure"] {
+  if (o.kind === "building" && version !== 2) throw new Error("Structured buildings require scene version 2");
+  if (o.kind !== "building" && o.structure !== undefined) throw new Error("Only structured buildings can contain architecture");
+  return o.kind === "building" ? parseBuildingStructure(o) : undefined;
+}
+
+function claimIds(ids: string[], claimed: Set<string>): void {
+  for (const id of ids) {
+    if (claimed.has(id)) throw new Error("Architectural identity belongs to another building");
+    claimed.add(id);
+  }
+}
+
+/** Each floor, door, window, stair, corner and room belongs to one building. */
+function claimArchitecture(structure: NonNullable<PlaceSceneObject["structure"]>, claimed: Set<string>): void {
+  const parts = [...structure.floors, structure.door, ...structure.windows, ...(structure.stair ? [structure.stair] : []), ...(structure.footprint ?? [])];
+  claimIds(parts.map(part => part.id), claimed);
+  for (const floor of structure.floors) if (floor.layout) claimIds(roomLayoutIds(floor.layout), claimed);
+}
+
+/** The optional mesh, drawing and roof fields, in their saved order. */
+function optionalFields(o: PlaceSceneObject, mesh_orientation: PlaceSceneObject["mesh_orientation"]): Partial<PlaceSceneObject> {
+  return { ...(o.asset_id ? { asset_id: o.asset_id } : {}), ...(o.mesh_scale ? { mesh_scale: o.mesh_scale } : {}), ...(mesh_orientation ? { mesh_orientation } : {}), ...(o.mesh_role ? { mesh_role: o.mesh_role } : {}), ...(o.drawing_element_id ? { drawing_element_id: o.drawing_element_id } : {}), ...(o.eave_height !== undefined ? { eave_height: o.eave_height } : {}), ...(o.roof_offset !== undefined ? { roof_offset: o.roof_offset } : {}), ...(o.roof_material !== undefined ? { roof_material: o.roof_material } : {}) };
+}
+
+interface ClaimedIds { objects: Set<string>; entities: Set<string>; architecture: Set<string> }
+
+/** One saved object, checked and copied field by field. The first failed check names the error. */
+function parsePlaceObject(o: PlaceSceneObject, d: PlaceSceneDefinition, claimed: ClaimedIds): PlaceSceneObject {
+  if (!o) throw new Error("Invalid component");
+  checkPlacement(o);
+  const mesh_orientation = parseMeshFields(o);
+  if (!hasNewIds(o, claimed.objects, claimed.entities) || !hasComponentLook(o) || !hasPlaceSizes(o, d)) throw new Error("Invalid component");
+  checkInsidePlace(o, d);
+  claimed.objects.add(o.id); claimed.entities.add(o.entity_id);
+  checkRoof(o);
+  const structure = parseArchitecture(o, d.version);
+  const materials = parseSurfaceMaterials(o);
+  if (structure) claimArchitecture(structure, claimed.architecture);
+  return { id: o.id, entity_id: o.entity_id, kind: o.kind, label: o.label.trim(), x: o.x, z: o.z, width: o.width, depth: o.depth, height: o.height, heading: o.heading, color: o.color, ...(materials ? { materials } : {}), ...(o.placement ? { placement: { building_id: o.placement.building_id, floor_id: o.placement.floor_id } } : {}), ...(structure ? {structure} : {}), ...optionalFields(o, mesh_orientation) };
+}
+
+function blocksEntrance(o: ReturnType<typeof resolveSceneObject>, entrance: PlaceSceneDefinition["entrance"]): boolean {
+  if (o.kind === "building") return buildingBlocksPoint(o, entrance);
+  const dx = entrance.x - o.x, dz = entrance.z - o.z, c = Math.cos(o.heading), s = Math.sin(o.heading);
+  return Math.abs(dx * c + dz * s) < o.width / 2 + 0.3 && Math.abs(-dx * s + dz * c) < o.depth / 2 + 0.3;
+}
+
+function checkEntrance(d: PlaceSceneDefinition): void {
+  if (!d.entrance || !num(d.entrance.x, 0.4, d.width - 0.4) || !num(d.entrance.z, 0.4, d.depth - 0.4) || !num(d.entrance.yaw, -Math.PI * 2, Math.PI * 2)) throw new Error("Invalid entrance");
+  const solid = d.objects.map(o => resolveSceneObject(d, o)).filter(o => o.elevation < 1.8 && o.kind !== "path" && o.kind !== "pergola");
+  for (const o of solid) {
+    if (blocksEntrance(o, d.entrance)) throw new Error(o.kind === "building" ? "Entrance is blocked by building structure" : "Entrance is blocked by an object");
+  }
+}
+
 export function parsePlaceScene(input: unknown): PlaceSceneDefinition {
   const d = input as PlaceSceneDefinition;
-  if (!d || ![1, 2].includes(d.version) || d.units !== "authored_metres" || typeof d.label !== "string" || !d.label.trim() || d.label.length > 160 || !num(d.width, 4, 100) || !num(d.depth, 4, 100) || !Array.isArray(d.objects) || d.objects.length > 100) throw new Error("Invalid place dimensions or objects");
-  const ids = new Set<string>(), entityIds = new Set<string>(), architecturalIds = new Set<string>();
+  checkPlaceHeader(d);
   if (d.material_pack !== undefined && d.material_pack !== "ankh-street-v1") throw new Error("Unknown material pack");
+  const claimed: ClaimedIds = { objects: new Set(), entities: new Set(), architecture: new Set() };
   const ground_material = d.ground_material === undefined ? undefined : parseSurfaceMaterial(d.ground_material);
-  const objects = d.objects.map(o => {
-    if (o?.placement !== undefined && (!o.placement || !safeId(o.placement.building_id) || !safeId(o.placement.floor_id))) throw new Error("Invalid floor placement");
-    const mesh = o?.kind === "mesh" || o?.kind === "building" && o.asset_id !== undefined;
-    if (mesh ? !safeId(o.asset_id) : o?.asset_id !== undefined) throw new Error("Invalid mesh asset binding");
-    if (o?.mesh_scale !== undefined && (!mesh || !["uniform", "stretch"].includes(o.mesh_scale))) throw new Error("Invalid mesh scaling mode");
-    if (o?.kind === "building" && o.asset_id && o.mesh_scale === undefined) throw new Error("Mesh shells require an explicit scaling mode");
-    if (o?.mesh_orientation !== undefined && !mesh) throw new Error("Only meshes have source orientation");
-    const mesh_orientation = parseMeshOrientation(o?.mesh_orientation);
-    if (o?.mesh_role !== undefined && (o.kind !== "mesh" || !["prop", "exterior"].includes(o.mesh_role) || o.mesh_role === "exterior" && o.placement)) throw new Error("Invalid mesh role");
-    if (!o || !safeId(o.id) || !safeId(o.entity_id) || ids.has(o.id) || entityIds.has(o.entity_id) || (!COMPONENTS.includes(o.kind) && o.kind !== "mesh") || typeof o.label !== "string" || !o.label.trim() || o.label.length > 100 || !num(o.x, o.placement ? -d.width : 0, d.width) || !num(o.z, o.placement ? -d.depth : 0, d.depth) || !num(o.width, 0.1, d.width) || !num(o.depth, 0.1, d.depth) || !num(o.height, 0.01, 20) || !num(o.heading, -Math.PI * 2, Math.PI * 2) || !/^#[0-9a-fA-F]{6}$/.test(o.color) || (o.drawing_element_id !== undefined && !safeId(o.drawing_element_id))) throw new Error("Invalid component");
-    const c = Math.abs(Math.cos(o.heading)), s = Math.abs(Math.sin(o.heading));
-    const hx = (o.width * c + o.depth * s) / 2, hz = (o.width * s + o.depth * c) / 2;
-    if (!o.placement && (o.x - hx < -0.001 || o.x + hx > d.width + 0.001 || o.z - hz < -0.001 || o.z + hz > d.depth + 0.001)) throw new Error(`${o.label} extends outside the place`);
-    ids.add(o.id); entityIds.add(o.entity_id);
-    const building = o.kind === "tavern" || o.kind === "house";
-    if (o.eave_height !== undefined && (!building || !num(o.eave_height, 0.1, o.height - 0.05))) throw new Error("Invalid eave height");
-    if (o.roof_offset !== undefined && (!building || !num(o.roof_offset, -o.width * 0.45, o.width * 0.45))) throw new Error("Invalid roof offset");
-    if (o.roof_material !== undefined && (!building || !["terracotta", "teal"].includes(o.roof_material))) throw new Error("Invalid roof material");
-    if (o.kind === "building" && d.version !== 2) throw new Error("Structured buildings require scene version 2");
-    if (o.kind !== "building" && o.structure !== undefined) throw new Error("Only structured buildings can contain architecture");
-    const structure = o.kind === "building" ? parseBuildingStructure(o) : undefined;
-    const materials = parseSurfaceMaterials(o);
-    if (structure) for (const part of [...structure.floors, structure.door, ...structure.windows, ...(structure.stair ? [structure.stair] : []), ...(structure.footprint ?? [])]) {
-      if (architecturalIds.has(part.id)) throw new Error("Architectural identity belongs to another building");
-      architecturalIds.add(part.id);
-    }
-    if (structure) for (const floor of structure.floors) if (floor.layout) for (const id of roomLayoutIds(floor.layout)) {
-      if (architecturalIds.has(id)) throw new Error("Architectural identity belongs to another building");
-      architecturalIds.add(id);
-    }
-    return { id: o.id, entity_id: o.entity_id, kind: o.kind, label: o.label.trim(), x: o.x, z: o.z, width: o.width, depth: o.depth, height: o.height, heading: o.heading, color: o.color, ...(materials ? { materials } : {}), ...(o.placement ? { placement: { building_id: o.placement.building_id, floor_id: o.placement.floor_id } } : {}), ...(structure ? {structure} : {}), ...(o.asset_id ? { asset_id: o.asset_id } : {}), ...(o.mesh_scale ? { mesh_scale: o.mesh_scale } : {}), ...(mesh_orientation ? { mesh_orientation } : {}), ...(o.mesh_role ? { mesh_role: o.mesh_role } : {}), ...(o.drawing_element_id ? { drawing_element_id: o.drawing_element_id } : {}), ...(o.eave_height !== undefined ? { eave_height: o.eave_height } : {}), ...(o.roof_offset !== undefined ? { roof_offset: o.roof_offset } : {}), ...(o.roof_material !== undefined ? { roof_material: o.roof_material } : {}) };
-  });
+  const objects = d.objects.map(o => parsePlaceObject(o, d, claimed));
   const clean = { ...d, objects };
   validateFloorPlacements(clean);
   validateRoomCirculation(clean);
-  if (!d.entrance || !num(d.entrance.x, 0.4, d.width - 0.4) || !num(d.entrance.z, 0.4, d.depth - 0.4) || !num(d.entrance.yaw, -Math.PI * 2, Math.PI * 2)) throw new Error("Invalid entrance");
-  for (const o of objects.map(o => resolveSceneObject(clean, o)).filter(o => o.elevation < 1.8 && o.kind !== "path" && o.kind !== "pergola")) {
-    if (o.kind === "building") {
-      if (buildingBlocksPoint(o, d.entrance)) throw new Error("Entrance is blocked by building structure");
-      continue;
-    }
-    const dx = d.entrance.x - o.x, dz = d.entrance.z - o.z, c = Math.cos(o.heading), s = Math.sin(o.heading);
-    if (Math.abs(dx * c + dz * s) < o.width / 2 + 0.3 && Math.abs(-dx * s + dz * c) < o.depth / 2 + 0.3) throw new Error("Entrance is blocked by an object");
-  }
+  checkEntrance(clean);
   return { version: d.version, label: d.label.trim(), width: d.width, depth: d.depth, units: "authored_metres", objects, entrance: { ...d.entrance }, ...(d.material_pack ? { material_pack: d.material_pack } : {}), ...(ground_material ? { ground_material } : {}) };
 }
 
