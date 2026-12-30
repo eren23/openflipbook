@@ -1,11 +1,12 @@
 import { EXAMPLES, exampleTile } from "@/lib/examples";
 
-/** Finished pages. Each one opens at once, and the reader goes on from there. On a phone they scroll sideways. */
+/** Finished pages. Each one opens at once, and the reader goes on from there. On a phone they scroll sideways.
+ *  The list is larger than its place on the page: a list that scrolls cuts off the shadows at its edges. */
 export function ExamplePages() {
   return (
     <ul
       aria-label="Finished pages"
-      className="grid snap-x auto-cols-[minmax(10rem,1fr)] grid-flow-col gap-4 overflow-x-auto px-1 pb-3 pt-1"
+      className="-mx-4 -mb-8 -mt-2 grid snap-x scroll-px-4 auto-cols-[minmax(10rem,1fr)] grid-flow-col gap-4 overflow-x-auto px-4 pb-11 pt-3"
     >
       {EXAMPLES.map((page) => (
         <li key={page.id} className="snap-start">
