@@ -207,3 +207,20 @@ def test_a_light_on_the_ground_is_a_fire():
     ]
     assert wide[1] < 0.7 * wide[0]  # it gets narrow to the top
     assert wild.METAL in built("a stone lantern", light).on
+
+
+@pytest.mark.parametrize("form, size", [("box", [2, 2, 2.4]), ("cylinder", [4, 4, 3.5])])
+def test_a_small_yellow_block_that_the_words_call_a_lantern_shines(form, size):
+    """Of 25 lights in the plans of 160 landmarks, two were a plain yellow block. In the walk they were closed boxes of brass."""
+
+    def on(look: str, **more: object) -> set:
+        post = part("cylinder", [0.8, 0.8, 7])
+        light = {**part(form, size, up=7, color="#ffd35a"), **more}
+        b = built(look, post, light)
+        return set(b.on[b.part == 1])
+
+    look = "a black post with a glass lantern on top"
+    assert {wild.LIGHT, wild.METAL} <= on(look)
+    assert wild.LIGHT not in on("a black post with a yellow bird house on top")
+    assert wild.LIGHT not in on(look, color="#e8735a")  # the red ring of a lighthouse
+    assert wild.LIGHT not in on(look, size=[17, 10, 7])  # a yellow inn with a lamp beside its door

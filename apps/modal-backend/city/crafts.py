@@ -350,10 +350,18 @@ def _roofed(p: dict, parts: list[dict], look: str) -> dict | None:
     return {"form": "thatch" if THATCH.search(look) else "eaves"}
 
 
+def _flame(p: dict) -> bool:
+    """A small block above the ground in the color of light. Some plans draw a lantern so, although they have a form for it."""
+    red, green, blue = rgb(p["color"])
+    small = p["form"] in ("box", "cylinder") and max(p["size"]) <= 5 and p["up"] > 0.3
+    return small and red > 225 and green > 165 and blue < 125
+
+
 def _lit(p: dict, _: list[dict], look: str) -> dict | None:
-    if p["form"] != "lamp":
+    named = bool(LANTERN.search(look))
+    if p["form"] != "lamp" and not (named and _flame(p)):
         return None
-    return {"form": "lantern" if p["up"] > 0.3 or LANTERN.search(look) else "fire"}
+    return {"form": "lantern" if p["up"] > 0.3 or named else "fire"}
 
 
 def _cast(p: dict, _: list[dict], look: str) -> dict | None:
