@@ -1,5 +1,6 @@
 import type {
   Citation,
+  Lesson,
   NodeRelation,
   SceneView,
   StoredWalk,
@@ -50,6 +51,8 @@ export interface Page {
   viewVerdict?: ViewVerdict | null;
   // The owner chose to use this picture although its check failed.
   checkWaived?: boolean;
+  // The words of a page that explains. Such a page is a page of a book and not a place.
+  lesson?: Lesson;
 }
 
 /** Whether a page failed its consistency check and must not serve as a source
@@ -93,6 +96,7 @@ export interface SessionNodeWire {
   // Consistency-check receipt from the backend render loop.
   view_verdict?: ViewVerdict | null;
   check_waived?: boolean;
+  lesson?: Lesson | null;
 }
 
 /** Fold the SSE final's scene_view stamp over the request's scene_view.
@@ -159,6 +163,7 @@ export function nodeToPage(n: SessionNodeWire): Page {
     ...(n.relation ? { relation: n.relation } : {}),
     ...(n.view_verdict ? { viewVerdict: n.view_verdict } : {}),
     ...(n.check_waived ? { checkWaived: true } : {}),
+    ...(n.lesson ? { lesson: n.lesson } : {}),
     ...(n.click_in_parent
       ? {
           clickInParent: {

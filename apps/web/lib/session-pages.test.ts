@@ -41,6 +41,12 @@ describe("nodeToPage (?continue= hydration)", () => {
     expect(p.sources).toEqual([{ url: "https://a", title: "A" }]);
   });
 
+  it("brings the words of a page that explains", () => {
+    const lesson = { text: "Fire turns water into steam.", labels: ["Boiler"], style: "Ink" };
+    expect(nodeToPage(wire({ lesson })).lesson).toEqual(lesson);
+    expect(nodeToPage(wire())).not.toHaveProperty("lesson");
+  });
+
   it("rides relation from the node row — an expand-bloomed child hydrates as an expand Page", () => {
     expect(nodeToPage(wire({ relation: "expand" })).relation).toBe("expand");
     expect(nodeToPage(wire({ relation: "edit" })).relation).toBe("edit");

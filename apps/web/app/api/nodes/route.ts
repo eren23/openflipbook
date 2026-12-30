@@ -13,6 +13,7 @@ import { readServerEnv } from "@/lib/env";
 import { requireOwner } from "@/lib/session-owner";
 import { getIdempotentResult, saveIdempotentResult } from "@/lib/idempotency";
 import { isSafeId } from "@/lib/ids";
+import { cleanLesson } from "@/lib/lesson";
 import { cleanGrounding, isVerifiedView } from "@/lib/place-identity";
 
 export const runtime = "nodejs";
@@ -40,6 +41,7 @@ interface CreateBody {
   rejected_attempts?: RejectedAttemptRecord[] | null;
   grounding?: unknown;
   unframed?: unknown;
+  lesson?: unknown;
 }
 
 type ParentResult =
@@ -110,7 +112,9 @@ async function uploadNodeImage(sessionId: string, imageDataUrl: string) {
 }
 
 function buildOptionalNodeFields(body: CreateBody) {
+  const lesson = cleanLesson(body.lesson);
   return {
+    ...(lesson ? { lesson } : {}),
     parent_id: body.parent_id ?? null,
     aspect_ratio: body.aspect_ratio ?? "16:9",
     final_prompt: body.final_prompt ?? null,

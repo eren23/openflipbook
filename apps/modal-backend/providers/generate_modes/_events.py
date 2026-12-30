@@ -96,6 +96,7 @@ class GenerateFinalEvent(TypedDict, total=False):
     prompt_author_model: str
     session_id: str
     final_prompt: str
+    lesson: dict[str, Any]
     sources: list[dict[str, Any]]
     image_op: str
     grounding: dict[str, Any]

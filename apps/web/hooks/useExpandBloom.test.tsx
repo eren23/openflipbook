@@ -84,6 +84,15 @@ describe("useExpandBloom", () => {
     expect(persist.mock.calls[1]![0].scene_view).toBeUndefined();
     expect(persist.mock.calls[0]![1]).toBe(persist.mock.calls[1]![1]);
   });
+  it("keeps the words of a neighbour that explains", async () => {
+    const lesson = { text: "Belts carry the power to every machine.", labels: ["Belt"], style: "Ink" };
+    const persist = vi.fn().mockResolvedValue({ id: "node-x" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(cannedResponse([neighbor({ lesson }), { type: "expand_done", count: 1 }])));
+    const { result } = renderHook(() => useExpandBloom(persist));
+    act(() => result.current.start(BODY));
+    await waitFor(() => expect(persist).toHaveBeenCalled());
+    expect(persist.mock.calls[0]![0].lesson).toEqual(lesson);
+  });
   it("fills the tray + persists each neighbour as a relation:expand child", async () => {
     const persist = vi.fn().mockResolvedValue({ id: "node-x" });
     vi.stubGlobal(

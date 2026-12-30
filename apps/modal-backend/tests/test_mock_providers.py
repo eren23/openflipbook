@@ -21,7 +21,7 @@ from PIL import Image
 sys.modules.setdefault("modal", MagicMock())
 
 from generate import GenerateBody, _event_stream  # noqa: E402
-from providers import mock, spend  # noqa: E402
+from providers import llm, mock, spend  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -269,6 +269,18 @@ def test_classifier_multiline_title_and_no_template() -> None:
     assert mock._classify(
         "no template here at all. Examples: a tower, house, temple."
     ) == ("explainer", "")
+
+
+async def test_a_question_gets_words_and_a_place_gets_none() -> None:
+    """The free stack has both kinds of pages, so the browser tests can read a book."""
+    page = await llm.plan_page("How does a steam engine work?", web_search=False, render_mode="first_page")
+    assert page.lesson and page.lesson.labels == ["Part 1.1", "Part 1.2", "Part 1.3"]
+    trail = [{"title": page.page_title, "text": page.lesson.text, "labels": page.lesson.labels}]
+    deeper = await llm.plan_page("Part 1.2", web_search=False, trail=trail)
+    assert deeper.lesson and deeper.lesson.labels[0] == "Part 2.1"
+    assert deeper.lesson.text != page.lesson.text
+    for wish in ("a quiet harbour at dawn", "an old stone tower"):
+        assert (await llm.plan_page(wish, web_search=False, render_mode="first_page")).lesson is None
 
 
 async def test_mock_error_lever_raises() -> None:

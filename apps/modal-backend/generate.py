@@ -278,6 +278,14 @@ class ProjectedEntity(BaseModel):
     size: str
 
 
+class TrailPage(BaseModel):
+    """A page that the reader has read on the way here: the saved words of a page that explains."""
+
+    title: str
+    text: str
+    labels: list[str] = Field(default_factory=list)
+
+
 class LayoutLegendItem(BaseModel):
     color: str = Field(max_length=20)
     label: str = Field(max_length=120)
@@ -404,6 +412,10 @@ class GenerateBody(BaseModel):
     unframed: bool = False
     autonomy: str = "auto"
     render_mode: str | None = None
+    # The pages that explain, from the first one to the parent of this page.
+    # The web server fills it from the saved pages. With it, a tap opens the
+    # next page of the book and never a place.
+    trail: list[TrailPage] = Field(default_factory=list)
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client
     # already knows from geometry (to exclude) + the focus's rung, so the expand
     # bloom proposes NEW peers at that scale. Ignored unless the flag is on.

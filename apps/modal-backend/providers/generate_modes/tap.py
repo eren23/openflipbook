@@ -475,17 +475,18 @@ async def _resolve_tap_context(
     body: GenerateBody, canonical_bytes: bytes | None, hooks: _TapHooks
 ) -> _TapContext:
     session_lock = (body.session_style_anchor or "").strip() or None
-    raw_mode = (body.render_mode or "").strip().lower()
+    raw_mode = "explainer" if body.trail else (body.render_mode or "").strip().lower()
     ctx = _TapContext(
         query=body.query,
         style_anchor=session_lock,
         subject_context=None,
-        effective_world_mode=hooks.world_mode_on(body.world_mode),
+        effective_world_mode=not body.trail and hooks.world_mode_on(body.world_mode),
         render_mode=raw_mode if raw_mode in _VALID_RENDER_MODES else "",
         canonical_bytes=canonical_bytes,
     )
-    if body.mode == "tap" and body.click and body.image:
-        cleaned_subject = _sanitize_hint(body.prefetched_subject, 160)
+    cleaned_subject = _sanitize_hint(body.prefetched_subject, 160)
+    # A tapped word under the picture has no point in the picture.
+    if body.mode == "tap" and (cleaned_subject or (body.click and body.image)):
         cleaned_user_hint = _sanitize_hint(body.click_hint, 240)
         if cleaned_subject:
             _apply_prefetched_tap(ctx, body, cleaned_subject)
@@ -580,7 +581,10 @@ def _land_prompt(plan: llm.PagePlan) -> str:
 
 
 async def _plan_and_compose(
-    body: GenerateBody, ctx: _TapContext, hooks: _TapHooks
+    body: GenerateBody,
+    ctx: _TapContext,
+    hooks: _TapHooks,
+    on_words: Callable[[llm.PagePlan], None],
 ) -> tuple[llm.PagePlan, str, bool]:
     world_context_payload = [e.model_dump() for e in body.world_context]
     if world_context_payload:
@@ -590,6 +594,8 @@ async def _plan_and_compose(
             entities=len(world_context_payload),
             first_name=world_context_payload[0].get("name"),
         )
+    # "No words in the picture" is meant for maps. A page that explains needs them.
+    wordless = body.suppress_map_labels and ctx.render_mode not in ("", "explainer")
     detailed_map = (
         env_flag("DETAILED_MAP", "false")
         and ctx.render_mode == "place_submap"
@@ -619,20 +625,58 @@ async def _plan_and_compose(
             world_context=world_context_payload,
             render_mode="first_page" if _first_page(body, ctx) else ctx.render_mode or "explainer",
             surroundings=ctx.surroundings,
-            label_free=body.suppress_map_labels,
+            label_free=wordless,
+            trail=[page.model_dump() for page in body.trail],
+            on_words=on_words,
         )
     if plan.place:
         return plan, _land_prompt(plan), False
+    if plan.lesson:
+        return plan, llm.lesson_picture(plan), False
     composed = plan.prompt
     if ctx.style_anchor:
         composed = f"Style: {ctx.style_anchor}\n\n{composed}"
-    if plan.facts and ctx.render_mode != "place_scene" and not body.suppress_map_labels:
+    if plan.facts and ctx.render_mode != "place_scene" and not wordless:
         composed += "\n\nLabels to include:\n- " + "\n- ".join(plan.facts)
-    if body.suppress_map_labels and ctx.render_mode != "place_scene":
+    if wordless and ctx.render_mode != "place_scene":
         from providers.prompt_library.style import NO_LETTERING
 
         composed += f"\n\n{NO_LETTERING}"
     return plan, composed, detailed_map
+
+
+async def _stream_plan(
+    body: GenerateBody,
+    ctx: _TapContext,
+    trace_id: str,
+    hooks: _TapHooks,
+    out: list[tuple[llm.PagePlan, str, bool]],
+) -> AsyncIterator[bytes]:
+    """The plan of the page. The words of a page that explains go out before it is complete."""
+    yield hooks.sse({"type": "status", "stage": "planning"}, trace_id)
+    words: _asyncio.Future[llm.PagePlan] = _asyncio.get_running_loop().create_future()
+    task = _asyncio.create_task(_plan_and_compose(body, ctx, hooks, words.set_result))
+    waiting: set[_asyncio.Future[Any]] = {task, words}
+    try:
+        await _asyncio.wait(waiting, return_when=_asyncio.FIRST_COMPLETED)
+        if words.done():
+            plan = words.result()
+            early = {"type": "status", "stage": "planning", "page_title": plan.page_title, **llm.lesson_wire(plan)}
+            yield hooks.sse(early, trace_id)
+        out.append(await task)
+    finally:
+        words.cancel()
+        task.cancel()
+
+
+def _without_place(body: GenerateBody, ctx: _TapContext, plan: llm.PagePlan) -> GenerateBody:
+    """A drawing that explains has no camera, no map and no picture that it continues.
+    It needs no quick draft: the reader has the words."""
+    if not plan.lesson:
+        return body
+    ctx.render_mode = "explainer"
+    gone = ("image", "scene_view", "condition_image_urls", "condition_roles")
+    return body.model_copy(update=dict.fromkeys(gone) | {"expected_layout": [], "skip_draft": True})
 
 
 def _pick_region_ref(body: GenerateBody, canonical_bytes: bytes | None) -> str | None:
@@ -1582,6 +1626,7 @@ async def _build_final_payload(
             else spend.record_generation(body.session_id, result.model, images=outcome.billed_images)
         ),
     }
+    payload.update(cast("GenerateFinalEvent", llm.lesson_wire(rp.plan)))
     op = _executed_op(rp)
     if op != "fresh":
         payload["image_op"] = op
@@ -1656,6 +1701,13 @@ async def _render_with_evidence(
         yield private_frame
 
 
+def _planned_again(rp: _RenderPlan, outcome: _RenderOutcome) -> _RenderPlan:
+    """A strict render can write its plan a second time."""
+    if outcome.plan is None:
+        return rp
+    return dataclasses.replace(rp, plan=outcome.plan, composed_prompt=outcome.plan.prompt)
+
+
 async def stream_tap(
     body: GenerateBody,
     trace_id: str,
@@ -1711,8 +1763,10 @@ async def stream_tap(
         return
 
     await _abort_if_disconnected("pre-plan")
-    yield _sse({"type": "status", "stage": "planning"}, trace_id)
-    plan, composed_prompt, detailed_map = await _plan_and_compose(body, ctx, hooks)
+    plans: list[tuple[llm.PagePlan, str, bool]] = []
+    async for frame in _stream_plan(body, ctx, trace_id, hooks, plans):
+        yield frame
+    plan, composed_prompt, detailed_map = plans[0]
 
     from providers import moderation
 
@@ -1721,9 +1775,13 @@ async def stream_tap(
         yield _sse({"type": "error", "message": f"Blocked by moderation: {block_reason}"}, trace_id)
         return
 
+    body = _without_place(body, ctx, plan)
     rp = _prepare_render_plan(body, ctx, plan, composed_prompt, detailed_map, hooks)
     await _abort_if_disconnected("pre-image-gen")
-    yield _sse({"type": "status", "stage": "generating_image", "page_title": plan.page_title}, trace_id)
+    yield _sse(
+        {"type": "status", "stage": "generating_image", "page_title": plan.page_title, **llm.lesson_wire(plan)},
+        trace_id,
+    )
 
     outcomes: list[_RenderOutcome] = []
     async for frame in _render_with_evidence(body, ctx, rp, trace_id, hooks, outcomes):
@@ -1732,8 +1790,7 @@ async def stream_tap(
     if outcome.error_event is not None:
         yield _sse(outcome.error_event, trace_id)
         return
-    if outcome.plan is not None:
-        rp = dataclasses.replace(rp, plan=outcome.plan, composed_prompt=outcome.plan.prompt)
+    rp = _planned_again(rp, outcome)
 
     grounding_summary: dict[str, Any] | None = outcome.strict_grounding
     if not body.strict_world and _vlm_grounding_on() and body.expected_layout and not rp.layout_suppressed:

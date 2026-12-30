@@ -33,6 +33,8 @@ def _build_neighbor_prompt(
     cond_preamble: str,
     suppress_map_labels: bool,
 ) -> str:
+    if plan.lesson:
+        return cond_preamble + llm.lesson_picture(plan)
     prompt = plan.prompt
     if style_lock:
         prompt = f"Style: {style_lock}\n\n{prompt}"
@@ -62,6 +64,7 @@ async def _bloom_neighbor(
         parent_title=body.parent_title,
         parent_query=body.parent_query,
         world_context=world_context,
+        label_free=body.suppress_map_labels,
     )
     prompt = _build_neighbor_prompt(plan, style_lock, cond_preamble, body.suppress_map_labels)
     img = await image_provider.generate_image(
@@ -134,6 +137,7 @@ async def stream_expand(
                     "image_model": img.model,
                     "prompt_author_model": llm._text_model(online=False),
                     "final_prompt": plan.prompt,
+                    **llm.lesson_wire(plan),
                     "session_id": body.session_id,
                     "index": idx,
                     "total": total,

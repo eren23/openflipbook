@@ -54,6 +54,7 @@ export function buildPersistPayload(
     view_verdict: evt.view_verdict ?? null,
     ...provenanceFields(evt),
     grounding: evt.grounding ?? null,
+    ...(evt.lesson ? { lesson: evt.lesson } : {}),
   };
 }
 

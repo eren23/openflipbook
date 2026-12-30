@@ -46,6 +46,7 @@ export async function GET(req: Request, { params }: Params) {
       parent_id: row.parent_id,
       relation: row.relation,
       scene_view: row.scene_view,
+      lesson: row.lesson,
       transition_context: row.transition_context ?? null,
       click_in_parent: row.click_in_parent,
       created_at: row.created_at,

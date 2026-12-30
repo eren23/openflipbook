@@ -8,8 +8,11 @@ the old providers/llm.py.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import os
-from collections.abc import Iterator
+import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +20,7 @@ from providers import llm as _llm
 
 from .client import (
     _log_cache_usage,
+    _reasoning_extra,
     _system_message,
     _text_model,
     _vlm_model,
@@ -31,12 +35,23 @@ class Citation:
 
 
 @dataclass
+class Lesson:
+    """The words of a page that explains. The planner decides them once. The picture, the
+    text under it, the words to tap and the next page all use these."""
+
+    text: str
+    labels: list[str]  # the only words in the picture, the most interesting one first
+    style: str  # one look for the whole book
+
+
+@dataclass
 class PagePlan:
     page_title: str
     prompt: str
     facts: list[str]
     sources: list[Citation]
     place: bool = False  # a typed place: its picture is the land itself, and `facts` are its landmarks
+    lesson: Lesson | None = None
 
 
 PLAN_SCHEMA: dict[str, Any] = {
@@ -48,11 +63,58 @@ PLAN_SCHEMA: dict[str, Any] = {
     },
     "required": ["page_title", "prompt"],
 }
+_LESSON_KEYS: dict[str, Any] = {
+    "news": {"type": "boolean"},
+    "page_title": {"type": "string"},
+    "text": {"type": "string"},
+    "labels": {"type": "array", "items": {"type": "string"}},
+    "style": {"type": "string"},
+    "prompt": {"type": "string"},
+}
+LESSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": _LESSON_KEYS,
+    "required": ["page_title", "text", "labels", "prompt"],
+}
 FIRST_PAGE_SCHEMA: dict[str, Any] = {
-    **PLAN_SCHEMA,
-    "properties": {"place": {"type": "boolean"}, **PLAN_SCHEMA["properties"]},
+    "type": "object",
+    "properties": {
+        "place": {"type": "boolean"},
+        **_LESSON_KEYS,
+        "facts": PLAN_SCHEMA["properties"]["facts"],
+    },
     "required": ["place", *PLAN_SCHEMA["required"]],
 }
+MAX_LABELS = 6
+_LESSON = (
+    "You write and draw one page of an illustrated book that explains things to a "
+    "curious reader who knows nothing about the subject yet. One page explains ONE "
+    "idea. Return JSON with these keys, in this order:\n"
+    "news: true only if the right answer depends on something that may have changed in "
+    "the last two years: news, prices, records, laws, versions, or who holds an office.\n"
+    "page_title: 2 to 6 words.\n"
+    "text: 2 or 3 short sentences, together 25 to 45 words. They answer the query "
+    "directly: what happens, and what makes it happen. Every statement is true, also about "
+    "an invented subject: leave out what you are not sure of, and repeat no popular mistake. "
+    "Plain words. Explain a term of the trade in the same sentence, or leave it out. Say "
+    "nothing about the drawing.\n"
+    "labels: 3 to 6 things that one can point at in the drawing: its parts, or its steps "
+    "in their order. They say the same as the text, in words that a child of twelve "
+    "knows: no term that the text does not use. Each has 1 to 3 words, with a capital "
+    "only at the start, and no two are alike. Each one is worth a page of its own. If "
+    "they are not steps, the one that a reader wants to open next comes first.\n"
+    "style: <=25 words: the art medium, the line, the colors and the paper. A beautiful "
+    "printed book, drawn by hand, in a medium that fits the subject. No photo, no 3D "
+    "render. All pages of this book get this look.\n"
+    "prompt: <=130 words: the one drawing that makes this idea clear at a glance. Choose "
+    "the form that shows it best: a cutaway, the steps of a process in order, a close-up "
+    "of a small part, two states side by side, or a scene with cause and effect. Say what "
+    "stands where and how large, and what the arrows show. Few things, large and clear, "
+    "and everything that is drawn is correct. Each label names something that is easy to "
+    "see, with quiet space beside it. Do not mention a title, words, letters, numbers or "
+    "formulas here: the labels are added later.\n"
+    "Do not include any text outside the JSON."
+)
 _FIRST_PAGE = (
     "First decide if the query names or describes a PLACE that one could visit: a "
     "town, harbor, castle, island, valley, kingdom, park, station or planet. A "
@@ -99,10 +161,10 @@ def _render_base_instruction(
 
     `place_scene` → an immersive scene the reader steps into (no diagram
     labels); `place_submap` → a closer cartographic map of a sub-area;
-    `explainer` (default, and every classic non-world call) → today's
-    labelled visual-explainer page, verbatim. `label_free` (DOM-labels mode,
-    suppress_map_labels) asks for the same page with NO baked text — names
-    ride a client overlay; default off keeps every prompt byte-identical.
+    `explainer` (default, and every classic non-world call) → a page that
+    explains, with a `Lesson`. `label_free` (DOM-labels mode,
+    suppress_map_labels) asks for a picture of a world with NO baked text:
+    names ride a client overlay.
     """
     rmode = (render_mode or "explainer").lower()
     if rmode == "place_scene":
@@ -145,25 +207,17 @@ def _render_base_instruction(
             "named sibling areas or landmarks that share this container). Do not "
             "include any text outside the JSON."
         )
-    if label_free:
-        return (
-            "You design a visual-explainer page for a given user query. Return "
-            "JSON with keys: page_title (<=8 words, title case), prompt (<=120 "
-            "words, a rich description of a single illustrated image suitable "
-            "for an image model — include layout hints but NO text in the "
-            "image: no labels, lettering, annotations or callouts; the "
-            "interface overlays names separately), facts (list of 3-6 short "
-            "factual details the illustration should depict). Do not include "
-            "any text outside the JSON."
-        )
+    if not label_free:
+        return _LESSON
     return (
         "You design a visual-explainer page for a given user query. Return "
         "JSON with keys: page_title (<=8 words, title case), prompt (<=120 "
-        "words, a rich description of a single illustrated diagram suitable "
-        "for a text-capable image model — include labels, annotations, "
-        "callouts, and layout hints), facts (list of 3-6 short factual "
-        "bullets that should be visible as labels in the illustration). Do "
-        "not include any text outside the JSON."
+        "words, a rich description of a single illustrated image suitable "
+        "for an image model — include layout hints but NO text in the "
+        "image: no labels, lettering, annotations or callouts; the "
+        "interface overlays names separately), facts (list of 3-6 short "
+        "factual details the illustration should depict). Do not include "
+        "any text outside the JSON."
     )
 
 
@@ -259,8 +313,8 @@ def _build_plan_system_prompt(
         )
     if output_locale and output_locale.lower() not in ("en", "auto", ""):
         system_parts.append(
-            "OUTPUT LANGUAGE LOCK (CRITICAL): `page_title` and every entry in "
-            f"`facts` MUST be written in language code '{output_locale}'. The "
+            "OUTPUT LANGUAGE LOCK (CRITICAL): `page_title`, `text` and every entry "
+            f"in `labels` and `facts` MUST be written in language code '{output_locale}'. The "
             "image-gen prompt itself stays in English (the renderer is "
             "English-trained), BUT it MUST instruct the renderer to draw all "
             "in-image labels, callouts, and on-page text in "
@@ -283,6 +337,22 @@ def _build_plan_system_prompt(
     return " ".join(system_parts)
 
 
+def _already_read(trail: list[dict[str, Any]]) -> str:
+    """What the reader knows when this page opens, so that the page can go on from there."""
+    pages = "\n".join(
+        f"{n}. {page['title']}: {page['text']} (labels: {', '.join(page.get('labels') or [])})"
+        for n, page in enumerate(trail, 1)
+    )
+    return (
+        f"The reader has already read these pages, the last one just now:\n{pages}\n"
+        "The query is what the reader opened on the last page. Explain exactly this, one "
+        "level deeper: what it is made of, how it works inside, or why it happens. The "
+        "reader must learn something new: repeat no sentence, no fact and no drawing from "
+        "the pages above. Draw at another scale than the last page: closer, cut open, or "
+        "one moment in slow steps. The labels are new too."
+    )
+
+
 def _build_plan_user_prompt(
     *,
     query: str,
@@ -292,6 +362,7 @@ def _build_plan_user_prompt(
     parent_title: str | None,
     parent_query: str | None,
     subject_context: str | None,
+    trail: list[dict[str, Any]] | None = None,
 ) -> str:
     # Web-search benefits hugely from a parent-anchored query. "Memory Bank"
     # alone hits Cursor docs; "Memory Bank SAM 2 video segmentation" lands
@@ -317,11 +388,114 @@ def _build_plan_user_prompt(
                 f'PERTAINS TO "{parent_label}" — not the popular meaning '
                 "of the phrase in unrelated fields."
             )
+    if trail:
+        user_parts.append(_already_read(trail))
     user_parts.append(_PLAN_USER_CLOSERS.get(rmode, _DEFAULT_PLAN_USER_CLOSER))
     user = "\n\n".join(user_parts)
     if style_anchor:
         user += f"\n\nVisual style to preserve verbatim: {style_anchor}"
     return user
+
+
+def _lesson_from(parsed: dict[str, Any], style_anchor: str | None) -> Lesson | None:
+    """The words of the page, or None when the model gave no text."""
+    text = " ".join(str(parsed.get("text") or "").split())[:600]
+    if not text:
+        return None
+    raw = parsed.get("labels")
+    labels: dict[str, str] = {}
+    for label in raw if isinstance(raw, list) else []:
+        words = str(label).split()
+        if 1 <= len(words) <= 3 and len(" ".join(words)) <= 32:
+            labels.setdefault(" ".join(words).lower(), " ".join(words))
+    style = style_anchor or " ".join(str(parsed.get("style") or "").split())[:300]
+    return Lesson(text, list(labels.values())[:MAX_LABELS], style)
+
+
+def first_words(raw: str) -> dict[str, Any] | None:
+    """Title, text and labels of an answer that is still being written. None for a place."""
+    labels = re.search(r'"labels"\s*:\s*\[[^\]]*\]', raw)
+    if labels is None or "{" not in raw:
+        return None
+    try:
+        parsed = json.loads(raw[raw.index("{") : labels.end()] + "}")
+    except ValueError:
+        return None
+    return None if parsed.get("place") else parsed
+
+
+def _early_words(
+    on_words: Callable[[PagePlan], None], style_anchor: str | None, *, last: bool
+) -> Callable[[str], None]:
+    """Reads an answer while it is written and tells its words once. `last` is false when
+    a second answer from the web follows for news."""
+    told = False
+
+    def listen(raw: str) -> None:
+        nonlocal told
+        words = None if told else first_words(raw)
+        if not words or (words.get("news") is True and not last):
+            return
+        lesson = _lesson_from(words, style_anchor)
+        if lesson:
+            told = True
+            on_words(PagePlan(str(words.get("page_title") or ""), "", [], [], lesson=lesson))
+
+    return listen
+
+
+def lesson_wire(plan: PagePlan) -> dict[str, Any]:
+    """The field of an event that carries the words of a page to the browser."""
+    return {"lesson": dataclasses.asdict(plan.lesson)} if plan.lesson else {}
+
+
+def lesson_picture(plan: PagePlan) -> str:
+    """The order for the painter of a page that explains."""
+    assert plan.lesson is not None
+    style = f"Style: {plan.lesson.style}\n\n" if plan.lesson.style else ""
+    if not plan.lesson.labels:
+        return f"{style}{plan.prompt}\n\nNo words, letters or numbers in the picture."
+    return (
+        f"{style}{plan.prompt}\n\nThese labels are the only words in the picture. Write each "
+        "one once, letter by letter as it is given here, large enough to read, beside the "
+        "thing that it names, with a thin line to it:\n- " + "\n- ".join(plan.lesson.labels)
+    )
+
+
+async def _ask_planner(
+    system: str,
+    user: str,
+    schema: dict[str, Any],
+    effort: str,
+    on_text: Callable[[str], None] | None,
+    *,
+    online: bool,
+) -> tuple[dict[str, Any], list[Any]]:
+    """One plan, and the raw answer with the pages of a web search."""
+    from obs import span
+
+    text_model = _text_model(online=online)
+    response_sink: list[Any] = []
+    async with span("planner.plan_page", model=text_model, web_search=online) as ctx:
+        parsed = await _llm._complete_json(
+            model=text_model,
+            messages=[
+                _system_message(system),
+                {"role": "user", "content": user},
+            ],
+            schema=schema,
+            schema_name="page_plan",
+            temperature=0.7,
+            # 900 was sized for gemini-3-flash-preview; 3.7-flash pretty-prints
+            # past it (live 2026-08-26: finish_reason=length -> salvage -> the
+            # page title fell back to the raw query). Headroom is ~$0.001/plan.
+            max_tokens=1400,
+            extra_body=_web_plugin_extra(text_model, online=online) | _reasoning_extra(effort) or None,
+            span_ctx=ctx,
+            response_sink=response_sink,
+            on_text=on_text,
+        )
+    return parsed, response_sink
 
 
 async def plan_page(
@@ -336,6 +510,8 @@ async def plan_page(
     render_mode: str | None = None,
     surroundings: str | None = None,
     label_free: bool = False,
+    trail: list[dict[str, Any]] | None = None,
+    on_words: Callable[[PagePlan], None] | None = None,
 ) -> PagePlan:
     """Produce a page title, image-gen prompt, and factual snippets for the query.
 
@@ -351,6 +527,10 @@ async def plan_page(
     docs) rather than what the user actually clicked on (e.g. SAM 2's
     per-object tracker memory). `subject_context` comes from the click VLM
     and is treated as authoritative — the planner must not contradict it.
+
+    `trail` is what the reader has read on the way to this page, from the saved
+    lessons of the pages before it. `on_words` gets the words of a page that
+    explains once, before the rest of the plan is written.
     """
     # World Mode reframes the page from a labelled explainer into a PLACE: a
     # scene the reader has stepped into, or a closer cartographic sub-map.
@@ -375,29 +555,27 @@ async def plan_page(
         parent_title=parent_title,
         parent_query=parent_query,
         subject_context=subject_context,
+        trail=trail,
     )
-    from obs import span
+    explains = rmode in ("explainer", "first_page") and not label_free
+    schema = LESSON_SCHEMA if explains else PLAN_SCHEMA
 
-    text_model = _text_model(online=web_search)
-    response_sink: list[Any] = []
-    async with span("planner.plan_page", model=text_model, web_search=web_search) as ctx:
-        parsed = await _llm._complete_json(
-            model=text_model,
-            messages=[
-                _system_message(system),
-                {"role": "user", "content": user},
-            ],
-            schema=FIRST_PAGE_SCHEMA if rmode == "first_page" else PLAN_SCHEMA,
-            schema_name="page_plan",
-            temperature=0.7,
-            # 900 was sized for gemini-3-flash-preview; 3.7-flash pretty-prints
-            # past it (live 2026-08-26: finish_reason=length -> salvage -> the
-            # page title fell back to the raw query). Headroom is ~$0.001/plan.
-            max_tokens=1400,
-            extra_body=_web_plugin_extra(text_model, online=web_search) or None,
-            span_ctx=ctx,
-            response_sink=response_sink,
+    async def ask(*, online: bool) -> tuple[dict[str, Any], list[Any]]:
+        tell = on_words if explains else None
+        return await _ask_planner(
+            system,
+            user,
+            FIRST_PAGE_SCHEMA if rmode == "first_page" else schema,
+            # The reader waits for the words, and short words need no long thoughts.
+            "low" if explains else "",
+            _early_words(tell, style_anchor, last=online or not web_search) if tell else None,
+            online=online,
         )
+
+    # Most questions need no news. A web search costs ten seconds and more than the plan.
+    parsed, response_sink = await ask(online=web_search and not explains)
+    if web_search and explains and parsed.get("news") is True:
+        parsed, response_sink = await ask(online=True)
     page_title = str(parsed.get("page_title", query)).strip() or query
     prompt = str(parsed.get("prompt", query)).strip() or query
     facts_raw = parsed.get("facts", [])
@@ -407,12 +585,14 @@ async def plan_page(
         else []
     )
     sources = _extract_citations(response_sink[0]) if response_sink else []
+    place = rmode == "first_page" and parsed.get("place") is True
     return PagePlan(
         page_title=page_title,
         prompt=prompt,
         facts=facts,
         sources=sources,
-        place=rmode == "first_page" and parsed.get("place") is True,
+        place=place,
+        lesson=_lesson_from(parsed, style_anchor) if explains and not place else None,
     )
 
 

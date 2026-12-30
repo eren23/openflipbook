@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, RotateCw } from "lucide-react";
+import type { Lesson } from "@openflipbook/config";
 
 import TourButton from "@/components/tour-button";
 import { objectContainRect } from "@/lib/image-click";
@@ -26,6 +27,8 @@ export interface EmbedNode {
   context?: SpatialFrame["context"];
   click?: SpatialFrame["click"];
   relation?: SpatialFrame["relation"];
+  /** The words of a page that explains. */
+  text?: string | undefined;
 }
 
 interface ChildRow {
@@ -37,6 +40,7 @@ interface ChildRow {
   scene_view?: SpatialFrame["view"];
   transition_context?: SpatialFrame["context"];
   relation?: SpatialFrame["relation"];
+  lesson?: Lesson;
 }
 
 function frame(node: EmbedNode): SpatialFrame {
@@ -293,7 +297,7 @@ export default function EmbedViewer({
   };
 
   const enter = (c: ChildRow) => {
-    const target: EmbedNode = { id: c.id, title: c.page_title, imageUrl: c.image_url, parentId: current.id, imageKey: c.image_key, view: c.scene_view, context: c.transition_context, click: c.click_in_parent, relation: c.relation };
+    const target: EmbedNode = { id: c.id, title: c.page_title, imageUrl: c.image_url, parentId: current.id, imageKey: c.image_key, view: c.scene_view, context: c.transition_context, click: c.click_in_parent, relation: c.relation, text: c.lesson?.text };
     const commit = () => {
       setStack((s) => [...s, current]);
       setCurrent(target);
@@ -396,6 +400,7 @@ export default function EmbedViewer({
         />
       </div>
 
+      {current.text && <p className="mx-auto max-w-3xl text-pretty px-4 pt-3 text-center text-sm leading-relaxed sm:text-base">{current.text}</p>}
       <footer className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">
         <span className="truncate opacity-50">{footerReceipt}</span>
         <a href={continueUrl} target="_blank" rel="noopener"

@@ -18,6 +18,25 @@ import type {
 export type GenerateMode = "query" | "tap" | "edit" | "expand" | "ascend";
 export type SourceKind = "map" | "ground" | "interior";
 
+/** The words of a page that explains. The planner decides them once. The picture, the
+ *  text under it, the words to tap and the next page all use these. A page that has
+ *  them is a page of a book and not a place. */
+export interface Lesson {
+  /** Two or three sentences. */
+  text: string;
+  /** The only words in the picture. Each one opens the next page. */
+  labels: string[];
+  /** The look of the whole book. */
+  style: string;
+}
+
+/** A page that the reader has read on the way to a new one. */
+export interface TrailPage {
+  title: string;
+  text: string;
+  labels: string[];
+}
+
 export interface GenerateRequestBody {
   /** Only the web proxy can enable private evidence for the owner. */
   capture_evidence?: boolean;
@@ -62,6 +81,8 @@ export interface GenerateRequestBody {
   world_mode?: boolean;
   autonomy?: Autonomy;
   render_mode?: RenderMode;
+  /** Only the web server fills this, from the saved pages. */
+  trail?: TrailPage[];
   suppress_map_labels?: boolean;
   /** A typed prompt on a later page. Its level is not known, and the places of
    *  the page before are not part of it. */
@@ -239,6 +260,7 @@ export interface GenerateFinalEvent {
   prompt_author_model: string;
   session_id: string;
   final_prompt: string;
+  lesson?: Lesson;
   sources?: Citation[];
   image_op?: string;
   grounding?: GroundingSummary;
@@ -278,6 +300,8 @@ export interface GenerateStatusEvent {
   type: "status";
   stage: GenerateStage;
   page_title?: string;
+  /** With "generating_image": the reader gets the words before the picture. */
+  lesson?: Lesson;
   subject?: string;
   groundable?: boolean;
   confidence?: number;
@@ -295,6 +319,7 @@ export interface GenerateNeighborEvent {
   image_model: string;
   prompt_author_model: string;
   final_prompt: string;
+  lesson?: Lesson;
   session_id: string;
   index: number;
   total: number;

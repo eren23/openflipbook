@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { archiveHash, archiveList, archiveObject, invalidArchive, type WorldArchive } from "./world-import-archive";
 import { isSafeId } from "./ids";
+import { cleanLesson } from "./lesson";
 import { parsePlaceScene } from "./place-scene";
 import type { SceneDoc } from "./place-scene-store";
 import { validateConnections } from "./place-connections";
@@ -88,7 +89,7 @@ export async function prepareWorldImport(archive: WorldArchive, sid: string): Pr
       final_prompt: n.final_prompt == null ? null : string(n.final_prompt), created_at: date(n.created_at), geo_extracted_at: n.geo_extracted_at == null ? null : date(n.geo_extracted_at),
       scene_view: sceneView ? { ...sceneView, ...(sceneView.node_id ? { node_id: node(sceneView.node_id) } : {}) } : null,
       transition_context: transition ? { ...remapTransition(transition as never, nodeIds), source_image_key: imageKey(transition.source_image_key) } : null,
-      restored_from: { session_id: sourceSid, node_id: n.id, archive_sha256: archive.sha256 } });
+      lesson: cleanLesson(n.lesson), restored_from: { session_id: sourceSid, node_id: n.id, archive_sha256: archive.sha256 } });
   }
   const rawMap = json("world-map.json"), geos = archiveList(rawMap.entities, 10000).map(archiveObject);
   acyclic(geos);

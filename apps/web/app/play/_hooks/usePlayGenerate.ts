@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type {
   Citation,
@@ -7,6 +7,7 @@ import type {
   GenerateProgressEvent,
   GenerateStage,
   GenerateStatusEvent,
+  Lesson,
   SceneView,
 } from "@openflipbook/config";
 import type { MorphFx } from "@/hooks/useImageMorph";
@@ -42,6 +43,12 @@ interface LocalizeStatus {
   status: "running" | "failed";
 }
 
+/** The next page of a book while it is made: first an empty sheet, then its words. */
+export interface PendingSheet {
+  title: string | null;
+  lesson: Lesson | null;
+}
+
 export interface UsePlayGenerateOptions {
   abortRef: MutableRefObject<AbortController | null>;
   lastGenerateRef: MutableRefObject<ClientGenerateBody | null>;
@@ -65,6 +72,13 @@ export interface UsePlayGenerateOptions {
   setHistory: Dispatch<SetStateAction<HistoryState>>;
   setMorphFx: Dispatch<SetStateAction<MorphFx | null>>;
   setLocalizeStatus: Dispatch<SetStateAction<LocalizeStatus | null>>;
+  setPending: Dispatch<SetStateAction<PendingSheet | null>>;
+}
+
+/** The hook adds what it keeps between two orders. */
+interface GenerateOptions extends UsePlayGenerateOptions {
+  /** The number of the last page of a book, as soon as it is saved. */
+  savingRef: MutableRefObject<Promise<string | null>>;
 }
 
 const STAGE_TEXT: Partial<Record<GenerateStage, (title?: string) => string>> = {
@@ -118,6 +132,7 @@ function buildPersistedPage(
     ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
     sceneView: foldedSceneView ? { ...foldedSceneView, node_id: saved.id } : null,
     ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
+    ...(evt.lesson ? { lesson: evt.lesson } : {}),
     ...(body.mode === "tap" && body.click
       ? { clickInParent: { xPct: body.click.x_pct, yPct: body.click.y_pct } }
       : {}),
@@ -204,15 +219,7 @@ function applyCommittedPage(
         : prev,
     );
   }
-  opts.setHistory((prev) => {
-    const existingIdx = prev.items.findIndex((p) => p.nodeId === savedId);
-    const items =
-      existingIdx >= 0
-        ? prev.items.map((p, i) => (i === existingIdx ? persisted : p))
-        : [...prev.items, persisted];
-    const trail = [...prev.trail.slice(0, prev.trailIdx + 1), savedId];
-    return { items, trail, trailIdx: trail.length - 1 };
-  });
+  opts.setHistory((prev) => withPage(prev, persisted, savedId));
   window.history.replaceState({}, "", playNodeUrl(evt.session_id, savedId));
   void triggerExtraction({
     sessionId: evt.session_id,
@@ -245,6 +252,46 @@ export function keepFailedMark(
   return source?.viewVerdict && source.nodeId === body.current_node_id && isFailedCheckPage(source)
     ? { ...evt, view_verdict: source.viewVerdict }
     : evt;
+}
+
+/** An edited page of a book keeps its words. */
+function keepLesson(evt: GenerateEvent, body: ClientGenerateBody, source: Page | null): GenerateEvent {
+  const edited = evt.type === "final" && body.mode === "edit" && source?.nodeId === body.current_node_id;
+  return edited && source?.lesson ? { ...evt, lesson: source.lesson } : evt;
+}
+
+/** Put a saved page behind the pages that were read. */
+function withPage(prev: HistoryState, page: Page, id: string): HistoryState {
+  const known = prev.items.some((p) => p.nodeId === id);
+  const items = known ? prev.items.map((p) => (p.nodeId === id ? page : p)) : [...prev.items, page];
+  const trail = [...prev.trail.slice(0, prev.trailIdx + 1), id];
+  return { items, trail, trailIdx: trail.length - 1 };
+}
+
+/** A page that explains shows at once and is saved after that, also when the reader is already on the way to the next one. */
+function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string, opts: GenerateOptions): void {
+  const sources: Citation[] = Array.isArray(evt.sources) ? evt.sources : [];
+  emitFinalTelemetry(evt, body, traceId, opts);
+  opts.setProgressiveDraft(false);
+  const { nodeId: _none, ...unsaved } = buildPersistedPage({ id: "", image_url: "" }, evt, body, sources, null);
+  opts.setPage({ ...unsaved, nodeId: null });
+  opts.setPending(null);
+  opts.savingRef.current = persistNode(buildPersistPayload(evt, body, sources, null), traceId).then((saved) => {
+    if (!saved) {
+      opts.setError("This page is not saved. It stays here until you open another one.");
+      return null;
+    }
+    const page = buildPersistedPage(saved, evt, body, sources, null);
+    if (opts.pageRef.current?.imageDataUrl !== page.imageDataUrl) {
+      // The reader went back meanwhile. The page is in the book, and nobody is moved.
+      opts.setHistory((prev) => ({ ...prev, items: [...prev.items, page] }));
+      return saved.id;
+    }
+    opts.setPage(page);
+    opts.setHistory((prev) => withPage(prev, page, saved.id));
+    window.history.replaceState({}, "", playNodeUrl(evt.session_id, saved.id));
+    return saved.id;
+  });
 }
 
 async function handleFinalEvent(
@@ -416,6 +463,31 @@ function showDraft(
   }));
 }
 
+/** The words of a page come with a status event, long before its picture. */
+function showStatus(
+  evt: Extract<GenerateEvent, { type: "status" }>,
+  body: ClientGenerateBody,
+  strict: boolean,
+  traceId: string,
+  state: StreamRunState,
+  opts: GenerateOptions,
+): void {
+  hudEmit("sse:status", {
+    stage: evt.stage,
+    page_title: evt.page_title,
+    subject: evt.subject,
+    trace_id: traceId,
+    t: nowMs(),
+  });
+  const msg = formatStatusMessage(evt, body, strict);
+  if (msg) opts.setStatusMsg(msg);
+  if (evt.lesson) opts.setPending({ title: evt.page_title ?? null, lesson: evt.lesson });
+  if (evt.stage === "painting_place") {
+    state.planned = true;
+    state.lastTitle = evt.page_title ?? state.lastTitle;
+  }
+}
+
 async function processSseEvent(
   evt: GenerateEvent,
   body: ClientGenerateBody,
@@ -424,22 +496,10 @@ async function processSseEvent(
   signal: AbortSignal,
   spatialSource: SpatialFrame,
   state: StreamRunState,
-  opts: UsePlayGenerateOptions,
+  opts: GenerateOptions,
 ): Promise<void> {
   if (evt.type === "status") {
-    hudEmit("sse:status", {
-      stage: evt.stage,
-      page_title: evt.page_title,
-      subject: evt.subject,
-      trace_id: traceId,
-      t: nowMs(),
-    });
-    const msg = formatStatusMessage(evt, body, strict);
-    if (msg) opts.setStatusMsg(msg);
-    if (evt.stage === "painting_place") {
-      state.planned = true;
-      state.lastTitle = evt.page_title ?? state.lastTitle;
-    }
+    showStatus(evt, body, strict, traceId, state, opts);
     return;
   }
   if (evt.type === "progress") {
@@ -449,6 +509,10 @@ async function processSseEvent(
   if (evt.type === "final") {
     state.completed = true;
     state.lastTitle = evt.page_title;
+    if (evt.lesson) {
+      showLessonPage(evt, body, traceId, opts);
+      return;
+    }
     await handleFinalEvent(
       evt,
       body,
@@ -489,24 +553,42 @@ function prepareGenerateRequest(
   return { ac, traceId, strict, spatialSource };
 }
 
+/** A quick reader taps before the page is saved. The next page must know from which one it comes. */
+async function fromSavedPage(body: ClientGenerateBody, source: Page | null, opts: GenerateOptions): Promise<ClientGenerateBody> {
+  if (!source?.lesson || source.nodeId || body.mode === "query") return body;
+  const id = await opts.savingRef.current;
+  const saved = id ? { ...body, current_node_id: id } : body;
+  opts.lastGenerateRef.current = saved;
+  return saved;
+}
+
+/** A tap on a page of a book turns to an empty sheet at once. Whatever stops the order takes the sheet away:
+ *  the way back, an uploaded picture or the next order. */
+function turnToSheet(body: ClientGenerateBody, source: Page | null, signal: AbortSignal, opts: GenerateOptions): void {
+  signal.addEventListener("abort", () => opts.setPending(null));
+  if (source?.lesson && body.mode === "tap") opts.setPending({ title: body.prefetched_subject ?? null, lesson: null });
+}
+
 async function executeGenerateRequest(
-  body: ClientGenerateBody,
-  opts: UsePlayGenerateOptions,
+  asked: ClientGenerateBody,
+  opts: GenerateOptions,
 ): Promise<void> {
   const sourcePage = opts.pageRef.current;
-  const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(body, opts);
+  const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(asked, opts);
+  turnToSheet(asked, sourcePage, ac.signal, opts);
   const runState: StreamRunState = {
     completed: false,
     errorReported: false,
-    lastTitle: body.query,
+    lastTitle: asked.query,
     planned: false,
   };
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
+    const body = await fromSavedPage(asked, sourcePage, opts);
     const stream = await fetchGenerateStream(body, traceId, ac.signal);
     for await (const payload of sseData(stream)) {
       if (isStale()) return;
-      const evt = keepFailedMark(JSON.parse(payload) as GenerateEvent, body, sourcePage);
+      const evt = keepLesson(keepFailedMark(JSON.parse(payload) as GenerateEvent, body, sourcePage), body, sourcePage);
       await processSseEvent(
         evt,
         body,
@@ -530,6 +612,7 @@ async function executeGenerateRequest(
     if (isStale()) return;
     if (runState.planned) opts.setPage(sourcePage);
     reportGenerateFailure(err as Error, strict, runState.errorReported, traceId, opts);
+    opts.setPending(null);
   }
 }
 
@@ -553,7 +636,9 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
     setHistory,
     setMorphFx,
     setLocalizeStatus,
+    setPending,
   } = opts;
+  const savingRef = useRef<Promise<string | null>>(Promise.resolve(null));
 
   const generate = useCallback(
     (body: ClientGenerateBody) =>
@@ -576,6 +661,8 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
         setHistory,
         setMorphFx,
         setLocalizeStatus,
+        setPending,
+        savingRef,
       }),
     [
       abortRef,
@@ -596,6 +683,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
       setHistory,
       setMorphFx,
       setLocalizeStatus,
+      setPending,
     ],
   );
 

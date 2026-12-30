@@ -102,6 +102,20 @@ describe("EmbedViewer", () => {
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
+  it("shows the text of each page that explains", async () => {
+    stubChildren({ root: [{ ...CHILDREN[0], lesson: { text: "Steam pushes the disk.", labels: ["Disk"], style: "Ink" } }], kid1: [] });
+    await act(async () => {
+      render(<EmbedViewer sessionId="s1" initial={{ ...INITIAL, text: "Fire turns water into steam." }} continueUrl="/play?continue=s1" />);
+    });
+    fireEvent.load(screen.getByRole("img"));
+    expect(screen.getByText("Fire turns water into steam.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTitle("Enter The Tower"));
+    });
+    expect(screen.getByText("Steam pushes the disk.")).toBeTruthy();
+    expect(screen.queryByText("Fire turns water into steam.")).toBeNull();
+  });
+
   it("a tap on unexplored ground shows the continue hint at the tap point", async () => {
     stubChildren({ root: [] });
     await act(async () => {

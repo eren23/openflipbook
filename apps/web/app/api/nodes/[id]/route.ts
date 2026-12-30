@@ -43,6 +43,7 @@ export async function GET(_req: Request, { params }: Params) {
     aspect_ratio: row.aspect_ratio,
     click_in_parent: row.click_in_parent,
     sources: row.sources,
+    ...(row.lesson ? { lesson: row.lesson } : {}),
     geo_extracted: row.geo_extracted,
     descent_video_url: row.descent_video_url,
     created_at: row.created_at,

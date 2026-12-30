@@ -291,9 +291,23 @@ def _place_plan_reply(_ctx: _RouteCtx) -> str:
     return (Path(__file__).parents[1] / "city" / "reed-bank.json").read_text()
 
 
+def _words_reply(user: str) -> dict[str, Any]:
+    """The words of a page that explains, for a question and for a tap on such a page.
+    The labels tell which page of the book it is, so a test sees that the trail arrived."""
+    page = user.count("(labels: ") + 1
+    if page == 1 and not re.search(r"^Query: (?:how|why|what)\b", user, re.IGNORECASE | re.MULTILINE):
+        return {}
+    return {
+        "text": f"Mock text of page {page}. Fire heats the water, and the steam pushes the piston.",
+        "labels": [f"Part {page}.{n}" for n in (1, 2, 3)],
+        "style": _STYLE,
+    }
+
+
 def _plan_reply(ctx: _RouteCtx) -> str:
     return json.dumps(
         {
+            **_words_reply(ctx.user),
             "place": f"Query: {TOWN}\n" in f"{ctx.user}\n",
             "page_title": f"Mock page: {ctx.user.strip()[:48] or ctx.subject}",
             "prompt": (
