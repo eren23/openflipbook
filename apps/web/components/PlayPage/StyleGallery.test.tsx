@@ -13,6 +13,11 @@ describe("StyleGallery", () => {
     }
   });
 
+  it("shows a real picture in each style", () => {
+    const { container } = render(<StyleGallery onPick={() => {}} onSkip={() => {}} />);
+    expect([...container.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual(STYLE_PRESETS.map((p) => `/styles/${p.id}.webp`));
+  });
+
   it("fires onPick with the preset id when a tile is clicked", () => {
     const onPick = vi.fn();
     render(<StyleGallery onPick={onPick} onSkip={() => {}} />);

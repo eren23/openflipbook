@@ -30,6 +30,9 @@ function makeProps(over: Partial<Props> = {}): Props {
     setImageTier: vi.fn(),
     loopKnobs: { maxAttempts: 2, verify: true },
     setLoopKnobs: vi.fn(),
+    next: "tap",
+    settingsOpen: true,
+    setSettingsOpen: vi.fn(),
     sessionSpend: null,
     devModel: null,
     setDevModel: undefined,
@@ -94,6 +97,34 @@ describe("QueryToolbar", () => {
   it("keeps one line when the address of the page brought the text", () => {
     render(<QueryToolbar {...makeProps({ input: "a port with ships and cranes ".repeat(5) })} />);
     expect(screen.getByPlaceholderText(t.placeholder).className).not.toContain("basis-full");
+  });
+
+  it("keeps the switches behind one button, and the price in sight", () => {
+    const props = makeProps({ settingsOpen: false, next: "page", worldMode: true });
+    const { rerender } = render(<QueryToolbar {...props} />);
+    const settings = () => screen.getByRole("button", { name: t.settings });
+    const groups = () => screen.queryAllByRole("group").map((g) => g.getAttribute("aria-label"));
+    expect(groups()).toEqual([]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.04/tap");
+    expect(settings().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(settings());
+    expect(props.setSettingsOpen).toHaveBeenCalledWith(true);
+    rerender(<QueryToolbar {...props} settingsOpen />);
+    expect(groups()).toEqual(["Theme", "Image quality tier", "Speed / quality preset", "World Mode"]);
+    expect(document.getElementById(settings().getAttribute("aria-controls")!)).toBeTruthy();
+    fireEvent.click(settings());
+    expect(props.setSettingsOpen).toHaveBeenLastCalledWith(false);
+  });
+
+  it("is a big sheet before the first page, and names the price of a new page", () => {
+    const { rerender } = render(<QueryToolbar {...makeProps({ next: "query", big: true, settingsOpen: false })} />);
+    const sheet = () => screen.getByPlaceholderText(t.placeholder).closest("form")!.className;
+    expect(sheet()).toContain("ask-sheet");
+    expect(screen.getByRole("heading", { name: "What do you want to know?" })).toBeTruthy();
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.03–0.25 for a new page");
+    rerender(<QueryToolbar {...makeProps({ next: "page", settingsOpen: false })} />);
+    expect(sheet()).not.toContain("ask-sheet");
   });
 
   it("gates Go on non-blank input and busy", () => {

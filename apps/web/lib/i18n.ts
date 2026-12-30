@@ -11,6 +11,7 @@
 export type LocaleStrings = {
   placeholder: string;
   upload: string;
+  settings: string;
   go: string;
   generating: string;
   animateClip: string;
@@ -32,8 +33,9 @@ export type LocaleStrings = {
 };
 
 const en: LocaleStrings = {
-  placeholder: "Ask about anything, or upload a seed image…",
+  placeholder: "Ask anything, or describe a place…",
   upload: "⬆ Upload",
+  settings: "⚙ Settings",
   go: "Go",
   generating: "…",
   animateClip: "Animate (5s clip)",
@@ -57,8 +59,9 @@ const en: LocaleStrings = {
 const STRINGS: Record<string, Partial<LocaleStrings>> = {
   en,
   es: {
-    placeholder: "Pregunta cualquier cosa o sube una imagen base…",
+    placeholder: "Pregunta lo que quieras o describe un lugar…",
     upload: "⬆ Subir",
+    settings: "⚙ Ajustes",
     go: "Ir",
     animateClip: "Animar (5s)",
     descendClip: "Descender (5s)",
@@ -77,8 +80,9 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     themeDark: "oscuro",
   },
   fr: {
-    placeholder: "Posez une question ou déposez une image…",
+    placeholder: "Posez une question ou décrivez un lieu…",
     upload: "⬆ Importer",
+    settings: "⚙ Réglages",
     go: "Aller",
     animateClip: "Animer (5s)",
     descendClip: "Descendre (5s)",
@@ -97,8 +101,9 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     themeDark: "sombre",
   },
   de: {
-    placeholder: "Frag etwas oder lade ein Startbild hoch…",
+    placeholder: "Frag etwas oder beschreibe einen Ort…",
     upload: "⬆ Hochladen",
+    settings: "⚙ Einstellungen",
     go: "Los",
     animateClip: "Animieren (5s)",
     descendClip: "Abstieg (5s)",
@@ -117,8 +122,9 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     themeDark: "dunkel",
   },
   tr: {
-    placeholder: "Bir şey sor veya başlangıç görseli yükle…",
+    placeholder: "Bir şey sor veya bir yer anlat…",
     upload: "⬆ Yükle",
+    settings: "⚙ Ayarlar",
     go: "Git",
     animateClip: "Animasyon (5s)",
     descendClip: "İniş (5s)",
@@ -137,8 +143,9 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     themeDark: "koyu",
   },
   ja: {
-    placeholder: "質問するか、種となる画像をアップロード…",
+    placeholder: "質問するか、場所を説明してください…",
     upload: "⬆ アップロード",
+    settings: "⚙ 設定",
     go: "実行",
     animateClip: "アニメ化 (5s)",
     descendClip: "降下 (5s)",
@@ -157,8 +164,9 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     themeDark: "ダーク",
   },
   zh: {
-    placeholder: "提问，或上传一张种子图片…",
+    placeholder: "提问，或描述一个地方…",
     upload: "⬆ 上传",
+    settings: "⚙ 设置",
     go: "开始",
     animateClip: "动画 (5秒)",
     descendClip: "俯冲 (5秒)",
@@ -177,8 +185,9 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     themeDark: "暗",
   },
   ar: {
-    placeholder: "اسأل أي شيء أو ارفع صورة بداية…",
+    placeholder: "اسأل أي شيء أو صف مكانًا…",
     upload: "⬆ رفع",
+    settings: "⚙ الإعدادات",
     go: "ابدأ",
     animateClip: "تحريك (٥ث)",
     descendClip: "هبوط (٥ث)",

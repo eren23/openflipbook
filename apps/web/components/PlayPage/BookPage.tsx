@@ -10,6 +10,8 @@ interface Props {
   number: number;
   /** The next page is made: no word can be tapped. */
   busy?: boolean;
+  /** How to go on. Only the first page says it. */
+  hint?: string;
   onWord: (word: string) => void;
   /** A finger turns the page: to the right goes back, to the left goes on. */
   onBack?: (() => void) | undefined;
@@ -41,11 +43,36 @@ function useSwipe({ onBack, onForward }: Pick<Props, "onBack" | "onForward">) {
   };
 }
 
+/** What stands under the picture: the text, the words that open the next page, and the page number. */
+function Words({ lesson, number, busy, hint, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "onWord">) {
+  return (
+    <div className="mx-auto mt-5 max-w-2xl" aria-live="polite">
+      <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
+      <ul aria-label="Open one of these" className="mt-3 flex min-h-11 flex-wrap justify-center gap-x-5 gap-y-1">
+        {lesson?.labels.map((word) => (
+          <li key={word}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onWord(word)}
+              className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50"
+            >
+              {word}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {hint && lesson && number === 1 && <p className="mt-3 text-center text-sm opacity-70">{hint}</p>}
+      <p className="mt-4 text-center text-sm tabular-nums opacity-60">{number}</p>
+    </div>
+  );
+}
+
 /** A page of the book: title, picture, a short text, the words that open the next page, and the page number.
  *  A place has none of these and shows only its picture. */
-export function BookPage({ title, lesson, number, busy = false, onWord, onBack, onForward, empty = false, children }: Props) {
+export function BookPage({ title, onBack, onForward, empty = false, children, ...words }: Props) {
   const swipe = useSwipe({ onBack, onForward });
-  const sheet = lesson !== null || empty;
+  const sheet = words.lesson !== null || empty;
   return (
     <article {...(sheet ? swipe : {})} className={sheet ? "book-sheet px-4 pb-4 pt-6 sm:px-8 sm:pt-8" : "contents"}>
       {sheet && (
@@ -54,26 +81,7 @@ export function BookPage({ title, lesson, number, busy = false, onWord, onBack, 
         </h1>
       )}
       {children}
-      {sheet && (
-        <div className="mx-auto mt-5 max-w-2xl" aria-live="polite">
-          <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
-          <ul aria-label="Open one of these" className="mt-3 flex min-h-11 flex-wrap justify-center gap-x-5 gap-y-1">
-            {lesson?.labels.map((word) => (
-              <li key={word}>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onWord(word)}
-                  className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50"
-                >
-                  {word}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-4 text-center text-sm tabular-nums opacity-60">{number}</p>
-        </div>
-      )}
+      {sheet && <Words {...words} />}
     </article>
   );
 }

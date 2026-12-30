@@ -12,7 +12,7 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   page.on("request", (req) => {
     if (req.method() !== "POST") return;
     if (req.url().endsWith("/api/generate-page")) asked.push(req.postDataJSON());
-    if (req.url().includes("/api/world-map") || req.url().includes("/extract")) looked.push(req.url());
+    if (/world-map|extract|resolve-click|precompute-candidates/.test(req.url())) looked.push(req.url());
   });
   const title = page.getByRole("heading", { level: 1 });
   const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
@@ -30,12 +30,17 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(title).not.toHaveText(first!);
   expect(asked.at(-1)).toMatchObject({ mode: "tap", prefetched_subject: "Part 1.2" });
 
-  await clickAtImageFraction(page, 0.5, 0.55);
+  // The mouse rests on the drawing first, as a hand does. On a map this asks what is there.
+  await page.locator('img[alt^="Generated illustration"]').first().hover();
+  await page.waitForTimeout(800);
+  await clickAtImageFraction(page, 0.5, 0.5);
   await expect(words.first()).toHaveText("Part 3.1");
   await waitForStableImage(page);
   expect(asked.at(-1)!.click).toBeTruthy();
-  // It is a page of a book: nobody looks for places in it.
+  // It is a page of a book: nobody looks for places in it, and the writer gets the ring on the
+  // drawing, not a guess that was made for a map.
   expect(looked).toEqual([]);
+  expect(asked.at(-1)!.prefetched_subject).toBeUndefined();
 
   await page.getByRole("button", { name: "← back" }).click();
   await expect(words.first()).toHaveText("Part 2.1");

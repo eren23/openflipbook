@@ -114,7 +114,7 @@ export interface PersistedNodeResult {
   transition_context?: TransitionContextV1 | null;
 }
 
-export function readFileAsDataUrl(file: File): Promise<string> {
+export function readFileAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error ?? new Error("file read failed"));

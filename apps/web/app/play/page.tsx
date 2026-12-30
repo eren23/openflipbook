@@ -33,12 +33,14 @@ import { useLoopKnobs, wireFields } from "@/hooks/useSpeedPreset";
 import { useSharedSession } from "@/hooks/useSharedSession";
 import { useExpandBloom } from "@/hooks/useExpandBloom";
 import { usePersistedLocale } from "@/hooks/usePersistedLocale";
+import { usePersistedState } from "@/hooks/usePersistedState";
 import { usePersistedTheme } from "@/hooks/usePersistedTheme";
 import { useStyleAnchor } from "@/hooks/useStyleAnchor";
 import { useWorldMode } from "@/hooks/useWorldMode";
 import { useStyleGalleryDismissed } from "@/hooks/useStyleGalleryDismissed";
 import { useTraceEmitter } from "@/hooks/useTraceEmitter";
 import { QueryToolbar } from "@/components/PlayPage/QueryToolbar";
+import { ExamplePages } from "@/components/ExamplePages";
 import { StyleGallery } from "@/components/PlayPage/StyleGallery";
 import { FirstRunCoach } from "@/components/PlayPage/FirstRunCoach";
 import { TapHint } from "@/components/PlayPage/TapHint";
@@ -115,16 +117,16 @@ import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
 import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
 import { usePlayGenerate, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
 import { buildLessonTapBody } from "@/app/play/_lib/play-tap-body";
+import { openExample, startQuestion } from "@/app/play/_lib/start-question";
 import { usePlayImageInteractions } from "@/app/play/_hooks/usePlayImageInteractions";
 import { usePlayPrecompute } from "@/app/play/_hooks/usePlayPrecompute";
 import { typedQuery, usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUploadsAndEdits";
 import { usePlayWorldActions } from "@/app/play/_hooks/usePlayWorldActions";
 
+const isSettings = (v: unknown): v is "open" | "closed" => v === "open" || v === "closed";
+
 export default function PlayPage() {
-  const [input, setInput] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("q") ?? "";
-  });
+  const [input, setInput] = useState(() => (typeof window === "undefined" ? "" : startQuestion(window.location.search).question));
   // Coach visibility (the on-ramp): a `?coach=0|1` URL param or the build flag
   // win when set; otherwise the PRE hint shows ONCE for a genuine first-timer
   // (no prior `lastSession`, not dismissed) and stays out of a returning user's
@@ -163,8 +165,8 @@ export default function PlayPage() {
   // reads localStorage), so the coach must not render during SSR or it triggers
   // a hydration mismatch. Gate it on mount: server + first client render agree
   // (no coach), then the effect reveals it. It was never in the SSR HTML anyway.
-  const [coachMounted, setCoachMounted] = useState(false);
-  useEffect(() => setCoachMounted(true), []);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [failedCandidate, setFailedCandidate] = useState<string | null>(null);
@@ -547,6 +549,7 @@ export default function PlayPage() {
   const [videoTier, setVideoTier] = useVideoTier();
   const [outputLocale, setOutputLocale] = usePersistedLocale();
   const [theme, setTheme] = usePersistedTheme();
+  const [settings, setSettings] = usePersistedState("openflipbook.settings", "closed", isSettings);
   const t = getStrings(outputLocale);
 
   const [editMode, setEditMode] = useState(false);
@@ -1022,7 +1025,7 @@ export default function PlayPage() {
   usePlayPrecompute({
     phase,
     worldEnabled,
-    page,
+    page: page?.lesson ? null : page, // A page of a book has its own words.
     outputLocale,
     bucketKey,
     prefetchCacheRef,
@@ -1084,16 +1087,19 @@ export default function PlayPage() {
     setStrokeState,
   });
 
-  // Auto-submit if landed here with ?q=... in the URL (deeplinks from the landing page).
+  // The start page sends a question (?q=) or a finished page (?example=). The saved choices of the
+  // reader, such as the painter and the language, are there after the first render.
   const autoSubmittedRef = useRef(false);
   useEffect(() => {
-    if (autoSubmittedRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const q = params.get("q")?.trim();
-    if (!q) return;
+    if (!mounted || autoSubmittedRef.current) return;
+    const { question, example } = startQuestion(window.location.search);
+    if (!question) return;
     autoSubmittedRef.current = true;
-    void generate(typedQuery({ query: q, sessionId, page: null, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled: worldSwitch, worldDomLabels }));
-  }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldSwitch, worldDomLabels]);
+    void generate(
+      typedQuery({ query: question, sessionId, page: null, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled: worldSwitch, worldDomLabels }),
+      example && openExample(example, sessionId),
+    );
+  }, [mounted, generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldSwitch, worldDomLabels]);
 
   // The owner's way out of a failed check: lift the mark and save that on the page.
   const waiveCheck = useCallback(() => {
@@ -1145,6 +1151,9 @@ export default function PlayPage() {
 
   // A page that explains is a sheet of paper. Its tools lie below the paper.
   const onSheet = Boolean(page?.lesson || pending);
+  const beforeFirstPage = !page && !pending && phase !== "generating" && !resuming && !resumeError;
+  // A reader sees the book and nothing else. All tools come with Settings.
+  const quiet = settings === "closed" && (onSheet || beforeFirstPage);
   // On phones, wrapped controls must not cover the tappable map. With the World pill in the top-left
   // corner, stop short of it: full width, the first row ran under the pill and hid half its label
   // (1200px viewport, Wander over it by 40px).
@@ -1152,6 +1161,7 @@ export default function PlayPage() {
     <div role="toolbar" aria-label="Image tools" className={onSheet
       ? "flex flex-wrap items-center justify-center gap-2"
       : `relative z-10 flex flex-wrap items-center gap-2 border-t border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 sm:absolute sm:right-3 sm:top-3 ${worldEnabled ? "sm:max-w-[calc(100%-14rem)]" : "sm:max-w-[calc(100%-1.5rem)]"} sm:justify-end sm:border-0 sm:bg-transparent sm:p-0 sm:pointer-events-none [&>button]:pointer-events-auto [&>div]:pointer-events-auto`}>
+      {!quiet && <>
       {wanderNote && (
         <span className="flex items-center rounded-full bg-black/70 px-2.5 py-1 text-xs text-white/95">
           {wanderNote}
@@ -1235,6 +1245,7 @@ export default function PlayPage() {
         )}
       </button>
       {worldEnabled && <button type="button" aria-label="Inspect places" title="Inspect places" aria-pressed={inspectMode} disabled={phase === "generating"} onClick={() => { if (inspectorOpen) { closeInspector(); return; } setInspectMode(true); setInspectorOpen(true); setCodexOpen(false); }} className="grid h-8 w-8 shrink-0 place-items-center rounded bg-emerald-700 text-white disabled:opacity-50"><ScanSearch size={17} /></button>}
+      </>}
       <button
         type="button"
         onClick={() => {
@@ -1253,7 +1264,7 @@ export default function PlayPage() {
       >
         {editMode ? t.cancelEdit : t.edit}
       </button>
-      {clipStatus === "off" && (
+      {!quiet && clipStatus === "off" && (
         <div
           role="group"
           aria-label="Video quality tier"
@@ -1279,7 +1290,7 @@ export default function PlayPage() {
           ))}
         </div>
       )}
-      {clipStatus === "off" && (
+      {!quiet && clipStatus === "off" && (
         <input
           type="text"
           value={clipPrompt}
@@ -1345,7 +1356,7 @@ export default function PlayPage() {
               : <>⤵ {t.descendClip}</>}
           </button>
         )}
-      {clipStatus === "off" && page?.imageDataUrl && (
+      {!quiet && clipStatus === "off" && page?.imageDataUrl && (
         <button
           type="button"
           aria-pressed={lifeMode}
@@ -1382,7 +1393,10 @@ export default function PlayPage() {
         setImageTier={setImageTier}
         loopKnobs={loopKnobs}
         setLoopKnobs={setLoopKnobs}
-        explains={!!page?.lesson}
+        next={!page ? "query" : page.lesson ? "page" : "tap"}
+        big={beforeFirstPage}
+        settingsOpen={settings === "open"}
+        setSettingsOpen={(open) => setSettings(open ? "open" : "closed")}
         sessionSpend={sessionSpend}
         devModel={devModel}
         setDevModel={setDevModel}
@@ -1394,7 +1408,7 @@ export default function PlayPage() {
         setDomLabels={setWorldDomLabels}
       />
 
-      <div className="-mt-2 flex flex-wrap justify-end gap-2">
+      <div className={`-mt-2 flex gap-2 overflow-x-auto sm:flex-wrap sm:justify-end [&>*]:shrink-0 ${beforeFirstPage ? "order-first" : ""}`}>
         <a href="/" className="mr-auto flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Library size={15} />My Worlds</a>
         {createStudioEnabled() && page?.nodeId && <a href={`/create?node=${encodeURIComponent(page.nodeId)}`} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Aperture size={15} />Create &amp; film</a>}
         {(process.env.NEXT_PUBLIC_SKETCH_ENABLED === "1" || (process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_SKETCH_ENABLED !== "0")) && <a href={page?.nodeId ? `/sketch?source=${encodeURIComponent(page.nodeId)}` : "/sketch"} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Pencil size={15} />{page?.nodeId ? "Draw to Edit" : "Sketch"}</a>}
@@ -1535,7 +1549,7 @@ export default function PlayPage() {
             >
               ↗ atlas
             </a>
-            {cityExplorerEnabled() && creatorOwned && page?.nodeId && (
+            {cityExplorerEnabled() && creatorOwned && page?.nodeId && !page.lesson && (
               <a
                 href={exploreUrl(sessionId, page.nodeId)}
                 className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5"
@@ -1575,7 +1589,7 @@ export default function PlayPage() {
         </div>
       )}
 
-      {page?.imageDataUrl && <WaterfallHUD />}
+      {page?.imageDataUrl && !quiet && <WaterfallHUD />}
 
       {page?.imageDataUrl && viewMode === "map" ? (
         <WorldMap
@@ -1606,6 +1620,7 @@ export default function PlayPage() {
           empty={pending !== null}
           number={history.trailIdx + 1 + (page.nodeId ? 0 : 1) + (pending ? 1 : 0)}
           busy={phase === "generating"}
+          hint={t.tapHint}
           onWord={openWord}
           onBack={goBack}
           onForward={goForward}
@@ -2067,29 +2082,25 @@ export default function PlayPage() {
           }}
           onSkip={dismissStyleGallery}
         />
-      ) : (
+      ) : phase === "generating" ? (
         <div className="flex h-[60dvh] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--color-ink)]/30 text-center opacity-70">
-          {phase === "generating" ? (
-            <>
-              <p>{statusMsg ?? "Generating first page..."}</p>
-              <WaitingTime />
-            </>
-          ) : (
-            <>
-              <p>Type something above to begin.</p>
-              <p className="text-sm">
-                Or{" "}
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  upload an image
-                </button>{" "}
-                or drag one anywhere on this page.
-              </p>
-            </>
-          )}
+          <p>{statusMsg ?? "Generating first page..."}</p>
+          <WaitingTime />
+        </div>
+      ) : (
+        <div className="py-6 text-center">
+          <ExamplePages />
+          <p className="mt-6 text-sm opacity-70">
+            Or{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              upload an image
+            </button>{" "}
+            or drag one anywhere on this page.
+          </p>
         </div>
       )}
 
@@ -2165,7 +2176,8 @@ export default function PlayPage() {
       {/* Hide the coach while the Around tray is open — both are pinned to
           bottom-centre, so they'd overlap; mid-bloom the hint is noise anyway.
           It returns when the tray is closed. */}
-      {coachMounted &&
+      {mounted &&
+        !quiet &&
         !resuming &&
         !resumeError &&
         !helpOpen &&
@@ -2301,7 +2313,7 @@ export default function PlayPage() {
 
       {/* Both navigation overlays occupy the bottom edge; keep the active
           scrubber unobstructed, including its close button on narrow screens. */}
-      {viewMode !== "map" && !scrubberOpen && history.items.length >= 2 && (
+      {!quiet && viewMode !== "map" && !scrubberOpen && history.items.length >= 2 && (
         <SessionMinimap
           pages={history.items
             .filter((p): p is Page & { nodeId: string } => Boolean(p.nodeId))

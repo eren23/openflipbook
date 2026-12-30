@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent, type RefObject } from "react";
+import { useState, type ChangeEvent, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { Autonomy, ImageTier } from "@openflipbook/config";
 
 import { SUPPORTED_LOCALES, type SupportedLocale, type LocaleStrings } from "@/lib/i18n";
 import { THEMES, type Theme } from "@/hooks/usePersistedTheme";
 import type { LoopKnobs } from "@/hooks/useSpeedPreset";
-import { SpeedPreset } from "./SpeedPreset";
+import type { CostAction } from "@/lib/cost-estimate";
+import { CostChip, SpeedPreset } from "./SpeedPreset";
+import { WishBox } from "./WishBox";
 
 const TIERS: readonly ImageTier[] = ["fast", "balanced", "pro"] as const;
 
@@ -26,7 +28,12 @@ interface Props {
   setImageTier: (t: ImageTier) => void;
   loopKnobs: LoopKnobs;
   setLoopKnobs: (k: LoopKnobs) => void;
-  explains?: boolean | undefined;
+  /** What the reader does next. The price names it. */
+  next: CostAction;
+  /** There is no page yet: the box is a big sheet. */
+  big?: boolean;
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
   sessionSpend?: number | null | undefined;
   devModel?: string | null | undefined;
   setDevModel?: ((m: string | null) => void) | undefined;
@@ -38,32 +45,9 @@ interface Props {
   setDomLabels: (on: boolean) => void;
 }
 
-/** One line for a question. A tall box shows all of a long description. Enter presses Go. */
-function WishBox({ t, input, onInputChange, tall }: Pick<Props, "t" | "input" | "onInputChange"> & { tall: boolean }) {
-  return (
-    <textarea
-      autoFocus
-      rows={1}
-      className={`max-h-[40vh] min-w-[8rem] flex-1 resize-none bg-transparent outline-none placeholder:opacity-60 ${tall ? "basis-full [field-sizing:content]" : "overflow-hidden"}`}
-      placeholder={t.placeholder}
-      value={input}
-      onChange={(e) => onInputChange(e.target.value.replace(/\s*\n\s*/g, " "))}
-      onKeyDown={(e) => {
-        if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-        e.preventDefault();
-        e.currentTarget.form?.querySelector<HTMLButtonElement>("[type=submit]")?.click();
-      }}
-    />
-  );
-}
-
-export function QueryToolbar({
+/** All switches in one place: language, theme, picture quality, speed and World Mode. */
+function Settings({
   t,
-  input,
-  onInputChange,
-  onSubmit,
-  fileInputRef,
-  onFileInputChange,
   busy,
   outputLocale,
   setOutputLocale,
@@ -73,8 +57,7 @@ export function QueryToolbar({
   setImageTier,
   loopKnobs,
   setLoopKnobs,
-  explains,
-  sessionSpend,
+  next,
   devModel,
   setDevModel,
   worldMode,
@@ -83,27 +66,9 @@ export function QueryToolbar({
   setAutonomy,
   domLabels,
   setDomLabels,
-}: Props) {
-  const [sent, setSent] = useState(input); // the page below shows this text
+}: Props): ReactNode {
   return (
-    <>
-      <form
-        onSubmit={(e) => {
-          setSent(input);
-          onSubmit(e);
-        }}
-        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)]/80 px-4 py-2 shadow-sm sm:rounded-[3rem]"
-      >
-        <WishBox t={t} input={input} onInputChange={onInputChange} tall={input.length > 60 && input !== sent} />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={busy}
-          className="rounded-full border border-[var(--color-edge)] px-3 py-1 text-xs hover:bg-[var(--color-ink)]/5 disabled:opacity-40"
-          title="Upload an image as the starting page. Tap on it to explore regions."
-        >
-          {t.upload}
-        </button>
+    <div id="play-settings" className="flex basis-full flex-wrap items-center gap-2 border-t border-[var(--color-edge)] pb-1 pt-3">
         <select
           value={outputLocale}
           onChange={(e) => setOutputLocale(e.target.value as SupportedLocale)}
@@ -176,8 +141,7 @@ export function QueryToolbar({
           setImageTier={setImageTier}
           knobs={loopKnobs}
           setKnobs={setLoopKnobs}
-          explains={explains}
-          sessionSpend={sessionSpend}
+          next={next}
           devModel={devModel}
           setDevModel={setDevModel}
         />
@@ -239,13 +203,65 @@ export function QueryToolbar({
             </button>
           )}
         </div>
-        <button
-          type="submit"
-          disabled={busy || input.trim().length === 0}
-          className="rounded-full bg-[var(--color-ink)] px-4 py-1 text-[var(--color-canvas)] disabled:opacity-40"
-        >
-          {busy ? t.generating : t.go}
-        </button>
+    </div>
+  );
+}
+
+const QUIET_BUTTON = "rounded-full border border-[var(--color-edge)] px-3 py-1 text-xs hover:bg-[var(--color-ink)]/5 disabled:opacity-40";
+
+export function QueryToolbar(props: Props) {
+  const { t, input, onInputChange, onSubmit, fileInputRef, onFileInputChange, busy, imageTier, loopKnobs, next, big = false, settingsOpen, setSettingsOpen, sessionSpend } = props;
+  const [sent, setSent] = useState(input); // the page below shows this text
+  return (
+    <>
+      <form
+        onSubmit={(e) => {
+          setSent(input);
+          onSubmit(e);
+        }}
+        className={big
+          ? "ask-sheet paper"
+          : "flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)]/80 px-4 py-2 shadow-sm sm:rounded-[2rem]"}
+      >
+        {big && <h1>What do you want to know?</h1>}
+        <WishBox
+          autoFocus
+          rows={big ? 2 : 1}
+          placeholder={t.placeholder}
+          value={input}
+          onChange={(e) => onInputChange(e.target.value.replace(/\s*\n\s*/g, " "))}
+          tall={big || (input.length > 60 && input !== sent)}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <span className="price text-xs"><CostChip imageTier={imageTier} knobs={loopKnobs} next={next} sessionSpend={sessionSpend} /></span>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={busy}
+            className={QUIET_BUTTON}
+            title="Upload an image as the starting page. Tap on it to explore regions."
+          >
+            {t.upload}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(!settingsOpen)}
+            aria-expanded={settingsOpen}
+            aria-controls="play-settings"
+            className={QUIET_BUTTON}
+            title="Language, theme, picture quality, speed and World Mode. It stays open until you close it."
+          >
+            {t.settings}
+          </button>
+          <button
+            type="submit"
+            disabled={busy || input.trim().length === 0}
+            className="rounded-full bg-[var(--color-ink)] px-4 py-1 text-[var(--color-canvas)] disabled:opacity-40"
+          >
+            {busy ? t.generating : t.go}
+          </button>
+        </div>
+        {settingsOpen && <Settings {...props} />}
       </form>
 
       <input

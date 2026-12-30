@@ -80,6 +80,9 @@ export const STYLE_PRESETS: readonly StylePreset[] = [
   },
 ];
 
+/** The same lighthouse, painted in this style. */
+export const stylePicture = (style: StylePreset): string => `/styles/${style.id}.webp`;
+
 export const PRESET_ANCHOR_PREFIX = "preset:";
 
 export function getStylePreset(id: string): StylePreset | undefined {

@@ -83,6 +83,9 @@ interface GenerateOptions extends UsePlayGenerateOptions {
   savingRef: MutableRefObject<Promise<string | null>>;
 }
 
+/** A page that needs no order: an example from the start page. Null: it is not there, order it. */
+export type MadePage = Promise<GenerateFinalEvent | null> | undefined;
+
 const STAGE_TEXT: Partial<Record<GenerateStage, (title?: string) => string>> = {
   planning: () => "Planning page…",
   planning_place: (title = "your place") => `Planning "${title}" from above: land, streets and buildings. This takes about 90 seconds…`,
@@ -594,9 +597,27 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   });
 }
 
+/** A page that is made already comes at once. All other pages are ordered. */
+async function* pageEvents(
+  body: ClientGenerateBody,
+  made: MadePage,
+  traceId: string,
+  signal: AbortSignal,
+): AsyncGenerator<GenerateEvent> {
+  const page = await made;
+  if (page) {
+    yield page;
+    return;
+  }
+  for await (const payload of sseData(await fetchGenerateStream(body, traceId, signal))) {
+    yield JSON.parse(payload) as GenerateEvent;
+  }
+}
+
 async function executeGenerateRequest(
   asked: ClientGenerateBody,
   opts: GenerateOptions,
+  made: MadePage,
 ): Promise<void> {
   const sourcePage = opts.pageRef.current;
   const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(asked, opts);
@@ -611,10 +632,9 @@ async function executeGenerateRequest(
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
     const body = await fromSavedPage(asked, sourcePage, opts);
-    const stream = await fetchGenerateStream(body, traceId, ac.signal);
-    for await (const payload of sseData(stream)) {
+    for await (const sent of pageEvents(body, made, traceId, ac.signal)) {
       if (isStale()) return;
-      const evt = keepLesson(keepFailedMark(JSON.parse(payload) as GenerateEvent, body, sourcePage), body, sourcePage);
+      const evt = keepLesson(keepFailedMark(sent, body, sourcePage), body, sourcePage);
       await processSseEvent(
         evt,
         body,
@@ -667,7 +687,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
   const savingRef = useRef<Promise<string | null>>(Promise.resolve(null));
 
   const generate = useCallback(
-    (body: ClientGenerateBody) =>
+    (body: ClientGenerateBody, made?: MadePage) =>
       executeGenerateRequest(body, {
         abortRef,
         lastGenerateRef,
@@ -689,7 +709,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
         setLocalizeStatus,
         setPending,
         savingRef,
-      }),
+      }, made),
     [
       abortRef,
       lastGenerateRef,

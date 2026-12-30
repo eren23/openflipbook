@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { GenerateFinalEvent } from "@openflipbook/config";
 import type { Page } from "@/lib/session-pages";
 import type { ClientGenerateBody } from "@/app/play/_lib/play-helpers";
 
@@ -59,7 +60,8 @@ function reader(page: Page | null) {
   } as unknown as UsePlayGenerateOptions;
   const { result } = renderHook(() => usePlayGenerate(options));
   const stop = () => (options.abortRef.current as AbortController | null)?.abort();
-  return { log, ref, stop, history: () => history, ask: (body: ClientGenerateBody) => act(() => result.current.generate(body)) };
+  const ask = (body: ClientGenerateBody, made?: Promise<GenerateFinalEvent | null>) => act(() => result.current.generate(body, made));
+  return { log, ref, stop, history: () => history, ask };
 }
 
 beforeEach(() => {
@@ -103,6 +105,27 @@ it("takes the sheet away when something else stops the order", async () => {
   r.stop();
   await asked;
   expect(r.log.at(-1)).toBe("sheet gone");
+  expect(r.ref.current).toBe(old);
+});
+
+it("orders nothing when the page is made already: it shows it, and it saves it in this book", async () => {
+  const saved = vi.fn(async (_body: Record<string, unknown>) => ({ id: "new", image_key: "k" }));
+  world.save = saved;
+  const r = reader(old);
+  await r.ask(tap, Promise.resolve(final as GenerateFinalEvent));
+  expect(world.sent).toEqual([]);
+  expect(r.ref.current).toMatchObject({ lesson, parentId: "old", nodeId: "new" });
+  expect(saved.mock.calls[0]![0]).toMatchObject({ lesson, parent_id: "old", page_title: "Inside the Piston" });
+  // It was not made after all: the order goes out.
+  await r.ask({ ...tap, current_node_id: "new" }, Promise.resolve(null));
+  expect(world.sent).toHaveLength(1);
+});
+
+it("says so when a page that should be there cannot be opened, and orders nothing", async () => {
+  const r = reader(old);
+  await r.ask(tap, Promise.reject(new Error("Could not open this example.")));
+  expect(world.sent).toEqual([]);
+  expect(r.log).toContain("error: Could not open this example.");
   expect(r.ref.current).toBe(old);
 });
 
