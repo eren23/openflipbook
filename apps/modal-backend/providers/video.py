@@ -90,12 +90,14 @@ def descent_arguments(
 
 def loop_prompt(text: str) -> str:
     """A page of a book moves. `text` is what the page explains. Measured on two pages: the
-    letters stay as they are, and only the explained parts move."""
+    letters stay as they are, and only the explained parts move. The text can name things that
+    the drawing does not have. Without "add nothing", the model invents them."""
     return (
         "The drawing on this page comes alive as a short loop. The camera is locked and does "
-        f"not move. Show this happening: {text} Only the parts that work move, steadily. The "
-        "paper, the background, the lines and the words stay exactly as they are. At the end "
-        "the picture is the same as at the start."
+        f"not move. Show this happening: {text} Use only what is drawn here and add nothing. "
+        "Only the parts that work move, steadily, and nothing passes through a solid part. The "
+        "paper, the background, the lines, the arrows and the words stay exactly as they are. "
+        "At the end the picture is the same as at the start."
     )
 
 
