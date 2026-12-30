@@ -365,6 +365,7 @@ class Export:
                     "kind": "stone",
                     "wide": round(b["wide"], 1),
                     "line": r1(b["line"]),
+                    **({"metal": True, "color": hexa(b["color"])} if b.get("metal") else {}),
                     **self.bridge_color(b["name"]),
                 }
                 for b in self.spans

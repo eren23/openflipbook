@@ -92,6 +92,22 @@ def test_water_and_bridges_look_as_the_plan_says(place):
     assert "water:" not in pictures.wish(old)
 
 
+@pytest.mark.parametrize(
+    ("look", "metal"),
+    (
+        ("arched brass", True),
+        ("an old iron footbridge with two lamps", True),
+        ("a bridge of gilded steel", True),
+        ("a stone bridge with brass lamps", False),
+        ("stone bridge, copper roofs beside it", False),
+        ("grey stone with lamps of bronze", False),
+    ),
+)
+def test_a_bridge_of_metal_says_so(look, metal):
+    got = built(bridges=[{**b, "look": look, "color": "#c9a23e"} for b in PLAN["bridges"]])
+    assert bool(got.bridges[0].get("metal")) is metal
+
+
 def test_all_that_people_built_lies_inside_the_picture(place):
     """Also the tops of the highest towers. A painter squeezes into the picture what the drawing cuts off."""
     q = np.concatenate([t.q for t in place.things if t.kind not in ("woods", "green")])
