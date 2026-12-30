@@ -332,6 +332,18 @@ def test_the_outline_of_a_thing_does_not_lie_on_the_wall_behind_it(ask):
     assert much[198] == 0 and much[201] == much[100] == 255
 
 
+def test_the_paint_ends_softly_beside_a_bare_wall_and_not_below_the_sky(ask):
+    """A wall with paint beside a wall without it showed a hard line."""
+    look = plate.load(ask())
+    lost = np.zeros((H, W), bool)
+    lost[:250, 500:] = True
+    much = plate.paint(look, plate.Checked(1, 1, 0, look.fixed, lost))[..., 2].astype(int)
+    row = much[170]
+    assert row[505] == 0 and row[470] == 255 and 0 < row[492] < 255
+    assert (np.diff(row[470:505]) <= 0).all() and np.abs(np.diff(row[470:505])).max() < 50
+    assert much[96, 100] == 255, "the sky is no wall"
+
+
 def test_the_paint_gets_the_light_of_the_city():
     rng = np.random.default_rng(2)
     a = np.kron(rng.uniform(60, 180, (8, 8, 3)), np.ones((32, 32, 1)))

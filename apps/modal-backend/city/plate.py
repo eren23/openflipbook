@@ -21,6 +21,7 @@ import httpx
 import numpy as np
 import shapely
 from PIL import Image
+from scipy import ndimage as nd
 
 from city import drafted, keep
 from city.materials import color_name
@@ -33,6 +34,7 @@ STILL, WELL, MENDED = 0.95, 0.85, 0.15  # what a good picture has. See Checked
 WALL, HIDDEN, GEM, SKY = 255, 32, 96, 64  # the marks of the page in the blue of depth.png
 GRAY, SIDE, LEAST = (212, 212, 212), 1024, 3000  # an example: ground, longest side, least pixels
 EXAMPLES = 3
+FADE = 15  # pixels: so wide is the soft border of paint beside a wall without it
 TEXT = (
     "Image 1 is a plain 3D view of a place in a painted fantasy city, seen by a person who stands there. {others} "
     "Paint image 1 as a finished picture by the artist of the example: the same fine dark ink outlines, hand-painted stone, clear colours and light. "
@@ -254,7 +256,12 @@ def picture(look: Look, painted: np.ndarray, got: Checked) -> np.ndarray:
 
 def paint(look: Look, got: Checked) -> np.ndarray:
     """The numbers for the walls: the distances of the page, and how much of the paint counts. A small place that was taken back counts too, or the wall would show a spot in another light."""
-    much = keep.clean(look.fixed & ~got.lost) * look.mark(WALL, HIDDEN) * ~keep.behind(look.near)
+    wall = look.mark(WALL, HIDDEN)
+    much = keep.clean(look.fixed & ~got.lost)
+    bare = wall & (much == 0) & ~(look.fixed & ~got.lost)  # not the rim that clean leaves
+    if bare.any():  # not toward the sky: there the paint ends with the wall
+        much *= np.clip(nd.distance_transform_edt(~bare) / FADE, 0, 1)
+    much *= wall * ~keep.behind(look.near)
     return np.dstack([look.depth[..., :2], np.round(much * 255).astype(np.uint8)])
 
 
