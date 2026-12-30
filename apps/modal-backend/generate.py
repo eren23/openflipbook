@@ -588,6 +588,29 @@ def _label_tokens(s: str) -> list[str]:
     return [t for t in _normalize_label(s).split() if t not in _LABEL_STOP_WORDS]
 
 
+def _name_score(subj_norm: str, subj_set: set[str], name: str) -> int:
+    """2 for the same name, 1 when one name holds all words of the other, else 0."""
+    name_norm = _normalize_label(name)
+    name_set = set(_label_tokens(name))
+    if not name_norm or not name_set:
+        return 0
+    if name_norm == subj_norm:
+        return 2
+    # Either direction: a subject "patrician's palace and its gardens" contains
+    # the label; a clipped subject "the river" is contained by "The River Ankh".
+    return 1 if name_set <= subj_set or subj_set <= name_set else 0
+
+
+def _place_score(subj_norm: str, subj_set: set[str], entity: dict) -> int:
+    """The best score over the name and the aliases of a place. Others score 0."""
+    if str(entity.get("kind") or "") != "place":
+        return 0
+    names = [str(entity.get("name") or "")] + [
+        str(a) for a in (entity.get("aliases") or [])
+    ]
+    return max(_name_score(subj_norm, subj_set, name) for name in names)
+
+
 def _match_world_entity(
     entities: list[WorldContextEntity], subject: str | None
 ) -> dict | None:
@@ -606,30 +629,10 @@ def _match_world_entity(
     best_score = 0
     for e in entities:
         d = e.model_dump()
-        if str(d.get("kind") or "") != "place":
-            continue
-        names = [str(d.get("name") or "")] + [
-            str(a) for a in (d.get("aliases") or [])
-        ]
-        for name in names:
-            name_norm = _normalize_label(name)
-            name_tokens = _label_tokens(name)
-            if not name_norm or not name_tokens:
-                continue
-            if name_norm == subj_norm:
-                score = 2
-            else:
-                # Either direction: a subject "patrician's palace and its
-                # gardens" contains the label; a clipped subject "the river"
-                # is contained by "The River Ankh".
-                name_set = set(name_tokens)
-                contained = all(t in subj_set for t in name_tokens) or all(
-                    t in name_set for t in subj_tokens
-                )
-                score = 1 if contained else 0
-            if score > best_score:
-                best_score = score
-                best = d
+        score = _place_score(subj_norm, subj_set, d)
+        if score > best_score:
+            best_score = score
+            best = d
         if best_score == 2:
             break
     return best
