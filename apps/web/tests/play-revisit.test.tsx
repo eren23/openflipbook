@@ -28,7 +28,7 @@ async function click(items: Page[], options: { on?: Page; at?: number; enter?: s
   const known: Partial<UsePlayImageInteractionsOptions> = {
     page: options.on ?? map, phase: "ready", sessionId: "world", worldEnabled: true, worldAutonomy: "auto",
     history: { items, trail: [], trailIdx: 0 }, geoEntities: [place("tower", 50), place("inn", 56), door], worldEntities: [seen],
-    geoBounds: { x: 0, y: 0, w: 100, h: 60 }, loopWire: {}, selectFromMap: open, generate: pay,
+    geoBounds: { x: 0, y: 0, w: 100, h: 60 }, loopWire: {}, selectFromMap: open, openSpot: () => false, generate: pay,
     placeIntentRef: { current: options.enter ? { id: options.enter, newView: false } : null },
     prefetchCacheRef: { current: new Map() }, prefetchInflightRef: { current: new Map() }, prefetchPerPageCountRef: { current: new Map() },
   };

@@ -1599,7 +1599,7 @@ export default function PlayPage() {
           <span className="whitespace-nowrap opacity-60">
             step {history.trailIdx + 1} of {history.trail.length}
             {history.items.length > history.trail.length
-              ? ` · ${history.items.length} pages explored`
+              ? ` · ${history.items.length} pages in all`
               : ""}
             {shared.viewers !== null && shared.viewers > 1 && (
               <span title="people viewing this session right now">
