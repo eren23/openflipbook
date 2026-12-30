@@ -16,12 +16,14 @@ CREAM, DARK, WOOD, STONE = (234, 215, 173), (40, 34, 30), (120, 78, 48), (176, 1
 W, H = 4.0, 5.0  # the planned door
 
 
-def shown(x: np.ndarray, y: np.ndarray, rise: float, wood: tuple = WOOD) -> np.ndarray:
+def shown(
+    x: np.ndarray, y: np.ndarray, rise: float, wood: tuple = WOOD, w: float = W, h: float = H
+) -> np.ndarray:
     """A wall with a door, a line of the pen around it, and its bow. x: from the middle of the door, y: up from its foot."""
     art = np.full((*x.shape, 3), CREAM, np.float32)
     for more, color in ((0.18, DARK), (0.0, wood)):
-        r = W / 2 + more
-        top = H + more + rise * np.sqrt(np.clip(1 - (x / r) ** 2, 0, 1))
+        r = w / 2 + more
+        top = h + more + rise * np.sqrt(np.clip(1 - (x / r) ** 2, 0, 1))
         art[(np.abs(x) < r) & (y < top)] = color
     return art
 
@@ -67,11 +69,11 @@ def test_what_hides_a_door_is_no_bow():
     assert bows.rise(np.full_like(art, CREAM), x, y, W, H) == 0
 
 
-def hall(*more: dict) -> dict:
+def hall(*more: dict, door: tuple = (W, 0.5, H)) -> dict:
     part = {"at": [0, 0], "up": 0, "turn": 0, "color": "#ead7ad"}
     parts = [
         {**part, "form": "box", "size": [18, 10, 12]},
-        {**part, "form": "door", "at": [0, -5], "size": [W, 0.5, H], "color": "#784e30"},
+        {**part, "form": "door", "at": [0, -5], "size": door, "color": "#784e30"},
     ]
     return {"turn": 0, "look": "", "parts": [*parts, *more]}
 
@@ -80,13 +82,13 @@ def dressed_with(mark: dict, rise: float) -> tuple:
     b = kit.walled(forms.whole(mark), mark["parts"])
     big = larger(camera(FAR), K)
     ground = Ground((-60, -60), 60.0, np.zeros((3, 3)), np.zeros((120, 120, 3), np.uint8), 1.0)
-    drawing = draw(big, ground, b.q, b.colors)
+    drawing, face = draw(big, ground, b.q, b.colors), dressed.shows(big, ground, b.q, b.colors)
     x, y, z = np.moveaxis(drawing.at, -1, 0)
     front = (drawing.face >= 0) & (np.abs(z - 5) < 0.6) & (y < 11.9)
-    art = np.where(front[..., None], shown(x, y, rise), drawing.picture).astype(np.float32)
-    got = dressed.dress(
-        camera(FAR), b.q, b.colors, b, drawing.face, art, doors=bows.doors(mark["parts"], 0.0)
-    )
+    w, _, h = mark["parts"][1]["size"]
+    art = np.where(front[..., None], shown(x, y, rise, w=w, h=h), drawing.picture)
+    doors = bows.doors(mark["parts"], 0.0)
+    got = dressed.dress(camera(FAR), b.q, b.colors, b, face, art.astype(np.float32), doors=doors)
     j, data = unpack(got.glb)
     at, node = j["meshes"][0]["primitives"][0]["attributes"], j["nodes"][0]
     p = accessor(j, data, at["POSITION"])[:, :3] * node["scale"] + node["translation"]
@@ -110,6 +112,11 @@ def test_a_painted_bow_stands_above_the_door_and_leaves_its_opening_free():
     assert (normals(more)[:, 2] > -0.1).all()  # nobody sees the back of a face
     color = kind[kind[:, 0] == wild.FRAME][0, 1:]
     assert np.allclose(color, np.multiply(CREAM, 1.08).clip(0, 255), atol=22)
+
+
+def test_the_iron_bands_of_a_door_hide_nothing_from_the_painter():
+    """They are thinner than the pen of a painter. But they took a third of this small door, and it lost its round top."""
+    assert len(dressed_with(hall(door=(3.2, 0.5, 4.2)), 1.1)[1])
 
 
 def test_a_flat_door_and_a_door_in_an_arch_of_the_plan_stay_as_they_are():
