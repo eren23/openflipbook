@@ -58,6 +58,21 @@ def test_no_battlements_stand_below_a_roof():
     assert len(q) == len(body)
 
 
+@pytest.mark.parametrize("turn", (0, 90))
+def test_a_wing_with_a_small_turret_keeps_its_battlements(turn):
+    wing = {**part("box", [16, 8, 10]), "turn": turn}
+    at = (0, 6) if turn else (6, 0)
+    turret = part("cylinder", [4, 4, 6], at, up=10)
+    body = built("a wing with battlements", wing, turret)
+    q = body.q[body.part == 0]
+    teeth = q[q[..., 1].max(1) > 10.05].mean(1)
+    plan = teeth[:, [0, 2]] * (1, -1)
+    assert len(teeth) and (np.abs(plan - at).max(1) > 1.5).all()  # none inside the turret
+    assert (np.hypot(*plan.T) > 3).all() and len(teeth) > 40
+    half = built("battlements", wing, part("box", [12, 8, 3], up=10))
+    assert half.q[half.part == 0][..., 1].max() == pytest.approx(10)
+
+
 def test_broken_battlements_are_a_ring_of_stumps_and_no_needles():
     """A plan has no form for them, so it takes needles. The painter draws an open ring."""
     rim = part("cylinder", [14, 14, 3], up=64)
