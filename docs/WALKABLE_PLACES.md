@@ -32,6 +32,10 @@ The place shows the picture first. Click a building to land in front of it, or s
 | R | Record what you see. Press it again to stop. The browser saves a video file with sound. This is free |
 | H | Hide or show the list of keys |
 
+In a place that you typed, the special buildings follow the words of the plan and the painting. They have real windows
+that light up in the evening, and round tops on their doors where the painter shows them. A tower with battlements has
+teeth, a market has open stalls with goods, and a golden statue shines. A lamp is a lantern, and a forge has a fire.
+
 To go into a building, walk up to its door. Each house has rooms. Behind the door of a special building is a hall that
 fits it, for example a throne room in a castle or millstones in a mill. People work and eat there during the day.
 

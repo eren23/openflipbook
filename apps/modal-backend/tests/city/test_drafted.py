@@ -13,7 +13,7 @@ from PIL import Image
 from shapely.geometry import LineString, Point, Polygon
 
 import city
-from city import drafted, drawn, forms, mock, pictures, wild
+from city import crafts, drafted, drawn, forms, mock, pictures, wild
 from city.areas import AREAS
 from city.build import feet, plot
 from city.fit import accessor, load, unpack
@@ -258,7 +258,9 @@ def test_a_landmark_wears_the_painting(folder):
     names = [t["name"] for t in json.loads((folder / "plan.json").read_text())["things"]]
     want = np.array(STONE) / sum(STONE)
     for m in json.loads((folder / "marks.json").read_text()):
-        color = load(m["model"])[2] + 1
+        j, data = unpack(Path(m["model"]).read_bytes())
+        kind = accessor(j, data, j["meshes"][0]["primitives"][0]["attributes"]["_KIND"])[:, 0]
+        color = load(m["model"])[2][kind != wild.METAL] + 1  # nobody paints the iron of its door
         away = np.abs(color / color.sum(1, keepdims=True) - want).max(1)
         if names[m["i"]] == "Leven Castle":
             assert np.quantile(away, 0.95) < 0.05
@@ -274,7 +276,7 @@ def test_the_lantern_of_a_tower_shines(folder, walk, place):
     kind, p = (accessor(j, data, at[k]) for k in ("_KIND", "POSITION"))
     kind = kind[:, 0]
     lit = kind == wild.LIGHT
-    assert set(kind) == {0, wild.LIGHT, wild.WOOD}
+    assert set(kind) == {0, wild.LIGHT, wild.WOOD, wild.METAL}
     assert 0.5 < p[lit, 1].min() < p[lit, 1].max() < p[~lit, 1].max()
     lamps = {m["name"]: m["lamps"] for m in walk["models"] if "lamps" in m}
     assert lamps.keys() == {"Lantern Tower"}
@@ -288,6 +290,7 @@ def test_each_wall_knows_the_usual_color_of_its_part(folder, place):
     for i, m in enumerate(place.marks):
         want = np.full((sum(n == i), 3), STONE) if m["name"] == "Leven Castle" else colors[n == i]
         walls = np.abs(drawn.normals(q[n == i])[:, 1]) < 0.45
+        walls &= (colors[n == i] != crafts.IRON).any(1)
         j, data = unpack((folder / f"slim/m{i}.glb").read_bytes())
         got = accessor(j, data, j["meshes"][0]["primitives"][0]["attributes"]["_KIND"])[:, 1:]
         share = got[: 4 * len(want) : 4][walls] / np.maximum(want[walls], 8)

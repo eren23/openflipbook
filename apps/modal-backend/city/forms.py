@@ -105,6 +105,16 @@ def frame(w: float) -> float:
     return min(0.35, 0.14 * w)
 
 
+def _bands(wide: float, deep: float, high: float) -> list[Faces]:
+    """The iron bands on a shut door. The page has the same ones on the leaves of an open door (city.js)."""
+    n = 2 if wide > 1.6 else 1  # leaves
+    at = [(i + 0.5) * wide / n - wide / 2 for i in range(n)]
+    rows = (0.3, high - 0.52) if high > 1.4 else ()
+    return [
+        turned(box(wide / n - 0.1, deep, y, y + 0.14, crafts.IRON), 0, x) for x in at for y in rows
+    ]
+
+
 def _door(w: float, d: float, h: float, color: tuple) -> Faces:
     """The leaf of a door between two posts, under a beam. One half of it lies in the wall."""
     post, dark = frame(w), tuple(0.6 * v for v in color)
@@ -115,6 +125,7 @@ def _door(w: float, d: float, h: float, color: tuple) -> Faces:
         box(inner, d, h - post, h, dark),
         faces([under], dark, (0, h, 0)),
         *(turned(box(post, d, 0, h, dark), 0, s * (w - post) / 2) for s in (-1, 1)),
+        *_bands(inner, 0.4 * d + 0.03, h - post),
     )
 
 
@@ -181,9 +192,10 @@ def whole(mark: dict) -> Body:
         got.append((one, c))
         part.append(np.full(len(q), n))
         if p["form"] in crafts.FORMS:
-            on.append(crafts.surface(p, c, rgb(p["color"])))
+            looks = crafts.surface(p, c, rgb(p["color"]))
         else:
-            on.append(np.full(len(q), wild.surface(p, mark["parts"])))
+            looks = np.full(len(q), wild.surface(p, mark["parts"]))
+        on.append(np.where((c == crafts.IRON).all(1), wild.METAL, looks))
     q, c = join(*got)
     return Body(_turn(q, float(mark["turn"])), c, np.concatenate(part), np.concatenate(on))
 

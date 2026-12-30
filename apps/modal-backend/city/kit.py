@@ -383,6 +383,26 @@ def mounted(parts: list[dict]) -> list[dict]:
     return [q for p in parts if (q := mount(p, parts, sides))]
 
 
+def lit(parts: list[dict]) -> list[dict]:
+    """In a plan a lamp can float beside a wall. In the walk it hangs on this wall. One with something below it stays there."""
+    sides = walls(parts)
+
+    def hung(p: dict) -> dict:
+        half = p["size"][1] / 2
+        on = any(abs(top(b) - p["up"]) < 0.6 and within(b, p["at"]) for b in parts if b is not p)
+        if p["form"] != "lamp" or p["up"] < 1 or on:
+            return p
+        near = [w for w in sides + _rounds(p, parts) if _takes(w, p, parts, REACH + half)]
+        wall = min(near, key=lambda w: abs(off(p, w)[0]), default=None)
+        return (
+            p
+            if wall is None
+            else {**p, "at": (p["at"] - (off(p, wall)[0] - half) * wall.out).tolist()}
+        )
+
+    return [hung(p) for p in parts]
+
+
 # ---- the shapes of the page
 class Look(NamedTuple):
     """How a part looks: its own surface, the other one (the top of a block, the wall below a gable), and the block under it."""

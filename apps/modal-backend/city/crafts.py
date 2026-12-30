@@ -18,10 +18,13 @@ STALL = re.compile(r"\b(stalls?|booths?|market|bazaar)\b")
 FENCE = re.compile(r"\b(fences?|fenced|railings?|paddock|corral)\b")
 TEETH = re.compile(r"battlement|crenel|merlon")
 THATCH = re.compile(r"thatch|straw|reed")
+LANTERN = re.compile(r"\b(lamps?|lanterns?)\b")
 METAL = re.compile(r"\b(brass|bronze|copper|gold|golden|gilded|gilt)\b")
 LOW = 2.8  # meters: under such a low roof nobody lives
 FLUSH = 0.6  # meters: a roof that is hardly wider than its walls has no eaves in the plan
 SMALL = ("flag", "figure", "lamp", "beast", "door")  # these stand on a flat top and leave it flat
+IRON = (46, 45, 48)  # a face with this color is metal (forms.whole)
+COAL = (52, 40, 34)
 GOODS = (
     *((176, 62, 46), (214, 146, 52), (126, 148, 66), (226, 196, 112)),
     *((150, 96, 58), (204, 200, 190), (112, 76, 118)),
@@ -147,6 +150,43 @@ def fence(w: float, d: float, h: float, color: tuple) -> Faces:
     return turned(join(*posts, *rails), 0 if w >= d else 90)
 
 
+# ---- a light
+def lantern(w: float, d: float, h: float, color: tuple) -> Faces:
+    """Glass with a light in it, between a foot and a cap of iron, and a bar at each of its eight corners."""
+    foot, top = min(0.12 * h, 0.25 * w), h - min(0.26 * h, 0.5 * w)
+    bar, a = float(np.clip(0.07 * w, 0.04, 0.2)), np.arange(8) * math.pi / 4
+    bars = [
+        turned(
+            box(bar / w, bar / d, foot, top, IRON),
+            math.degrees(t),
+            0.4 * math.sin(t),
+            0.4 * math.cos(t),
+        )
+        for t in a
+    ]
+    q, c = join(
+        wild._turned([(0, 0), (0.5, 0), (0.42, foot), (0, foot)], 8, IRON),
+        wild._turned([(0, foot), (0.37, foot), (0.4, top), (0, top)], 8, color),
+        wild._turned([(0, top), (0.5, top), (0.14, h - 0.06 * w), (0.05, h), (0, h)], 8, IRON),
+        *bars,
+    )
+    return q * (w, 1, d), c
+
+
+def fire(w: float, d: float, h: float, color: tuple) -> Faces:
+    """Tongues of flame over a heap of dark wood. The tallest one stands in the middle."""
+    dice, out = wild._dice(w, d, h), []
+    for i in range(8):
+        a, far = 2.4 * i, 0.0 if i == 0 else float(dice.uniform(0.16, 0.3))
+        r, top = (0.2, h) if i == 0 else (0.13, h * float(dice.uniform(0.4, 0.75)))
+        line = [(0, 0), (0.8 * r, 0), (r, 0.3 * top), (0.45 * r, 0.7 * top), (0, top)]
+        q, c = wild._turned(line, 6, color)
+        out.append((np.add(q, (far * math.sin(a), 0, far * math.cos(a))), c))
+    heap = [(0, 0), (0.5, 0), (0.4, 0.14 * h), (0, 0.2 * h)]
+    q, c = join(wild._turned(heap, 9, COAL), *out)
+    return q * (w, 1, d), c
+
+
 # ---- roofs
 def _eaves(x: float, z: float, h: float, thick: float, color: tuple) -> Faces:
     """A thick roof with its ridge along x. x, z: half of the walls below it. It reaches over them, and its edge hangs a little lower than their top."""
@@ -197,15 +237,34 @@ def pediment(w: float, d: float, h: float, color: tuple) -> Faces:
 
 FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     f.__name__: f
-    for f in (keep, turret, stumps, stall, tent, cloth, fence, eaves, thatch, pediment)
+    for f in (
+        keep,
+        turret,
+        stumps,
+        stall,
+        tent,
+        cloth,
+        fence,
+        lantern,
+        fire,
+        eaves,
+        thatch,
+        pediment,
+    )
 }
-SURFACE = {"tent": wild.PLAIN, "cloth": wild.PLAIN, "fence": wild.WOOD}
+SURFACE = {
+    "tent": wild.PLAIN,
+    "cloth": wild.PLAIN,
+    "fence": wild.WOOD,
+    "lantern": wild.LIGHT,
+}
 
 
 def surface(part: dict, colors: np.ndarray, own: tuple) -> np.ndarray:
-    """What each face looks like up close (wild.py). The goods of a stall are no wood."""
-    if part["form"] == "stall":
-        return np.where((colors == own).all(1), wild.WOOD, wild.PLAIN)
+    """What each face looks like up close (wild.py). The goods of a stall are no wood, and the wood of a fire has no light."""
+    if part["form"] in ("stall", "fire"):
+        kind = wild.WOOD if part["form"] == "stall" else wild.LIGHT
+        return np.where((colors == own).all(1), kind, wild.PLAIN)
     return np.full(len(colors), SURFACE.get(part["form"], 0))
 
 
@@ -291,6 +350,12 @@ def _roofed(p: dict, parts: list[dict], look: str) -> dict | None:
     return {"form": "thatch" if THATCH.search(look) else "eaves"}
 
 
+def _lit(p: dict, _: list[dict], look: str) -> dict | None:
+    if p["form"] != "lamp":
+        return None
+    return {"form": "lantern" if p["up"] > 0.3 or LANTERN.search(look) else "fire"}
+
+
 def _cast(p: dict, _: list[dict], look: str) -> dict | None:
     """A statue or a ball of metal. The words name the metal, and a stone lion beside a golden one is gray."""
     if p["form"] not in ("ball", "beast", "figure") or not METAL.search(look):
@@ -302,5 +367,5 @@ def _cast(p: dict, _: list[dict], look: str) -> dict | None:
 def grown(mark: dict) -> list[dict]:
     """The parts of a landmark as they are built. Each one keeps its number."""
     parts, look = mark["parts"], mark["look"].lower()
-    rules = _market, _railed, _armed, _roofed, _cast
+    rules = _market, _railed, _armed, _roofed, _lit, _cast
     return [{**p, **next((q for r in rules if (q := r(p, parts, look))), {})} for p in parts]

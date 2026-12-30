@@ -94,9 +94,9 @@ def test_the_page_gets_each_door_at_its_place_in_the_world():
     assert 2 < door["w"] < 3 and 3 < door["high"] < 4, "the leaf without its frame"
 
 
-def test_a_door_is_made_of_wood():
+def test_a_door_is_made_of_wood_with_iron_bands():
     body = forms.whole({"turn": 0, "parts": entrances.hung([HALL, ARCH])})
-    assert set(body.on[body.part == 2]) == {wild.WOOD}
+    assert set(body.on[body.part == 2]) == {wild.WOOD, wild.METAL}
     assert body.q[body.part == 2][..., 2].max() > 10, "it stands out from the wall"
 
 

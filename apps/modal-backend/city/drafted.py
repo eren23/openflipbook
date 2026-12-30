@@ -320,7 +320,8 @@ class Drafted(Build):
             self.models, self.place.marks, self.place.things, strict=False
         ):
             body = mark["body"]
-            lamps = [thing.q[body.part == n] for n in np.unique(body.part[body.on == wild.LIGHT])]
+            light = body.on == wild.LIGHT
+            lamps = [thing.q[light & (body.part == n)] for n in np.unique(body.part[light])]
             if lamps:
                 model["lamps"] = [q.mean((0, 1)).round(1).tolist() for q in lamps]
             if doors := entrances.of(mark):
