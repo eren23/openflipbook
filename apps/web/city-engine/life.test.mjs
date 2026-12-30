@@ -52,6 +52,17 @@ const wet = (x, z) => city.water.reduce((on, q) => on !== inside(q, x, z), false
   );
 const onBridge = (x, z) => bridges.some(([, , wide, l]) => l.some((p, i) => i && near(x, z, ...l[i - 1], ...p)[0] < wide / 2 + 0.3));
 
+test("nobody shares a name with somebody else, and a family shares its last one", () => {
+  const few = { first: ["Ada", "Bram", "Cora", "Dov", "Edda"], last: ["Ash", "Barrow", "Candler", "Dray", "Eel", "Fallow"] };
+  for (const table of [city.life, { names: few }]) {
+    const A = life(city, homes, { table }),
+      all = A.people.map((p) => A.called(p)),
+      last = (p) => A.called(p).split(" ").pop();
+    assert.equal(new Set(all).size, all.length);
+    for (const p of A.people.filter((p) => p.home.house)) assert.equal(last(p), last(A.people.find((o) => o.home.house === p.home.house)));
+  }
+});
+
 test("people in a hot, dry land wear long robes and a cloth on the head", () => {
   const share = (scene, k) => {
     const A = life({ ...city, scene }, homes, { table: city.life }),

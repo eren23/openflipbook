@@ -1056,13 +1056,22 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
         rows: [ROW[a.legs ?? "go"], ROW[a.right ?? "go"], ROW[a.left ?? "go"], ROW.go],
       };
     })()); // who rides on a cart or a boat
-  const called = (p) =>
-    (p.name ??= (() => {
-      const r = dice(p.id * 3.1, 8, 74),
-        h = p.home.house,
-        f = dice(h?.x ?? p.id, h?.z ?? 1, 75);
-      return r.pick(names.first) + " " + f.pick(names.last);
-    })());
+  const taken = new Set(),
+    firsts = [...new Set([...names.first, ...NAMES.first])];
+  function baptize(p) {
+    // a family shares its last name. Nobody has the full name of somebody else, so a town with few names of its own also uses the names of nobody in particular
+    const h = p.home.house,
+      last = " " + dice(h?.x ?? p.id, h?.z ?? 1, 75).pick(names.last),
+      at = firsts.indexOf(dice(p.id * 3.1, 8, 74).pick(names.first)),
+      free = firsts.findIndex((_, i) => !taken.has(firsts[(at + i) % firsts.length] + last));
+    p.name = firsts[(at + Math.max(free, 0)) % firsts.length] + last;
+    taken.add(p.name);
+  }
+  const called = (p) => {
+    if (!taken.size) people.forEach(baptize); // all at once, so nobody's name depends on who was asked first
+    if (!p.name) baptize(p);
+    return p.name;
+  };
   const says = (p, T) => {
     const s = state(p, T),
       q = s.e.q,
