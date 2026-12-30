@@ -11,7 +11,7 @@ from city.small import Faces, box, faces, join, turned
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
-LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG = 1, 2, 3, 4, 5, 6
+LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG, GLASS, FRAME = 1, 2, 3, 4, 5, 6, 7, 8
 SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT}
 SURFACE |= dict.fromkeys(("door", "trunk", "wheel", "sails"), WOOD)
 
