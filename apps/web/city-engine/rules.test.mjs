@@ -402,4 +402,14 @@ test("a door of a 3D model opens into the block behind it", () => {
     own = places({ ...city, models: [hut] }, L, up).filter((e) => e.halls && e.name === "White Horn");
   assert.equal(own.length, 1, "a building that the page draws has its hall itself");
   assert.ok(!own[0].body && own[0].halls[0].solid.length === 1, "and its wall opens");
+  const drawn = (bare) => {
+    const M = mesher(),
+      y = L.height(x, z); // a door without steps
+    places({ ...city, models: [{ ...model, doors: [{ ...door, y, bare }] }] }, L).find((e) => e.body).draw(M);
+    const top = M.peak() - y;
+    return { faces: M.faces, top, K: M.take().K };
+  };
+  assert.ok(!drawn(false).K.some((k, i) => i % 4 === 0 && k > 15), "a model of the builder has its own door");
+  assert.ok(drawn(true).K.some((k, i) => i % 4 === 0 && k > 15), "the page draws a shut door where the model has none");
+  assert.ok(Math.abs(drawn(true).top - 3.3) < 0.1, "with a frame around it");
 });

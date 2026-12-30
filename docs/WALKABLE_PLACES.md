@@ -126,8 +126,9 @@ Play keeps your picture. The page that you walk in shows the new one, and **Fly 
 - The app knows only one picture. The backs of the buildings are invented once, during the build, and then saved.
 - The ground is flat, except for terraces, mountains and hills with buildings. Cliffs at a coast stay low.
 - The builder reads the height of a mountain from its outline. A flat hill becomes too high.
-- A special building has a hall only where the plan or the parts of the building have a door. The 3D model of a picture
-  service has no doors.
+- On an uploaded map, the 3D models of the large buildings come without doors. The builder looks for the best place: a
+  flat wall, a street before it, and space for a room behind it. The page draws the door there. An open pavilion or a
+  very small tower gets none.
 - A small building that the page makes from parts has simple shapes. If the parts do not agree with the outline in the
   picture, the builder keeps the 3D model.
 - Most houses come from a small set of parts. The builder takes their position, size, colors and kind of roof from the
