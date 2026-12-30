@@ -34,6 +34,8 @@ const IMAGE_PRICE: Record<ImageTier, number> = {
 // A typed text paints a new picture: a map or scene, or a page that explains.
 const FRESH_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.0675 }; // seedream v5 pro
 const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.03 }; // gpt-image-2.6 flare
+// The next page: its painter also looks at the last page.
+const NEXT_PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.035 };
 // flux-pro/v1/fill $0.05/MP ≈ $0.10 per mask edit at 16:9.
 const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
@@ -50,7 +52,7 @@ const EDIT_VLM_FIRST = 5; // polish + 2 judges + 2 extraction
 const EDIT_VLM_RETRY = 2; // 2 more judges per extra attempt
 const EDIT_VLM_UNJUDGED = 3; // polish + 2 extraction
 const QUERY_VLM = 4; // plan + extract + detect + view
-const PAGE_VLM = 2; // click + plan
+const PAGE_VLM = 2; // one plan that sees the last page costs two short calls
 
 /** Projected dollar range for one action under the bundle. The fresh `query`
  * path is never looped. Its range goes from a page that explains to a planned place. */
@@ -61,7 +63,7 @@ export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
   const image = IMAGE_PRICE[bundle.tier];
   switch (action) {
     case "page":
-      return point(PAGE_PRICE[bundle.tier] + PAGE_VLM * VLM_CALL);
+      return point(NEXT_PAGE_PRICE[bundle.tier] + PAGE_VLM * VLM_CALL);
     case "query": {
       const place = bundle.tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
       return {

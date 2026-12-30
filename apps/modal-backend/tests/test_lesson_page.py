@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import sys
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from PIL import Image
 
 sys.modules.setdefault("modal", MagicMock())
 
@@ -104,6 +107,69 @@ async def test_a_tapped_word_needs_no_picture_and_no_look_at_it(monkeypatch: pyt
     look.assert_not_awaited()
     assert "Query: Piston" in _asked(ask)
     assert events[-1]["type"] == "final"
+
+
+def _picture(color: str, width: int = 1536, height: int = 864) -> str:
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(out, "JPEG")
+    return image_mod.encode_data_url(out.getvalue())
+
+
+def _color_and_size(data_url: str) -> tuple[str, tuple[int, int]]:
+    picture = Image.open(io.BytesIO(base64.b64decode(data_url.split(",")[1]))).convert("RGB")
+    pixel = picture.getpixel((5, 5))
+    assert isinstance(pixel, tuple)
+    return "red" if pixel[0] > 200 else "blue", picture.size
+
+
+SEEN = {"same": "An upright brass tank with blue water", "view": "Its lower corner, very close"}
+BOOK = TAP | {
+    "world_mode": False, "trail": READ, "condition_image_urls": [_picture("blue")], "condition_roles": ["page"],
+}
+
+
+async def test_the_next_page_shows_the_same_thing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writer looks at the last page and says how the thing is drawn there. The painter gets the page too."""
+    events, prompt, ask = await _page(monkeypatch, ANSWER | SEEN, **BOOK, prefetched_subject="Boiler")
+    words, picture = ask.await_args.kwargs["messages"][-1]["content"]
+    assert 'the thing with the label "Boiler"' in words["text"] and "Query: Boiler" in words["text"]
+    small = ("blue", (768, 432))  # a small picture is read faster and shows the same
+    assert _color_and_size(picture["image_url"]["url"]) == small
+    order = image_mod.generate_image.await_args.kwargs  # type: ignore[attr-defined]
+    assert [_color_and_size(url) for url in order["reference_urls"]] == [small]
+    assert SEEN["same"] in order["reference_note"] and SEEN["view"] in order["reference_note"]
+    assert SEEN["same"] not in prompt  # a painter that takes no picture gets the order without the note
+    assert SEEN["same"] not in json.dumps(events[-1]["lesson"])
+
+
+async def test_a_tap_in_the_picture_is_read_by_the_writer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writer sees the marked page itself, so nobody has to look at the tap before."""
+    look = AsyncMock()
+    monkeypatch.setattr(llm_mod, "click_to_subject", look)
+    tap = {"click": {"x_pct": 0.2, "y_pct": 0.4}, "image": _picture("red")}
+    events, _, ask = await _page(monkeypatch, ANSWER | SEEN, **BOOK, **tap, click_hint="why is it blue?")
+    look.assert_not_awaited()
+    words, picture = ask.await_args.kwargs["messages"][-1]["content"]
+    assert "the thing in the red ring — why is it blue?" in words["text"] and "tapped:" in words["text"]
+    assert _color_and_size(picture["image_url"]["url"]) == ("red", (768, 432))
+    order = image_mod.generate_image.await_args.kwargs  # type: ignore[attr-defined]
+    assert [_color_and_size(url)[0] for url in order["reference_urls"]] == ["blue"]  # without the ring
+    assert events[-1]["page_title"] == ANSWER["page_title"]
+
+
+async def test_a_last_page_without_a_picture_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    more = BOOK | {"condition_image_urls": None, "condition_roles": None}
+    _, _, ask = await _page(monkeypatch, ANSWER, **more, prefetched_subject="Boiler")
+    assert isinstance(ask.await_args.kwargs["messages"][-1]["content"], str)
+    order = image_mod.generate_image.await_args.kwargs  # type: ignore[attr-defined]
+    assert not order["reference_urls"] and not order["reference_note"]
+
+
+async def test_a_page_of_a_book_without_words_is_not_painted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader keeps the last page and pays for no picture of "the thing in the red ring"."""
+    with pytest.raises(AssertionError, match="got no words"):
+        await _page(monkeypatch, {}, **BOOK, prefetched_subject="Boiler")
+    image_mod.generate_image.assert_not_awaited()  # type: ignore[attr-defined]
 
 
 async def test_no_quick_draft_is_ordered_for_a_page_with_words(monkeypatch: pytest.MonkeyPatch) -> None:

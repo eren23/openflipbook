@@ -46,6 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -82,14 +83,52 @@ describe("useSharedSession", () => {
   });
 
   it("surfaces another viewer's node as incoming, and clearIncoming resets it", () => {
+    vi.useFakeTimers();
     stubFetch();
     const { result } = renderHook(() =>
       useSharedSession("s1", new Set<string>(["mine"])),
     );
     const node = { id: "theirs", parent_id: null, title: "Their page" };
     act(() => feed().emit({ type: "node_added", node }));
+    act(() => vi.advanceTimersByTime(2_000));
     expect(result.current.incoming).toEqual(node);
     act(() => result.current.clearIncoming());
+    expect(result.current.incoming).toBeNull();
+  });
+
+  it("stays quiet about a page of this tab when the feed is faster than the save", () => {
+    vi.useFakeTimers();
+    stubFetch();
+    const seen: Array<string | null> = [];
+    const { rerender } = renderHook(
+      ({ ids }) => {
+        const shared = useSharedSession("s1", ids);
+        seen.push(shared.incoming?.id ?? null);
+        return shared;
+      },
+      { initialProps: { ids: new Set<string>() } },
+    );
+    const node = { id: "mine", parent_id: null, title: "Mine" };
+    act(() => feed().emit({ type: "node_added", node }));
+    act(() => vi.advanceTimersByTime(400));
+    // Now the answer of the save arrives, and the tab knows the id.
+    rerender({ ids: new Set<string>(["mine"]) });
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(seen.filter(Boolean)).toEqual([]);
+  });
+
+  it("takes the note back when a slow save names the page as this tab's own", () => {
+    vi.useFakeTimers();
+    stubFetch();
+    const { result, rerender } = renderHook(
+      ({ ids }) => useSharedSession("s1", ids),
+      { initialProps: { ids: new Set<string>() } },
+    );
+    const node = { id: "mine", parent_id: null, title: "Mine" };
+    act(() => feed().emit({ type: "node_added", node }));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(result.current.incoming).toEqual(node);
+    rerender({ ids: new Set<string>(["mine"]) });
     expect(result.current.incoming).toBeNull();
   });
 

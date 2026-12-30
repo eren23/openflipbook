@@ -28,9 +28,9 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(high).toBeCloseTo(0.31, 2);
   });
 
-  it("a page that explains costs one picture and two short calls, with or without checks", () => {
+  it("the next page of a book costs one picture and two short calls, with or without checks", () => {
     const { low, high } = projectCost(BALANCED, "page");
-    expect(low).toBeCloseTo(0.033, 3);
+    expect(low).toBeCloseTo(0.038, 3);
     expect(high).toBe(low);
     expect(projectCost({ ...BALANCED, verify: false }, "page")).toEqual({ low, high });
     expect(projectCost(FAST, "page").low).toBeCloseTo(0.042, 3);

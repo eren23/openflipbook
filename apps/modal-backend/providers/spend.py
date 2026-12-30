@@ -37,6 +37,7 @@ _IMAGE_PRICES: tuple[tuple[str, float], ...] = (
     ("openai/gpt-image", 0.17),
     # Billed by token: six real pages at 1536 x 864, medium quality (2026-12-30).
     ("openai/gpt-image-2.6/flare", 0.03),
+    ("openai/gpt-image-2.6/flare/edit", 0.035),  # with the last page as a small reference
     # The edit model a walk paints its keyframes with -- research 34's one
     # camera-holding pick. Unpriced it fell to the 0.15 default, which is more
     # than four times what fal bills and trips a session cap four times early.

@@ -8,6 +8,10 @@ export interface IncomingNode {
   title: string;
 }
 
+/** The feed is often faster than the answer of this tab's own save. The note
+ * waits this long, so that the tab can learn which page is its own. */
+const NOTE_DELAY_MS = 1_500;
+
 export interface SharedSessionState {
   /** Live viewer count (this tab included); null until the feed says hello. */
   viewers: number | null;
@@ -40,6 +44,7 @@ export function useSharedSession(
     }
     const viewerId = viewerIdRef.current;
     let stopped = false;
+    let note = 0;
 
     const beat = () => {
       void fetch(`/api/session/${encodeURIComponent(sessionId)}/presence`, {
@@ -72,7 +77,11 @@ export function useSharedSession(
           return;
         }
         if (evt.type === "node_added") {
-          if (!knownRef.current.has(evt.node.id)) setIncoming(evt.node);
+          const { node } = evt;
+          window.clearTimeout(note);
+          note = window.setTimeout(() => {
+            if (!knownRef.current.has(node.id)) setIncoming(node);
+          }, NOTE_DELAY_MS);
           return;
         }
         if (typeof evt.viewers === "number") setViewers(evt.viewers);
@@ -86,6 +95,7 @@ export function useSharedSession(
 
     return () => {
       stopped = true;
+      window.clearTimeout(note);
       window.clearInterval(beatTimer);
       es.close();
     };
@@ -93,7 +103,8 @@ export function useSharedSession(
 
   return {
     viewers,
-    incoming,
+    // A slow save can name the page as this tab's own after the note came up.
+    incoming: incoming && !knownNodeIds.has(incoming.id) ? incoming : null,
     clearIncoming: () => setIncoming(null),
   };
 }
