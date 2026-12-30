@@ -96,7 +96,7 @@ import { childrenOf, frameForView } from "@/lib/world-geometry";
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
 import { LOOP_PRICE } from "@/lib/cost-estimate";
 import { wordAt, wordPage } from "@/lib/lesson-words";
-import { isFailedCheckPage, withOutdated, type Page } from "@/lib/session-pages";
+import { branchIds, isFailedCheckPage, withOutdated, withoutPages, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
@@ -1006,8 +1006,6 @@ export default function PlayPage() {
       setQuickbarOpen(false);
       setContextMenu(null);
       setCodexOpen(false);
-      setInspectorOpen(false);
-      setInspectMode(false);
       setPlaceChoice(null);
     },
     anyOverlayOpen:
@@ -2325,35 +2323,16 @@ export default function PlayPage() {
             if (!page?.nodeId) return;
             const targetId = page.nodeId;
             setHistory((prev) => {
-              const subtree = new Set<string>();
-              const queue = [targetId];
-              while (queue.length) {
-                const id = queue.shift()!;
-                if (subtree.has(id)) continue;
-                subtree.add(id);
-                for (const item of prev.items) {
-                  if (item.parentId === id && item.nodeId)
-                    queue.push(item.nodeId);
-                }
-              }
-              const removeCount = subtree.size;
+              const subtree = branchIds(prev.items, targetId);
               if (
-                removeCount > 1 &&
+                subtree.size > 1 &&
                 !window.confirm(
-                  `Remove this branch and ${removeCount - 1} child page(s) from history? Persisted pages stay on disk.`
+                  `Remove this branch and ${subtree.size - 1} child page(s) from history? Persisted pages stay on disk.`
                 )
               ) {
                 return prev;
               }
-              const items = prev.items.filter(
-                (p) => !p.nodeId || !subtree.has(p.nodeId)
-              );
-              const trail = prev.trail.filter((id) => !subtree.has(id));
-              return {
-                items,
-                trail,
-                trailIdx: trail.length - 1,
-              };
+              return withoutPages(prev, subtree);
             });
           }}
           onToggleBeacons={() => {
