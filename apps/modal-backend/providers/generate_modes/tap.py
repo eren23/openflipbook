@@ -1515,7 +1515,7 @@ async def _stream_fresh_with_draft(
         image_provider.generate_image(
             prompt=main_prompt,
             aspect_ratio=body.aspect_ratio,
-            tier=body.image_tier,
+            tier=image_provider.painter_tier(body.image_tier, explains=rp.plan.lesson is not None),
             model_override=body.image_model or detailed_model,
             reference_urls=cond_refs,
         )

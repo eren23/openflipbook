@@ -47,6 +47,7 @@ _SCRUB = (
     "FAL_IMAGE_MODEL_FAST",
     "FAL_IMAGE_MODEL_BALANCED",
     "FAL_IMAGE_MODEL_PRO",
+    "FAL_IMAGE_MODEL_LESSON",
     # Multi-provider image backend (PR2).
     "IMAGE_PROVIDER",
     "IMAGE_BASE_URL",

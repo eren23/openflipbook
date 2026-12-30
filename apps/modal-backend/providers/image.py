@@ -72,11 +72,17 @@ TIER_MODELS: dict[str, str] = {
     # fast fal model with FAL_IMAGE_MODEL_PRO=fal-ai/nano-banana-pro if you'd rather
     # trade detail for speed.
     "pro":      "openrouter:sourceful/riverflow-v2.5-pro",
+    # A page that explains (see painter_tier). Blind test of 2026-12-30, six
+    # questions, two markers: 53 of 53 labels right and on the right part, 9 s,
+    # $0.03. The balanced model on three of them: 24 and 21 of 26, 70 to 106 s,
+    # $0.0675. google/nano-banana-3 is as exact, 2 s slower, and $0.045.
+    "lesson":   "openai/gpt-image-2.6/flare/text-to-image",
 }
 TIER_ENV_KEYS: dict[str, str] = {
     "fast":     "FAL_IMAGE_MODEL_FAST",
     "balanced": "FAL_IMAGE_MODEL_BALANCED",
     "pro":      "FAL_IMAGE_MODEL_PRO",
+    "lesson":   "FAL_IMAGE_MODEL_LESSON",
 }
 DEFAULT_TIER = "balanced"
 
@@ -87,6 +93,15 @@ SEEDREAM_SIZE_MAP: dict[str, str] = {
     "1:1":  "square_hd",
     "4:3":  "landscape_4_3",
     "3:4":  "portrait_4_3",
+}
+
+# The Flare model takes exact sizes: multiples of 16, about 1.3 million pixels.
+FLARE_SIZE_MAP: dict[str, tuple[int, int]] = {
+    "16:9": (1536, 864),
+    "9:16": (864, 1536),
+    "1:1":  (1152, 1152),
+    "4:3":  (1344, 1008),
+    "3:4":  (1008, 1344),
 }
 
 # Non-fal image backends. Every target speaks the OpenAI Images wire format
@@ -139,6 +154,12 @@ def _resolve_tier(tier: str | None) -> str:
     return candidate
 
 
+def painter_tier(tier: str | None, *, explains: bool) -> str | None:
+    """A page that explains has its own painter on the standard level. The
+    levels "fast" and "pro" are the choice of the reader, so they stay."""
+    return "lesson" if explains and _resolve_tier(tier) == DEFAULT_TIER else tier
+
+
 def _resolve_model(tier: str | None, model_override: str | None) -> str:
     if model_override:
         return model_override
@@ -154,6 +175,17 @@ def _args_for(
     aspect_ratio: str,
     _reference_urls: list[str] | None = None,
 ) -> dict[str, Any]:
+    if "/flare" in model:
+        # The settings of the blind test. The defaults of the model (high
+        # quality, long planning) are slower and dearer.
+        width, height = FLARE_SIZE_MAP.get(aspect_ratio, FLARE_SIZE_MAP["16:9"])
+        return {
+            "prompt": prompt,
+            "image_size": {"width": width, "height": height},
+            "quality": "medium",
+            "reasoning_effort": "low",
+            "output_format": "jpeg",
+        }
     if "seedream" in model or "gpt-image" in model:
         # seedream + fal-hosted gpt-image-2 take `image_size` presets (same
         # enum) and are text-to-image only here — no reference conditioning

@@ -70,7 +70,7 @@ async def _bloom_neighbor(
     img = await image_provider.generate_image(
         prompt=prompt,
         aspect_ratio=body.aspect_ratio,
-        tier=body.image_tier,
+        tier=image_provider.painter_tier(body.image_tier, explains=plan.lesson is not None),
         model_override=body.image_model,
         reference_urls=cond_refs,
     )

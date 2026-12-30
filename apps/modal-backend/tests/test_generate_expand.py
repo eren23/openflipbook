@@ -25,7 +25,7 @@ import providers.image as image_mod  # noqa: E402
 import providers.llm as llm_mod  # noqa: E402
 from generate import GenerateBody, _event_stream  # noqa: E402
 from providers.image import GeneratedImage  # noqa: E402
-from providers.llm import Neighbor, PagePlan  # noqa: E402
+from providers.llm import Lesson, Neighbor, PagePlan  # noqa: E402
 
 
 async def _collect(agen: Any) -> list[dict[str, Any]]:
@@ -123,6 +123,17 @@ async def test_expand_neighbor_event_matches_wire_contract(
     }
     assert neighbour["image_data_url"].startswith("data:image/jpeg;base64,")
     assert neighbour["prompt_author_model"]  # non-empty
+
+
+async def test_a_neighbour_with_words_gets_the_painter_of_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_providers(monkeypatch, neighbours=[Neighbor("Boiler", "room")])
+    lesson = Lesson("Water boils here.", ["Boiler"], "")
+    plan = PagePlan("The Boiler", "a boiler", [], [], lesson=lesson)
+    monkeypatch.setattr(llm_mod, "plan_page", AsyncMock(return_value=plan))
+    events = await _collect(_event_stream(_expand_body(), "t1"))
+    painter: Any = image_mod.generate_image
+    assert painter.await_args.kwargs["tier"] == "lesson"
+    assert next(e for e in events if e["type"] == "neighbor")["lesson"]["labels"] == ["Boiler"]
 
 
 async def test_expand_zero_neighbours_emits_done(

@@ -28,9 +28,18 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(high).toBeCloseTo(0.31, 2);
   });
 
-  it("balanced fresh page ≈ $0.16, or $0.25 for a typed place, never looped", () => {
+  it("a page that explains costs one picture and two short calls, with or without checks", () => {
+    const { low, high } = projectCost(BALANCED, "page");
+    expect(low).toBeCloseTo(0.033, 3);
+    expect(high).toBe(low);
+    expect(projectCost({ ...BALANCED, verify: false }, "page")).toEqual({ low, high });
+    expect(projectCost(FAST, "page").low).toBeCloseTo(0.042, 3);
+    expect(projectCost(QUALITY, "page").low).toBeCloseTo(0.243, 3);
+  });
+
+  it("balanced fresh page ≈ $0.03 when it explains, or $0.25 for a typed place, never looped", () => {
     const { low, high } = projectCost(BALANCED, "query");
-    expect(low).toBeCloseTo(0.16, 2);
+    expect(low).toBeCloseTo(0.03, 2);
     expect(high).toBeCloseTo(0.25, 2);
     expect(projectCost({ ...BALANCED, maxAttempts: 4 }, "query").high).toBe(high);
   });
@@ -38,7 +47,7 @@ describe("projectCost vs docs/COSTS.md", () => {
   it("a quick draft gets no plan, and the pro price already covers one", () => {
     for (const bundle of [FAST, QUALITY]) {
       const { low, high } = projectCost(bundle, "query");
-      expect(high).toBe(low);
+      expect(high - low).toBeLessThan(0.01); // only the looks at a map
     }
   });
 

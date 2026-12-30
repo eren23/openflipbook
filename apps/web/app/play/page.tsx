@@ -1158,6 +1158,7 @@ export default function PlayPage() {
         setImageTier={setImageTier}
         loopKnobs={loopKnobs}
         setLoopKnobs={setLoopKnobs}
+        explains={!!page?.lesson}
         sessionSpend={sessionSpend}
         devModel={devModel}
         setDevModel={setDevModel}

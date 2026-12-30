@@ -108,11 +108,13 @@ export function estimateGenerationCost(body: GenerateRequestBody): number {
     maxAttempts: body.max_attempts ?? 2,
     verify: body.verify ?? true,
   };
-  const action: CostAction =
-    body.mode === "edit"
-      ? "edit"
-      : !body.mode || body.mode === "query"
-        ? "query"
-        : "tap";
-  return projectCost(bundle, action).low;
+  const { low, high } = projectCost(bundle, costAction(body));
+  // A typed text becomes a cheap page or a dear place, so it counts the middle.
+  return !body.mode || body.mode === "query" ? (low + high) / 2 : low;
+}
+
+function costAction({ mode, render_mode }: GenerateRequestBody): CostAction {
+  if (!mode || mode === "query") return "query";
+  if (mode === "edit") return "edit";
+  return render_mode === "explainer" ? "page" : "tap";
 }

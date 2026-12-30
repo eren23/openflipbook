@@ -51,6 +51,12 @@ describe("SpeedPreset", () => {
     );
   });
 
+  it("names the price of the next page on a page that explains", () => {
+    setup({ explains: true });
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.03/tap");
+    expect(screen.getByTestId("cost-chip").getAttribute("title")).toContain("tap $0.03");
+  });
+
   it("quotes an edit at the whole-picture price while area selection is off", () => {
     setup();
     expect(screen.getByTestId("cost-chip").getAttribute("title")).toContain("edit $0.16–0.31");
