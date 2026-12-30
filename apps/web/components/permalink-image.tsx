@@ -8,6 +8,8 @@ interface PermalinkImageProps {
   imageUrl: string;
   query: string;
   sessionId: string;
+  /** Only the picture: it is part of a sheet with a title and a text. */
+  plain?: boolean | undefined;
 }
 
 export default function PermalinkImage({
@@ -15,6 +17,7 @@ export default function PermalinkImage({
   imageUrl,
   query,
   sessionId,
+  plain = false,
 }: PermalinkImageProps) {
   const [showHeatmap, setShowHeatmap] = useState(false);
 
@@ -51,6 +54,8 @@ export default function PermalinkImage({
     });
   };
 
+  // eslint-disable-next-line @next/next/no-img-element
+  if (plain) return <img src={imageUrl} alt={`Generated illustration for ${query}`} className="block h-auto w-full" />;
   return (
     <>
       <div className="flex items-center justify-between gap-2 text-xs">

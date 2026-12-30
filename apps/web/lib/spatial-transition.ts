@@ -2,6 +2,7 @@ import type { SceneView, TransitionContextV1 } from "@openflipbook/config";
 
 import { validTransitionPoint } from "./transition-context";
 import { REGION_FRAC } from "./image-condition";
+import type { Turn } from "./turn-page";
 
 export interface SpatialFrame {
   id: string | null;
@@ -12,6 +13,8 @@ export interface SpatialFrame {
   click?: { x_pct: number; y_pct: number } | null | undefined;
   view?: SceneView | null | undefined;
   context?: TransitionContextV1 | null | undefined;
+  /** A page that explains. Its sheet turns, and no camera goes into its picture. */
+  book?: boolean | undefined;
 }
 
 export interface ReframePlan {
@@ -23,12 +26,13 @@ export interface ReframePlan {
   duration: number;
   hold: number;
 }
-export type SpatialPlan = ReframePlan | { kind: "cut"; reason: string };
+export type SpatialPlan = ReframePlan | { kind: "cut"; reason: string } | { kind: "turn"; turn: Turn };
 
 /** Screen-space reframing only. Camera snapshots do not imply a 3D route. */
 export function planSpatialTransition(from: SpatialFrame, to: SpatialFrame, reducedMotion = false): SpatialPlan {
   if (reducedMotion) return { kind: "cut", reason: "reduced-motion" };
   const forward = !!from.id && to.parentId === from.id;
+  if (from.book && to.book) return { kind: "turn", turn: forward ? "next" : "back" };
   const back = !!to.id && from.parentId === to.id;
   if (!forward && !back) return { kind: "cut", reason: "unrelated" };
   const parent = forward ? from : to;

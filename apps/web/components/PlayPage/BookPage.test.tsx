@@ -20,6 +20,25 @@ it("has no words to tap while the next page is made", () => {
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Boiler" }).disabled).toBe(true);
 });
 
+it("turns with a finger: to the right is back, to the left is on", () => {
+  const onBack = vi.fn(), onForward = vi.fn();
+  const { container } = render(<BookPage title="Steam Engines" lesson={lesson} number={2} onWord={vi.fn()} onBack={onBack} onForward={onForward}><i>picture</i></BookPage>);
+  const sheet = container.querySelector("article")!;
+  const swipe = (dx: number, dy: number) => {
+    fireEvent.touchStart(sheet, { touches: [{ clientX: 200, clientY: 200 }] });
+    fireEvent.touchEnd(sheet, { changedTouches: [{ clientX: 200 + dx, clientY: 200 + dy }] });
+  };
+  swipe(90, 10);
+  expect([onBack.mock.calls.length, onForward.mock.calls.length]).toEqual([1, 0]);
+  swipe(-90, 10);
+  expect([onBack.mock.calls.length, onForward.mock.calls.length]).toEqual([1, 1]);
+  swipe(20, 0); // a tap that moved a little
+  swipe(90, 80); // the reader scrolls
+  fireEvent.touchStart(sheet, { touches: [{ clientX: 200, clientY: 200 }, { clientX: 300, clientY: 200 }] }); // two fingers zoom
+  fireEvent.touchEnd(sheet, { changedTouches: [{ clientX: 320, clientY: 200 }] });
+  expect([onBack.mock.calls.length, onForward.mock.calls.length]).toEqual([1, 1]);
+});
+
 it("leaves the picture alone when the page is a place", () => {
   render(<BookPage title="Harbor Town" lesson={null} number={1} onWord={vi.fn()}><i>picture</i></BookPage>);
   expect(screen.getByText("picture")).toBeTruthy();

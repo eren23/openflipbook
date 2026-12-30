@@ -76,7 +76,6 @@ it("turns to an empty sheet at once, then come the words, then the picture, and 
   expect(r.log.filter((x) => !x.startsWith("generating"))).toEqual([
     "sheet: Piston empty",
     "sheet: Inside the Piston with words",
-    "sheet: Inside the Piston with words",
     "page: Inside the Piston null",
     "sheet gone",
     "ready",

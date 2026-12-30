@@ -11,6 +11,7 @@ import type {
   SceneView,
 } from "@openflipbook/config";
 import type { MorphFx } from "@/hooks/useImageMorph";
+import { decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import type { SpatialFrame } from "@/lib/spatial-transition";
 import { SPATIAL_TRANSITIONS_ENABLED, spatialPage } from "@/lib/spatial-mode";
 import { formatEditVerdict } from "@/lib/edit-verdict";
@@ -18,6 +19,7 @@ import { buildPersistPayload, checkStrictFinal, fetchGenerateStream } from "../_
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
 import { sseData } from "@/lib/sse";
+import { turnPage } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
   persistNode,
@@ -269,14 +271,19 @@ function withPage(prev: HistoryState, page: Page, id: string): HistoryState {
 }
 
 /** A page that explains shows at once and is saved after that, also when the reader is already on the way to the next one. */
-function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string, opts: GenerateOptions): void {
+async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string, signal: AbortSignal, opts: GenerateOptions): Promise<void> {
   const sources: Citation[] = Array.isArray(evt.sources) ? evt.sources : [];
   emitFinalTelemetry(evt, body, traceId, opts);
   opts.setProgressiveDraft(false);
   const { nodeId: _none, ...unsaved } = buildPersistedPage({ id: "", image_url: "" }, evt, body, sources, null);
-  opts.setPage({ ...unsaved, nodeId: null });
-  opts.setPending(null);
-  opts.savingRef.current = persistNode(buildPersistPayload(evt, body, sources, null), traceId).then((saved) => {
+  // The browser reads the picture first. Without this, the sheet shows the old picture for a moment.
+  const shown = decodeSpatialImage(evt.image_data_url).catch(() => null).then(() => turnPage("ink", () => {
+    if (signal.aborted) return;
+    opts.setPage({ ...unsaved, nodeId: null });
+    opts.setPending(null);
+  }));
+  opts.savingRef.current = persistNode(buildPersistPayload(evt, body, sources, null), traceId).then(async (saved) => {
+    await shown;
     if (!saved) {
       opts.setError("This page is not saved. It stays here until you open another one.");
       return null;
@@ -292,6 +299,7 @@ function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody, trace
     window.history.replaceState({}, "", playNodeUrl(evt.session_id, saved.id));
     return saved.id;
   });
+  await shown;
 }
 
 async function handleFinalEvent(
@@ -417,6 +425,8 @@ interface StreamRunState {
   lastTitle: string;
   /** The map of a planned place is on the screen until its painting arrives. */
   planned: boolean;
+  /** The title and the words that the sheet shows. */
+  words: string | null;
 }
 
 function handleErrorEvent(
@@ -469,6 +479,7 @@ function showStatus(
   body: ClientGenerateBody,
   strict: boolean,
   traceId: string,
+  signal: AbortSignal,
   state: StreamRunState,
   opts: GenerateOptions,
 ): void {
@@ -481,7 +492,7 @@ function showStatus(
   });
   const msg = formatStatusMessage(evt, body, strict);
   if (msg) opts.setStatusMsg(msg);
-  if (evt.lesson) opts.setPending({ title: evt.page_title ?? null, lesson: evt.lesson });
+  showWords(evt, state, signal, opts);
   if (evt.stage === "painting_place") {
     state.planned = true;
     state.lastTitle = evt.page_title ?? state.lastTitle;
@@ -499,7 +510,7 @@ async function processSseEvent(
   opts: GenerateOptions,
 ): Promise<void> {
   if (evt.type === "status") {
-    showStatus(evt, body, strict, traceId, state, opts);
+    showStatus(evt, body, strict, traceId, signal, state, opts);
     return;
   }
   if (evt.type === "progress") {
@@ -510,7 +521,7 @@ async function processSseEvent(
     state.completed = true;
     state.lastTitle = evt.page_title;
     if (evt.lesson) {
-      showLessonPage(evt, body, traceId, opts);
+      await showLessonPage(evt, body, traceId, signal, opts);
       return;
     }
     await handleFinalEvent(
@@ -566,7 +577,21 @@ async function fromSavedPage(body: ClientGenerateBody, source: Page | null, opts
  *  the way back, an uploaded picture or the next order. */
 function turnToSheet(body: ClientGenerateBody, source: Page | null, signal: AbortSignal, opts: GenerateOptions): void {
   signal.addEventListener("abort", () => opts.setPending(null));
-  if (source?.lesson && body.mode === "tap") opts.setPending({ title: body.prefetched_subject ?? null, lesson: null });
+  if (!source?.lesson || body.mode !== "tap") return;
+  void turnPage("next", () => {
+    if (!signal.aborted) opts.setPending({ title: body.prefetched_subject ?? null, lesson: null });
+  });
+}
+
+/** The words come twice: while the plan is written, and again with the order for the picture. */
+function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
+  const { lesson = null, page_title: title = null } = evt;
+  const words = JSON.stringify([title, lesson]);
+  if (!lesson || words === state.words) return;
+  state.words = words;
+  void turnPage("ink", () => {
+    if (!signal.aborted) opts.setPending({ title, lesson });
+  });
 }
 
 async function executeGenerateRequest(
@@ -581,6 +606,7 @@ async function executeGenerateRequest(
     errorReported: false,
     lastTitle: asked.query,
     planned: false,
+    words: null,
   };
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
@@ -612,7 +638,7 @@ async function executeGenerateRequest(
     if (isStale()) return;
     if (runState.planned) opts.setPage(sourcePage);
     reportGenerateFailure(err as Error, strict, runState.errorReported, traceId, opts);
-    opts.setPending(null);
+    void turnPage("back", () => opts.setPending(null));
   }
 }
 

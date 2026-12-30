@@ -116,6 +116,42 @@ describe("EmbedViewer", () => {
     expect(screen.queryByText("Fire turns water into steam.")).toBeNull();
   });
 
+  it("lists a page that a word has opened, because the picture has no point for it", async () => {
+    const lesson = { text: "The piston moves.", labels: [], style: "Ink" };
+    stubChildren({ root: [{ ...CHILDREN[1], lesson }], kid2: [] });
+    await act(async () => {
+      render(<EmbedViewer sessionId="s1" initial={{ ...INITIAL, text: "Steam pushes." }} continueUrl="/play?continue=s1" />);
+    });
+    fireEvent.load(screen.getByRole("img"));
+    expect(screen.getByRole("status").textContent).toBe("1 page to open");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "The Harbor" })); });
+    expect(screen.getByText("The piston moves.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("the last page");
+  });
+
+  it("turns the sheet between two pages that explain, and only between those", async () => {
+    const turns: (string | undefined)[] = [];
+    Object.assign(document, { startViewTransition: (change: () => void) => {
+      turns.push(document.documentElement.dataset.turn);
+      return { finished: Promise.resolve(), ready: Promise.resolve(), updateCallbackDone: Promise.resolve().then(change) };
+    } });
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    const lesson = { idea: "i", form: "cutaway", text: "The piston moves.", labels: [] };
+    stubChildren({ root: [{ ...CHILDREN[0], lesson }], kid1: [{ ...CHILDREN[0], id: "place" }] });
+    await act(async () => {
+      render(<EmbedViewer sessionId="s1" initial={{ ...INITIAL, text: "Steam pushes." }} continueUrl="/play?continue=s1" />);
+    });
+    fireEvent.load(screen.getByRole("img"));
+    expect(document.querySelector(".book-sheet")?.textContent).toContain("Steam pushes.");
+    await act(async () => { fireEvent.click(await screen.findByLabelText("Enter The Tower")); });
+    expect(turns).toEqual(["next"]);
+    fireEvent.load(screen.getByRole("img"));
+    await act(async () => { fireEvent.click(await screen.findByLabelText("Enter The Tower")); });
+    expect(turns).toEqual(["next"]);
+    delete (document as { startViewTransition?: unknown }).startViewTransition;
+  });
+
   it("a tap on unexplored ground shows the continue hint at the tap point", async () => {
     stubChildren({ root: [] });
     await act(async () => {

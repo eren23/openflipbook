@@ -45,6 +45,20 @@ describe("spatial navigation lifecycle", () => {
     await act(async () => { frame(550); });
     expect(commit).toHaveBeenCalledTimes(1); expect(result.current.motion).toBeNull();
   });
+  it("turns a page of a book after its picture is ready, and never for a reader who went on", async () => {
+    let resolve!: (image: HTMLImageElement) => void;
+    const decode = vi.fn().mockImplementationOnce(() => new Promise(r => { resolve = r; })).mockResolvedValue(image);
+    const late = vi.fn(), commit = vi.fn();
+    const { result } = renderHook(() => useSpatialNavigation(decode));
+    const page = { ...from, book: true }, next = { ...to, book: true };
+    let first!: Promise<boolean>;
+    act(() => { first = result.current.navigate(page, next, late); });
+    expect(late).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.navigate(next, page, commit)).toBe(true); });
+    await act(async () => { resolve(image); expect(await first).toBe(false); });
+    expect(commit).toHaveBeenCalledTimes(1); expect(late).not.toHaveBeenCalled();
+    expect(result.current.motion).toBeNull(); expect(result.current.pending).toBe(false);
+  });
   it("retains source on destination failure and retries without generation", async () => {
     const decode = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(image);
     const commit = vi.fn(); const { result } = renderHook(() => useSpatialNavigation(decode));

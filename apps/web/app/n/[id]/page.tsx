@@ -1,7 +1,7 @@
-import { cache } from "react";
+import { cache, type ReactNode } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getNode, type NodeRow } from "@/lib/db";
+import { getNode, listNodesByParent, type NodeRow } from "@/lib/db";
 import { readServerEnv } from "@/lib/env";
 import ForkButton from "@/components/fork-button";
 import TourButton from "@/components/tour-button";
@@ -88,8 +88,44 @@ export async function generateMetadata({
   };
 }
 
-function PageText({ node }: { node: NodeRow }) {
-  return node.lesson ? <p className="mx-auto max-w-2xl text-pretty text-lg leading-relaxed">{node.lesson.text}</p> : null;
+/** What the render critics saw on the kept attempt: the coherence machinery made visible exactly where
+ *  the page gets shared. A page without a judge, or from before the receipts, has none. */
+function Receipt({ verdict }: { verdict: NodeRow["view_verdict"] }) {
+  if (!verdict) return null;
+  return (
+    <p
+      className={
+        "self-start rounded-full border px-3 py-1 text-xs " +
+        (verdict.accepted
+          ? "border-emerald-600/40 bg-emerald-600/10 text-emerald-900"
+          : "border-[var(--color-ink)]/30 opacity-70")
+      }
+      title="Every judged render is scored by independent critics before it ships; this is the kept attempt's scorecard."
+    >
+      {verdict.accepted ? "✓ " : ""}
+      {formatViewVerdict(verdict)}
+    </p>
+  );
+}
+
+async function nextPages(node: NodeRow): Promise<NodeRow[]> {
+  if (!node.lesson) return [];
+  return (await listNodesByParent(node.id)).filter((child) => child.lesson && child.session_id === node.session_id);
+}
+
+/** A page of the book, with links to the saved pages before and after it. */
+function Sheet({ node, next, children }: { node: NodeRow; next: NodeRow[]; children: ReactNode }) {
+  return (
+    <article className="book-sheet px-4 pb-6 pt-6 sm:px-8 sm:pt-8">
+      <h1 className="mb-4 text-balance text-center text-2xl font-semibold leading-tight sm:mb-6 sm:text-4xl">{node.page_title}</h1>
+      {children}
+      <p className="mx-auto mt-5 max-w-2xl text-pretty text-lg leading-relaxed">{node.lesson?.text}</p>
+      <nav aria-label="Pages" className="mt-3 flex flex-wrap justify-center gap-x-5">
+        {node.parent_id && <a href={`/n/${node.parent_id}`} className="book-word">← back</a>}
+        {next.map((page) => <a key={page.id} href={`/n/${page.id}`} className="book-word">{page.page_title}</a>)}
+      </nav>
+    </article>
+  );
 }
 
 export default async function PermalinkPage({ params }: PermalinkPageProps) {
@@ -114,11 +150,13 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
   if (!node) notFound();
 
   const imageUrl = publicImageUrl(node)!;
+  const next = await nextPages(node);
+  const picture = <PermalinkImage nodeId={node.id} imageUrl={imageUrl} query={node.query} sessionId={node.session_id} plain={!!node.lesson} />;
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 py-6">
       <header className="flex items-baseline justify-between">
-        <h1 className="text-xl font-bold">{node.page_title}</h1>
+        {node.lesson ? <span /> : <h1 className="text-xl font-bold">{node.page_title}</h1>}
         <span className="flex items-center gap-2">
           <TourButton
             sessionId={node.session_id}
@@ -148,30 +186,8 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
           )}
         </p>
       )}
-      {node.view_verdict && (
-        // The receipt: what the render critics saw on the kept attempt —
-        // the coherence machinery made visible exactly where the page gets
-        // shared. Absent on unjudged / pre-receipts nodes.
-        <p
-          className={
-            "self-start rounded-full border px-3 py-1 text-xs " +
-            (node.view_verdict.accepted
-              ? "border-emerald-600/40 bg-emerald-600/10 text-emerald-900"
-              : "border-[var(--color-ink)]/30 opacity-70")
-          }
-          title="Every judged render is scored by independent critics before it ships; this is the kept attempt's scorecard."
-        >
-          {node.view_verdict.accepted ? "✓ " : ""}
-          {formatViewVerdict(node.view_verdict)}
-        </p>
-      )}
-      <PermalinkImage
-        nodeId={node.id}
-        imageUrl={imageUrl}
-        query={node.query}
-        sessionId={node.session_id}
-      />
-      <PageText node={node} />
+      <Receipt verdict={node.view_verdict} />
+      {node.lesson ? <Sheet node={node} next={next}>{picture}</Sheet> : picture}
       <footer className="text-center text-xs opacity-60">
         Query: <code>{node.query}</code> · Image: {node.image_model} · Prompt:{" "}
         {node.prompt_author_model}

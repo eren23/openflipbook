@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode, type TouchEvent } from "react";
 import type { Lesson } from "@openflipbook/config";
 
 import { WaitingTime } from "./WaitingTime";
@@ -11,18 +11,43 @@ interface Props {
   /** The next page is made: no word can be tapped. */
   busy?: boolean;
   onWord: (word: string) => void;
+  /** A finger turns the page: to the right goes back, to the left goes on. */
+  onBack?: (() => void) | undefined;
+  onForward?: (() => void) | undefined;
   /** Show the sheet also while its words are missing. */
   empty?: boolean;
   /** The picture. */
   children: ReactNode;
 }
 
+/** How far a finger goes, in pixels, until it turns the page. */
+const SWIPE = 60;
+
+function useSwipe({ onBack, onForward }: Pick<Props, "onBack" | "onForward">) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return {
+    onTouchStart(e: TouchEvent) {
+      const finger = e.touches.length === 1 ? e.touches[0] : undefined;
+      start.current = finger ? { x: finger.clientX, y: finger.clientY } : null;
+    },
+    onTouchEnd(e: TouchEvent) {
+      const from = start.current, finger = e.changedTouches[0];
+      start.current = null;
+      if (!from || !finger) return;
+      const across = finger.clientX - from.x, along = finger.clientY - from.y;
+      if (Math.abs(across) < Math.max(SWIPE, 2 * Math.abs(along))) return;
+      (across > 0 ? onBack : onForward)?.();
+    },
+  };
+}
+
 /** A page of the book: title, picture, a short text, the words that open the next page, and the page number.
  *  A place has none of these and shows only its picture. */
-export function BookPage({ title, lesson, number, busy = false, onWord, empty = false, children }: Props) {
+export function BookPage({ title, lesson, number, busy = false, onWord, onBack, onForward, empty = false, children }: Props) {
+  const swipe = useSwipe({ onBack, onForward });
   const sheet = lesson !== null || empty;
   return (
-    <article className={sheet ? "rounded-lg border border-[var(--color-edge)] bg-white/55 px-4 pb-4 pt-6 shadow-lg sm:px-8 sm:pt-8 dark:bg-white/5" : "contents"}>
+    <article {...(sheet ? swipe : {})} className={sheet ? "book-sheet px-4 pb-4 pt-6 sm:px-8 sm:pt-8" : "contents"}>
       {sheet && (
         <h1 className="mb-4 min-h-9 text-balance text-center text-2xl font-semibold leading-tight sm:mb-6 sm:min-h-11 sm:text-4xl">
           {title}
@@ -39,7 +64,7 @@ export function BookPage({ title, lesson, number, busy = false, onWord, empty = 
                   type="button"
                   disabled={busy}
                   onClick={() => onWord(word)}
-                  className="min-h-11 cursor-pointer border-b border-dotted border-current px-1 italic transition hover:border-solid disabled:cursor-default disabled:opacity-50"
+                  className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50"
                 >
                   {word}
                 </button>

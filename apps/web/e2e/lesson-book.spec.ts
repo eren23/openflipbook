@@ -47,4 +47,53 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(words.first()).toHaveText("Part 1.1");
   await expect(title).toHaveText(first!);
   expect(asked).toHaveLength(3);
+
+  // A shared link reads like the book: the next page is one link away.
+  await page.goto(`/n/${new URL(page.url()).searchParams.get("node")}`);
+  await expect(title).toHaveText(first!);
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link").first().click();
+  await expect(page.getByText("Mock text of page 2.")).toBeVisible();
+});
+
+test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {
+  // The browser itself says which way the paper went.
+  const turns: string[] = [];
+  await page.exposeFunction("turned", (way: string) => turns.push(way));
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      const way = document.documentElement?.dataset.turn;
+      if (way) (window as unknown as { turned: (way: string) => void }).turned(way);
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-turn"] });
+  });
+  const title = page.getByRole("heading", { level: 1 });
+  const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
+  const painting = page.getByText("The picture is being painted");
+
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  await waitForStableImage(page);
+  const first = await title.textContent();
+  let fail = () => {};
+  await page.route("**/api/generate-page", (route) => {
+    const broken = { type: "error", message: "The painter is not at home." };
+    fail = () => void route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify(broken)}\n\n` });
+  });
+
+  turns.length = 0;
+  await words.first().click();
+  await expect(painting).toBeVisible();
+  await expect(title).toHaveText("Part 1.1");
+  await page.getByRole("button", { name: "← back" }).click();
+  await expect(painting).toHaveCount(0);
+  await expect(title).toHaveText(first!);
+  await expect(words.first()).toBeEnabled();
+  expect(turns).toEqual(["next", "back"]);
+
+  await words.first().click();
+  await expect(painting).toBeVisible();
+  fail();
+  await expect(page.getByRole("button", { name: /Try again/ })).toBeVisible();
+  await expect(painting).toHaveCount(0);
+  await expect(title).toHaveText(first!);
+  await expect(words.first()).toBeEnabled();
+  expect(turns).toEqual(["next", "back", "next", "back"]);
 });

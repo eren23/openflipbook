@@ -34,6 +34,15 @@ describe("spatial transition planner", () => {
     expect(planSpatialTransition(parent, { ...child, click: { x_pct: NaN, y_pct: .5 } }).kind).toBe("cut");
     for (const relation of ["edit", "expand", "ascend"]) expect(planSpatialTransition(parent, { ...child, relation }).kind).toBe("cut");
   });
+  it("turns the page between two pages of a book, and leaves a place as it is", () => {
+    const page = { ...parent, book: true }, next = { ...child, book: true };
+    expect(planSpatialTransition(page, next)).toEqual({ kind: "turn", turn: "next" });
+    expect(planSpatialTransition(next, page)).toEqual({ kind: "turn", turn: "back" });
+    expect(planSpatialTransition(page, { ...next, click: null }).kind).toBe("turn"); // a tapped word has no point
+    expect(planSpatialTransition({ ...next, id: "third", parentId: "c" }, page)).toEqual({ kind: "turn", turn: "back" });
+    expect(planSpatialTransition(parent, next).kind).toBe("forward");
+    expect(planSpatialTransition(next, parent).kind).toBe("back");
+  });
   it("keeps targets visible, moves them monotonically toward center, and exposes no borders", () => {
     for (const map of [true, false]) for (let x = 0; x <= 100; x++) for (let y = 0; y <= 100; y++) {
       const point = { x_pct: x / 100, y_pct: y / 100 };
