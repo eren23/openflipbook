@@ -938,6 +938,10 @@ def _friendly_error(exc: BaseException) -> tuple[str, str]:
             "The image service is out of credit — top up the provider balance, then retry.",
         ),
         (
+            getattr(exc, "status_code", None) == 402 or "insufficient credits" in s,
+            "The service that writes the text is out of credit — top up its account, then retry.",
+        ),
+        (
             isinstance(exc, TimeoutError) or "timed out" in s or "timeout" in name.lower(),
             "That page took too long to draw — hit retry.",
         ),
