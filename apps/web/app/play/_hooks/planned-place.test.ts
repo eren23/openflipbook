@@ -16,6 +16,7 @@ vi.mock("@/app/play/_lib/play-helpers", async (original) => ({
 }));
 
 import { usePlayGenerate, type UsePlayGenerateOptions } from "./usePlayGenerate";
+import { usePlans } from "./usePlans";
 
 const old: Page = { nodeId: "old", parentId: null, sessionId: "s", query: "a city", title: "City", imageDataUrl: "old.jpg" };
 const body = { query: "a desert town", session_id: "s", mode: "query", current_node_id: "" } as ClientGenerateBody;
@@ -42,7 +43,7 @@ async function run(frames: object[], page: Page | null) {
     setProgressiveDraft: (on: boolean) => { blurred.push(on); },
     setPage: (next: Page | null | ((prev: Page | null) => Page | null)) => { ref.current = typeof next === "function" ? next(ref.current) : next; pages.push(ref.current); },
   } as unknown as UsePlayGenerateOptions;
-  const { result } = renderHook(() => usePlayGenerate(options));
+  const { result } = renderHook(() => { const plans = usePlans(true); return usePlayGenerate({ ...options, plans }); });
   await act(() => result.current.generate(body));
   return { pages, texts, blurred };
 }

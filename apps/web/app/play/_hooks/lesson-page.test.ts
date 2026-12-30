@@ -8,6 +8,10 @@ import type { ClientGenerateBody } from "@/app/play/_lib/play-helpers";
 
 const world = vi.hoisted(() => ({
   frames: [] as object[],
+  /** A stream that stays open: the events come from `frames` and then from `more`. */
+  more: null as ReadableStreamDefaultController<Uint8Array> | null,
+  open: false,
+  signals: [] as AbortSignal[],
   sent: [] as Record<string, unknown>[],
   save: (() => Promise.resolve({ id: "new", image_key: "k" })) as (body: Record<string, unknown>) => Promise<object | null>,
   extract: 0,
@@ -15,8 +19,12 @@ const world = vi.hoisted(() => ({
 vi.mock("@/lib/spatial-mode", async (original) => ({ ...(await original<object>()), SPATIAL_TRANSITIONS_ENABLED: true }));
 vi.mock("../_lib/generate-stream", async (original) => ({
   ...(await original<object>()),
-  fetchGenerateStream: async (body: Record<string, unknown>) => {
+  fetchGenerateStream: async (body: Record<string, unknown>, _trace: string, signal: AbortSignal) => {
     world.sent.push(body);
+    world.signals.push(signal);
+    if (world.open) {
+      return new ReadableStream<Uint8Array>({ start(to) { world.more = to; for (const f of world.frames) to.enqueue(line(f)); } });
+    }
     return new Response(world.frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")).body;
   },
 }));
@@ -27,6 +35,7 @@ vi.mock("@/app/play/_lib/play-helpers", async (original) => ({
 }));
 
 import { usePlayGenerate, type Made, type UsePlayGenerateOptions } from "./usePlayGenerate";
+import { usePlans } from "./usePlans";
 
 const lesson = { text: "Hot steam pushes a metal disk.", labels: ["Cylinder"], style: "Ink" };
 const old: Page = {
@@ -41,8 +50,11 @@ const words = [
 ];
 const final = { type: "final", image_data_url: "data:image/jpeg;base64,cGFpbnQ=", page_title: "Inside the Piston", image_model: "m", prompt_author_model: "p", session_id: "s", lesson };
 
+const line = (event: object) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+const soon = () => act(() => new Promise<void>((done) => { setTimeout(done, 20); }));
+
 /** One reader with one page on the screen. Everything that was shown is in `log`, in its order. */
-function reader(page: Page | null) {
+function reader(page: Page | null, plansAhead = false) {
   const log: string[] = [], ref = { current: page };
   let history = { items: page ? [page] : [], trail: page?.nodeId ? [page.nodeId] : [], trailIdx: 0 };
   const nothing = vi.fn();
@@ -59,16 +71,18 @@ function reader(page: Page | null) {
     setPending: (value: { title: string | null; lesson: object | null; strokes: object[] } | null) =>
       log.push(value ? `sheet: ${value.title} ${value.lesson ? "with words" : "empty"}${value.strokes.length ? `, ${value.strokes.length} strokes` : ""}` : "sheet gone"),
   } as unknown as UsePlayGenerateOptions;
-  const { result } = renderHook(() => usePlayGenerate(options));
+  const { result } = renderHook(() => { const plans = usePlans(plansAhead); return { plans, ...usePlayGenerate({ ...options, plans }) }; });
   const stop = () => (options.abortRef.current as AbortController | null)?.abort();
   const ask = (body: ClientGenerateBody, made?: Made) => act(() => result.current.generate(body, made));
+  /** Send the order and do not wait for its end. */
+  const go = (body: ClientGenerateBody) => act(() => { void result.current.generate(body); });
   const again = () => act(async () => { result.current.retryLast(); await new Promise((done) => setTimeout(done, 20)); });
-  return { log, ref, stop, history: () => history, ask, again };
+  return { log, ref, stop, history: () => history, ask, go, again, plans: () => result.current.plans };
 }
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
-  Object.assign(world, { frames: [...words, final], sent: [], extract: 0, save: async () => ({ id: "new", image_key: "k" }) });
+  Object.assign(world, { frames: [...words, final], more: null, open: false, signals: [], sent: [], extract: 0, save: async () => ({ id: "new", image_key: "k" }) });
 });
 
 it("turns to an empty sheet at once, then come the words, then the picture, and then it is saved", async () => {
@@ -89,6 +103,43 @@ it("turns to an empty sheet at once, then come the words, then the picture, and 
   expect(r.ref.current).toMatchObject({ lesson, parentId: "old", nodeId: "new" });
   expect(saved.mock.calls[0]![0]).toMatchObject({ lesson, parent_id: "old" });
   expect(world.extract).toBe(0);
+});
+
+const plan = { page_title: "Inside the Piston", text: lesson.text, labels: lesson.labels, style: lesson.style, drawing: "line 1 1 9 9" };
+
+it("shows the words of a page that is written already from the first moment", async () => {
+  const r = reader(old);
+  await r.ask({ ...tap, plan });
+  expect(r.log.filter((entry) => entry.startsWith("sheet"))).toEqual(["sheet: Inside the Piston with words", "sheet gone"]);
+});
+
+it("is ready when its picture is there, and the next pages come after it", async () => {
+  const drawn = { ...final, lesson: { ...lesson, labels: ["Cylinder", "Rod", "Ring", "Seal"], drawing: plan.drawing } };
+  Object.assign(world, { open: true, frames: [...words, drawn] });
+  const r = reader(old, true);
+  r.go(tap);
+  await soon();
+  expect(world.sent[0]).toMatchObject({ prefetched_subject: "Piston", plan_next: 3 });
+  expect(r.log).toContain("ready");
+  expect(["Cylinder", "Ring", "Seal"].map((word) => r.plans().isKnown("new", word))).toEqual([true, true, false]);
+  expect(r.plans().of("new", "Cylinder")).toEqual({});
+
+  // The reader goes on. The plans of the page before still arrive, and they stay with that page.
+  const first = world.more!;
+  r.go({ ...tap, current_node_id: "new", prefetched_subject: "Seal" });
+  await soon();
+  expect(world.signals[0]!.aborted).toBe(false);
+  first.enqueue(line({ type: "planned", word: "Cylinder", plan }));
+  await soon();
+  expect(r.plans().of("new", "Cylinder")).toEqual({ plan });
+  first.close();
+  await soon();
+  expect(r.log.some((entry) => entry.startsWith("error"))).toBe(false);
+});
+
+it("asks for no next pages when nobody wants them", async () => {
+  await reader(old).ask(tap);
+  expect(world.sent[0]).not.toHaveProperty("plan_next");
 });
 
 it("draws the plan of the page line by line, and the words stay as they are", async () => {

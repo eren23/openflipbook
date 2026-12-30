@@ -435,6 +435,8 @@ class GenerateBody(BaseModel):
     # goes to no painter: it gets one plan for each of these words. The tap on a word sends
     # its plan back as `plan`, so nobody writes it again.
     plan_words: list[str] = Field(default_factory=list, max_length=6)
+    # So many next pages are written while this page is painted. Their plans follow its `final` event.
+    plan_next: int = Field(default=0, ge=0, le=6)
     plan: PlannedPage | None = None
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client
     # already knows from geometry (to exclude) + the focus's rung, so the expand

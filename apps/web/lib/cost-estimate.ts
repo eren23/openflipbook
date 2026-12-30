@@ -7,11 +7,11 @@
 
 import type { ImageTier } from "@openflipbook/config";
 
-import { WORDS_AHEAD } from "@/lib/lesson-words";
+import { PLANS_AHEAD, WORDS_AHEAD } from "@/lib/lesson-words";
 
-/** "page" is the next page of a page that explains, "planned" is the same with plan ahead, and "ahead"
- *  with paint ahead. "tap" is a step into a place. */
-export type CostAction = "tap" | "edit" | "query" | "page" | "planned" | "ahead";
+/** "page" is the next page of a page that explains, and "ahead" is the same with paint ahead.
+ *  "tap" is a step into a place. */
+export type CostAction = "tap" | "edit" | "query" | "page" | "ahead";
 
 export interface CostBundle {
   tier: ImageTier;
@@ -21,6 +21,8 @@ export interface CostBundle {
   maxAttempts: number;
   /** false -> the judged loops are skipped (one un-judged shot). */
   verify: boolean;
+  /** "Plan ahead": the next pages of a page that explains are written with it. */
+  planAhead?: boolean;
 }
 
 export interface CostRange {
@@ -38,11 +40,9 @@ const IMAGE_PRICE: Record<ImageTier, number> = {
 const FRESH_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.0675 }; // seedream v5 pro
 const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.04 }; // gpt-image-2.6 flare, over the pencil plan
 /** The writer of a page and its pencil plan: gemini-3.8-flash, about 2000 tokens. */
-const WRITER = 0.0075;
-/** The same page, written ahead by the half-price server. */
-export const PLAN_AHEAD_PRICE = 0.003;
-/** So many words does a page have in the middle. */
-const WORDS = 5;
+export const WRITER = 0.0075;
+/** A better model draws the plan of a first page: claude-sonnet-5.6, $0.02 more (18 real plans). */
+const FIRST_PLAN: Record<ImageTier, number> = { fast: 0, balanced: 0.02, pro: 0 };
 // flux-pro/v1/fill $0.05/MP ≈ $0.10 per mask edit at 16:9.
 const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
@@ -63,9 +63,10 @@ const EDIT_VLM_UNJUDGED = 3; // polish + 2 extraction
 const QUERY_VLM = 4; // plan + extract + detect + view
 
 /** A typed text is never looped. Its range goes from a page that explains to a planned place. */
-function freshCost(tier: ImageTier): CostRange {
+function freshCost(tier: ImageTier, plans: number): CostRange {
   const place = tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
-  return { low: PAGE_PRICE[tier] + WRITER, high: Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL };
+  const low = PAGE_PRICE[tier] + WRITER + FIRST_PLAN[tier] + plans;
+  return { low, high: Math.max(low, Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL) };
 }
 
 /** A picture that judges look at: the first attempt can be good, or all attempts are used. */
@@ -79,17 +80,15 @@ function judgedCost(bundle: CostBundle, price: number, first: number, retry: num
 export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
   const image = IMAGE_PRICE[bundle.tier];
   const nextPage = PAGE_PRICE[bundle.tier] + WRITER;
-  const plans = WORDS * PLAN_AHEAD_PRICE;
+  const plansOf = (words: number) => (bundle.planAhead ? words * WRITER : 0);
   switch (action) {
     case "page":
-      return point(nextPage);
-    case "planned":
-      return point(nextPage + plans);
+      return point(nextPage + plansOf(PLANS_AHEAD));
     case "ahead":
       // Pages ahead, and one look for the words in the picture. The page itself can be there already.
-      return { low: WORDS_AHEAD * nextPage + VLM_CALL, high: (WORDS_AHEAD + 1) * nextPage + plans + VLM_CALL };
+      return { low: WORDS_AHEAD * nextPage + VLM_CALL, high: (WORDS_AHEAD + 1) * nextPage + plansOf(PLANS_AHEAD - WORDS_AHEAD) + VLM_CALL };
     case "query":
-      return freshCost(bundle.tier);
+      return freshCost(bundle.tier, plansOf(PLANS_AHEAD));
     case "tap":
       return judgedCost(bundle, image, TAP_VLM_FIRST, TAP_VLM_RETRY, TAP_VLM_UNJUDGED);
     case "edit":

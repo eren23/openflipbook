@@ -14,6 +14,8 @@ it("has six finished pages with words and small files", () => {
     expect(page.lesson.text.length, page.id).toBeGreaterThan(80);
     expect(page.lesson.style.length, page.id).toBeGreaterThan(20);
     expect(page.lesson.labels.length, page.id).toBeGreaterThanOrEqual(3);
+    // The next page is drawn from this plan, so the plan has the words of the page.
+    for (const label of page.lesson.drawing ? page.lesson.labels : []) expect(page.lesson.drawing, page.id).toContain(label);
     expect(statSync(file(examplePicture(page))).size, page.id).toBeLessThan(400_000);
     expect(statSync(file(exampleTile(page))).size, page.id).toBeLessThan(60_000);
   }
