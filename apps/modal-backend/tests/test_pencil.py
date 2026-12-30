@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 
 import pytest
 from PIL import Image
@@ -57,6 +58,86 @@ def test_the_look_of_a_line() -> None:
 def test_a_dashed_ring_covers_nothing(line: str) -> None:
     ring = _one(line)
     assert (ring.closed, ring.dash, ring.fill, ring.color) == (True, True, "", "#ffffff")
+
+
+THINGS = """# cable: the main cable, over both towers
+line 100 100 500 300 900 100 #222222 w12
+# road: from bank to bank
+rect 0 600 1600 40 #5a6268
+# sac: one air sac
+circle 1200 300 100 #ffe3e0
+"""
+
+
+def _end(line: str, at: int = -1) -> tuple[int, int]:
+    x, y = pencil.read(THINGS + line)[3].points[at]
+    return round(x), round(y)
+
+
+@pytest.mark.parametrize(
+    ("line", "end"),
+    [
+        ("line 300 600 up @cable #444444 w4", (300, 200)),
+        ("line 700 0 down @cable", (700, 200)),
+        ("line 1600 300 left @sac", (1300, 300)),
+        ("line 1200 0 @sac", (1200, 200)),
+        ("line 500 900 @cable", (500, 300)),
+        ("line 1200 0 @sac.middle", (1200, 300)),
+        ("line 0 0 @road.top", (800, 600)),
+        ("line 0 0 @road.bottom", (800, 640)),
+        ("line 0 0 @sac.left", (1100, 300)),
+        ("line 0 0 @Sac.right", (1300, 300)),
+        # Nothing stands on this way, so it is the nearest point.
+        ("line 1500 300 up @sac", (1300, 300)),
+    ],
+)
+def test_a_joint_lies_exactly_on_its_thing(line: str, end: tuple[int, int]) -> None:
+    assert _end(line) == end
+
+
+def test_a_joint_can_be_the_first_point() -> None:
+    assert _end("line @cable.bottom 500 600", 0) == (500, 300)
+    assert _end("line @sac 1200 900", 0) == (1200, 400)
+    # Two joints: the nearest points of the two things.
+    assert (_end("line @sac @road", 0), _end("line @sac @road")) == ((1200, 400), (1200, 600))
+
+
+def test_an_arrow_goes_from_the_middle_through_the_wall() -> None:
+    shaft, tip = pencil.read(THINGS + "arrow @sac.middle @road #cc0000")[3:]
+    assert shaft.points[0] == pytest.approx((1200, 300), abs=1)
+    assert tip.points[0] == pytest.approx((1200, 600), abs=1)
+
+
+def test_the_dot_of_a_label_lies_on_its_thing() -> None:
+    _, dot, words = pencil.read(THINGS + "label 500 80 @cable Main cable")[3:]
+    box = _box(dot)
+    assert words.words == "Main cable"
+    # The nearest point of the cable, between the two sides of the sag.
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    assert y == pytest.approx(100 + 200 * (1 - abs(x - 500) / 400), abs=1)
+
+
+def test_a_joint_on_a_thing_that_is_not_there_draws_nothing() -> None:
+    assert len(pencil.read(THINGS + "line 0 0 @moon")) == 3
+    assert len(pencil.read("line 0 0 @cable\n" + THINGS)) == 3
+    # But the words of a label are never lost.
+    assert [s.words for s in pencil.read(THINGS + "label 500 80 @moon The Moon")[3:]] == ["The Moon"]
+
+
+@pytest.mark.parametrize("note", ["#moon", "# moon", "# Moon:", "# moon : it is full"])
+def test_a_writer_names_a_thing_in_many_ways(note: str) -> None:
+    assert len(pencil.read(f"{note}\ncircle 300 300 90\nline 0 0 @moon")) == 2
+
+
+def test_a_soft_line_goes_through_each_of_its_points() -> None:
+    cable = _one("line 100 100 500 300 900 100 soft #222222")
+    assert not cable.closed and len(cable.points) > 20
+    for point in ((100, 100), (500, 300), (900, 100)):
+        assert min(math.dist(point, p) for p in cable.points) < 1
+    lens = _one("shape #cde 100 300 300 100 500 300 300 500 soft")
+    assert lens.closed and lens.fill == "#cde"
+    # It is round on all sides: a quarter of the way it is outside the straight side.
+    assert min(math.dist((300, 300), p) for p in lens.points) > 150
 
 
 def test_an_arrow_ends_with_its_tip_on_the_last_point() -> None:
