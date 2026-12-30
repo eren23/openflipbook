@@ -1,0 +1,43 @@
+import { flushSync } from "react-dom";
+
+/** "next" and "back" turn the sheet. "ink" brings words or a picture onto it. */
+export type Turn = "next" | "back" | "ink";
+
+/** What moves now. */
+let moving: { turn: Turn; end: Promise<void> } | null = null;
+
+/** Change the open page of the book the way paper does. The browser makes the movement (data-turn in
+ *  globals.css). An older browser, or a reader who wants no motion, gets the plain change.
+ *  A new turn takes over from the one that runs. Ink waits until the paper lies flat.
+ *  The promise resolves when the new page is there. The movement can still run. */
+export async function turnPage(turn: Turn, change: () => void): Promise<void> {
+  const show = () => {
+    flushSync(change);
+    if (turn !== "ink") showTop();
+  };
+  if (typeof document.startViewTransition !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    show();
+    return;
+  }
+  while (turn === "ink" && moving && moving.turn !== "ink") await moving.end;
+  const root = document.documentElement;
+  root.dataset.turn = turn;
+  const movement = document.startViewTransition(show);
+  movement.ready.catch(() => {}); // a newer turn, or a window in the background, skips the movement
+  const mine: typeof moving = {
+    turn,
+    end: movement.finished.catch(() => {}).then(() => {
+      if (moving !== mine) return;
+      moving = null;
+      delete root.dataset.turn;
+    }),
+  };
+  moving = mine;
+  await movement.updateCallbackDone;
+}
+
+/** A tapped word is at the foot of the page. The next page starts at its title. */
+function showTop(): void {
+  const sheet = document.querySelector(".book-sheet");
+  if (sheet && sheet.getBoundingClientRect().top < 0) sheet.scrollIntoView();
+}

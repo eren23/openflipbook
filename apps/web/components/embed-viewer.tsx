@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, RotateCw } from "lucide-react";
 import type { Lesson } from "@openflipbook/config";
 
@@ -44,7 +44,7 @@ interface ChildRow {
 }
 
 function frame(node: EmbedNode): SpatialFrame {
-  return { ...node, parentId: node.parentId ?? null, image: node.imageUrl };
+  return { ...node, parentId: node.parentId ?? null, image: node.imageUrl, book: !!node.text };
 }
 
 interface EmbedViewerProps {
@@ -56,9 +56,10 @@ interface EmbedViewerProps {
   initialReceipt?: string | null;
 }
 
-function formatEmbedStatus(status: "loading" | "ready" | "error", dotCount: number): string {
+function formatEmbedStatus(status: "loading" | "ready" | "error", dotCount: number, pageCount: number | null): string {
   if (status === "loading") return "Loading places...";
   if (status === "error") return "Places unavailable";
+  if (pageCount !== null) return pageCount === 0 ? "the last page" : `${pageCount} page${pageCount === 1 ? "" : "s"} to open`;
   if (dotCount === 0) return "world frontier";
   return `${dotCount} place${dotCount === 1 ? "" : "s"} to enter`;
 }
@@ -67,13 +68,14 @@ function isNormalizedPct(v: number): boolean {
   return Number.isFinite(v) && v >= 0 && v <= 1;
 }
 
+function isChildPage(c: ChildRow): boolean {
+  return typeof c?.id === "string" && typeof c.page_title === "string" && typeof c.image_url === "string";
+}
+
 function isValidChildDot(
   c: ChildRow,
 ): c is ChildRow & { click_in_parent: { x_pct: number; y_pct: number } } {
-  if (!c?.click_in_parent) return false;
-  if (typeof c.id !== "string" || typeof c.page_title !== "string" || typeof c.image_url !== "string") {
-    return false;
-  }
+  if (!isChildPage(c) || !c.click_in_parent) return false;
   return isNormalizedPct(c.click_in_parent.x_pct) && isNormalizedPct(c.click_in_parent.y_pct);
 }
 
@@ -169,12 +171,36 @@ function EmbedStageOverlays({
   );
 }
 
+/** A place shows only its picture. A page that explains is a sheet with its text, and with the pages
+ *  that a word has opened: the picture has no point for them. */
+function EmbedSheet({ text, pages, busy, onEnter, children }: {
+  text: string | undefined; pages: ChildRow[]; busy: boolean; onEnter: (c: ChildRow) => void; children: ReactNode;
+}) {
+  if (!text) return children;
+  return (
+    <div className="book-sheet mx-3 flex min-h-0 flex-1 flex-col p-3 sm:mx-6">
+      {children}
+      <div className="mx-auto max-w-3xl px-1 pt-3 text-center text-sm leading-relaxed sm:text-base">
+        <p className="text-pretty">{text}</p>
+        {pages.length > 0 && (
+          <ul aria-label="Open one of these" className="flex flex-wrap justify-center gap-x-5">
+            {pages.map((c) => (
+              <li key={c.id}><button type="button" disabled={busy} onClick={() => onEnter(c)} className="book-word">{c.page_title}</button></li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function EmbedViewerHeader({
   title,
   canGoBack,
   onBack,
   status,
   dotCount,
+  pageCount,
   onRetry,
   sessionId,
   continueUrl,
@@ -184,6 +210,8 @@ function EmbedViewerHeader({
   onBack: () => void;
   status: "loading" | "ready" | "error";
   dotCount: number;
+  /** All next pages of a page that explains. null: this is a place. */
+  pageCount: number | null;
   onRetry: () => void;
   sessionId: string;
   continueUrl: string;
@@ -200,7 +228,7 @@ function EmbedViewerHeader({
         <span className="truncate font-medium">{title}</span>
       </div>
       <span className="flex shrink-0 items-center gap-2">
-        <span className="opacity-60" role="status">{formatEmbedStatus(status, dotCount)}</span>
+        <span className="opacity-60" role="status">{formatEmbedStatus(status, dotCount, pageCount)}</span>
         {status === "error" && (
           <button type="button" aria-label="Retry places" title="Retry places"
             className="flex h-11 w-11 items-center justify-center rounded border border-black/25"
@@ -338,6 +366,7 @@ export default function EmbedViewer({
 
   const readyRows = status === "ready" ? childState!.rows : [];
   const dots = readyRows.filter(isValidChildDot);
+  const wordPages = readyRows.filter((c) => isChildPage(c) && c.lesson && !isValidChildDot(c));
   const positioned = positionDots(readyRows, content);
   const activeLabel = positioned.find((c) => c.id === label);
   const footerReceipt = initialReceipt && current.id === initial.id ? initialReceipt : "an openflipbook world";
@@ -357,50 +386,51 @@ export default function EmbedViewer({
         onBack={back}
         status={status}
         dotCount={dots.length}
+        pageCount={current.text ? dots.length + wordPages.length : null}
         onRetry={() => { setChildState(null); setRetry((n) => n + 1); }}
         sessionId={sessionId}
         continueUrl={continueUrl}
       />
 
-      <div ref={stageRef} className="relative min-h-0 flex-1 cursor-pointer overflow-hidden" onClick={onGroundClick} data-testid="embed-stage">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          key={`${current.id}:${imageRetry}`}
-          ref={imageRef}
-          src={current.imageUrl}
-          alt={current.title}
-          className="h-full w-full object-contain"
-          draggable={false}
-          onLoad={(e) => {
-            if (e.currentTarget !== imageRef.current) return;
-            setLoadedNode(current.id);
-            setFailedImage(null);
-            measure();
-          }}
-          onError={(e) => {
-            if (e.currentTarget !== imageRef.current) return;
-            setLoadedNode(null);
-            setFailedImage(current.id);
-          }}
-        />
-        <SpatialTransitionLayer motion={spatial.motion} background="#faf7f1" />
-        <EmbedStageOverlays
-          spatialError={spatial.error}
-          onSpatialRetry={() => void spatial.retry()}
-          imageFailed={failedImage === current.id}
-          onImageRetry={() => { setFailedImage(null); setImageRetry((n) => n + 1); }}
-          showDots={!spatial.pending}
-          positioned={positioned}
-          onLabelChange={setLabel}
-          onEnter={enter}
-          activeLabel={activeLabel}
-          hint={content ? hint : null}
-          continueUrl={continueUrl}
-          overlayStyle={overlayStyle}
-        />
-      </div>
-
-      {current.text && <p className="mx-auto max-w-3xl text-pretty px-4 pt-3 text-center text-sm leading-relaxed sm:text-base">{current.text}</p>}
+      <EmbedSheet text={current.text} pages={wordPages} busy={spatial.pending} onEnter={enter}>
+        <div ref={stageRef} className="relative min-h-0 flex-1 cursor-pointer overflow-hidden" onClick={onGroundClick} data-testid="embed-stage">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            key={`${current.id}:${imageRetry}`}
+            ref={imageRef}
+            src={current.imageUrl}
+            alt={current.title}
+            className="h-full w-full object-contain"
+            draggable={false}
+            onLoad={(e) => {
+              if (e.currentTarget !== imageRef.current) return;
+              setLoadedNode(current.id);
+              setFailedImage(null);
+              measure();
+            }}
+            onError={(e) => {
+              if (e.currentTarget !== imageRef.current) return;
+              setLoadedNode(null);
+              setFailedImage(current.id);
+            }}
+          />
+          <SpatialTransitionLayer motion={spatial.motion} background="#faf7f1" />
+          <EmbedStageOverlays
+            spatialError={spatial.error}
+            onSpatialRetry={() => void spatial.retry()}
+            imageFailed={failedImage === current.id}
+            onImageRetry={() => { setFailedImage(null); setImageRetry((n) => n + 1); }}
+            showDots={!spatial.pending}
+            positioned={positioned}
+            onLabelChange={setLabel}
+            onEnter={enter}
+            activeLabel={activeLabel}
+            hint={content ? hint : null}
+            continueUrl={continueUrl}
+            overlayStyle={overlayStyle}
+          />
+        </div>
+      </EmbedSheet>
       <footer className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">
         <span className="truncate opacity-50">{footerReceipt}</span>
         <a href={continueUrl} target="_blank" rel="noopener"

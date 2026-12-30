@@ -125,6 +125,58 @@ h3,
   }
 }
 
+/* A page of a book that explains: a sheet of paper on a small pile. It is opaque, so that nothing
+ * shines through while it turns. */
+.book-sheet {
+  --sheet: color-mix(in srgb, white 55%, var(--color-canvas));
+  scroll-margin-top: 0.75rem;
+  border: 1px solid var(--color-edge);
+  border-radius: 3px 8px 8px 3px;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.09), transparent 1.75rem) var(--sheet);
+  box-shadow:
+    3px 3px 0 -1px var(--sheet), 3px 3px 0 0 var(--color-edge),
+    6px 6px 0 -1px var(--sheet), 6px 6px 0 0 var(--color-edge),
+    0 14px 30px -8px rgb(0 0 0 / 0.28);
+}
+:root[data-theme="dark"] .book-sheet { --sheet: color-mix(in srgb, white 6%, var(--color-canvas)); }
+
+/* A word that opens the next page. */
+.book-word {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: 0.25rem;
+  border-bottom: 1px dotted currentcolor;
+  font-style: italic;
+}
+.book-word:hover { border-bottom-style: solid; }
+
+/* When the title gets a second line, the picture goes down. The browser would keep the picture in its
+ * place and push the title out at the top. */
+.book-sheet > :not(h1) { overflow-anchor: none; }
+
+/* The turn (lib/turn-page.ts). Only the sheet moves. The rest of the window stays live. */
+:root[data-turn] { view-transition-name: none; }
+:root[data-turn] .book-sheet .page-wait { display: none; }
+:root[data-turn] .book-sheet { view-transition-name: sheet; }
+::view-transition-group(sheet) { animation-duration: 700ms; }
+:root[data-turn="next"]::view-transition-old(sheet),
+:root[data-turn="back"]::view-transition-new(sheet) {
+  z-index: 1;
+  transform-origin: left center;
+  animation: book-turn 700ms cubic-bezier(0.45, 0.05, 0.35, 1) both;
+}
+:root[data-turn="back"]::view-transition-new(sheet) { animation-direction: reverse; }
+:root[data-turn="next"]::view-transition-new(sheet),
+:root[data-turn="back"]::view-transition-old(sheet) { animation: none; }
+:root[data-turn="ink"]::view-transition-old(sheet),
+:root[data-turn="ink"]::view-transition-new(sheet) { animation-duration: 450ms; }
+
+@keyframes book-turn {
+  from { transform: perspective(2400px) rotateY(0deg); filter: brightness(1); }
+  to   { transform: perspective(2400px) rotateY(-92deg); filter: brightness(0.72); }
+}
+
 /* Atlas: tiles fan in by BFS depth; connectors draw on slightly after.
  * Both honor prefers-reduced-motion via the !important overrides below. */
 @keyframes ofb-tile-in {

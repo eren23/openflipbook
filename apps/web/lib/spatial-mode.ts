@@ -6,7 +6,7 @@ export const SPATIAL_TRANSITIONS_ENABLED = process.env.NEXT_PUBLIC_SPATIAL_TRANS
 
 export function spatialPage(page: Page | null): SpatialFrame {
   return { id: page?.nodeId ?? null, parentId: page?.parentId ?? null, image: page?.imageDataUrl ?? "", imageKey: page?.imageKey,
-    relation: page?.relation, view: page?.sceneView, context: page?.transitionContext,
+    relation: page?.relation, view: page?.sceneView, context: page?.transitionContext, book: page?.lesson ? true : undefined,
     click: page?.clickInParent ? { x_pct: page.clickInParent.xPct, y_pct: page.clickInParent.yPct } : null };
 }
 

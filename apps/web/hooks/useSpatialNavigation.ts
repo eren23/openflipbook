@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { planSpatialTransition, type ReframePlan, type SpatialFrame } from "@/lib/spatial-transition";
+import { turnPage } from "@/lib/turn-page";
 
 export interface SpatialMotion { plan: ReframePlan; progress: number; width: number; height: number }
 
@@ -68,6 +69,10 @@ export function useSpatialNavigation(decode = decodeSpatialImage) {
       if (!alive()) return false;
       const plan = planSpatialTransition(from, to, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       if (plan.kind === "cut") return finishCut();
+      if (plan.kind === "turn") {
+        await turnPage(plan.turn, () => { if (alive()) finishCut(); });
+        return alive();
+      }
       const source = await resolveSourceImage(plan, from.image, destination, decode);
       if (!alive()) return false;
       if (!source) return finishCut();

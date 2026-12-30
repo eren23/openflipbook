@@ -70,10 +70,15 @@ it("shows and shares the words of a page that explains", async () => {
   const lesson = { text: "Fire turns water into steam.", labels: ["Boiler"], style: "Ink" };
   const place = state.row;
   state.row = { ...place, lesson } as typeof place;
-  state.children.mockResolvedValue([state.row]);
+  const next = { ...state.row, id: "next", page_title: "Inside the boiler" };
+  state.children.mockResolvedValue([state.row, next, { ...next, id: "foreign", session_id: "other", page_title: "Foreign" }]);
   try {
     expect((await (await childrenGET(request, byId)).json()).children[0].lesson).toEqual(lesson);
-    expect(renderToStaticMarkup(await PermalinkPage(byId))).toContain(lesson.text);
+    const shared = renderToStaticMarkup(await PermalinkPage(byId));
+    expect(shared).toContain(lesson.text);
+    // A reader without Play can go on from page to page.
+    expect(shared).toMatch(/href="\/n\/next"[^>]*>Inside the boiler</);
+    expect(shared).not.toContain("Foreign");
     expect((await generateMetadata(byId)).description).toBe(lesson.text);
   } finally {
     state.row = place;
