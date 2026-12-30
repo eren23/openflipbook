@@ -27,6 +27,7 @@ from .click import (
     _parse_bbox,
     _parse_point,
     click_to_subject,
+    find_labels,
     precompute_click_candidates,
 )
 from .client import (

@@ -249,6 +249,24 @@ def _candidates_reply(ctx: _RouteCtx) -> str:
     )
 
 
+def _spots_reply(ctx: _RouteCtx) -> str:
+    """The words stand side by side at the top, and each thing is a column below its word."""
+    labels = json.loads(ctx.user.partition("Labels: ")[2])
+    wide = 1000 // len(labels)
+    return json.dumps(
+        {
+            "labels": [
+                {
+                    "label": label,
+                    "word": [50, i * wide + 20, 120, (i + 1) * wide - 20],
+                    "thing": [200, i * wide + 20, 900, (i + 1) * wide - 20],
+                }
+                for i, label in enumerate(labels)
+            ]
+        }
+    )
+
+
 def _neighbors_reply(ctx: _RouteCtx) -> str:
     scales = ("container", "peer", "peer", "component")
     return json.dumps(
@@ -330,6 +348,7 @@ def _static_json(payload: dict[str, Any]) -> Callable[[_RouteCtx], str]:
 
 _MOCK_ROUTES: tuple[tuple[Callable[[str], bool], Callable[[_RouteCtx], str]], ...] = (
     (lambda s: "plan places before somebody paints" in s, _place_plan_reply),
+    (lambda s: "printed labels name things" in s, _spots_reply),
     (lambda s: "content reviewer" in s, _static_json({"allowed": True, "reason": ""})),
     (
         lambda s: "score" in s and ("judge" in s or "rate" in s or "0-10" in s or "10" in s),

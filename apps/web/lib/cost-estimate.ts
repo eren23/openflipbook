@@ -7,8 +7,11 @@
 
 import type { ImageTier } from "@openflipbook/config";
 
-/** "page" is the next page of a page that explains. "tap" is a step into a place. */
-export type CostAction = "tap" | "edit" | "query" | "page";
+import { WORDS_AHEAD } from "@/lib/lesson-words";
+
+/** "page" is the next page of a page that explains, and "ahead" is the same with paint ahead.
+ *  "tap" is a step into a place. */
+export type CostAction = "tap" | "edit" | "query" | "page" | "ahead";
 
 export interface CostBundle {
   tier: ImageTier;
@@ -54,23 +57,27 @@ const EDIT_VLM_UNJUDGED = 3; // polish + 2 extraction
 const QUERY_VLM = 4; // plan + extract + detect + view
 const PAGE_VLM = 2; // one plan that sees the last page costs two short calls
 
-/** Projected dollar range for one action under the bundle. The fresh `query`
- * path is never looped. Its range goes from a page that explains to a planned place. */
+/** A typed text is never looped. Its range goes from a page that explains to a planned place. */
+function freshCost(tier: ImageTier): CostRange {
+  const place = tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
+  return { low: PAGE_PRICE[tier] + VLM_CALL, high: Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL };
+}
+
+/** Projected dollar range for one action under the bundle. */
 export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
   const attempts = bundle.verify
     ? Math.max(1, Math.min(4, Math.round(bundle.maxAttempts)))
     : 1;
   const image = IMAGE_PRICE[bundle.tier];
+  const nextPage = NEXT_PAGE_PRICE[bundle.tier] + PAGE_VLM * VLM_CALL;
   switch (action) {
     case "page":
-      return point(NEXT_PAGE_PRICE[bundle.tier] + PAGE_VLM * VLM_CALL);
-    case "query": {
-      const place = bundle.tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
-      return {
-        low: PAGE_PRICE[bundle.tier] + VLM_CALL,
-        high: Math.max(FRESH_PRICE[bundle.tier], place) + QUERY_VLM * VLM_CALL,
-      };
-    }
+      return point(nextPage);
+    case "ahead":
+      // Pages ahead, and one look for the words in the picture. The page itself can be there already.
+      return { low: WORDS_AHEAD * nextPage + VLM_CALL, high: (WORDS_AHEAD + 1) * nextPage + VLM_CALL };
+    case "query":
+      return freshCost(bundle.tier);
     case "tap": {
       if (!bundle.verify) return point(image + TAP_VLM_UNJUDGED * VLM_CALL);
       const low = image + TAP_VLM_FIRST * VLM_CALL;

@@ -7,7 +7,7 @@ import { SUPPORTED_LOCALES, type SupportedLocale, type LocaleStrings } from "@/l
 import { THEMES, type Theme } from "@/hooks/usePersistedTheme";
 import type { LoopKnobs } from "@/hooks/useSpeedPreset";
 import type { CostAction } from "@/lib/cost-estimate";
-import { CostChip, SpeedPreset } from "./SpeedPreset";
+import { CostChip, priceOf, SpeedPreset } from "./SpeedPreset";
 import { WishBox } from "./WishBox";
 
 const TIERS: readonly ImageTier[] = ["fast", "balanced", "pro"] as const;
@@ -34,6 +34,9 @@ interface Props {
   big?: boolean;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  /** Paint the next pages of a book while the reader reads. */
+  paintAhead: boolean;
+  setPaintAhead: (on: boolean) => void;
   sessionSpend?: number | null | undefined;
   devModel?: string | null | undefined;
   setDevModel?: ((m: string | null) => void) | undefined;
@@ -58,6 +61,8 @@ function Settings({
   loopKnobs,
   setLoopKnobs,
   next,
+  paintAhead,
+  setPaintAhead,
   devModel,
   setDevModel,
   worldMode,
@@ -145,6 +150,18 @@ function Settings({
           devModel={devModel}
           setDevModel={setDevModel}
         />
+        <button
+          type="button"
+          onClick={() => setPaintAhead(!paintAhead)}
+          aria-pressed={paintAhead}
+          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. A page costs ${priceOf({ imageTier, knobs: loopKnobs }, "ahead")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          className={
+            "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
+            (paintAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")
+          }
+        >
+          paint ahead
+        </button>
         <div
           role="group"
           aria-label="World Mode"

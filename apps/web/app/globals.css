@@ -176,7 +176,7 @@ h3,
   border-bottom: 1px dotted currentcolor;
   font-style: italic;
 }
-.book-word:hover { border-bottom-style: solid; }
+.book-word:hover, .book-word[data-ready] { border-bottom-style: solid; }
 
 /* When the title gets a second line, the picture goes down. The browser would keep the picture in its
  * place and push the title out at the top. */

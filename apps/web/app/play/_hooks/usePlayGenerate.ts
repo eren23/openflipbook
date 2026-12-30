@@ -15,10 +15,9 @@ import { decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import type { SpatialFrame } from "@/lib/spatial-transition";
 import { SPATIAL_TRANSITIONS_ENABLED, spatialPage } from "@/lib/spatial-mode";
 import { formatEditVerdict } from "@/lib/edit-verdict";
-import { buildPersistPayload, checkStrictFinal, fetchGenerateStream } from "../_lib/generate-stream";
+import { buildPersistPayload, checkStrictFinal, eventsOf, fetchGenerateStream, newLesson } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
-import { sseData } from "@/lib/sse";
 import { turnPage } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
@@ -83,8 +82,12 @@ interface GenerateOptions extends UsePlayGenerateOptions {
   savingRef: MutableRefObject<Promise<string | null>>;
 }
 
-/** A page that needs no order: an example from the start page. Null: it is not there, order it. */
-export type MadePage = Promise<GenerateFinalEvent | null> | undefined;
+/** A page that needs no new order: an example from the start page, or a page that is painted ahead. */
+export interface Made {
+  events: AsyncIterable<GenerateEvent> | Iterable<Promise<GenerateEvent>>;
+  /** Somebody else saves the page. */
+  saved?: Promise<PersistedNodeResult | null>;
+}
 
 const STAGE_TEXT: Partial<Record<GenerateStage, (title?: string) => string>> = {
   planning: () => "Planning page…",
@@ -117,7 +120,7 @@ function formatStatusMessage(
   return null;
 }
 
-function buildPersistedPage(
+export function buildPersistedPage(
   saved: PersistedNodeResult,
   evt: GenerateFinalEvent,
   body: ClientGenerateBody,
@@ -137,7 +140,7 @@ function buildPersistedPage(
     ...(body.mode === "edit" ? { relation: "edit" as const } : {}),
     sceneView: foldedSceneView ? { ...foldedSceneView, node_id: saved.id } : null,
     ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
-    ...(evt.lesson ? { lesson: evt.lesson } : {}),
+    ...newLesson(evt, body),
     ...(body.mode === "tap" && body.click
       ? { clickInParent: { xPct: body.click.x_pct, yPct: body.click.y_pct } }
       : {}),
@@ -259,22 +262,28 @@ export function keepFailedMark(
     : evt;
 }
 
-/** An edited page of a book keeps its words. */
+/** An edited page of a book keeps its words. In the new picture they can stand at another place. */
 function keepLesson(evt: GenerateEvent, body: ClientGenerateBody, source: Page | null): GenerateEvent {
   const edited = evt.type === "final" && body.mode === "edit" && source?.nodeId === body.current_node_id;
-  return edited && source?.lesson ? { ...evt, lesson: source.lesson } : evt;
+  if (!edited || !source?.lesson) return evt;
+  const { word: _word, spots: _spots, ...lesson } = source.lesson;
+  return { ...evt, lesson };
+}
+
+/** All pages of the book with this one, once. */
+export function withItem(items: Page[], page: Page): Page[] {
+  const known = items.some((p) => p.nodeId === page.nodeId);
+  return known ? items.map((p) => (p.nodeId === page.nodeId ? page : p)) : [...items, page];
 }
 
 /** Put a saved page behind the pages that were read. */
 function withPage(prev: HistoryState, page: Page, id: string): HistoryState {
-  const known = prev.items.some((p) => p.nodeId === id);
-  const items = known ? prev.items.map((p) => (p.nodeId === id ? page : p)) : [...prev.items, page];
   const trail = [...prev.trail.slice(0, prev.trailIdx + 1), id];
-  return { items, trail, trailIdx: trail.length - 1 };
+  return { items: withItem(prev.items, page), trail, trailIdx: trail.length - 1 };
 }
 
 /** A page that explains shows at once and is saved after that, also when the reader is already on the way to the next one. */
-async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string, signal: AbortSignal, opts: GenerateOptions): Promise<void> {
+async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string, signal: AbortSignal, saved: Made["saved"], opts: GenerateOptions): Promise<void> {
   const sources: Citation[] = Array.isArray(evt.sources) ? evt.sources : [];
   emitFinalTelemetry(evt, body, traceId, opts);
   opts.setProgressiveDraft(false);
@@ -285,7 +294,7 @@ async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody,
     opts.setPage({ ...unsaved, nodeId: null });
     opts.setPending(null);
   }));
-  opts.savingRef.current = persistNode(buildPersistPayload(evt, body, sources, null), traceId).then(async (saved) => {
+  opts.savingRef.current = (saved ?? persistNode(buildPersistPayload(evt, body, sources, null), traceId)).then(async (saved) => {
     await shown;
     if (!saved) {
       opts.setError("This page is not saved. It stays here until you open another one.");
@@ -294,7 +303,7 @@ async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody,
     const page = buildPersistedPage(saved, evt, body, sources, null);
     if (opts.pageRef.current?.imageDataUrl !== page.imageDataUrl) {
       // The reader went back meanwhile. The page is in the book, and nobody is moved.
-      opts.setHistory((prev) => ({ ...prev, items: [...prev.items, page] }));
+      opts.setHistory((prev) => ({ ...prev, items: withItem(prev.items, page) }));
       return saved.id;
     }
     opts.setPage(page);
@@ -430,6 +439,7 @@ interface StreamRunState {
   planned: boolean;
   /** The title and the words that the sheet shows. */
   words: string | null;
+  saved: Made["saved"];
 }
 
 function handleErrorEvent(
@@ -524,7 +534,7 @@ async function processSseEvent(
     state.completed = true;
     state.lastTitle = evt.page_title;
     if (evt.lesson) {
-      await showLessonPage(evt, body, traceId, signal, opts);
+      await showLessonPage(evt, body, traceId, signal, state.saved, opts);
       return;
     }
     await handleFinalEvent(
@@ -597,27 +607,20 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   });
 }
 
-/** A page that is made already comes at once. All other pages are ordered. */
+/** The events of a page that is made already, or of a new order. */
 async function* pageEvents(
   body: ClientGenerateBody,
-  made: MadePage,
+  made: Partial<Made>,
   traceId: string,
   signal: AbortSignal,
 ): AsyncGenerator<GenerateEvent> {
-  const page = await made;
-  if (page) {
-    yield page;
-    return;
-  }
-  for await (const payload of sseData(await fetchGenerateStream(body, traceId, signal))) {
-    yield JSON.parse(payload) as GenerateEvent;
-  }
+  yield* made.events ?? eventsOf(fetchGenerateStream(body, traceId, signal));
 }
 
 async function executeGenerateRequest(
   asked: ClientGenerateBody,
   opts: GenerateOptions,
-  made: MadePage,
+  made: Partial<Made>,
 ): Promise<void> {
   const sourcePage = opts.pageRef.current;
   const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(asked, opts);
@@ -628,6 +631,7 @@ async function executeGenerateRequest(
     lastTitle: asked.query,
     planned: false,
     words: null,
+    saved: made.saved,
   };
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
@@ -687,7 +691,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
   const savingRef = useRef<Promise<string | null>>(Promise.resolve(null));
 
   const generate = useCallback(
-    (body: ClientGenerateBody, made?: MadePage) =>
+    (body: ClientGenerateBody, made: Partial<Made> = {}) =>
       executeGenerateRequest(body, {
         abortRef,
         lastGenerateRef,

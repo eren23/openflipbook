@@ -28,6 +28,20 @@ export interface Lesson {
   labels: string[];
   /** The look of the whole book. */
   style: string;
+  /** The word of the last page that opened this one. */
+  word?: string;
+  /** Where the labels are in the picture. Only when somebody has looked. */
+  spots?: LessonSpot[];
+}
+
+/** [left, top, right, bottom], from 0 to 1. */
+export type SpotBox = [number, number, number, number];
+
+/** A label in the picture: its printed word, and the thing that it names. */
+export interface LessonSpot {
+  label: string;
+  word: SpotBox;
+  thing: SpotBox;
 }
 
 /** A page that the reader has read on the way to a new one. */

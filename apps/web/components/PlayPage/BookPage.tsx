@@ -12,6 +12,8 @@ interface Props {
   busy?: boolean;
   /** How to go on. Only the first page says it. */
   hint?: string;
+  /** The page of this word is there: it opens at once. */
+  isReady?: (word: string) => boolean;
   onWord: (word: string) => void;
   /** A finger turns the page: to the right goes back, to the left goes on. */
   onBack?: (() => void) | undefined;
@@ -44,7 +46,7 @@ function useSwipe({ onBack, onForward }: Pick<Props, "onBack" | "onForward">) {
 }
 
 /** What stands under the picture: the text, the words that open the next page, and the page number. */
-function Words({ lesson, number, busy, hint, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "onWord">) {
+function Words({ lesson, number, busy, hint, isReady, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "onWord">) {
   return (
     <div className="mx-auto mt-5 max-w-2xl" aria-live="polite">
       <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
@@ -55,6 +57,7 @@ function Words({ lesson, number, busy, hint, onWord }: Pick<Props, "lesson" | "n
               type="button"
               disabled={busy}
               onClick={() => onWord(word)}
+              {...(isReady?.(word) ? { "data-ready": true, title: "This page is ready" } : {})}
               className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50"
             >
               {word}

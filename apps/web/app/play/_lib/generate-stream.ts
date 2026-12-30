@@ -1,5 +1,6 @@
-import type { Citation, GenerateFinalEvent, SceneView } from "@openflipbook/config";
+import type { Citation, GenerateEvent, GenerateFinalEvent, Lesson, SceneView } from "@openflipbook/config";
 import { isVerifiedView } from "@/lib/place-identity";
+import { sseData } from "@/lib/sse";
 import { TRACE_HEADER } from "@/lib/trace";
 import type { ClientGenerateBody } from "./play-helpers";
 
@@ -24,6 +25,13 @@ function provenanceFields(evt: GenerateFinalEvent) {
     ...(evt.sent_refs?.length ? { sent_refs: evt.sent_refs } : {}),
     ...(evt.rejected_attempts?.length ? { rejected_attempts: evt.rejected_attempts } : {}),
   };
+}
+
+/** The words of a new page, and the word of the last page that opened it. */
+export function newLesson(evt: GenerateFinalEvent, body: ClientGenerateBody): { lesson?: Lesson } {
+  if (!evt.lesson) return {};
+  const word = body.mode === "tap" ? body.prefetched_subject : undefined;
+  return { lesson: { ...evt.lesson, ...(word ? { word } : {}) } };
 }
 
 export function buildPersistPayload(
@@ -54,8 +62,16 @@ export function buildPersistPayload(
     view_verdict: evt.view_verdict ?? null,
     ...provenanceFields(evt),
     grounding: evt.grounding ?? null,
-    ...(evt.lesson ? { lesson: evt.lesson } : {}),
+    ...newLesson(evt, body),
   };
+}
+
+/** An order that the server refused. */
+export type OrderError = Error & { status?: number };
+
+/** What an order answers, while it comes. */
+export async function* eventsOf(answer: ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>): AsyncGenerator<GenerateEvent> {
+  for await (const payload of sseData(await answer)) yield JSON.parse(payload) as GenerateEvent;
 }
 
 export async function fetchGenerateStream(
@@ -78,11 +94,8 @@ export async function fetchGenerateStream(
     const failure = (await response.json().catch(() => null)) as {
       error?: unknown;
     } | null;
-    throw new Error(
-      typeof failure?.error === "string"
-        ? failure.error
-        : `generation failed: HTTP ${response.status}`,
-    );
+    const why = typeof failure?.error === "string" ? failure.error : `generation failed: HTTP ${response.status}`;
+    throw Object.assign(new Error(why), { status: response.status }) satisfies OrderError;
   }
   return response.body;
 }

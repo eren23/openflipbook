@@ -15,6 +15,12 @@ it("shows title, text and page number, and each word opens the next page", () =>
   expect(onWord).toHaveBeenCalledWith("Piston");
 });
 
+it("shows which words have their page already", () => {
+  render(<BookPage title="Steam Engines" lesson={lesson} number={1} isReady={(word) => word === "Piston"} onWord={vi.fn()}><i /></BookPage>);
+  expect(screen.getByRole("button", { name: "Piston" }).title).toBe("This page is ready");
+  expect(screen.getByRole("button", { name: "Boiler" }).title).toBe("");
+});
+
 it("says on the first page how to go on", () => {
   const page = (number: number) => <BookPage title="Steam Engines" lesson={lesson} number={number} hint="Tap anywhere on the image to explore." onWord={vi.fn()}><i /></BookPage>;
   const { rerender } = render(page(1));
