@@ -37,6 +37,14 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(projectCost(QUALITY, "page").low).toBeCloseTo(0.243, 3);
   });
 
+  it("with paint ahead a tap pays the two next pages, and itself when nobody painted it", () => {
+    const page = projectCost(BALANCED, "page").low;
+    const { low, high } = projectCost(BALANCED, "ahead");
+    expect(low).toBeCloseTo(0.08, 2);
+    expect(high).toBeCloseTo(0.12, 2);
+    expect(high - low).toBeCloseTo(page, 5);
+  });
+
   it("balanced fresh page ≈ $0.03 when it explains, or $0.25 for a typed place, never looped", () => {
     const { low, high } = projectCost(BALANCED, "query");
     expect(low).toBeCloseTo(0.03, 2);

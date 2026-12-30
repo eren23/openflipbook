@@ -99,6 +99,7 @@ Pure helpers, easy to unit-test.
 - `ltxf-parser.ts` — frame parser for the custom LTXF binary protocol.
 - `env.ts` — env-var validation.
 - `examples.ts` — the finished pages of the start page and of the empty Play page. `/play?example=<id>` opens one as page 1 of a new book, without a model call (`app/play/_lib/start-question.ts`). The pictures are in `public/examples`.
+- `lesson-words.ts` — which page a word opens (`wordPage`), and which word a tap in the drawing means (`wordAt`). `/api/nodes/<id>/spots` asks the backend once where the words of a page are, and saves that with the page.
 - `embed.ts` — the oEmbed URL grammar (`parseEmbedTarget`) + iframe snippet builder for the embeddable world viewer.
 - `tour.ts` — turns a session's node graph into the tour camera script (DFS creation order; descend edges dive at `click_in_parent`).
 - `fork.ts` — session deep-copy with node-id reminting; carries the loud COPIED/SKIPPED collection inventory.
@@ -114,6 +115,8 @@ The orchestrator. Grown to **~4,829 lines** as World Mode, Sketch links, and ima
 4. Stream connect/disconnect for the LTX video path.
 5. Session hydration on `?continue=`.
 6. Top-level JSX: composes the toolbar + the `<figure>` + map view + scrubber + HUDs + overlays.
+
+"Paint ahead" is one hook, `_hooks/usePaintAhead.ts`. It sends the same orders that a tap sends, saves their pages and adds them to the book. A tap during the painting joins the running order: the browser splits the answer (`ReadableStream.tee`), so nothing is ordered twice.
 
 **Why these still live here:** they read or write 4+ pieces of cross-hook state and aren't separable without first introducing a `PlayContext` reducer. That extraction (`useGenerationStream` + `PlayContext` for `{page, phase, history, error}`) is the next planned slice — it's the one big lift that's intentionally bundled with a green E2E pass for visual-diff verification.
 

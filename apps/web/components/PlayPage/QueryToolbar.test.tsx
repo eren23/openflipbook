@@ -33,6 +33,8 @@ function makeProps(over: Partial<Props> = {}): Props {
     next: "tap",
     settingsOpen: true,
     setSettingsOpen: vi.fn(),
+    paintAhead: false,
+    setPaintAhead: vi.fn(),
     sessionSpend: null,
     devModel: null,
     setDevModel: undefined,
@@ -115,6 +117,19 @@ describe("QueryToolbar", () => {
     expect(document.getElementById(settings().getAttribute("aria-controls")!)).toBeTruthy();
     fireEvent.click(settings());
     expect(props.setSettingsOpen).toHaveBeenLastCalledWith(false);
+  });
+
+  it("says what paint ahead costs before it is on", () => {
+    const props = makeProps({ next: "page" });
+    const { rerender } = render(<QueryToolbar {...props} />);
+    const ahead = () => screen.getByRole("button", { name: "paint ahead" });
+    expect(ahead().getAttribute("aria-pressed")).toBe("false");
+    expect(ahead().title).toContain("$0.08–0.12 and not $0.04");
+    fireEvent.click(ahead());
+    expect(props.setPaintAhead).toHaveBeenCalledWith(true);
+    rerender(<QueryToolbar {...props} next="ahead" paintAhead />);
+    expect(ahead().getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.08–0.12/tap");
   });
 
   it("is a big sheet before the first page, and names the price of a new page", () => {

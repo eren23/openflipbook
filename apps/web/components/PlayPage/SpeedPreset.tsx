@@ -29,10 +29,13 @@ interface Props {
 
 const DEV_PROVIDERS = process.env.NEXT_PUBLIC_DEV_PROVIDERS === "1";
 
-function prices({ imageTier, knobs, next }: Pick<Props, "imageTier" | "knobs" | "next">) {
+export function priceOf({ imageTier, knobs }: Pick<Props, "imageTier" | "knobs">, action: CostAction): string {
   const bundle = { tier: imageTier, ...knobs, editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const) };
-  const price = (action: CostAction) => formatCostRange(projectCost(bundle, action));
-  return { tap: price(next === "page" ? "page" : "tap"), edit: price("edit"), fresh: price("query") };
+  return formatCostRange(projectCost(bundle, action));
+}
+
+function prices({ next, ...how }: Pick<Props, "imageTier" | "knobs" | "next">) {
+  return { tap: priceOf(how, next === "query" ? "tap" : next), edit: priceOf(how, "edit"), fresh: priceOf(how, "query") };
 }
 
 /** The price of the next step, BEFORE it is spent. `sessionSpend` is the running estimate of the backend:

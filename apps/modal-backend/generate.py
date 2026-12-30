@@ -1601,6 +1601,34 @@ async def precompute_candidates(req: Request, body: PrecomputeBody) -> JSONRespo
     )
 
 
+class FindLabelsBody(BaseModel):
+    image_data_url: str
+    labels: list[str] = Field(min_length=1, max_length=6)
+    session_id: str
+    trace_id: str | None = None
+
+
+@fastapi_app.post("/find-labels")
+async def find_labels(req: Request, body: FindLabelsBody) -> JSONResponse:
+    """Where the words of a page are in its picture. The web server asks once and saves the answer."""
+    from obs import TRACE_HEADER, bind_trace, record_error
+    from providers import llm as llm_provider
+    from providers import spend
+
+    trace_id = bind_trace(req.headers.get(TRACE_HEADER) or body.trace_id)
+    guard = _paid_guard(req, trace_id, body.session_id)
+    if guard is not None:
+        return guard
+    spend.record_vlm_call(body.session_id)
+    headers = {"X-Trace-Id": trace_id}
+    try:
+        spots = await llm_provider.find_labels(body.image_data_url, body.labels)
+    except Exception as exc:
+        record_error("find_labels", exc)
+        return JSONResponse({"error": f"{type(exc).__name__}: {exc}", "trace_id": trace_id}, 502, headers)
+    return JSONResponse({"spots": spots, "trace_id": trace_id}, headers=headers)
+
+
 class PriorEntity(BaseModel):
     id: str | None = None
     kind: str

@@ -2,6 +2,7 @@ import { MongoClient, type ClientSession, type Collection, type Db, type Documen
 import type {
   GroundingSummary,
   Lesson,
+  LessonSpot,
   RejectedAttemptRecord,
   ScaleTier,
   SceneView,
@@ -631,6 +632,12 @@ export async function setNodeWalk(id: string, walk: StoredWalk): Promise<boolean
   const collection = await nodes();
   const res = await collection.updateOne({ _id: id }, { $set: { walk } });
   return res.matchedCount > 0;
+}
+
+/** Keep where the words of a page are in its picture, so that nobody looks twice. */
+export async function setLessonSpots(id: string, spots: LessonSpot[]): Promise<void> {
+  const collection = await nodes();
+  await collection.updateOne({ _id: id, lesson: { $type: "object" } }, { $set: { "lesson.spots": spots } });
 }
 
 /** Lift the mark of a failed check. Extraction skipped the page, so it may run again. */

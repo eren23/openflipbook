@@ -92,6 +92,7 @@ import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
 import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
+import { wordAt, wordPage } from "@/lib/lesson-words";
 import { isFailedCheckPage, withOutdated, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
@@ -115,7 +116,8 @@ import {
 } from "@/app/play/_lib/play-helpers";
 import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
 import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
-import { usePlayGenerate, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
+import { usePaintAhead } from "@/app/play/_hooks/usePaintAhead";
+import { usePlayGenerate, withItem, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
 import { buildLessonTapBody } from "@/app/play/_lib/play-tap-body";
 import { openExample, startQuestion } from "@/app/play/_lib/start-question";
 import { usePlayImageInteractions } from "@/app/play/_hooks/usePlayImageInteractions";
@@ -124,6 +126,7 @@ import { typedQuery, usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUpl
 import { usePlayWorldActions } from "@/app/play/_hooks/usePlayWorldActions";
 
 const isSettings = (v: unknown): v is "open" | "closed" => v === "open" || v === "closed";
+const isSwitch = (v: unknown): v is "on" | "off" => v === "on" || v === "off";
 
 export default function PlayPage() {
   const [input, setInput] = useState(() => (typeof window === "undefined" ? "" : startQuestion(window.location.search).question));
@@ -550,6 +553,7 @@ export default function PlayPage() {
   const [outputLocale, setOutputLocale] = usePersistedLocale();
   const [theme, setTheme] = usePersistedTheme();
   const [settings, setSettings] = usePersistedState("openflipbook.settings", "closed", isSettings);
+  const [aheadSwitch, setAheadSwitch] = usePersistedState("openflipbook.ahead", "off", isSwitch);
   const t = getStrings(outputLocale);
 
   const [editMode, setEditMode] = useState(false);
@@ -685,11 +689,6 @@ export default function PlayPage() {
     setLocalizeStatus,
     setPending,
   });
-  const openWord = useCallback((word: string) => {
-    if (!page?.lesson) return;
-    void generate(buildLessonTapBody({ page, word, imageTier, loopWire, devModel, outputLocale, styleAnchorStyle: styleAnchor?.style ?? null }));
-  }, [generate, page, imageTier, loopWire, devModel, outputLocale, styleAnchor]);
-
   const {
     onFileInputChange,
     onDragOver,
@@ -948,6 +947,41 @@ export default function PlayPage() {
     setViewMode("page");
   }, [history.items, showHistoryPage]);
 
+  // Each word of a page of a book opens a page. One that is there opens at once.
+  const orderWord = useCallback(
+    (from: Page, word: string) => buildLessonTapBody({ page: from, word, imageTier, loopWire, devModel, outputLocale, styleAnchorStyle: styleAnchor?.style ?? null }),
+    [imageTier, loopWire, devModel, outputLocale, styleAnchor],
+  );
+  const ahead = usePaintAhead({
+    on: aheadSwitch === "on" && !wandering,
+    page: phase === "ready" ? page : null,
+    pages: history.items,
+    order: orderWord,
+    onPage: (made) => setHistory((prev) => ({ ...prev, items: withItem(prev.items, made) })),
+    onSpend: setSessionSpend,
+    onSpots: (nodeId, spots) => {
+      const seen = (p: Page): Page => (p.nodeId === nodeId && p.lesson ? { ...p, lesson: { ...p.lesson, spots } } : p);
+      setPage((prev) => prev && seen(prev));
+      setHistory((prev) => ({ ...prev, items: prev.items.map(seen) }));
+    },
+    onLimit: (why) => {
+      setAheadSwitch("off");
+      setError(`Paint ahead is off now. ${why}`);
+    },
+  });
+  const isReady = (word: string) => Boolean(wordPage(history.items, page?.nodeId ?? null, word));
+  const openWord = (word: string) => {
+    if (!page?.lesson) return;
+    const there = wordPage(history.items, page.nodeId, word)?.nodeId;
+    if (there) selectFromMap(there);
+    else void generate(orderWord(page, word), ahead.take(page.nodeId, word));
+  };
+  const openSpot = (at: NormalizedClick) => {
+    const word = page?.lesson && wordAt(page.lesson, at, (w) => isReady(w) || ahead.isPainting(page.nodeId, w));
+    if (word) openWord(word);
+    return Boolean(word);
+  };
+
   useKeyboardShortcuts({
     onBack: goBack,
     onForward: goForward,
@@ -1055,6 +1089,7 @@ export default function PlayPage() {
     bucketKey,
     generate,
     selectFromMap,
+    openSpot,
     setLife,
     promptForHint,
     promptForClickDetail,
@@ -1097,7 +1132,7 @@ export default function PlayPage() {
     autoSubmittedRef.current = true;
     void generate(
       typedQuery({ query: question, sessionId, page: null, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled: worldSwitch, worldDomLabels }),
-      example && openExample(example, sessionId),
+      example && { events: [openExample(example, sessionId)] },
     );
   }, [mounted, generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldSwitch, worldDomLabels]);
 
@@ -1393,10 +1428,12 @@ export default function PlayPage() {
         setImageTier={setImageTier}
         loopKnobs={loopKnobs}
         setLoopKnobs={setLoopKnobs}
-        next={!page ? "query" : page.lesson ? "page" : "tap"}
+        next={!page ? "query" : !page.lesson ? "tap" : aheadSwitch === "on" ? "ahead" : "page"}
         big={beforeFirstPage}
         settingsOpen={settings === "open"}
         setSettingsOpen={(open) => setSettings(open ? "open" : "closed")}
+        paintAhead={aheadSwitch === "on"}
+        setPaintAhead={(on) => setAheadSwitch(on ? "on" : "off")}
         sessionSpend={sessionSpend}
         devModel={devModel}
         setDevModel={setDevModel}
@@ -1453,12 +1490,12 @@ export default function PlayPage() {
         <button type="button" title="Dismiss" aria-label="Dismiss transition error" className="p-2" onClick={spatialCancel}><X size={18} /></button>
       </div>}
 
-      {phase === "error" && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-900">
+      {(phase === "error" || error) && (
+        <div role="alert" className="sticky top-2 z-50 flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-900">
           <span className="min-w-0 break-words">
             {(error ?? "Generation failed.").slice(0, 220)}
           </span>
-          {lastGenerateRef.current && (
+          {phase === "error" && lastGenerateRef.current && (
             <button
               type="button"
               onClick={retryLast}
@@ -1562,7 +1599,7 @@ export default function PlayPage() {
           <span className="whitespace-nowrap opacity-60">
             step {history.trailIdx + 1} of {history.trail.length}
             {history.items.length > history.trail.length
-              ? ` · ${history.items.length} pages explored`
+              ? ` · ${history.items.length} pages in all`
               : ""}
             {shared.viewers !== null && shared.viewers > 1 && (
               <span title="people viewing this session right now">
@@ -1621,6 +1658,7 @@ export default function PlayPage() {
           number={history.trailIdx + 1 + (page.nodeId ? 0 : 1) + (pending ? 1 : 0)}
           busy={phase === "generating"}
           hint={t.tapHint}
+          isReady={(word) => !pending && isReady(word)}
           onWord={openWord}
           onBack={goBack}
           onForward={goForward}

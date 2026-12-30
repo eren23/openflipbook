@@ -59,6 +59,7 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 | Operation | fal calls | OpenRouter calls | ≈ cost | the calls |
 |---|---|---|---|---|
 | **A page that explains** | 1 × ~$0.03 | 1 or 2 | **$0.03** | plan, and after a tap in the picture also the click. A tapped word needs no look at the picture |
+| **A page with "paint ahead"** | 2 or 3 × ~$0.035 | 5 to 7 | **$0.08 to $0.12** | the pages of its first two words, and one look that finds the words in the picture ($0.002, once for each page). The page itself is often there already |
 | **Fresh map** | 1 × $0.0675 | 4 | **$0.08** | plan + extract + detect + view |
 | **Typed place** | 1 × ~$0.08 | 2 | **$0.25** | plan + a plan in meters ($0.16). A second painting (+$0.08) only when the first one moved things |
 | **Enter (1 attempt)** | 1 × $0.035 | 9 | **$0.05** | click + plan + **4 judges** + 3 extraction |

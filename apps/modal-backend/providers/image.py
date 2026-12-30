@@ -340,7 +340,7 @@ def _openai_size(aspect_ratio: str, model: str) -> str:
     return table.get(aspect_ratio, "1024x1024")
 
 
-def small_picture(url: str) -> str:
+def small_picture(url: str, size: int = REFERENCE_SIZE) -> str:
     """A page as a reference for a writer or a painter. At this size a writer starts one
     second earlier, and a painter needs 12 s and $0.034 in place of 17 s and $0.040, with
     the same result (seven pages, 2026-12-30)."""
@@ -352,7 +352,7 @@ def small_picture(url: str) -> str:
         return url
     with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as source:
         picture = source.convert("RGB")
-    picture.thumbnail((REFERENCE_SIZE, REFERENCE_SIZE), Image.Resampling.LANCZOS)
+    picture.thumbnail((size, size), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     picture.save(out, "JPEG", quality=90)
     return encode_data_url(out.getvalue())

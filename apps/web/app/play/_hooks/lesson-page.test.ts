@@ -26,7 +26,7 @@ vi.mock("@/app/play/_lib/play-helpers", async (original) => ({
   triggerExtraction: async () => { world.extract++; return null; },
 }));
 
-import { usePlayGenerate, type UsePlayGenerateOptions } from "./usePlayGenerate";
+import { usePlayGenerate, type Made, type UsePlayGenerateOptions } from "./usePlayGenerate";
 
 const lesson = { text: "Hot steam pushes a metal disk.", labels: ["Cylinder"], style: "Ink" };
 const old: Page = {
@@ -60,7 +60,7 @@ function reader(page: Page | null) {
   } as unknown as UsePlayGenerateOptions;
   const { result } = renderHook(() => usePlayGenerate(options));
   const stop = () => (options.abortRef.current as AbortController | null)?.abort();
-  const ask = (body: ClientGenerateBody, made?: Promise<GenerateFinalEvent | null>) => act(() => result.current.generate(body, made));
+  const ask = (body: ClientGenerateBody, made?: Made) => act(() => result.current.generate(body, made));
   return { log, ref, stop, history: () => history, ask };
 }
 
@@ -112,18 +112,19 @@ it("orders nothing when the page is made already: it shows it, and it saves it i
   const saved = vi.fn(async (_body: Record<string, unknown>) => ({ id: "new", image_key: "k" }));
   world.save = saved;
   const r = reader(old);
-  await r.ask(tap, Promise.resolve(final as GenerateFinalEvent));
+  await r.ask(tap, { events: [Promise.resolve(final as GenerateFinalEvent)] });
   expect(world.sent).toEqual([]);
   expect(r.ref.current).toMatchObject({ lesson, parentId: "old", nodeId: "new" });
   expect(saved.mock.calls[0]![0]).toMatchObject({ lesson, parent_id: "old", page_title: "Inside the Piston" });
-  // It was not made after all: the order goes out.
-  await r.ask({ ...tap, current_node_id: "new" }, Promise.resolve(null));
-  expect(world.sent).toHaveLength(1);
+  // Somebody else saves it: it is saved once.
+  await r.ask(tap, { events: [Promise.resolve(final as GenerateFinalEvent)], saved: Promise.resolve({ id: "theirs", image_url: "" }) });
+  expect(saved).toHaveBeenCalledTimes(1);
+  expect(r.ref.current?.nodeId).toBe("theirs");
 });
 
 it("says so when a page that should be there cannot be opened, and orders nothing", async () => {
   const r = reader(old);
-  await r.ask(tap, Promise.reject(new Error("Could not open this example.")));
+  await r.ask(tap, { events: [Promise.reject(new Error("Could not open this example."))] });
   expect(world.sent).toEqual([]);
   expect(r.log).toContain("error: Could not open this example.");
   expect(r.ref.current).toBe(old);

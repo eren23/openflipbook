@@ -130,6 +130,8 @@ export interface UsePlayImageInteractionsOptions {
   bucketKey: (nodeId: string | null, x: number, y: number) => string;
   generate: (body: ClientGenerateBody) => Promise<void>;
   selectFromMap: (nodeId: string) => void;
+  /** Open the page of the word at this point of the drawing. False: no word is there. */
+  openSpot: (at: NormalizedClick) => boolean;
   setLife: (on: boolean) => void;
   promptForHint: (xPx: number, yPx: number, question?: string) => Promise<string | null>;
   promptForClickDetail: (args: ClickDetailPromptArgs) => Promise<ClickDetailResult | null>;
@@ -1007,6 +1009,10 @@ async function dispatchTapGeneration(args: {
   opts: UsePlayImageInteractionsOptions;
 }): Promise<void> {
   const { evt, img, click, page, currentImage, hint, opts } = args;
+  if (!hint && opts.openSpot(click)) {
+    opts.clickInFlightRef.current = false;
+    return;
+  }
   const rect = img.getBoundingClientRect();
   const px = evt.clientX - rect.left;
   const py = evt.clientY - rect.top;

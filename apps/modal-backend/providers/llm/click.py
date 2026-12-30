@@ -7,9 +7,10 @@ that monkeypatch `providers.llm._client` / `_complete_json` still intercept.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypedDict
 
 from providers import llm as _llm
 from providers.coordinate_scale import coerce_unit as _coerce_scaled_unit
@@ -688,3 +689,85 @@ def _validate_candidates(items: Any, max_candidates: int) -> list[ClickCandidate
             break
     out.sort(key=lambda c: c.salience, reverse=True)
     return out
+
+
+# Gemini learned boxes in this form: [ymin, xmin, ymax, xmax], 0 to 1000.
+_BOX: dict[str, Any] = {"type": "array", "items": {"type": "integer"}}
+SPOTS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "labels": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"label": {"type": "string"}, "word": _BOX, "thing": _BOX},
+                "required": ["label", "word", "thing"],
+            },
+        }
+    },
+    "required": ["labels"],
+}
+
+
+class LabelSpot(TypedDict):
+    """A label in the picture of a page: its printed word, and the thing that it names.
+    A box is [left, top, right, bottom], 0 to 1."""
+
+    label: str
+    word: list[float]
+    thing: list[float]
+
+
+def _spot_box(raw: Any) -> list[float] | None:
+    if not isinstance(raw, list) or len(raw) != 4 or not all(isinstance(v, (int, float)) for v in raw):
+        return None
+    top, left, bottom, right = (min(1.0, max(0.0, v / 1000)) for v in raw)
+    return [left, top, right, bottom] if left < right and top < bottom else None
+
+
+def _spot(raw: Any, wanted: dict[str, str]) -> LabelSpot | None:
+    if not isinstance(raw, dict):
+        return None
+    label = wanted.get(str(raw.get("label", "")).strip().casefold())
+    word, thing = _spot_box(raw.get("word")), _spot_box(raw.get("thing"))
+    return {"label": label, "word": word, "thing": thing} if label and word and thing else None
+
+
+async def find_labels(image_data_url: str, labels: list[str]) -> list[LabelSpot]:
+    """Where the words of a page are in its picture. One look finds all of them (about 6 s, $0.002).
+    A word that is not found is left out. Measured on six pages: all words and things were found, and
+    17 of 20 taps led to the right word, or rightly to none."""
+    from obs import span
+    from providers.image import small_picture
+
+    system = (
+        "The picture is a page of an illustrated book. Printed labels name things in it, each with a line "
+        "to its thing. For each label in the list give two boxes. word: the printed label itself, all its "
+        "lines together. thing: the whole thing in the drawing that the label names, at the other end of "
+        "the line, without the label. A box is [ymin, xmin, ymax, xmax], each number from 0 to 1000. Leave "
+        "out a label that is not in the picture. Return only compact JSON: "
+        '{"labels":[{"label":"...","word":[0,0,0,0],"thing":[0,0,0,0]}]}'
+    )
+    async with span("vlm.find_labels", model=_vlm_model()) as ctx:
+        parsed = await _llm._complete_json(
+            model=_vlm_model(),
+            messages=[
+                _system_message(system),
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Labels: " + json.dumps(labels, ensure_ascii=False)},
+                        {"type": "image_url", "image_url": {"url": small_picture(image_data_url, 1024)}},
+                    ],
+                },
+            ],
+            schema=SPOTS_SCHEMA,
+            schema_name="labels",
+            temperature=0.0,
+            max_tokens=2000,
+            extra_body=_reasoning_extra("low") or None,
+            span_ctx=ctx,
+        )
+    wanted = {label.casefold(): label for label in labels}
+    found = [_spot(raw, wanted) for raw in parsed.get("labels") or []]
+    return [spot for spot in found if spot]
