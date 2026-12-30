@@ -10,16 +10,24 @@ export function wordPage(pages: Page[], parentId: string | null, word: string): 
   return pages.findLast((page) => page.nodeId && page.parentId === parentId && page.lesson?.word === word);
 }
 
-const size = ([left, top, right, bottom]: SpotBox) => (right - left) * (bottom - top);
+const size = ([left, top, right, bottom]: SpotBox) => Math.max(right - left, 0) * Math.max(bottom - top, 0);
+
+/** How much of two boxes is the same place: 0 to 1. From SAME_PLACE on, two words name one thing. */
+const SAME_PLACE = 0.7;
+function overlap(a: SpotBox, b: SpotBox): number {
+  const shared = size([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
+  return shared / (size(a) + size(b) - shared);
+}
 
 /** The word of a spot in the picture. A printed word always counts. The thing that it names counts only when
  *  the page of the word is there: a box also holds a bit of the neighbours, and the ring on the drawing is
- *  more exact (17 of 20 taps against 19). */
+ *  more exact (17 of 20 taps against 19). Two words can name one place, for example a pipe and what rises in
+ *  it. Then the word with a page counts. */
 export function wordAt(lesson: Lesson, at: { x_pct: number; y_pct: number }, isThere: (word: string) => boolean): string | undefined {
   const inside = ([left, top, right, bottom]: SpotBox) => at.x_pct >= left && at.x_pct <= right && at.y_pct >= top && at.y_pct <= bottom;
   const spots = lesson.spots ?? [];
   const printed = spots.find((spot) => inside(spot.word));
   if (printed) return printed.label;
-  const [thing] = spots.filter((spot) => inside(spot.thing)).sort((a, b) => size(a.thing) - size(b.thing));
-  return thing && isThere(thing.label) ? thing.label : undefined;
+  const things = spots.filter((spot) => inside(spot.thing)).sort((a, b) => size(a.thing) - size(b.thing));
+  return things.find((spot) => isThere(spot.label) && overlap(spot.thing, things[0]!.thing) >= SAME_PLACE)?.label;
 }

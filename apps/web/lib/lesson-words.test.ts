@@ -24,6 +24,18 @@ it("takes the smallest thing at the spot, and asks when its page is not there", 
   expect(at(0.3, 0.7, ["Boiler"])).toBeUndefined();
 });
 
+it("opens the page that is there when two words name the same place", () => {
+  // The volcano: "Central pipe" and "Rising magma" have nearly the same box. Only the second one was painted ahead.
+  const volcano: Lesson = { ...lesson, spots: [
+    { label: "Rising magma", word: [0.59, 0.64, 0.79, 0.71], thing: [0.46, 0.298, 0.542, 0.828] },
+    { label: "Central pipe", word: [0.28, 0.49, 0.46, 0.56], thing: [0.463, 0.295, 0.531, 0.799] },
+  ] };
+  const tap = (...ready: string[]) => wordAt(volcano, { x_pct: 0.5, y_pct: 0.6 }, (word) => ready.includes(word));
+  expect(tap("Rising magma")).toBe("Rising magma");
+  expect(tap("Rising magma", "Central pipe")).toBe("Central pipe");
+  expect(tap()).toBeUndefined();
+});
+
 it("knows nothing on a page where nobody has looked", () => {
   const { spots: _none, ...unseen } = lesson;
   expect(wordAt(unseen, { x_pct: 0.2, y_pct: 0.07 }, () => true)).toBeUndefined();
