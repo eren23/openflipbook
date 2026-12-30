@@ -26,6 +26,7 @@ interface Props {
   setImageTier: (t: ImageTier) => void;
   loopKnobs: LoopKnobs;
   setLoopKnobs: (k: LoopKnobs) => void;
+  explains?: boolean | undefined;
   sessionSpend?: number | null | undefined;
   devModel?: string | null | undefined;
   setDevModel?: ((m: string | null) => void) | undefined;
@@ -72,6 +73,7 @@ export function QueryToolbar({
   setImageTier,
   loopKnobs,
   setLoopKnobs,
+  explains,
   sessionSpend,
   devModel,
   setDevModel,
@@ -174,6 +176,7 @@ export function QueryToolbar({
           setImageTier={setImageTier}
           knobs={loopKnobs}
           setKnobs={setLoopKnobs}
+          explains={explains}
           sessionSpend={sessionSpend}
           devModel={devModel}
           setDevModel={setDevModel}

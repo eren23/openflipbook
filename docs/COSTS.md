@@ -23,6 +23,7 @@ front:
 | fresh `fast` | `fal-ai/nano-banana` | **$0.039**/img | — (already the floor) | — |
 | fresh `balanced` (default) | `bytedance/seedream/v5/pro/text-to-image` | **$0.0675**/img (to 1536²; 2048² $0.135) | `fal-ai/nano-banana-pro` (old pin) | $0.15/img |
 | fresh `pro` | `openrouter:sourceful/riverflow-v2.5-pro` | **~$0.24**/img (+152s) | `nano-banana-pro` | $0.15 |
+| a page that explains (`lesson`, on the `balanced` tier) | `openai/gpt-image-2.6/flare/text-to-image` | **~$0.03**/img (billed by token, 9 s) | `google/nano-banana-3` (as exact, 12 s) | ~$0.045 |
 | enter (`enter_scene`) | `fal-ai/bytedance/seedream/v5/lite/edit` | **$0.035**/img (10 refs, 9MP) | `fal-ai/nano-banana-pro/edit` (old pin, retry default) | $0.15 |
 | street view (enter at eye level) and closer plan | `google/nano-banana-3/edit` | **~$0.08**/img (billed by token) | `fal-ai/bytedance/seedream/v5/lite/edit` | $0.035 |
 | inpaint (`inpaint`) | `fal-ai/flux-pro/v1/fill` | **$0.05/MP** → ~$0.10/edit at 16:9 | none — it's the only true compositor (the mask smoke proved gpt/nano don't honor masks); lower the resolution to drop the MP | scales with px |
@@ -30,7 +31,7 @@ front:
 | outpaint (`outpaint`) | `fal-ai/bria/expand` | **~$0.04**/img | — | — |
 
 Every slot already takes an env override (`FAL_*_MODEL`, and the tier keys
-`FAL_IMAGE_MODEL_FAST/BALANCED/PRO`, `FAL_EDIT_MODEL_*`) — the "budget
+`FAL_IMAGE_MODEL_FAST/BALANCED/PRO/LESSON`, `FAL_EDIT_MODEL_*`) — the "budget
 alternative" column is just a documented value for those.
 
 ### Text / VLM / judge (OpenRouter) — pennies, but they stack up in COUNT
@@ -56,6 +57,7 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 
 | Operation | fal calls | OpenRouter calls | ≈ cost | the calls |
 |---|---|---|---|---|
+| **A page that explains** | 1 × ~$0.03 | 1 or 2 | **$0.03** | plan, and after a tap in the picture also the click. A tapped word needs no look at the picture |
 | **Fresh map** | 1 × $0.0675 | 4 | **$0.08** | plan + extract + detect + view |
 | **Typed place** | 1 × ~$0.08 | 2 | **$0.25** | plan + a plan in meters ($0.16). A second painting (+$0.08) only when the first one moved things |
 | **Enter (1 attempt)** | 1 × $0.035 | 9 | **$0.05** | click + plan + **4 judges** + 3 extraction |

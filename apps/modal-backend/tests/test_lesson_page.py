@@ -118,6 +118,21 @@ async def test_no_quick_draft_is_ordered_for_a_page_with_words(monkeypatch: pyte
     assert [c.kwargs["prompt"] for c in painter.await_args_list] == [prompt]
 
 
+async def test_a_page_with_words_is_painted_by_the_painter_of_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("providers.planned_place.ready", lambda *_: False)
+
+    async def tier(answer: dict[str, Any], **more: Any) -> tuple[Any, Any]:
+        await _page(monkeypatch, answer, **more)
+        painter: Any = image_mod.generate_image
+        return painter.await_args.kwargs["tier"], painter.await_args.kwargs["model_override"]
+
+    town = {"place": True, "page_title": "Small Harbor", "prompt": "A bay", "facts": ["Pier: long"], "text": "", "labels": []}
+    assert await tier(ANSWER) == ("lesson", None)
+    assert await tier(ANSWER, image_tier="pro") == ("pro", None)
+    assert await tier(ANSWER, image_model="custom/slug") == ("lesson", "custom/slug")
+    assert await tier(town, query="a small harbor", image_tier="balanced") == ("balanced", None)
+
+
 async def test_the_web_is_asked_only_for_news(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_ENABLE_WEB_SEARCH", "true")
     _, _, ask = await _page(monkeypatch, ANSWER, web_search=True)

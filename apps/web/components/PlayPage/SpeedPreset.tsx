@@ -19,6 +19,8 @@ interface Props {
   setImageTier: (t: ImageTier) => void;
   knobs: LoopKnobs;
   setKnobs: (k: LoopKnobs) => void;
+  /** The open page explains: a tap paints the next page, it enters no place. */
+  explains?: boolean | undefined;
   /** Running backend spend estimate for this session ($); null/absent until
    * the first final frame lands. */
   sessionSpend?: number | null | undefined;
@@ -29,6 +31,22 @@ interface Props {
 }
 
 const DEV_PROVIDERS = process.env.NEXT_PUBLIC_DEV_PROVIDERS === "1";
+
+function CostChip({ tap, edit, fresh, sessionSpend }: { tap: string; edit: string; fresh: string } & Pick<Props, "sessionSpend">) {
+  const session = typeof sessionSpend === "number" ? `$${sessionSpend.toFixed(2)}` : null;
+  return (
+    <span
+      data-testid="cost-chip"
+      className="opacity-60"
+      title={`Projected spend per action — tap ${tap} · edit ${edit} · new page ${fresh}. Ranges span retries; see docs/COSTS.md.${
+        session ? ` Session so far ≈ ${session} (backend estimate).` : ""
+      }`}
+    >
+      ≈ {tap}/tap
+      {session && <span data-testid="session-spend"> · session ≈ {session}</span>}
+    </span>
+  );
+}
 
 interface RegistryModel {
   slug: string;
@@ -47,6 +65,7 @@ export function SpeedPreset({
   setImageTier,
   knobs,
   setKnobs,
+  explains,
   sessionSpend,
   devModel,
   setDevModel,
@@ -74,7 +93,7 @@ export function SpeedPreset({
     ...knobs,
     editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const),
   };
-  const tap = formatCostRange(projectCost(bundle, "tap"));
+  const tap = formatCostRange(projectCost(bundle, explains ? "page" : "tap"));
   const edit = formatCostRange(projectCost(bundle, "edit"));
   const fresh = formatCostRange(projectCost(bundle, "query"));
 
@@ -144,23 +163,7 @@ export function SpeedPreset({
           ⚙
         </button>
       </div>
-      <span
-        data-testid="cost-chip"
-        className="opacity-60"
-        title={`Projected spend per action — tap ${tap} · edit ${edit} · new page ${fresh}. Ranges span retries; see docs/COSTS.md.${
-          typeof sessionSpend === "number"
-            ? ` Session so far ≈ $${sessionSpend.toFixed(2)} (backend estimate).`
-            : ""
-        }`}
-      >
-        ≈ {tap}/tap
-        {typeof sessionSpend === "number" && (
-          <span data-testid="session-spend">
-            {" "}
-            · session ≈ ${sessionSpend.toFixed(2)}
-          </span>
-        )}
-      </span>
+      <CostChip tap={tap} edit={edit} fresh={fresh} sessionSpend={sessionSpend} />
       {open && (
         <div className="absolute left-0 top-full z-20 mt-2 w-60 rounded-xl border border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 shadow-md">
           <div className="mb-2 flex items-center justify-between">

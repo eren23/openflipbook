@@ -471,6 +471,35 @@ def test_args_for_gpt_image_uses_image_size_and_never_refs() -> None:
     assert "image_urls" not in args
 
 
+def test_a_page_that_explains_has_its_own_painter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The level "balanced" is the standard. "fast" and "pro" are the choice of the reader, so they stay."""
+    assert [image.painter_tier(t, explains=True) for t in (None, "balanced", "fast", "pro")] == [
+        "lesson", "lesson", "fast", "pro"
+    ]
+    assert [image.painter_tier(t, explains=False) for t in (None, "balanced")] == [None, "balanced"]
+    assert image._resolve_model("lesson", None) == "openai/gpt-image-2.6/flare/text-to-image"
+    monkeypatch.setenv("FAL_IMAGE_MODEL_LESSON", "google/nano-banana-3")
+    assert image._resolve_model("lesson", None) == "google/nano-banana-3"
+
+
+def test_the_painter_of_words_gets_the_order_that_was_tested() -> None:
+    """Its own defaults are the high quality and long planning: slower and dearer than the blind test."""
+    args = image._args_for("openai/gpt-image-2.6/flare/text-to-image", "p", "16:9")
+    assert args == {
+        "prompt": "p",
+        "image_size": {"width": 1536, "height": 864},
+        "quality": "medium",
+        "reasoning_effort": "low",
+        "output_format": "jpeg",
+    }
+    for ratio in ("16:9", "9:16", "1:1", "4:3", "3:4", "weird"):
+        size = image._args_for("openai/gpt-image-2.6/flare/text-to-image", "p", ratio)["image_size"]
+        assert size["width"] % 16 == size["height"] % 16 == 0, ratio
+        assert 1_300_000 < size["width"] * size["height"] < 1_400_000, ratio
+    upright = image._args_for("openai/gpt-image-2.6/flare/text-to-image", "p", "9:16")["image_size"]
+    assert upright == {"width": 864, "height": 1536}
+
+
 async def test_generate_image_routes_openrouter_prefix_without_fal_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

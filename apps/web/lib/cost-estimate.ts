@@ -7,7 +7,8 @@
 
 import type { ImageTier } from "@openflipbook/config";
 
-export type CostAction = "tap" | "edit" | "query";
+/** "page" is the next page of a page that explains. "tap" is a step into a place. */
+export type CostAction = "tap" | "edit" | "query" | "page";
 
 export interface CostBundle {
   tier: ImageTier;
@@ -30,6 +31,9 @@ const IMAGE_PRICE: Record<ImageTier, number> = {
   balanced: 0.15, // nano-banana-pro
   pro: 0.24, // riverflow-v2.5-pro
 };
+// A typed text paints a new picture: a map or scene, or a page that explains.
+const FRESH_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.0675 }; // seedream v5 pro
+const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.03 }; // gpt-image-2.6 flare
 // flux-pro/v1/fill $0.05/MP ≈ $0.10 per mask edit at 16:9.
 const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
@@ -46,19 +50,24 @@ const EDIT_VLM_FIRST = 5; // polish + 2 judges + 2 extraction
 const EDIT_VLM_RETRY = 2; // 2 more judges per extra attempt
 const EDIT_VLM_UNJUDGED = 3; // polish + 2 extraction
 const QUERY_VLM = 4; // plan + extract + detect + view
+const PAGE_VLM = 2; // click + plan
 
 /** Projected dollar range for one action under the bundle. The fresh `query`
- * path is never looped. Its range is a point, unless a planned place costs more. */
+ * path is never looped. Its range goes from a page that explains to a planned place. */
 export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
   const attempts = bundle.verify
     ? Math.max(1, Math.min(4, Math.round(bundle.maxAttempts)))
     : 1;
   const image = IMAGE_PRICE[bundle.tier];
   switch (action) {
+    case "page":
+      return point(PAGE_PRICE[bundle.tier] + PAGE_VLM * VLM_CALL);
     case "query": {
       const place = bundle.tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
-      const looks = QUERY_VLM * VLM_CALL;
-      return { low: image + looks, high: Math.max(image, place) + looks };
+      return {
+        low: PAGE_PRICE[bundle.tier] + VLM_CALL,
+        high: Math.max(FRESH_PRICE[bundle.tier], place) + QUERY_VLM * VLM_CALL,
+      };
     }
     case "tap": {
       if (!bundle.verify) return point(image + TAP_VLM_UNJUDGED * VLM_CALL);
