@@ -5,6 +5,7 @@ What the painter did not see gets the look of the side that they saw.
 """
 
 import math
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 import cv2
@@ -14,7 +15,7 @@ from scipy import ndimage as nd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from city import panes, pictures, slim, small, wild
+from city import bows, panes, pictures, slim, small, wild
 from city.drawn import SUN, draw, normals
 from city.forms import Body
 from city.masks import K
@@ -296,8 +297,9 @@ def dress(
     face: np.ndarray,
     art: np.ndarray,
     was: Before | None = None,
+    doors: Sequence[tuple[int, float]] = (),
 ) -> Model:
-    """One body at its place. face: which of its faces each pixel of the drawing shows, else -1. What is finer than the plan lies before something else in the painting."""
+    """One body at its place. face: which of its faces each pixel of the drawing shows, else -1. doors: from bows.py. What is finer than the plan lies before something else in the painting."""
     sheet, of = Sheet(q), surfaces(q, body.part)
     shown, narrow = np.where(face >= 0, of[face], -1), of[:0]
     y, x = (np.flatnonzero((shown >= 0).any(k)) for k in (1, 0))
@@ -321,6 +323,7 @@ def dress(
     light = (0.6 + 0.5 * np.maximum(0, sheet.out @ SUN)) ** 0.6  # the page has its own sun
     paint.tex /= light[which][..., None]
     paint.known[:] = ok
+    seen_ = ok.astype(np.float32)
     if (body.on == wild.LEAVES).any():
         tree = np.unique(body.part[np.isin(body.on, (wild.LEAVES, wild.WOOD))]).tolist()
         beside = cv2.resize(art, face.shape[::-1], interpolation=cv2.INTER_AREA)[box][face[box] < 0]
@@ -330,13 +333,15 @@ def dress(
     high = paint.tex.max(-1, keepdims=True)
     # Too bright for a picture: the whole color goes down, and not one channel of it.
     paint.tex *= 255 / np.maximum(high, 255)
+    tops = bows.built(q, body.part, doors, sheet, (cam, art, seen_))
+    windows = panes.built(q, of, sheet, paint, body, tops[0])
     return _model(
         q,
         of,
         sheet,
         np.where((which >= 0)[..., None], paint.tex, np.median(paint.tex[which >= 0], 0)),
         np.column_stack([body.on, usual(sheet, which, paint.tex, body.part)]),
-        panes.built(q, of, sheet, paint, body),
+        tuple(np.concatenate(two) for two in zip(tops, windows, strict=True)),
     )
 
 
@@ -422,5 +427,6 @@ def models(place: Any, painting: Image.Image) -> list[Model]:
     for i, mark in enumerate(place.marks):
         mine = np.flatnonzero(n == i)
         own = np.where((face >= mine[0]) & (face <= mine[-1]), face - mine[0], -1)
-        out.append(dress(place.cam, q[mine], colors[mine], mark["body"], own, art, plan[i]))
+        doors = bows.doors(mark["parts"], mark["turn"])
+        out.append(dress(place.cam, q[mine], colors[mine], mark["body"], own, art, plan[i], doors))
     return out
