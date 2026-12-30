@@ -100,6 +100,7 @@ Pure helpers, easy to unit-test.
 - `env.ts` — env-var validation.
 - `examples.ts` — the finished pages of the start page and of the empty Play page. `/play?example=<id>` opens one as page 1 of a new book, without a model call (`app/play/_lib/start-question.ts`). The pictures are in `public/examples`.
 - `lesson-words.ts` — which page a word opens (`wordPage`), and which word a tap in the drawing means (`wordAt`). `/api/nodes/<id>/spots` asks the backend once where the words of a page are, and saves that with the page.
+- `book-page.ts` — asks the backend about the stored picture of a page. Two addresses use it: `/api/nodes/<id>/spots` (where the words are) and `/api/nodes/<id>/loop` (the clip of a page that moves).
 - `embed.ts` — the oEmbed URL grammar (`parseEmbedTarget`) + iframe snippet builder for the embeddable world viewer.
 - `tour.ts` — turns a session's node graph into the tour camera script (DFS creation order; descend edges dive at `click_in_parent`).
 - `fork.ts` — session deep-copy with node-id reminting; carries the loud COPIED/SKIPPED collection inventory.
@@ -117,6 +118,8 @@ The orchestrator. Grown to **~4,829 lines** as World Mode, Sketch links, and ima
 6. Top-level JSX: composes the toolbar + the `<figure>` + map view + scrubber + HUDs + overlays.
 
 "Paint ahead" is one hook, `_hooks/usePaintAhead.ts`. It sends the same orders that a tap sends, saves their pages and adds them to the book. A tap during the painting joins the running order: the browser splits the answer (`ReadableStream.tee`), so nothing is ordered twice.
+
+"Make it move" is one address and one component. `POST /api/nodes/<id>/loop` orders the clip once, stores it and writes its key into `lesson.loop`. A client cannot set this key. `GET` serves the clip, whole or in parts. `MovingPicture` puts it over the still picture in Play, on the shared page and in the embed. The still picture stays below it, so a tap works as before.
 
 **Why these still live here:** they read or write 4+ pieces of cross-hook state and aren't separable without first introducing a `PlayContext` reducer. That extraction (`useGenerationStream` + `PlayContext` for `{page, phase, history, error}`) is the next planned slice — it's the one big lift that's intentionally bundled with a green E2E pass for visual-diff verification.
 

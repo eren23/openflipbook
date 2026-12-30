@@ -88,6 +88,17 @@ def descent_arguments(
     return {"image_url": image_url, "end_image_url": end_image_url, "prompt": prompt}
 
 
+def loop_prompt(text: str) -> str:
+    """A page of a book moves. `text` is what the page explains. Measured on two pages: the
+    letters stay as they are, and only the explained parts move."""
+    return (
+        "The drawing on this page comes alive as a short loop. The camera is locked and does "
+        f"not move. Show this happening: {text} Only the parts that work move, steadily. The "
+        "paper, the background, the lines and the words stay exactly as they are. At the end "
+        "the picture is the same as at the start."
+    )
+
+
 def object_action_prompt(subject: str, action: str, x_pct: float, y_pct: float) -> str:
     """Anchor a clip on ONE tapped object. H3 has no mask input, so the
     object's name and its position in the frame are the only steering."""
@@ -223,8 +234,13 @@ def _animate_model(tier: str | None = None) -> str:
     return os.environ.get(env_key) or TIER_VIDEO_MODELS[resolved]
 
 
-def clip_model(tier: str | None = None, *, descent: bool = False, action: bool = False) -> str:
+def clip_model(
+    tier: str | None = None, *, descent: bool = False, action: bool = False, loop: bool = False
+) -> str:
     """The slug animate_image calls for this request."""
+    if loop:
+        # The page itself is the first and the last picture: the model must take end_image_url.
+        return os.environ.get("FAL_LOOP_MODEL") or H3_TURBO_MODEL
     if descent:
         return os.environ.get("FAL_DESCENT_MODEL") or DESCENT_ANIMATE_MODEL
     if action:
@@ -235,15 +251,20 @@ def clip_model(tier: str | None = None, *, descent: bool = False, action: bool =
 
 
 def estimate_usd(
-    duration: int, tier: str | None = None, *, descent: bool = False, action: bool = False
+    duration: int,
+    tier: str | None = None,
+    *,
+    descent: bool = False,
+    action: bool = False,
+    loop: bool = False,
 ) -> float:
     """What animate_image bills for this request, before it runs."""
     from . import spend
 
-    model = clip_model(tier, descent=descent, action=action)
+    model = clip_model(tier, descent=descent, action=action, loop=loop)
     seconds = _h3_seconds(model, duration) if is_h3(model) else duration
-    # Descent and action clips ride h3_arguments' default resolution.
-    fixed = descent or action
+    # Descent, action and loop clips ride h3_arguments' default resolution.
+    fixed = descent or action or loop
     resolution = "768P" if fixed else TIER_VIDEO_RESOLUTIONS[_resolve_video_tier(tier)]
     return spend.estimate_video(model, seconds, resolution)
 
@@ -362,6 +383,7 @@ async def animate_image(
     tier: str | None = None,
     end_image_data_url: str | None = None,
     object_action: bool = False,
+    loop: bool = False,
 ) -> AnimatedClip:
     from obs import span
 
@@ -380,14 +402,13 @@ async def animate_image(
         raise RuntimeError("FAL_KEY is not set")
 
     image_url = await to_fal_url(image_data_url)
-    if end_image_data_url:
+    if end_image_data_url or loop:
         # Descent transition: dedicated slot, no tier/override routing (see
         # DESCENT_ANIMATE_MODEL). LTX keeps its probed schema defaults; H3
-        # gets its own duration and required fields.
-        model = clip_model(descent=True)
-        arguments = descent_arguments(
-            model, image_url, await to_fal_url(end_image_data_url), prompt, duration
-        )
+        # gets its own duration and required fields. A loop ends as it starts.
+        model = clip_model(descent=True, loop=loop)
+        end_url = await to_fal_url(end_image_data_url) if end_image_data_url else image_url
+        arguments = descent_arguments(model, image_url, end_url, prompt, duration)
         async with span("video.animate", model=model, duration=duration):
             result = await _fal_subscribe(model, arguments)
         return _clip_from_result(result, model, arguments.get("duration", duration))

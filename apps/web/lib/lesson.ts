@@ -21,7 +21,8 @@ export function cleanSpots(value: unknown, labels: string[]): LessonSpot[] {
   });
 }
 
-/** The words of a page that explains: only the known fields, within limits. Null when there are none. */
+/** The words of a page that explains: only the known fields, within limits. Null when there are none.
+ *  A clip (`loop`) is no field of a client: only the server stores one. */
 export function cleanLesson(value: unknown): Lesson | null {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const text = short(raw.text, 600);

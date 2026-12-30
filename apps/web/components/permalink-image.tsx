@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import HeatmapOverlay from "@/components/heatmap-overlay";
+import { MovingPicture } from "@/components/PlayPage/MovingPicture";
 
 interface PermalinkImageProps {
   nodeId: string;
@@ -10,6 +11,8 @@ interface PermalinkImageProps {
   sessionId: string;
   /** Only the picture: it is part of a sheet with a title and a text. */
   plain?: boolean | undefined;
+  /** The drawing moves: the page has a clip. */
+  moves?: boolean | undefined;
 }
 
 export default function PermalinkImage({
@@ -18,6 +21,7 @@ export default function PermalinkImage({
   query,
   sessionId,
   plain = false,
+  moves = false,
 }: PermalinkImageProps) {
   const [showHeatmap, setShowHeatmap] = useState(false);
 
@@ -54,8 +58,13 @@ export default function PermalinkImage({
     });
   };
 
-  // eslint-disable-next-line @next/next/no-img-element
-  if (plain) return <img src={imageUrl} alt={`Generated illustration for ${query}`} className="block h-auto w-full" />;
+  if (plain) return (
+    <div className="relative">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={imageUrl} alt={`Generated illustration for ${query}`} className="block h-auto w-full" />
+      {moves && <MovingPicture nodeId={nodeId} />}
+    </div>
+  );
   return (
     <>
       <div className="flex items-center justify-between gap-2 text-xs">

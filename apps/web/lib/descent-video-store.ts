@@ -81,3 +81,15 @@ export function descentByteRange(value: string | null, size: number): { start: n
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start || (!match[1] && Number(match[2]) <= 0)) throw new CreatorError("Invalid video range", 416);
   return { start, end };
 }
+
+/** A stored clip for a browser: whole, or the part that it asks for. */
+export function clipResponse(bytes: Buffer, req: Request, more: Record<string, string>): Response {
+  const headers: Record<string, string> = { ...more, "Content-Type": "video/mp4", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes" };
+  let range: ReturnType<typeof descentByteRange>;
+  try { range = descentByteRange(req.headers.has("if-range") ? null : req.headers.get("range"), bytes.length); }
+  catch { return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${bytes.length}` } }); }
+  const body = range ? bytes.subarray(range.start, range.end + 1) : bytes;
+  headers["Content-Length"] = String(body.length);
+  if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${bytes.length}`;
+  return new Response(new Uint8Array(body), { status: range ? 206 : 200, headers });
+}

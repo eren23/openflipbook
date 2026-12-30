@@ -116,6 +116,20 @@ describe("EmbedViewer", () => {
     expect(screen.queryByText("Fire turns water into steam.")).toBeNull();
   });
 
+  it("plays the clip of a page that moves, and of no other page", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    stubChildren({ root: [{ ...CHILDREN[0], lesson: { text: "Steam pushes the disk.", labels: [], style: "Ink", loop: "s1/loops/kid1.mp4" } }], kid1: [] });
+    await act(async () => {
+      render(<EmbedViewer sessionId="s1" initial={{ ...INITIAL, text: "Fire turns water into steam." }} continueUrl="/play?continue=s1" />);
+    });
+    fireEvent.load(screen.getByRole("img"));
+    expect(document.querySelector("video")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByTitle("Enter The Tower")); });
+    expect(document.querySelector("video")).toBeNull(); // first the picture, then the clip on top of it
+    fireEvent.load(screen.getByRole("img"));
+    expect(document.querySelector("video")?.getAttribute("src")).toBe("/api/nodes/kid1/loop");
+  });
+
   it("lists a page that a word has opened, because the picture has no point for it", async () => {
     const lesson = { text: "The piston moves.", labels: [], style: "Ink" };
     stubChildren({ root: [{ ...CHILDREN[1], lesson }], kid2: [] });

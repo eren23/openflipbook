@@ -9,6 +9,7 @@ import { objectContainRect } from "@/lib/image-click";
 import type { SpatialFrame } from "@/lib/spatial-transition";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import { useSpatialNavigation } from "@/hooks/useSpatialNavigation";
+import { MovingPicture } from "./PlayPage/MovingPicture";
 import { SpatialTransitionLayer } from "./SpatialTransitionLayer";
 
 // Read-only navigable world viewer for the /embed surface. Zero model calls:
@@ -29,6 +30,8 @@ export interface EmbedNode {
   relation?: SpatialFrame["relation"];
   /** The words of a page that explains. */
   text?: string | undefined;
+  /** Its drawing moves. */
+  moves?: boolean;
 }
 
 interface ChildRow {
@@ -246,6 +249,16 @@ function EmbedViewerHeader({
   );
 }
 
+/** The clip of a page that moves. It lies exactly on the picture, in a window of any shape. */
+function EmbedClip({ node, content }: { node: EmbedNode; content: ReturnType<typeof objectContainRect> }) {
+  if (!node.moves || !content) return null;
+  return (
+    <div className="pointer-events-none absolute" style={{ left: content.offsetX, top: content.offsetY, width: content.width, height: content.height }}>
+      <MovingPicture key={node.id} nodeId={node.id} />
+    </div>
+  );
+}
+
 export default function EmbedViewer({
   sessionId,
   initial,
@@ -325,7 +338,7 @@ export default function EmbedViewer({
   };
 
   const enter = (c: ChildRow) => {
-    const target: EmbedNode = { id: c.id, title: c.page_title, imageUrl: c.image_url, parentId: current.id, imageKey: c.image_key, view: c.scene_view, context: c.transition_context, click: c.click_in_parent, relation: c.relation, text: c.lesson?.text };
+    const target: EmbedNode = { id: c.id, title: c.page_title, imageUrl: c.image_url, parentId: current.id, imageKey: c.image_key, view: c.scene_view, context: c.transition_context, click: c.click_in_parent, relation: c.relation, text: c.lesson?.text, moves: !!c.lesson?.loop };
     const commit = () => {
       setStack((s) => [...s, current]);
       setCurrent(target);
@@ -414,6 +427,7 @@ export default function EmbedViewer({
               setFailedImage(current.id);
             }}
           />
+          <EmbedClip node={current} content={content} />
           <SpatialTransitionLayer motion={spatial.motion} background="#faf7f1" />
           <EmbedStageOverlays
             spatialError={spatial.error}

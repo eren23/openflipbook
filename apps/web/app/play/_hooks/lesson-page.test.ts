@@ -170,9 +170,11 @@ it("keeps the words when the picture is edited", async () => {
   world.save = saved;
   const { lesson: _none, ...edited } = final;
   world.frames = [edited];
-  const r = reader(old);
+  // The new picture has its things at other places, and it does not move yet.
+  const r = reader({ ...old, lesson: { ...old.lesson!, spots: [], loop: "s1/loops/old.mp4" } });
   await r.ask({ ...tap, mode: "edit" } as ClientGenerateBody);
   expect(saved.mock.calls[0]![0]).toMatchObject({ lesson: old.lesson, relation: "edit" });
+  expect(r.ref.current!.lesson).toEqual(old.lesson);
   expect(r.ref.current).toMatchObject({ lesson: old.lesson });
 });
 

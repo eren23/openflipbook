@@ -1278,6 +1278,9 @@ class AnimateBody(BaseModel):
     focus: AnimateFocus | None = None
     # Image-led movement within the current street, never an aerial arrival.
     street_walk: StreetWalkIntent | None = None
+    # A page of a book moves: a loop that starts and ends with the picture and
+    # shows what `prompt`, the text of the page, explains.
+    loop: bool = False
 
     @model_validator(mode="after")
     def validate_street_walk(self) -> AnimateBody:
@@ -1289,6 +1292,48 @@ class AnimateBody(BaseModel):
         return self
 
 
+async def _motion_prompt(body: AnimateBody, focus: AnimateFocus | None) -> str:
+    """What the clip model is told. Each kind of clip has its own brief."""
+    from obs import log
+    from providers import llm as llm_provider
+    from providers import video as video_provider
+
+    if body.street_walk is not None:
+        # The current street image is the only visual source; neither the
+        # ambient rewriter nor the overhead-to-street descent brief applies.
+        return video_provider.street_walk_prompt(body.street_walk.direction)
+    if body.loop:
+        return video_provider.loop_prompt(body.prompt)
+    if focus is not None:
+        # The tapped object carries its own brief — the page-level rewriter
+        # would pull attention back to the whole scene.
+        return video_provider.object_action_prompt(
+            focus.subject, focus.action, focus.x_pct, focus.y_pct
+        )
+    if body.end_image_data_url:
+        # A descent clip carries a fixed camera brief — the ambient motion
+        # rewriter would fight the first→last-frame move.
+        return (
+            "Smooth cinematic camera descent: the view dives from the "
+            f"overhead map down into {body.prompt or 'the place below'}, "
+            "ending exactly on the final frame. Keep the art style constant "
+            "throughout; no new objects."
+        )
+    rewritten = await llm_provider.rewrite_motion_prompt(
+        page_title=body.prompt or "",
+        image_data_url=body.image_data_url,
+        duration_seconds=body.duration,
+    )
+    if rewritten and rewritten != body.prompt:
+        log(
+            "info",
+            "animate.prompt_rewritten",
+            orig_len=len(body.prompt or ""),
+            new_len=len(rewritten),
+        )
+    return rewritten
+
+
 @fastapi_app.post("/animate")
 async def animate(req: Request, body: AnimateBody) -> JSONResponse:
     """Animate one page with fal (MiniMax H3 by default, see providers/video.py).
@@ -1298,7 +1343,6 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
     invalid image format) instead of a generic 500.
     """
     from obs import TRACE_HEADER, bind_trace, log, record_error
-    from providers import llm as llm_provider
     from providers import spend
     from providers import video as video_provider
 
@@ -1315,6 +1359,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
         body.video_tier,
         descent=bool(body.end_image_data_url),
         action=focus is not None,
+        loop=body.loop,
     )
     log(
         "info",
@@ -1336,38 +1381,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
             status_code=502,
             headers={"X-Trace-Id": trace_id},
         )
-    if body.street_walk is not None:
-        # The current street image is the only visual source; neither the
-        # ambient rewriter nor the overhead-to-street descent brief applies.
-        motion_prompt = video_provider.street_walk_prompt(body.street_walk.direction)
-    elif focus is not None:
-        # The tapped object carries its own brief — the page-level rewriter
-        # would pull attention back to the whole scene.
-        motion_prompt = video_provider.object_action_prompt(
-            focus.subject, focus.action, focus.x_pct, focus.y_pct
-        )
-    elif body.end_image_data_url:
-        # A descent clip carries a fixed camera brief — the ambient motion
-        # rewriter would fight the first→last-frame move.
-        motion_prompt = (
-            "Smooth cinematic camera descent: the view dives from the "
-            f"overhead map down into {body.prompt or 'the place below'}, "
-            "ending exactly on the final frame. Keep the art style constant "
-            "throughout; no new objects."
-        )
-    else:
-        motion_prompt = await llm_provider.rewrite_motion_prompt(
-            page_title=body.prompt or "",
-            image_data_url=body.image_data_url,
-            duration_seconds=body.duration,
-        )
-        if motion_prompt and motion_prompt != body.prompt:
-            log(
-                "info",
-                "animate.prompt_rewritten",
-                orig_len=len(body.prompt or ""),
-                new_len=len(motion_prompt),
-            )
+    motion_prompt = await _motion_prompt(body, focus)
     try:
         if body.street_walk is not None:
             clip = await video_provider.animate_street_walk(
@@ -1382,6 +1396,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
                 tier=body.video_tier,
                 end_image_data_url=body.end_image_data_url,
                 object_action=focus is not None,
+                loop=body.loop,
             )
     except Exception as exc:
         record_error("animate", exc, image_kb=img_size_kb)

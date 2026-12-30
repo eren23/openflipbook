@@ -43,6 +43,17 @@ async def test_every_tier_runs_h3_at_its_resolution(
     assert "end_image_url" not in arguments
 
 
+async def test_a_page_of_a_book_moves_as_a_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert video.estimate_usd(5, "pro", loop=True) == pytest.approx(0.2)
+    _, subscribe = await _animate(monkeypatch, tier="pro", loop=True)
+    sent, arguments = subscribe.await_args.args
+    assert sent == video.H3_TURBO_MODEL  # the tier of the other clips does not count
+    assert arguments["resolution"] == "768P"
+    assert arguments["end_image_url"] == arguments["image_url"]  # it ends as it starts
+    monkeypatch.setenv("FAL_LOOP_MODEL", video.LTX_DESCENT_MODEL)
+    assert video.clip_model(loop=True) == video.LTX_DESCENT_MODEL
+
+
 def test_animate_model_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     # tier slot defaults
     assert video._animate_model() == video.H3_TURBO_MODEL
@@ -434,6 +445,15 @@ def test_animate_endpoint_routes_focus_to_the_object_slot(monkeypatch):
     kwargs = animate.await_args.kwargs
     assert kwargs["object_action"] is False
     assert kwargs["prompt"].startswith("Smooth cinematic camera descent")
+
+    # A page of a book moves by its own words.
+    animate.reset_mock()
+    page = {"image_data_url": "data:image/png;base64,x", "prompt": "Steam pushes a piston."}
+    assert client.post("/animate", json={**page, "loop": True}).status_code == 200
+    kwargs = animate.await_args.kwargs
+    assert kwargs["loop"] is True
+    assert "Show this happening: Steam pushes a piston." in kwargs["prompt"]
+    rewrite.assert_not_awaited()
 
 
 # ── the shared camera-move prompt and leg length ────────────────────────────

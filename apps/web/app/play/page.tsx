@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type {
   ClipPlaybackState,
+  Lesson,
   MapCrop,
   ObserverPose,
   ViewLevel,
@@ -45,6 +46,7 @@ import { StyleGallery } from "@/components/PlayPage/StyleGallery";
 import { FirstRunCoach } from "@/components/PlayPage/FirstRunCoach";
 import { TapHint } from "@/components/PlayPage/TapHint";
 import { BookPage, EmptyPicture } from "@/components/PlayPage/BookPage";
+import { MovingPicture } from "@/components/PlayPage/MovingPicture";
 import { BloomGlyph } from "@/components/PlayPage/BloomGlyph";
 import { MorphImagePair } from "@/components/PlayPage/MorphImagePair";
 import { StrokeOverlay } from "@/components/PlayPage/StrokeOverlay";
@@ -92,6 +94,7 @@ import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
 import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
+import { LOOP_PRICE } from "@/lib/cost-estimate";
 import { wordAt, wordPage } from "@/lib/lesson-words";
 import { isFailedCheckPage, withOutdated, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
@@ -116,6 +119,7 @@ import {
 } from "@/app/play/_lib/play-helpers";
 import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
 import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
+import { useMovingPages } from "@/app/play/_hooks/useMovingPages";
 import { usePaintAhead } from "@/app/play/_hooks/usePaintAhead";
 import { usePlayGenerate, withItem, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
 import { buildLessonTapBody } from "@/app/play/_lib/play-tap-body";
@@ -952,6 +956,12 @@ export default function PlayPage() {
     (from: Page, word: string) => buildLessonTapBody({ page: from, word, imageTier, loopWire, devModel, outputLocale, styleAnchorStyle: styleAnchor?.style ?? null }),
     [imageTier, loopWire, devModel, outputLocale, styleAnchor],
   );
+  const addToLesson = (nodeId: string, part: Partial<Lesson>) => {
+    const add = (p: Page): Page => (p.nodeId === nodeId && p.lesson ? { ...p, lesson: { ...p.lesson, ...part } } : p);
+    setPage((prev) => prev && add(prev));
+    setHistory((prev) => ({ ...prev, items: prev.items.map(add) }));
+  };
+  const moving = useMovingPages({ onLoop: (nodeId, loop) => addToLesson(nodeId, { loop }), onError: setError });
   const ahead = usePaintAhead({
     on: aheadSwitch === "on" && !wandering,
     page: phase === "ready" ? page : null,
@@ -959,11 +969,7 @@ export default function PlayPage() {
     order: orderWord,
     onPage: (made) => setHistory((prev) => ({ ...prev, items: withItem(prev.items, made) })),
     onSpend: setSessionSpend,
-    onSpots: (nodeId, spots) => {
-      const seen = (p: Page): Page => (p.nodeId === nodeId && p.lesson ? { ...p, lesson: { ...p.lesson, spots } } : p);
-      setPage((prev) => prev && seen(prev));
-      setHistory((prev) => ({ ...prev, items: prev.items.map(seen) }));
-    },
+    onSpots: (nodeId, spots) => addToLesson(nodeId, { spots }),
     onLimit: (why) => {
       setAheadSwitch("off");
       setError(`Paint ahead is off now. ${why}`);
@@ -1325,7 +1331,7 @@ export default function PlayPage() {
           ))}
         </div>
       )}
-      {!quiet && clipStatus === "off" && (
+      {!quiet && !page?.lesson && clipStatus === "off" && (
         <input
           type="text"
           value={clipPrompt}
@@ -1341,7 +1347,17 @@ export default function PlayPage() {
           className="w-44 rounded-full border border-white/30 bg-black/60 px-3 py-1 text-xs text-white placeholder:text-white/60"
         />
       )}
-      <button
+      {page?.lesson && clipStatus === "off" ? page.nodeId && !page.lesson.loop && (
+        <button
+          type="button"
+          disabled={moving.isMaking(page.nodeId)}
+          onClick={() => page.nodeId && void moving.move(page.nodeId)}
+          className="rounded-full bg-black/60 px-3 py-1 text-xs text-white disabled:opacity-60"
+          title="The drawing shows in 5 seconds what this page explains, again and again. You pay once: the clip stays with the page."
+        >
+          {moving.isMaking(page.nodeId) ? t.generatingClip : `${t.moveIt} · $${LOOP_PRICE.toFixed(2)}`}
+        </button>
+      ) : <button
         type="button"
         onClick={
           clipState.status === "off"
@@ -1366,7 +1382,7 @@ export default function PlayPage() {
             : clipState.status === "loading"
               ? t.generatingClip
               : `… ${clipState.status}`}
-      </button>
+      </button>}
       {SPATIAL_TRANSITIONS_ENABLED && clipStatus === "off" && descentParentImage && page?.imageDataUrl && (
         <button type="button" title="Replay arrival" aria-label="Replay arrival" disabled={spatialPending || phase === "generating"}
           className="flex h-9 w-9 items-center justify-center rounded bg-black/60 text-white disabled:opacity-50"
@@ -1789,6 +1805,9 @@ export default function PlayPage() {
                     });
                   }}
                 />
+              )}
+              {page.nodeId && page.lesson?.loop && !pending && !editMode && clipStatus === "off" && (
+                <MovingPicture key={page.nodeId} nodeId={page.nodeId} />
               )}
               <SpatialTransitionLayer motion={spatialMotion} />
               {strokeState && <StrokeOverlay pxPoints={strokeState.pxPoints} />}

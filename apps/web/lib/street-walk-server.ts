@@ -5,7 +5,7 @@ import { getNode, type NodeRow } from "./db";
 import { requireCreator, CreatorError } from "./creator";
 import { isSafeId } from "./ids";
 import { getStoredBytes, uploadJpeg, decodeDataUrl } from "./r2";
-import { downloadDescentVideo, descentByteRange, validateDescentMp4 } from "./descent-video-store";
+import { clipResponse, downloadDescentVideo, validateDescentMp4 } from "./descent-video-store";
 import { modalAuthHeaders, modalUrl } from "./modal";
 import { worldReadHeaders } from "./world-read-response";
 
@@ -217,16 +217,10 @@ export async function streetMedia(nodeId: string, stepId: string, kind: "video" 
   if (!receipt) throw new CreatorError("Street media not found", 404);
   const stored = await getStoredBytes(receipt.key, AbortSignal.timeout(30_000));
   if (!stored || stored.contentType !== receipt.content_type || stored.bytes.length !== receipt.bytes || hash(stored.bytes) !== receipt.sha256) throw new CreatorError("Street media failed byte verification", 422);
-  const headers: Record<string,string> = { ...worldReadHeaders, "Content-Type": receipt.content_type, "X-Content-Type-Options": "nosniff", ETag: `"${receipt.sha256}"` };
-  let body = stored.bytes, status = 200;
+  const headers = { ...worldReadHeaders, ETag: `"${receipt.sha256}"` };
   if (kind === "video") {
-    validateDescentMp4(body);
-    headers["Accept-Ranges"] = "bytes";
-    let range;
-    try { range = descentByteRange(req.headers.has("if-range") ? null : req.headers.get("range"), body.length); }
-    catch { return new Response(null,{status:416,headers:{...headers,"Content-Range":`bytes */${body.length}`}}); }
-    if (range) { headers["Content-Range"] = `bytes ${range.start}-${range.end}/${body.length}`; body = body.subarray(range.start,range.end+1); status = 206; }
+    validateDescentMp4(stored.bytes);
+    return clipResponse(stored.bytes, req, headers);
   }
-  headers["Content-Length"] = String(body.length);
-  return new Response(new Uint8Array(body), { status, headers });
+  return new Response(new Uint8Array(stored.bytes), { headers: { ...headers, "Content-Type": receipt.content_type, "X-Content-Type-Options": "nosniff", "Content-Length": String(stored.bytes.length) } });
 }
