@@ -504,12 +504,3 @@ def test_move_prompt_omits_zero_parts_and_keeps_the_fixed_tail() -> None:
     # No metres known: the walk is qualitative, never a made-up distance.
     walk = video.move_prompt(subject="the well")
     assert "walks forward toward the well" in walk and "metres" not in walk
-
-
-@pytest.mark.parametrize(
-    ("planned", "expected"),
-    [(1, 3), (2.75, 3), (2.857, 3), (3.0000001, 3), (4.8, 5), (12, 12), (40, 15)],
-)
-def test_leg_seconds_asks_for_the_planned_length_within_h3_limits(planned, expected) -> None:
-    assert video.LEG_MIN_SECONDS == 3
-    assert video.leg_seconds(planned) == expected

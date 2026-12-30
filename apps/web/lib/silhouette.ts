@@ -49,13 +49,6 @@ export function maskForVisible(ids: Int32Array, visibleIndex: number): Uint8Arra
   return mask;
 }
 
-/** Where a segmenter's mask PNG is opaque/white. `threshold` is on 0-255. */
-export function maskFromGray(gray: Uint8Array | Uint8ClampedArray, threshold = 128): Uint8Array {
-  const mask = new Uint8Array(gray.length);
-  for (let i = 0; i < gray.length; i++) if (gray[i]! >= threshold) mask[i] = 1;
-  return mask;
-}
-
 export function maskStats(mask: Uint8Array, width: number, height: number): MaskStats | null {
   let pixels = 0, sx = 0, sy = 0, x0 = width, x1 = -1, y0 = height, y1 = -1;
   for (let j = 0; j < height; j++) {

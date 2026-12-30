@@ -140,14 +140,6 @@ export interface GenerateRequestBody {
   trace_id?: string;
 }
 
-// Strict discriminated union view of a generate command by mode.
-export type GenerateCommand =
-  | (GenerateRequestBody & { mode: "query" })
-  | (GenerateRequestBody & { mode: "tap"; click: { x_pct: number; y_pct: number }; image: string })
-  | (GenerateRequestBody & { mode: "edit"; image: string; edit_instruction: string })
-  | (GenerateRequestBody & { mode: "expand"; image?: string })
-  | (GenerateRequestBody & { mode: "ascend"; image: string });
-
 export interface WorldContextEntity {
   id: string;
   kind: EntityKind;
@@ -186,20 +178,6 @@ export interface ResolveClickBBox {
   y: number;
   w: number;
   h: number;
-}
-
-export interface ResolveClickResponse {
-  subject: string;
-  style: string;
-  subject_context?: string;
-  groundable?: boolean;
-  confidence?: number;
-  point?: ResolveClickPoint | null;
-  bbox?: ResolveClickBBox | null;
-  enter_as?: EnterAs;
-  place_form?: string;
-  clarifiers?: string[];
-  surroundings?: string;
 }
 
 export interface GenerateProgressEvent {
@@ -431,14 +409,4 @@ export interface NodeRecord {
   image_model: string;
   prompt_author_model: string;
   created_at: string;
-}
-
-export interface NodeCreateRequest {
-  parent_id: string | null;
-  session_id: string;
-  query: string;
-  page_title: string;
-  image_variants: Record<AspectRatio, string>;
-  image_model: string;
-  prompt_author_model: string;
 }

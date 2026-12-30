@@ -1036,13 +1036,6 @@ export async function deleteEntity(
   });
 }
 
-export async function undoDeleteEntity(
-  sessionId: string,
-  entityId: string
-): Promise<WorldStateSnapshot> {
-  return (await restoreDeletedEntity(sessionId, entityId)).snapshot;
-}
-
 /** Restore a tombstoned entity, and hand back the map geometry its delete
  *  removed so the caller can put that back too. Powers the codex's "Undo"
  *  toast after a delete; reachable via the WorldEntityMutation wire as

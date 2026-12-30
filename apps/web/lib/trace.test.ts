@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  TRACE_HEADER,
   emit,
   getLastTrace,
   mark,
@@ -9,7 +8,6 @@ import {
   newTraceId,
   on,
   setLastTrace,
-  withTrace,
 } from "./trace";
 
 describe("newTraceId", () => {
@@ -20,19 +18,6 @@ describe("newTraceId", () => {
     const ids = new Set<string>();
     for (let i = 0; i < 32; i++) ids.add(newTraceId());
     expect(ids.size).toBe(32);
-  });
-});
-
-describe("withTrace", () => {
-  it("attaches the trace header without dropping existing headers", () => {
-    const init = withTrace({ headers: { "content-type": "application/json" } }, "abc");
-    const headers = new Headers(init.headers as HeadersInit);
-    expect(headers.get(TRACE_HEADER)).toBe("abc");
-    expect(headers.get("content-type")).toBe("application/json");
-  });
-  it("works with undefined init", () => {
-    const init = withTrace(undefined, "xyz");
-    expect(new Headers(init.headers as HeadersInit).get(TRACE_HEADER)).toBe("xyz");
   });
 });
 
