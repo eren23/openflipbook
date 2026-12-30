@@ -296,6 +296,11 @@ async def test_the_answer_is_read_while_it_is_written(monkeypatch: pytest.Monkey
     completions.create.assert_not_awaited()
     assert await llm_mod._complete_json(**order) == {"a": 1}
     completions.create.assert_awaited_once()
+    # A client that cannot stream tells the whole answer at its end.
+    heard.clear()
+    del completions.stream
+    assert await llm_mod._complete_json(**order, on_text=heard.append) == {"a": 1}
+    assert heard == ['{"a": 1}']
 
 
 # --- the pencil plan ---------------------------------------------------------------

@@ -13,7 +13,7 @@ const opened = async (page: Page) => {
   return (await (await page.request.get(`/api/nodes/${id}`)).json()) as { lesson: { word?: string } };
 };
 
-interface Order { prefetched_subject?: string; click?: unknown; plan_words?: string[]; plan?: { lesson: { labels: string[] } } }
+interface Order { prefetched_subject?: string; click?: unknown; plan_words?: string[]; plan?: { labels: string[]; drawing: string } }
 
 /** Every order of a page, and every order that only writes the next pages. */
 function listen(page: Page) {
@@ -57,7 +57,8 @@ test("the next pages are written while the reader reads, and a tap brings only t
   await expect(words(page)).toHaveText(["Part 2.1", "Part 2.2", "Part 2.3"]);
   await waitForStableImage(page);
   expect(asked).toHaveLength(2);
-  expect(asked[1]).toMatchObject({ prefetched_subject: "Part 1.3", plan: { lesson: { labels: ["Part 2.1", "Part 2.2", "Part 2.3"] } } });
+  expect(asked[1]).toMatchObject({ prefetched_subject: "Part 1.3", plan: { labels: ["Part 2.1", "Part 2.2", "Part 2.3"] } });
+  expect(asked[1]?.plan?.drawing).toContain("Part 2.3");
   expect((await opened(page)).lesson.word).toBe("Part 1.3");
 
   // Back on the first page nothing is written again.

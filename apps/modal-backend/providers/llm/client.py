@@ -661,10 +661,13 @@ def _request_timeout_s() -> float:
 
 async def _create(client: Any, on_text: Callable[[str], None] | None, **kwargs: Any) -> Any:
     """One answer. With `on_text`, somebody reads along while it is written: each
-    call gets all the text so far. A client that cannot stream answers at once."""
+    call gets all the text so far. A client that cannot stream tells all of it at the end."""
     completions = client.chat.completions
     if on_text is None or not hasattr(completions, "stream"):
-        return await completions.create(**kwargs)
+        answer = await completions.create(**kwargs)
+        if on_text:
+            on_text(answer.choices[0].message.content or "")
+        return answer
     async with completions.stream(**kwargs, stream_options={"include_usage": True}) as stream:
         async for event in stream:
             if event.type == "content.delta":
