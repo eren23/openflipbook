@@ -645,6 +645,11 @@ async def _ask_planner(
     return parsed, response_sink
 
 
+def _writer_model(online: bool, draws: bool, ahead: bool) -> str:
+    """The model that writes the page: the drawing writer also plans the picture."""
+    return _drawing_model(online, ahead) if draws else _text_model(online)
+
+
 async def plan_page(
     query: str,
     web_search: bool,
@@ -723,20 +728,19 @@ async def plan_page(
     )
     schema = _lesson_schema(first=rmode == "first_page", seen=seen, draws=draws) if explains else PLAN_SCHEMA
 
-    def writer(online: bool) -> str:
-        return _drawing_model(online, ahead) if draws else _text_model(online)
+    tell = on_words if explains else None
+    # The reader waits for the words, and short words need no long thoughts.
+    effort = "low" if explains else ""
 
     async def ask(*, online: bool) -> tuple[dict[str, Any], list[Any]]:
-        tell = on_words if explains else None
         return await _ask_planner(
             system,
             user,
             last_page,
             schema,
-            # The reader waits for the words, and short words need no long thoughts.
-            "low" if explains else "",
+            effort,
             _early_words(tell, style_anchor, last=online or not web_search) if tell else None,
-            text_model=writer(online),
+            text_model=_writer_model(online, draws, ahead),
             online=online,
             draws=draws,
         )
@@ -745,27 +749,52 @@ async def plan_page(
     parsed, response_sink = await ask(online=web_search and not explains)
     if web_search and explains and parsed.get("news") is True:
         parsed, response_sink = await ask(online=True)
+    return _plan_from_reply(
+        parsed,
+        response_sink,
+        query=query,
+        rmode=rmode,
+        explains=explains,
+        style_anchor=style_anchor,
+        seen=seen,
+        author=_writer_model(False, draws, ahead) if draws else "",
+    )
+
+
+def _facts_from(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [f.strip() for f in raw if isinstance(f, str) and f.strip()]
+
+
+def _plan_from_reply(
+    parsed: dict[str, Any],
+    response_sink: list[Any],
+    *,
+    query: str,
+    rmode: str,
+    explains: bool,
+    style_anchor: str | None,
+    seen: bool,
+    author: str,
+) -> PagePlan:
+    """Read and clean the answer of the planner."""
     page_title = str(parsed.get("page_title", query)).strip() or query
     place = rmode == "first_page" and parsed.get("place") is True
     lesson = _lesson_from(parsed, style_anchor) if explains and not place else None
     prompt = str(parsed.get("prompt") or ("" if lesson and lesson.drawing else query)).strip()
-    facts_raw = parsed.get("facts", [])
-    facts = (
-        [f.strip() for f in facts_raw if isinstance(f, str) and f.strip()]
-        if isinstance(facts_raw, list)
-        else []
-    )
-    sources = _extract_citations(response_sink[0]) if response_sink else []
+    # A reply about the last page counts only when the writer saw one.
+    about_last = parsed if seen else {}
     return PagePlan(
         page_title=page_title,
         prompt=prompt,
-        facts=facts,
-        sources=sources,
+        facts=_facts_from(parsed.get("facts", [])),
+        sources=_extract_citations(response_sink[0]) if response_sink else [],
         place=place,
         lesson=lesson,
-        same=_sentence(parsed.get("same"), 400) if seen else "",
-        view=_sentence(parsed.get("view"), 200) if seen else "",
-        author=writer(online=False) if draws else "",
+        same=_sentence(about_last.get("same"), 400),
+        view=_sentence(about_last.get("view"), 200),
+        author=author,
     )
 
 
