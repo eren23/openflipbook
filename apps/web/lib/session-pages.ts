@@ -53,6 +53,8 @@ export interface Page {
   checkWaived?: boolean;
   // The words of a page that explains. Such a page is a page of a book and not a place.
   lesson?: Lesson;
+  // Nobody could paint the page. Its picture is its pencil plan.
+  unpainted?: true;
 }
 
 /** Whether a page failed its consistency check and must not serve as a source
@@ -81,6 +83,7 @@ export interface SessionNodeWire {
   query: string;
   page_title: string;
   image_url: string;
+  image_model?: string;
   click_in_parent: { x_pct: number; y_pct: number } | null;
   sources?: { url: string; title: string | null }[] | null;
   scene_view?: SceneView | null;
@@ -164,6 +167,7 @@ export function nodeToPage(n: SessionNodeWire): Page {
     ...(n.view_verdict ? { viewVerdict: n.view_verdict } : {}),
     ...(n.check_waived ? { checkWaived: true } : {}),
     ...(n.lesson ? { lesson: n.lesson } : {}),
+    ...(n.image_model === "pencil" ? { unpainted: true } : {}),
     ...(n.click_in_parent
       ? {
           clickInParent: {

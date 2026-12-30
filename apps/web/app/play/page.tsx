@@ -558,6 +558,7 @@ export default function PlayPage() {
   const [theme, setTheme] = usePersistedTheme();
   const [settings, setSettings] = usePersistedState("openflipbook.settings", "closed", isSettings);
   const [aheadSwitch, setAheadSwitch] = usePersistedState("openflipbook.ahead", "off", isSwitch);
+  const [planSwitch, setPlanSwitch] = usePersistedState("openflipbook.plan-ahead", "on", isSwitch);
   const t = getStrings(outputLocale);
 
   const [editMode, setEditMode] = useState(false);
@@ -964,6 +965,7 @@ export default function PlayPage() {
   const moving = useMovingPages({ onLoop: (nodeId, loop) => addToLesson(nodeId, { loop }), onError: setError });
   const ahead = usePaintAhead({
     on: aheadSwitch === "on" && !wandering,
+    plans: planSwitch === "on" && !wandering,
     page: phase === "ready" ? page : null,
     pages: history.items,
     order: orderWord,
@@ -980,10 +982,10 @@ export default function PlayPage() {
     if (!page?.lesson) return;
     const there = wordPage(history.items, page.nodeId, word)?.nodeId;
     if (there) selectFromMap(there);
-    else void generate(orderWord(page, word), ahead.take(page.nodeId, word));
+    else void generate({ ...orderWord(page, word), ...ahead.planned(page.nodeId, word) }, ahead.take(page.nodeId, word));
   };
   const openSpot = (at: NormalizedClick) => {
-    const word = page?.lesson && wordAt(page.lesson, at, (w) => isReady(w) || ahead.isPainting(page.nodeId, w));
+    const word = page?.lesson && wordAt(page.lesson, at, (w) => isReady(w) || ahead.isMade(page.nodeId, w));
     if (word) openWord(word);
     return Boolean(word);
   };
@@ -1444,10 +1446,12 @@ export default function PlayPage() {
         setImageTier={setImageTier}
         loopKnobs={loopKnobs}
         setLoopKnobs={setLoopKnobs}
-        next={!page ? "query" : !page.lesson ? "tap" : aheadSwitch === "on" ? "ahead" : "page"}
+        next={!page ? "query" : !page.lesson ? "tap" : aheadSwitch === "on" ? "ahead" : planSwitch === "on" ? "planned" : "page"}
         big={beforeFirstPage}
         settingsOpen={settings === "open"}
         setSettingsOpen={(open) => setSettings(open ? "open" : "closed")}
+        planAhead={planSwitch === "on"}
+        setPlanAhead={(on) => setPlanSwitch(on ? "on" : "off")}
         paintAhead={aheadSwitch === "on"}
         setPaintAhead={(on) => setAheadSwitch(on ? "on" : "off")}
         sessionSpend={sessionSpend}
@@ -1511,7 +1515,7 @@ export default function PlayPage() {
           <span className="min-w-0 break-words">
             {(error ?? "Generation failed.").slice(0, 220)}
           </span>
-          {phase === "error" && lastGenerateRef.current && (
+          {(phase === "error" || page?.unpainted) && lastGenerateRef.current && (
             <button
               type="button"
               onClick={retryLast}
@@ -2059,7 +2063,7 @@ export default function PlayPage() {
                 />
               )}
 
-            {pending ? <EmptyPicture />
+            {pending ? <EmptyPicture strokes={pending.strokes} />
               : phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
 
             {phase === "ready" &&
@@ -2126,7 +2130,7 @@ export default function PlayPage() {
         </>
       ) : pending ? (
         <BookPage title={pending.title} lesson={pending.lesson} empty number={1} busy onWord={openWord}>
-          <div className="relative aspect-[16/9]"><EmptyPicture /></div>
+          <div className="relative aspect-[16/9]"><EmptyPicture strokes={pending.strokes} /></div>
         </BookPage>
       ) : resuming || resumeError ? null : phase !== "generating" &&
         history.items.length === 0 &&

@@ -127,6 +127,14 @@ modal secret create openflipbook-secrets \
   LLM_TEXT_MODEL=gpt-4o-mini
 ```
 
+One key for everything: fal.ai also sells the models of OpenRouter, with the same
+names. Leave `LLM_PROVIDER` unset and give your fal key a second time:
+
+```bash
+LLM_BASE_URL=https://fal.run/openrouter/router/openai/v1
+OPENROUTER_API_KEY="$FAL_KEY"
+```
+
 Local via Ollama (or LM Studio on `:1234`, vLLM on `:8000`):
 
 ```bash

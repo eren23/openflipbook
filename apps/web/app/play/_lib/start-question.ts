@@ -20,8 +20,9 @@ export async function openExample(page: ExamplePage, sessionId: string): Promise
     page_title: page.title,
     lesson: page.lesson,
     image_data_url: await readFileAsDataUrl(await picture.blob()),
-    image_model: "openai/gpt-image-2.6/flare/text-to-image",
-    prompt_author_model: "google/gemini-3.7-flash",
+    // The first examples were painted from words, and the newer ones over a pencil plan.
+    image_model: `openai/gpt-image-2.6/flare/${page.lesson.drawing ? "edit" : "text-to-image"}`,
+    prompt_author_model: `google/gemini-${page.lesson.drawing ? "3.8" : "3.7"}-flash`,
     final_prompt: "",
   };
 }

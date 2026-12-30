@@ -56,6 +56,15 @@ def test_rate_limit_by_status_and_wording() -> None:
     assert "busy" in msg2
 
 
+def test_an_empty_account_of_the_writer_says_so() -> None:
+    # Live 2026-12-31: OpenRouter answered 402, and the page said "hit retry".
+    said = "Error code: 402 - Insufficient credits. Add more using https://openrouter.ai/settings/credits"
+    for error in (_FalLikeError(said, status_code=402), RuntimeError(said)):
+        msg, detail = _friendly_error(error)
+        assert "out of credit" in msg and "writes the text" in msg
+        assert "402" in detail
+
+
 def test_exhausted_balance_says_top_up_not_retry() -> None:
     # Live 2026-09-23: fal locked the account and the page said "hit retry",
     # which cannot work until someone tops the balance up.

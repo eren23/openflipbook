@@ -34,6 +34,13 @@ from providers import llm as _llm
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_VLM_MODEL = "google/gemini-3.7-flash"
 DEFAULT_TEXT_MODEL = "google/gemini-3.7-flash"
+# Writes the page and draws its pencil plan. Of 14 writers it was the only one below two
+# cents whose plans were right for all of eight hard questions (2026-12-30).
+DEFAULT_DRAWING_MODEL = "google/gemini-3.8-flash"
+# Draws the pencil plan of a first page, for the words of the writer above. It thinks for
+# about ten seconds, and the reader reads the words in this time. Two blind markers found no
+# serious fault in 12 of 12 plans. The writer alone had 5 of 12 (2026-12-31).
+DEFAULT_FIRST_PLAN_MODEL = "anthropic/claude-sonnet-5.6:nitro"  # somebody waits: the fastest server
 
 # The default models THINK before they answer, and those reasoning tokens count
 # against max_tokens. A budget sized for the visible answer alone gets spent on
@@ -314,12 +321,35 @@ def _maybe_response_format(model: str) -> dict[str, Any]:
     return {}
 
 
+def _drawing_model(online: bool, ahead: bool = False) -> str:
+    """The writer of a page with a pencil plan. Another provider does not have the
+    default model, so there it is the model for text. A page that is written `ahead` goes
+    to the cheapest server: half the price, and 22 s in place of 14 (2026-12-31)."""
+    model = os.environ.get("LLM_DRAWING_MODEL", "").strip()
+    if not model and _llm_provider() == "openrouter":
+        model = DEFAULT_DRAWING_MODEL
+    writer = _online(model, online) if model else _text_model(online)
+    return f"{writer}:floor" if ahead and _llm_provider() == "openrouter" and ":" not in writer else writer
+
+
+def _first_plan_model() -> str:
+    """The model that draws a first page. Empty: the writer of the words draws it too."""
+    model = os.environ.get("LLM_FIRST_PLAN_MODEL", "").strip()
+    if not model and _llm_provider() == "openrouter":
+        return DEFAULT_FIRST_PLAN_MODEL
+    return "" if model == "none" else model
+
+
 def _text_model(online: bool) -> str:
     base = (
         os.environ.get("LLM_TEXT_MODEL")
         or os.environ.get("OPENROUTER_TEXT_MODEL")
         or DEFAULT_TEXT_MODEL
     )
+    return _online(base, online)
+
+
+def _online(base: str, online: bool) -> str:
     if _web_search_enabled(online) and _supports_online_suffix(base):
         return f"{base}:online"
     return base
@@ -643,10 +673,13 @@ def _request_timeout_s() -> float:
 
 async def _create(client: Any, on_text: Callable[[str], None] | None, **kwargs: Any) -> Any:
     """One answer. With `on_text`, somebody reads along while it is written: each
-    call gets all the text so far. A client that cannot stream answers at once."""
+    call gets all the text so far. A client that cannot stream tells all of it at the end."""
     completions = client.chat.completions
     if on_text is None or not hasattr(completions, "stream"):
-        return await completions.create(**kwargs)
+        answer = await completions.create(**kwargs)
+        if on_text:
+            on_text(answer.choices[0].message.content or "")
+        return answer
     async with completions.stream(**kwargs, stream_options={"include_usage": True}) as stream:
         async for event in stream:
             if event.type == "content.delta":

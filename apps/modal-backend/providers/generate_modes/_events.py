@@ -105,6 +105,7 @@ class GenerateFinalEvent(TypedDict, total=False):
     sent_refs: list[SentRefRecord]
     rejected_attempts: list[RejectedAttemptRecord]
     render_unjudged: bool
+    unpainted: str
     layout_suppressed: bool
     scene_view: dict[str, Any]
     session_spend_estimate: float

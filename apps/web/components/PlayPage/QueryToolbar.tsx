@@ -34,6 +34,9 @@ interface Props {
   big?: boolean;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  /** Write the next pages of a book while the reader reads. */
+  planAhead: boolean;
+  setPlanAhead: (on: boolean) => void;
   /** Paint the next pages of a book while the reader reads. */
   paintAhead: boolean;
   setPaintAhead: (on: boolean) => void;
@@ -61,6 +64,8 @@ function Settings({
   loopKnobs,
   setLoopKnobs,
   next,
+  planAhead,
+  setPlanAhead,
   paintAhead,
   setPaintAhead,
   devModel,
@@ -150,6 +155,18 @@ function Settings({
           devModel={devModel}
           setDevModel={setDevModel}
         />
+        <button
+          type="button"
+          onClick={() => setPlanAhead(!planAhead)}
+          aria-pressed={planAhead}
+          title={`Plan ahead: while you read a page that explains, the next page of each word is written. A tap on a word shows the text and the drawing at once, and the painting comes after about 10 seconds. A page costs ${priceOf({ imageTier, knobs: loopKnobs }, "planned")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          className={
+            "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
+            (planAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")
+          }
+        >
+          plan ahead
+        </button>
         <button
           type="button"
           onClick={() => setPaintAhead(!paintAhead)}

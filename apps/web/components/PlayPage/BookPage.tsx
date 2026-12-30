@@ -1,5 +1,5 @@
 import { useRef, type ReactNode, type TouchEvent } from "react";
-import type { Lesson } from "@openflipbook/config";
+import type { Lesson, PencilStroke } from "@openflipbook/config";
 
 import { WaitingTime } from "./WaitingTime";
 
@@ -89,13 +89,43 @@ export function BookPage({ title, onBack, onForward, empty = false, children, ..
   );
 }
 
-/** The place of the picture while it is painted. */
-export function EmptyPicture() {
+/** The pencil plan of the page. Each new line draws itself. */
+function PencilPlan({ strokes }: { strokes: PencilStroke[] }) {
   return (
-    <div role="status" className="absolute inset-0 z-40 flex items-center justify-center gap-3 bg-[var(--color-canvas)] text-sm">
-      <span aria-hidden className="inline-block h-2 w-2 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
-      <span className="italic opacity-70">The picture is being painted</span>
-      <WaitingTime />
+    <svg aria-hidden viewBox="0 0 1600 900" className="pencil-plan absolute inset-0 h-full w-full">
+      {strokes.map((stroke, i) =>
+        "words" in stroke ? (
+          <text key={i} x={stroke.x} y={stroke.y}>{stroke.words}</text>
+        ) : (
+          <path
+            key={i}
+            d={stroke.d}
+            pathLength={stroke.dash ? undefined : 1}
+            data-dash={stroke.dash}
+            stroke={stroke.color}
+            strokeWidth={stroke.width}
+            fill={stroke.fill ?? "none"}
+          />
+        ),
+      )}
+    </svg>
+  );
+}
+
+/** The place of the picture while it is painted. The reader sees the plan that the painter works from. */
+export function EmptyPicture({ strokes }: { strokes: PencilStroke[] }) {
+  const drawn = strokes.length > 0;
+  return (
+    <div className={`absolute inset-0 z-40 ${drawn ? "bg-[#fffdf8]" : "bg-[var(--color-canvas)]"}`}>
+      {drawn && <PencilPlan strokes={strokes} />}
+      <div
+        role="status"
+        className={`absolute flex items-center justify-center gap-3 text-sm ${drawn ? "bottom-2 end-2 rounded-full bg-black/60 px-3 py-1 text-white" : "inset-0"}`}
+      >
+        <span aria-hidden className="inline-block h-2 w-2 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
+        <span className={drawn ? "" : "italic opacity-70"}>The picture is being painted</span>
+        <WaitingTime />
+      </div>
     </div>
   );
 }

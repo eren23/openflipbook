@@ -84,10 +84,10 @@ describe("spend-ledger (durable cross-container cap)", () => {
 
   it("counts a page that explains at its own price, and a typed text between a page and a place", () => {
     const tap = { mode: "tap", image_tier: "balanced" } as const;
-    expect(estimateGenerationCost(body({ ...tap, render_mode: "explainer" }))).toBeCloseTo(0.038, 3);
+    expect(estimateGenerationCost(body({ ...tap, render_mode: "explainer" }))).toBeCloseTo(0.0475, 4);
     expect(estimateGenerationCost(body(tap))).toBeGreaterThan(0.15);
-    // Nobody knows yet if the text is a question ($0.03) or a place ($0.25).
-    expect(estimateGenerationCost(body({ mode: "query", image_tier: "balanced" }))).toBeCloseTo(0.139, 2);
+    // Nobody knows yet if the text is a question ($0.07) or a place ($0.25).
+    expect(estimateGenerationCost(body({ mode: "query", image_tier: "balanced" }))).toBeCloseTo(0.1568, 3);
   });
 
   it("estimateGenerationCost is positive and tier-monotonic", () => {

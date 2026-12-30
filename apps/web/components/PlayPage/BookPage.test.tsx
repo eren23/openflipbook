@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-import { BookPage } from "./BookPage";
+import { BookPage, EmptyPicture } from "./BookPage";
 
 const lesson = { text: "Fire turns water into steam.", labels: ["Boiler", "Piston"], style: "Ink" };
 
@@ -58,4 +58,19 @@ it("leaves the picture alone when the page is a place", () => {
   expect(screen.getByText("picture")).toBeTruthy();
   expect(screen.queryByRole("heading")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("draws the plan of the page while the picture is painted: lines, areas and the words of the labels", () => {
+  const { container, rerender } = render(<EmptyPicture strokes={[]} />);
+  expect(container.querySelector("svg")).toBeNull();
+  rerender(<EmptyPicture strokes={[
+    { d: "M0 0L9 0L9 9Z", color: "#222222", width: 4, fill: "#ffcc00" },
+    { d: "M0 0L9 9", color: "#cc3300", width: 6, dash: true },
+    { words: "Boiler <b>", x: 300, y: 200 },
+  ]} />);
+  const [area, line] = container.querySelectorAll("path");
+  expect([area!.getAttribute("fill"), area!.getAttribute("stroke")]).toEqual(["#ffcc00", "#222222"]);
+  expect(line!.getAttribute("fill")).toBe("none");
+  expect(container.querySelector("text")!.textContent).toBe("Boiler <b>");
+  expect(screen.getByRole("status").textContent).toContain("The picture is being painted");
 });

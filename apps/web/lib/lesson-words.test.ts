@@ -47,4 +47,5 @@ it("finds the page that a word opened, the newest one", () => {
   expect(wordPage(pages, "root", "Boiler")?.nodeId).toBe("d");
   expect(wordPage(pages, "root", "Fire box")).toBeUndefined();
   expect(wordPage(pages, null, "Boiler")).toBeUndefined();
+  expect(wordPage([...pages, { ...page("e", "root", "Boiler"), unpainted: true }], "root", "Boiler")?.nodeId).toBe("d");
 });

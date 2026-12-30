@@ -9,9 +9,9 @@ import type { ImageTier } from "@openflipbook/config";
 
 import { WORDS_AHEAD } from "@/lib/lesson-words";
 
-/** "page" is the next page of a page that explains, and "ahead" is the same with paint ahead.
- *  "tap" is a step into a place. */
-export type CostAction = "tap" | "edit" | "query" | "page" | "ahead";
+/** "page" is the next page of a page that explains, "planned" is the same with plan ahead, and "ahead"
+ *  with paint ahead. "tap" is a step into a place. */
+export type CostAction = "tap" | "edit" | "query" | "page" | "planned" | "ahead";
 
 export interface CostBundle {
   tier: ImageTier;
@@ -36,9 +36,15 @@ const IMAGE_PRICE: Record<ImageTier, number> = {
 };
 // A typed text paints a new picture: a map or scene, or a page that explains.
 const FRESH_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.0675 }; // seedream v5 pro
-const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.03 }; // gpt-image-2.6 flare
-// The next page: its painter also looks at the last page.
-const NEXT_PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.035 };
+const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.04 }; // gpt-image-2.6 flare, over the pencil plan
+/** The writer of a page and its pencil plan: gemini-3.8-flash, about 2000 tokens. */
+const WRITER = 0.0075;
+/** A better model draws the plan of a first page: claude-sonnet-5.6, $0.02 more (18 real plans). */
+const FIRST_PLAN: Record<ImageTier, number> = { fast: 0, balanced: 0.02, pro: 0 };
+/** The same page, written ahead by the half-price server. */
+export const PLAN_AHEAD_PRICE = 0.003;
+/** So many words does a page have in the middle. */
+const WORDS = 5;
 // flux-pro/v1/fill $0.05/MP ≈ $0.10 per mask edit at 16:9.
 const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
@@ -57,47 +63,39 @@ const EDIT_VLM_FIRST = 5; // polish + 2 judges + 2 extraction
 const EDIT_VLM_RETRY = 2; // 2 more judges per extra attempt
 const EDIT_VLM_UNJUDGED = 3; // polish + 2 extraction
 const QUERY_VLM = 4; // plan + extract + detect + view
-const PAGE_VLM = 2; // one plan that sees the last page costs two short calls
 
 /** A typed text is never looped. Its range goes from a page that explains to a planned place. */
 function freshCost(tier: ImageTier): CostRange {
   const place = tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
-  return { low: PAGE_PRICE[tier] + VLM_CALL, high: Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL };
+  return { low: PAGE_PRICE[tier] + WRITER + FIRST_PLAN[tier], high: Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL };
+}
+
+/** A picture that judges look at: the first attempt can be good, or all attempts are used. */
+function judgedCost(bundle: CostBundle, price: number, first: number, retry: number, unjudged: number): CostRange {
+  if (!bundle.verify) return point(price + unjudged * VLM_CALL);
+  const attempts = Math.max(1, Math.min(4, Math.round(bundle.maxAttempts)));
+  return { low: price + first * VLM_CALL, high: attempts * price + (first + (attempts - 1) * retry) * VLM_CALL };
 }
 
 /** Projected dollar range for one action under the bundle. */
 export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
-  const attempts = bundle.verify
-    ? Math.max(1, Math.min(4, Math.round(bundle.maxAttempts)))
-    : 1;
   const image = IMAGE_PRICE[bundle.tier];
-  const nextPage = NEXT_PAGE_PRICE[bundle.tier] + PAGE_VLM * VLM_CALL;
+  const nextPage = PAGE_PRICE[bundle.tier] + WRITER;
+  const plans = WORDS * PLAN_AHEAD_PRICE;
   switch (action) {
     case "page":
       return point(nextPage);
+    case "planned":
+      return point(nextPage + plans);
     case "ahead":
       // Pages ahead, and one look for the words in the picture. The page itself can be there already.
-      return { low: WORDS_AHEAD * nextPage + VLM_CALL, high: (WORDS_AHEAD + 1) * nextPage + VLM_CALL };
+      return { low: WORDS_AHEAD * nextPage + VLM_CALL, high: (WORDS_AHEAD + 1) * nextPage + plans + VLM_CALL };
     case "query":
       return freshCost(bundle.tier);
-    case "tap": {
-      if (!bundle.verify) return point(image + TAP_VLM_UNJUDGED * VLM_CALL);
-      const low = image + TAP_VLM_FIRST * VLM_CALL;
-      const high =
-        attempts * image +
-        (TAP_VLM_FIRST + (attempts - 1) * TAP_VLM_RETRY) * VLM_CALL;
-      return { low, high };
-    }
-    case "edit": {
-      const price = bundle.editScope === "whole" ? image : INPAINT_PRICE;
-      if (!bundle.verify)
-        return point(price + EDIT_VLM_UNJUDGED * VLM_CALL);
-      const low = price + EDIT_VLM_FIRST * VLM_CALL;
-      const high =
-        attempts * price +
-        (EDIT_VLM_FIRST + (attempts - 1) * EDIT_VLM_RETRY) * VLM_CALL;
-      return { low, high };
-    }
+    case "tap":
+      return judgedCost(bundle, image, TAP_VLM_FIRST, TAP_VLM_RETRY, TAP_VLM_UNJUDGED);
+    case "edit":
+      return judgedCost(bundle, bundle.editScope === "whole" ? image : INPAINT_PRICE, EDIT_VLM_FIRST, EDIT_VLM_RETRY, EDIT_VLM_UNJUDGED);
   }
 }
 

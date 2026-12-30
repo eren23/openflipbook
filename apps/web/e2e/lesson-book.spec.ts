@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { clickAtImageFraction, waitForStableImage } from "./helpers";
+import { clickAtImageFraction, holdThePainter, waitForStableImage } from "./helpers";
 
 // A question opens a page of a book: a title, a picture, a text, and words that open the next page.
 // The labels of the mock planner carry the number of the page that it was asked to write. It counts
@@ -11,7 +11,7 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   const looked: string[] = [];
   page.on("request", (req) => {
     if (req.method() !== "POST") return;
-    if (req.url().endsWith("/api/generate-page")) asked.push(req.postDataJSON());
+    if (req.url().endsWith("/api/generate-page") && !req.postDataJSON().plan_words) asked.push(req.postDataJSON());
     if (/world-map|extract|resolve-click|precompute-candidates/.test(req.url())) looked.push(req.url());
   });
   const title = page.getByRole("heading", { level: 1 });
@@ -58,6 +58,18 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(title).toHaveText(first!);
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link").first().click();
   await expect(page.getByText("Mock text of page 2.")).toBeVisible();
+});
+
+test("the page draws itself in pencil while the painter works, and the painting takes its place", async ({ page }) => {
+  await holdThePainter(page);
+  const pencil = page.locator(".pencil-plan");
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  await expect(pencil.locator("path").first()).toBeVisible();
+  await expect(pencil.locator("text").first()).toHaveText("Part 1.1");
+  await expect(page.getByText("Mock text of page 1.")).toBeVisible();
+  await expect(page.locator('img[alt^="Generated illustration"]')).toHaveCount(0);
+  await waitForStableImage(page);
+  await expect(pencil).toHaveCount(0);
 });
 
 test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {

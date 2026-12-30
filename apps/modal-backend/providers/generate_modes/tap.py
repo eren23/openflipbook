@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio as _asyncio
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import ipaddress
 import os
@@ -26,7 +27,7 @@ from urllib.parse import urlsplit
 from _env import env_flag
 from city import HIGH, LAND
 from obs import log
-from providers import decisions, llm, model_router, spend
+from providers import decisions, llm, model_router, pencil, spend
 from providers import image as image_provider
 from providers import image_edit as image_edit_provider
 from providers.decisions.sites import click_incumbent, click_state
@@ -266,8 +267,8 @@ def _classic_zoom_mode(enter_as: str | None) -> str | None:
     return _CLASSIC_ENTER_AS_TO_RENDER.get((enter_as or "").strip().lower())
 
 
-async def _race_preview(q: _asyncio.Queue[bytes], task: _asyncio.Future) -> bytes | None:
-    """Return queued preview bytes if they land before `task` finishes."""
+async def _race_preview[T](q: _asyncio.Queue[T], task: _asyncio.Future) -> T | None:
+    """The next thing in the queue, or None when `task` is finished and the queue is empty."""
     get = _asyncio.ensure_future(q.get())
     done, _pending = await _asyncio.wait({get, task}, return_when=_asyncio.FIRST_COMPLETED)
     if get in done:
@@ -313,6 +314,7 @@ class _TapContext:
     last_page: str | None = None
     page_for_writer: str | None = None
     ring: bool = False
+    last_drawing: str = ""  # the pencil plan of the last page
     view_subject: str | None = None
     click_status_event: dict[str, Any] | None = None
     arrival_intent: str | None = None
@@ -362,6 +364,7 @@ class _RenderOutcome:
     strict_final_prompt: str | None = None
     error_event: dict[str, Any] | None = None
     plan: llm.PagePlan | None = None  # what the picture really shows, when it was planned in meters first
+    unpainted: str = ""  # why the page is still its pencil drawing
 
 
 def _validate_strict_tap(body: GenerateBody) -> tuple[bytes | None, dict[str, Any] | None]:
@@ -489,6 +492,7 @@ def _take_last_page(ctx: _TapContext, body: GenerateBody, hooks: _TapHooks) -> N
     ctx.last_page = _small_or_none(hooks.condition_url(body, "page"))
     ctx.page_for_writer = marked or ctx.last_page
     ctx.ring = marked is not None
+    ctx.last_drawing = body.trail[-1].drawing
 
 
 async def _resolve_tapped_thing(
@@ -669,8 +673,14 @@ async def _plan_and_compose(
             label_free=wordless,
             trail=[page.model_dump() for page in body.trail],
             on_words=on_words,
-            last_page=ctx.page_for_writer,
+            # A tapped word needs no look at the last page when its pencil plan is known.
+            last_page=ctx.page_for_writer if ctx.ring or not ctx.last_drawing else None,
             ring=ctx.ring,
+            draws=env_flag("BOOK_PENCIL_PLAN", "true")
+            and body.aspect_ratio == "16:9"
+            and image_provider.paints_over(body.image_tier, body.image_model),
+            last_drawing=ctx.last_drawing,
+            ahead=bool(body.plan_words),
         )
     own = _own_order(body, plan)
     if own is not None:
@@ -687,6 +697,36 @@ async def _plan_and_compose(
     return plan, composed, detailed_map
 
 
+async def _written_already(
+    body: GenerateBody, _ctx: _TapContext, _hooks: _TapHooks, on_words: Callable[[llm.PagePlan], None]
+) -> tuple[llm.PagePlan, str, bool]:
+    """The plan was written while the reader read the page before. Its words and its drawing show at once."""
+    assert body.plan is not None
+    plan = llm.plan_from(body.plan.model_dump())
+    assert plan.lesson is not None
+    on_words(dataclasses.replace(plan, lesson=dataclasses.replace(plan.lesson, drawing="")))
+    on_words(plan)
+    return plan, llm.lesson_picture(plan), False
+
+
+async def _stream_plans_ahead(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> AsyncIterator[bytes]:
+    """The pages behind these words of a page, written while the reader reads it. Each plan goes
+    out when it is ready. A plan that fails costs the reader nothing: the tap writes it."""
+
+    async def write(word: str) -> dict[str, Any]:
+        one = body.model_copy(update={"prefetched_subject": word})
+        ctx = await _resolve_tap_context(one, None, hooks)
+        plan, _, _ = await _plan_and_compose(one, ctx, hooks, lambda _part: None)
+        spend.record(body.session_id, spend.PLAN_AHEAD)
+        return {"type": "planned", "word": word, "plan": llm.plan_wire(plan)}
+
+    for ready in _asyncio.as_completed([write(word) for word in body.plan_words]):
+        try:
+            yield hooks.sse(await ready, trace_id)
+        except Exception as exc:
+            log("warn", "tap.plan_ahead_failed", error=f"{type(exc).__name__}: {exc}"[:300])
+
+
 async def _stream_plan(
     body: GenerateBody,
     ctx: _TapContext,
@@ -694,20 +734,24 @@ async def _stream_plan(
     hooks: _TapHooks,
     out: list[tuple[llm.PagePlan, str, bool]],
 ) -> AsyncIterator[bytes]:
-    """The plan of the page. The words of a page that explains go out before it is complete."""
+    """The plan of the page. The words of a page that explains go out before it is complete,
+    and then each line of its pencil plan, so the reader sees the drawing grow."""
     yield hooks.sse({"type": "status", "stage": "planning"}, trace_id)
-    words: _asyncio.Future[llm.PagePlan] = _asyncio.get_running_loop().create_future()
-    task = _asyncio.create_task(_plan_and_compose(body, ctx, hooks, words.set_result))
-    waiting: set[_asyncio.Future[Any]] = {task, words}
+    parts: _asyncio.Queue[llm.PagePlan] = _asyncio.Queue()
+    writes = _written_already if body.plan else _plan_and_compose
+    task = _asyncio.create_task(writes(body, ctx, hooks, parts.put_nowait))
+    shown: int | None = None
     try:
-        await _asyncio.wait(waiting, return_when=_asyncio.FIRST_COMPLETED)
-        if words.done():
-            plan = words.result()
-            early = {"type": "status", "stage": "planning", "page_title": plan.page_title, **llm.lesson_wire(plan)}
-            yield hooks.sse(early, trace_id)
+        while (part := await _race_preview(parts, task)) is not None:
+            strokes = pencil.wire(pencil.read(part.lesson.drawing if part.lesson else ""))
+            if shown is None:
+                words = {"type": "status", "stage": "planning", "page_title": part.page_title, **llm.lesson_wire(part)}
+                yield hooks.sse(words, trace_id)
+            elif len(strokes) > shown:
+                yield hooks.sse({"type": "status", "stage": "drawing", "strokes": strokes[shown:]}, trace_id)
+            shown = len(strokes)
         out.append(await task)
     finally:
-        words.cancel()
         task.cancel()
 
 
@@ -1520,13 +1564,20 @@ async def _stream_enter_edit(
     )
 
 
+def _drawing(plan: llm.PagePlan) -> str:
+    """The pencil plan of a page. Empty when there is too little on it: then the painter works from the words."""
+    return plan.lesson.drawing if plan.lesson and pencil.drawn(plan.lesson.drawing) else ""
+
+
 def _painter_order(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> dict[str, Any]:
     """The words and the pictures for the painter of a new picture."""
     if rp.plan.lesson:
+        drawing = _drawing(rp.plan)
+        sheet = image_provider.encode_data_url(pencil.picture(pencil.read(drawing)), "image/png") if drawing else None
         return {
             "prompt": rp.composed_prompt,
-            "reference_urls": [ctx.last_page] if ctx.last_page else None,
-            "reference_note": llm.lesson_reference(rp.plan),
+            "reference_urls": [picture for picture in (sheet, ctx.last_page) if picture] or None,
+            "reference_note": llm.lesson_reference(rp.plan, drawn=bool(drawing), seen=ctx.last_page is not None),
         }
     refs = body.condition_image_urls or None
     preamble = ""
@@ -1534,6 +1585,38 @@ def _painter_order(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> dic
         cond_mode = "place_scene" if ctx.render_mode == "place_scene" else body.mode
         preamble = image_provider.conditioning_preamble(body.condition_roles or [], cond_mode)
     return {"prompt": preamble + rp.composed_prompt, "reference_urls": refs}
+
+
+async def _paint_fresh(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, model: str | None) -> _RenderOutcome:
+    """The painting of a new page. With a pencil plan a page cannot fail: a painter that refuses
+    gets one more order, without a word about the subject, and at the end the plan is the picture."""
+    paint = functools.partial(
+        image_provider.generate_image,
+        aspect_ratio=body.aspect_ratio,
+        tier=image_provider.painter_tier(body.image_tier, explains=rp.plan.lesson is not None),
+        model_override=model,
+    )
+    order = _painter_order(body, ctx, rp)
+    if not (drawing := _drawing(rp.plan)):
+        return _RenderOutcome(image=await paint(**order))
+    from generate import _friendly_error
+
+    quiet = {
+        "prompt": llm.quiet_order(rp.plan),
+        "reference_urls": order["reference_urls"][:1],
+        "reference_note": pencil.PAINT_OVER,
+    }
+    why = ""
+    for words in (order, quiet):
+        try:
+            return _RenderOutcome(image=await paint(**words))
+        except Exception as exc:
+            why, detail = _friendly_error(exc)
+            log("warn", "tap.painter_failed", error=detail)
+            if not image_provider.refused(exc):
+                break
+    page = pencil.picture(pencil.read(drawing), (1536, 864))
+    return _RenderOutcome(image=image_provider.GeneratedImage(page, "image/png", "pencil", None), unpainted=why)
 
 
 async def _stream_fresh_with_draft(
@@ -1548,6 +1631,7 @@ async def _stream_fresh_with_draft(
     wants_draft = (
         env_flag("PROGRESSIVE_DRAFT", "true")
         and not body.skip_draft
+        and not _drawing(rp.plan)  # the reader sees the plan itself
         and target_tier != "fast"
         and not body.image_model
         and image_provider.active_provider() == "fal"
@@ -1564,23 +1648,16 @@ async def _stream_fresh_with_draft(
     detailed_model = (
         os.environ.get("DETAILED_MAP_MODEL") or "fal-ai/nano-banana-pro" if rp.detailed_map else None
     )
-    main_task = _asyncio.create_task(
-        image_provider.generate_image(
-            aspect_ratio=body.aspect_ratio,
-            tier=image_provider.painter_tier(body.image_tier, explains=rp.plan.lesson is not None),
-            model_override=body.image_model or detailed_model,
-            **_painter_order(body, ctx, rp),
-        )
-    )
+    main_task = _asyncio.create_task(_paint_fresh(body, ctx, rp, body.image_model or detailed_model))
     if draft_task is None:
-        out.append(_RenderOutcome(image=await main_task))
+        out.append(await main_task)
         return
     done, _ = await _asyncio.wait({draft_task, main_task}, return_when=_asyncio.FIRST_COMPLETED)
     if main_task in done:
         draft_task.cancel()
         with contextlib.suppress(Exception, _asyncio.CancelledError):
             await draft_task
-        out.append(_RenderOutcome(image=main_task.result()))
+        out.append(main_task.result())
         return
     try:
         draft_res = draft_task.result()
@@ -1591,7 +1668,7 @@ async def _stream_fresh_with_draft(
         spend.record(body.session_id, spend.estimate_image(draft_res.model))
         yield hooks.sse({"type": "status", "stage": "draft", "image_model": draft_res.model}, trace_id)
         yield await progress_frame(hooks.sse, draft_res.jpeg_bytes, 0, trace_id)
-    out.append(_RenderOutcome(image=await main_task))
+    out.append(await main_task)
 
 
 async def _stream_planned_place(
@@ -1668,7 +1745,7 @@ async def _build_final_payload(
         "image_data_url": data_url,
         "page_title": rp.plan.page_title,
         "image_model": result.model,
-        "prompt_author_model": llm._text_model(online=hooks.effective_web_search),
+        "prompt_author_model": rp.plan.author or llm._text_model(online=hooks.effective_web_search),
         "session_id": body.session_id,
         "final_prompt": _final_prompt_for(rp, outcome),
         "sources": [{"url": c.url, "title": c.title} for c in (rp.plan.sources or [])],
@@ -1689,14 +1766,14 @@ async def _build_final_payload(
         payload["grounding"] = grounding_summary
     if outcome.view_verdict is not None:
         payload["view_verdict"] = outcome.view_verdict
-    if outcome.refs:
-        payload["sent_refs"] = outcome.refs
-    if outcome.rejected_attempts:
-        payload["rejected_attempts"] = outcome.rejected_attempts
-    if outcome.render_unjudged:
-        payload["render_unjudged"] = True
-    if rp.layout_suppressed:
-        payload["layout_suppressed"] = True
+    said = {
+        "sent_refs": outcome.refs,
+        "rejected_attempts": outcome.rejected_attempts,
+        "render_unjudged": outcome.render_unjudged,
+        "unpainted": outcome.unpainted,
+        "layout_suppressed": rp.layout_suppressed,
+    }
+    payload.update(cast("GenerateFinalEvent", {key: value for key, value in said.items() if value}))
     receipts = await decisions.drain()
     if receipts:
         payload["decisions"] = receipts
@@ -1800,21 +1877,28 @@ async def stream_tap(
         vlm_grounding_repair_on=_vlm_grounding_repair_on,
         run_grounding=_run_grounding,
     )
+    make = _stream_plans_ahead if body.plan_words else _stream_page
+    async for frame in make(body, trace_id, hooks):
+        yield frame
+
+
+async def _stream_page(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> AsyncIterator[bytes]:
+    """One page, from the tap to its picture."""
     canonical_bytes, strict_err = _validate_strict_tap(body)
     if strict_err is not None:
-        yield _sse(strict_err, trace_id)
+        yield hooks.sse(strict_err, trace_id)
         return
     ctx = await _resolve_tap_context(body, canonical_bytes, hooks)
     if ctx.click_status_event is not None:
-        yield _sse(ctx.click_status_event, trace_id)
+        yield hooks.sse(ctx.click_status_event, trace_id)
     if ctx.arrival_intent == "exterior" and env_flag("WORLD_ARRIVAL_PHYSICAL_REFERENCE"):
-        yield _sse({"type": "status", "stage": "planning"}, trace_id)
+        yield hooks.sse({"type": "status", "stage": "planning"}, trace_id)
     _, arrival_err = await _apply_arrival_intent(ctx, body, hooks)
     if arrival_err is not None:
-        yield _sse(arrival_err, trace_id)
+        yield hooks.sse(arrival_err, trace_id)
         return
 
-    await _abort_if_disconnected("pre-plan")
+    await hooks.abort("pre-plan")
     plans: list[tuple[llm.PagePlan, str, bool]] = []
     async for frame in _stream_plan(body, ctx, trace_id, hooks, plans):
         yield frame
@@ -1824,13 +1908,13 @@ async def stream_tap(
 
     blocked, block_reason = await moderation.flagged(composed_prompt)
     if blocked:
-        yield _sse({"type": "error", "message": f"Blocked by moderation: {block_reason}"}, trace_id)
+        yield hooks.sse({"type": "error", "message": f"Blocked by moderation: {block_reason}"}, trace_id)
         return
 
     body = _without_place(body, ctx, plan)
     rp = _prepare_render_plan(body, ctx, plan, composed_prompt, detailed_map, hooks)
-    await _abort_if_disconnected("pre-image-gen")
-    yield _sse(
+    await hooks.abort("pre-image-gen")
+    yield hooks.sse(
         {"type": "status", "stage": "generating_image", "page_title": plan.page_title, **llm.lesson_wire(plan)},
         trace_id,
     )
@@ -1840,21 +1924,21 @@ async def stream_tap(
         yield frame
     outcome = outcomes[0]
     if outcome.error_event is not None:
-        yield _sse(outcome.error_event, trace_id)
+        yield hooks.sse(outcome.error_event, trace_id)
         return
     rp = _planned_again(rp, outcome)
 
     grounding_summary: dict[str, Any] | None = outcome.strict_grounding
-    if not body.strict_world and _vlm_grounding_on() and body.expected_layout and not rp.layout_suppressed:
-        await _abort_if_disconnected("pre-grounding")
-        yield _sse({"type": "status", "stage": "verifying", "page_title": plan.page_title}, trace_id)
-        outcome.image, grounding_summary = await _run_grounding(
+    if not body.strict_world and hooks.vlm_grounding_on() and body.expected_layout and not rp.layout_suppressed:
+        await hooks.abort("pre-grounding")
+        yield hooks.sse({"type": "status", "stage": "verifying", "page_title": plan.page_title}, trace_id)
+        outcome.image, grounding_summary = await hooks.run_grounding(
             outcome.image,
             cast("list[ProjectedEntityDict]", [e.model_dump() for e in body.expected_layout]),
-            repair_on=_vlm_grounding_repair_on(),
-            abort=_abort_if_disconnected,
+            repair_on=hooks.vlm_grounding_repair_on(),
+            abort=hooks.abort,
         )
 
     final_payload = await _build_final_payload(body, ctx, rp, outcome, grounding_summary, hooks)
-    yield _sse(final_payload, trace_id)
-    log("info", "sse.generate.end", duration_ms=round((_time.perf_counter() - started) * 1000, 2))
+    yield hooks.sse(final_payload, trace_id)
+    log("info", "sse.generate.end", duration_ms=round((_time.perf_counter() - hooks.started) * 1000, 2))
