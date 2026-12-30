@@ -33,8 +33,8 @@ DRAWING = (
     "an array of strings. A painter paints over it later. The painter is skilled, but knows "
     "nothing about the subject: what the plan shows wrong, the book teaches wrong. So the "
     "plan is true: the right parts, joined at the right points, in the right order and state, "
-    "and every arrow in the right direction. The sheet is 1600 wide and 900 high, and 0 0 is "
-    "its top left corner. Each string is one command:\n"
+    "and every arrow in the right direction. The sheet is white, 1600 wide and 900 high, and "
+    "0 0 is its top left corner. Each string is one command:\n"
     "# a note to yourself\n"
     "rect X Y WIDTH HEIGHT #fill   (r20 makes round corners)\n"
     "circle X Y RADIUS #fill\n"
@@ -43,6 +43,8 @@ DRAWING = (
     "curve #fill M ... C ... Q ... A ... Z   an outline as SVG path data. Without the Z it is "
     "an open line, and the color is the color of the line\n"
     "line X Y X Y ... #color   (w12 makes it 12 wide, dash makes it broken)\n"
+    "A circle, an ellipse, a rect or a shape with dash is only its broken outline in that "
+    "color, for example an orbit.\n"
     "arrow X Y X Y ... #color   the tip is at the last point. Three or more points bend it\n"
     "label X Y X Y Words   the middle of the words, then the point on the thing that they name\n"
     "First, notes of together at most 90 words. Choose the form that shows the idea best: a "
@@ -107,7 +109,9 @@ class _Order:
         return list(zip(n[::2], n[1::2], strict=False))
 
     def area(self, points: Iterable[Point]) -> Stroke:
-        return Stroke(tuple(points), True, self.color, width=self.width, dash=self.dash)
+        if self.dash:  # an orbit goes around a thing and does not cover it
+            return Stroke(tuple(points), True, color=self.color or INK, width=self.width, dash=True)
+        return Stroke(tuple(points), True, self.color, width=self.width)
 
     def open(self, points: Iterable[Point]) -> Stroke:
         return Stroke(tuple(points), color=self.color or INK, width=self.width, dash=self.dash)

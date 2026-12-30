@@ -53,6 +53,12 @@ def test_the_look_of_a_line() -> None:
     assert _one("circle 5 5 5").fill == ""
 
 
+@pytest.mark.parametrize("line", ["ellipse 800 450 480 280 dash #ffffff", "circle 800 450 200 #ffffff dash", "rect 0 0 90 90 dash #ffffff", "curve #ffffff M 0 0 L 90 0 L 90 90 Z dash"])
+def test_a_dashed_ring_covers_nothing(line: str) -> None:
+    ring = _one(line)
+    assert (ring.closed, ring.dash, ring.fill, ring.color) == (True, True, "", "#ffffff")
+
+
 def test_an_arrow_ends_with_its_tip_on_the_last_point() -> None:
     shaft, tip = pencil.read("arrow 100 100 300 100 #cc0000")
     assert max(x for x, _ in tip.points) == 300
