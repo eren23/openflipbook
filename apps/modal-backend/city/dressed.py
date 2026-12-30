@@ -136,6 +136,16 @@ def _back(n: np.ndarray, long: int) -> np.ndarray:
     return np.where(n < long, n, 2 * long - 1 - n)
 
 
+def widest(good: np.ndarray) -> tuple[int, int]:
+    """The longest row of true values: where it starts, and how long it is. If it is too short to say how the line looks, all of the line."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], good, [0]])))
+    start, end = edges[::2], edges[1::2]
+    if not len(start) or (end - start).max() < ENOUGH * len(good):
+        return 0, len(good)
+    k = (end - start).argmax()
+    return int(start[k]), int((end - start)[k])
+
+
 class Paint:
     """Colors of the points of one texture, as far as they are known."""
 
@@ -158,9 +168,9 @@ class Paint:
 
     def fill(self) -> None:
         """What the painter did not see: from the face that looks to them in its place, then from another one with its color in the plan, then from beside it."""
-        s = self.sheet
+        s, self.on = self.sheet, self.sheet.covered()
         full, on = np.array(
-            [[m[s.cut(i)].mean() for i in range(len(s.out))] for m in (self.known, s.covered())]
+            [[m[s.cut(i)].mean() for i in range(len(s.out))] for m in (self.known, self.on)]
         )
         self.share = full / np.maximum(on, 0.01)
         self.triangle = on * s.box.prod(1) < 0.75 * (s.box - 2 * GAP).prod(1)
@@ -192,10 +202,12 @@ class Paint:
         return out
 
     def borrow(self, i: int, j: int, first: np.ndarray) -> None:
-        """Copies points of face j to the unknown ones of face i: from its middle and its lower edge, to and fro, and mirrored."""
+        """Copies points of face j to the unknown ones of face i: from the widest stretch that the painter showed and its lower edge, to and fro, and mirrored. A tower can hide the middle of a wall."""
         s = self.sheet
-        (w, h), (a, b) = s.box[i] - 2 * GAP, s.box[j] - 2 * GAP
-        cols = GAP + _back(w - 1 - np.arange(-GAP, w + GAP) + (a - w) // 2, a)
+        (w, h), b = s.box[i] - 2 * GAP, s.box[j][1] - 2 * GAP
+        showed, on = (s.own(m, j).sum(0) for m in (first, self.on))
+        low, a = widest(showed > 0.5 * on)
+        cols = GAP + low + _back(w - 1 - np.arange(-GAP, w + GAP) + (a - w) // 2, a)
         rows = GAP + b - 1 - _back(h - 1 - np.arange(-GAP, h + GAP), b)
         from_ = np.ix_(rows, cols)
         new = ~self.known[s.cut(i)] & first[s.cut(j)][from_]
