@@ -39,6 +39,8 @@ const FRESH_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.067
 const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.04 }; // gpt-image-2.6 flare, over the pencil plan
 /** The writer of a page and its pencil plan: gemini-3.8-flash, about 2000 tokens. */
 const WRITER = 0.0075;
+/** A better model draws the plan of a first page: claude-sonnet-5.6, $0.02 more (18 real plans). */
+const FIRST_PLAN: Record<ImageTier, number> = { fast: 0, balanced: 0.02, pro: 0 };
 /** The same page, written ahead by the half-price server. */
 export const PLAN_AHEAD_PRICE = 0.003;
 /** So many words does a page have in the middle. */
@@ -65,7 +67,7 @@ const QUERY_VLM = 4; // plan + extract + detect + view
 /** A typed text is never looped. Its range goes from a page that explains to a planned place. */
 function freshCost(tier: ImageTier): CostRange {
   const place = tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
-  return { low: PAGE_PRICE[tier] + WRITER, high: Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL };
+  return { low: PAGE_PRICE[tier] + WRITER + FIRST_PLAN[tier], high: Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL };
 }
 
 /** A picture that judges look at: the first attempt can be good, or all attempts are used. */

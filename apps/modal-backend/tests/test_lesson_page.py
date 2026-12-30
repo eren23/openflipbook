@@ -20,6 +20,7 @@ import providers.llm.planner as planner_mod  # noqa: E402
 from generate import GenerateBody, _event_stream  # noqa: E402
 from providers import spend  # noqa: E402
 from providers.image import GeneratedImage  # noqa: E402
+from providers.llm.client import DEFAULT_FIRST_PLAN_MODEL  # noqa: E402
 
 ANSWER: dict[str, Any] = {
     "place": False,
@@ -31,6 +32,12 @@ ANSWER: dict[str, Any] = {
 }
 TAP = {"mode": "tap", "parent_title": "Steam Engines", "parent_query": "How does a steam engine work?"}
 READ = [{"title": "Steam Engines", "text": "Fire turns water into steam.", "labels": ["Boiler", "Piston"]}]
+
+
+@pytest.fixture(autouse=True)
+def _one_hand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One model writes and draws, as for each page after the first one."""
+    monkeypatch.setenv("LLM_FIRST_PLAN_MODEL", "none")
 
 
 async def _page(
@@ -404,6 +411,78 @@ async def test_the_reader_sees_the_plan_grow(monkeypatch: pytest.MonkeyPatch) ->
     assert grown == planner_mod.pencil.wire(planner_mod.pencil.read("\n".join(PLAN)))[: len(grown)]
     words = next(e for e in events if e.get("lesson"))
     assert words["stage"] == "planning" and words["lesson"]["text"] == ANSWER["text"]
+
+
+# --- the first page: one hand writes, another one draws -----------------------------
+
+EXPERT = DEFAULT_FIRST_PLAN_MODEL
+
+
+async def _two_hands(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], drawing: Any, **more: Any
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+    """The events of a page, the order for its painter, and the orders for the two writers."""
+    spend.reset_for_tests()
+    monkeypatch.delenv("LLM_FIRST_PLAN_MODEL")
+    asked: list[dict[str, Any]] = []
+
+    async def write(**order: Any) -> dict[str, Any]:
+        asked.append(order)
+        if order["model"] != EXPERT:
+            order["on_text"](json.dumps(answer))
+            await asyncio.sleep(0.01)
+            asked.append({"model": "the writer is ready"})
+            return answer
+        if isinstance(drawing, Exception):
+            raise drawing
+        whole = json.dumps({"drawing": drawing})
+        for end in range(100, len(whole), 60):
+            order["on_text"](whole[:end])
+            await asyncio.sleep(0.005)
+        return {"drawing": drawing}
+
+    painter = AsyncMock(return_value=GeneratedImage(b"jpeg", "image/jpeg", "m", "r1"))
+    monkeypatch.setattr(llm_mod, "_complete_json", write)
+    monkeypatch.setattr(image_mod, "generate_image", painter)
+    body = GenerateBody(
+        **{"query": "How does a steam engine work?", "session_id": "s1", "web_search": False, "world_mode": True} | more
+    )
+    events = [json.loads(c.decode()[6:]) async for c in _event_stream(body, "t1") if c.startswith(b"data: ")]
+    return events, _order(painter), asked
+
+
+async def test_one_hand_writes_the_first_page_and_a_better_one_draws_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    events, order, asked = await _two_hands(monkeypatch, ANSWER, PLAN)
+    assert [a["model"] for a in asked] == [asked[0]["model"], EXPERT, "the writer is ready"], "the drawing does not wait for the writer"
+    writer, expert = (json.dumps(a["messages"]) for a in asked[:2])
+    assert "prompt: <=130 words" in writer and "drawing: the pencil plan" not in writer
+    assert "drawing: the pencil plan" in expert and "decide if the query names" not in expert
+    assert "Do not write this down" in expert, "it thinks before it answers, so notes only cost time"
+    assert ANSWER["text"] in expert and "Boiler" in expert and "very long" not in expert, "it draws the words of the page"
+    assert asked[1]["schema"] is None, "a strict answer comes in one piece, and then no line is there early"
+
+    stages = [e.get("stage", e["type"]) for e in events]
+    assert stages[:2] == ["planning", "planning"] and stages.count("drawing") > 3
+    assert events[1]["lesson"]["text"] == ANSWER["text"], "the reader has the words before a line is drawn"
+    assert events[-1]["lesson"]["drawing"].splitlines() == PLAN
+    assert events[-1]["prompt_author_model"] == EXPERT
+    assert order["reference_note"].startswith("Image 1 is a plain pencil plan")
+    assert ANSWER["prompt"] not in order["prompt"], "the plan says it better"
+
+
+@pytest.mark.parametrize("nothing", [RuntimeError("503 overloaded"), [], ["# only a note"]])
+async def test_a_first_page_that_nobody_draws_is_painted_from_the_words(monkeypatch: pytest.MonkeyPatch, nothing: Any) -> None:
+    events, order, _ = await _two_hands(monkeypatch, ANSWER, nothing)
+    assert events[-1]["type"] == "final" and events[-1]["lesson"]["text"] == ANSWER["text"]
+    assert ANSWER["prompt"] in order["prompt"] and order["reference_urls"] is None
+
+
+async def test_the_better_hand_draws_only_the_first_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    town = {"place": True, "page_title": "Small Harbor", "prompt": "a bay", "facts": ["Reed Bank: a green spit"]}
+    for answer, more in ((town, {}), (DRAWN, dict(TAP, trail=READ)), (DRAWN, {"aspect_ratio": "9:16"})):
+        _, _, asked = await _two_hands(monkeypatch, answer, PLAN, **more)
+        monkeypatch.setenv("LLM_FIRST_PLAN_MODEL", "none")
+        assert EXPERT not in [a["model"] for a in asked], more
 
 
 REFUSED = RuntimeError("422: content_policy_violation, the request was flagged by a content checker")

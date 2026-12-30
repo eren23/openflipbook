@@ -8,20 +8,24 @@ the old providers/llm.py.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
+import functools
 import json
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from obs import log
 from providers import llm as _llm
 from providers import pencil
 
 from .client import (
     _drawing_model,
+    _first_plan_model,
     _log_cache_usage,
     _reasoning_extra,
     _system_message,
@@ -134,6 +138,12 @@ _PICTURE_IN_WORDS = (
     "formulas here: the labels are added later.\n"
 )
 _ONLY_JSON = "Do not include any text outside the JSON."
+_DRAW_THE_WORDS = (
+    "You draw the pencil plan for one page of an illustrated book that explains things to a "
+    "curious reader who knows nothing about the subject yet. The words of this page are "
+    "printed already: its title, its text and its labels. The plan shows what the text says. "
+    "A detail of the text that is not true stays out of the plan. Return JSON with this key:\n"
+)
 _FIRST_PAGE = (
     "First decide if the query names or describes a PLACE that one could visit: a "
     "town, harbor, castle, island, valley, kingdom, park, station or planet. A "
@@ -503,11 +513,11 @@ def _early_words(
     """Reads an answer while it is written. It tells the words of the page once, and after
     them each new line of the drawing. `last` is false when a second answer from the web
     follows for news."""
-    plan: PagePlan | None = None
+    draw: Callable[[str], None] | None = None
 
     def listen(raw: str) -> None:
-        nonlocal plan
-        if plan is None:
+        nonlocal draw
+        if draw is None:
             words = first_words(raw)
             if not words or (words.get("news") is True and not last):
                 return
@@ -516,13 +526,29 @@ def _early_words(
                 return
             plan = PagePlan(str(words.get("page_title") or ""), "", [], [], lesson=lesson)
             on_words(plan)
+            draw = _each_line(on_words, plan)
+        draw(raw)
+
+    return listen
+
+
+def _each_line(tell: Callable[[PagePlan], None], plan: PagePlan) -> Callable[[str], None]:
+    """Reads an answer while it is written. It tells each new line of the drawing."""
+
+    def listen(raw: str) -> None:
+        nonlocal plan
         assert plan.lesson is not None
         drawing = drawing_so_far(raw)
         if len(drawing) > len(plan.lesson.drawing):
-            plan = dataclasses.replace(plan, lesson=dataclasses.replace(plan.lesson, drawing=drawing))
-            on_words(plan)
+            plan = _with_drawing(plan, drawing)
+            tell(plan)
 
     return listen
+
+
+def _with_drawing(plan: PagePlan, drawing: str) -> PagePlan:
+    assert plan.lesson is not None
+    return dataclasses.replace(plan, lesson=dataclasses.replace(plan.lesson, drawing=drawing))
 
 
 def plan_wire(plan: PagePlan) -> dict[str, Any]:
@@ -610,7 +636,7 @@ async def _ask_planner(
     system: str,
     user: str,
     picture: str | None,
-    schema: dict[str, Any],
+    schema: dict[str, Any] | None,
     effort: str,
     on_text: Callable[[str], None] | None,
     *,
@@ -643,6 +669,58 @@ async def _ask_planner(
             on_text=on_text,
         )
     return parsed, response_sink
+
+
+class _Expert:
+    """Draws a page whose words another writer decides. It starts as soon as they are known,
+    so the reader has something to read while it thinks."""
+
+    def __init__(self, tell: Callable[[PagePlan], None] | None) -> None:
+        self.model, self.tell = _first_plan_model(), tell
+        self.work: asyncio.Task[str] | None = None
+
+    def hear(self, plan: PagePlan) -> None:
+        """The words of the page, from an answer that is still being written."""
+        if self.tell:
+            self.tell(plan)
+        self.work = self.work or asyncio.create_task(self._draw(plan))
+
+    async def draw_for(self, writer: Awaitable[PagePlan]) -> PagePlan:
+        """The page with its drawing. Without one, the painter still has the order in words."""
+        try:
+            plan = await writer
+            if plan.lesson is None:
+                return plan  # a place
+            self.work = self.work or asyncio.create_task(self._draw(plan))
+            return await self._finished(plan)
+        finally:
+            if self.work:
+                self.work.cancel()
+
+    async def _finished(self, plan: PagePlan) -> PagePlan:
+        assert self.work is not None
+        try:
+            drawing = await self.work
+        except Exception as exc:
+            log("warn", "planner.drawing_failed", model=self.model, error=f"{type(exc).__name__}: {exc}"[:300])
+            return plan
+        return dataclasses.replace(_with_drawing(plan, drawing), author=self.model)
+
+    async def _draw(self, plan: PagePlan) -> str:
+        assert plan.lesson is not None
+        words = {"page_title": plan.page_title, "text": plan.lesson.text, "labels": plan.lesson.labels}
+        parsed, _ = await _ask_planner(
+            _DRAW_THE_WORDS + pencil.DRAWING_AFTER_THOUGHT + _ONLY_JSON,
+            json.dumps(words, ensure_ascii=False),
+            None,
+            None,  # with a strict schema, this model gives all lines in one piece at the end
+            "low",
+            _each_line(self.tell, plan) if self.tell else None,
+            text_model=self.model,
+            online=False,
+            draws=True,
+        )
+        return _drawing_from(parsed.get("drawing"))
 
 
 def _writer_model(online: bool, draws: bool, ahead: bool) -> str:
@@ -687,8 +765,10 @@ async def plan_page(
 
     `trail` is what the reader has read on the way to this page, from the saved
     lessons of the pages before it. `on_words` gets the words of a page that
-    explains, before the rest of the plan is written. With `draws` the writer also
-    makes the pencil plan of the picture, and `on_words` is called for each new line.
+    explains, before the rest of the plan is written. With `draws` the page also gets the
+    pencil plan of its picture, and `on_words` is called for each new line. The first page
+    of a book is drawn by a better model (`_Expert`): nothing before it shows how its
+    things look.
 
     `last_page` is the picture that the reader comes from. The new page then
     shows the same thing (`PagePlan.same`). With `ring`, a red ring in this
@@ -703,6 +783,9 @@ async def plan_page(
     explains = rmode in ("explainer", "first_page") and not label_free
     draws = draws and explains
     seen = bool(last_page or last_drawing)
+    writer = functools.partial(_writer_model, draws=draws, ahead=ahead)
+    expert = _Expert(on_words) if draws and not (seen or trail or ahead) and _first_plan_model() else None
+    draws = draws and expert is None
     system = _build_plan_system_prompt(
         rmode=rmode,
         label_free=label_free,
@@ -728,7 +811,7 @@ async def plan_page(
     )
     schema = _lesson_schema(first=rmode == "first_page", seen=seen, draws=draws) if explains else PLAN_SCHEMA
 
-    tell = on_words if explains else None
+    tell = (expert.hear if expert else on_words) if explains else None
     # The reader waits for the words, and short words need no long thoughts.
     effort = "low" if explains else ""
 
@@ -740,25 +823,28 @@ async def plan_page(
             schema,
             effort,
             _early_words(tell, style_anchor, last=online or not web_search) if tell else None,
-            text_model=_writer_model(online, draws, ahead),
+            text_model=writer(online),
             online=online,
             draws=draws,
         )
 
-    # Most questions need no news. A web search costs ten seconds and more than the plan.
-    parsed, response_sink = await ask(online=web_search and not explains)
-    if web_search and explains and parsed.get("news") is True:
-        parsed, response_sink = await ask(online=True)
-    return _plan_from_reply(
-        parsed,
-        response_sink,
-        query=query,
-        rmode=rmode,
-        explains=explains,
-        style_anchor=style_anchor,
-        seen=seen,
-        author=_writer_model(False, draws, ahead) if draws else "",
-    )
+    async def write() -> PagePlan:
+        # Most questions need no news. A web search costs ten seconds and more than the plan.
+        parsed, response_sink = await ask(online=web_search and not explains)
+        if web_search and explains and parsed.get("news") is True:
+            parsed, response_sink = await ask(online=True)
+        return _plan_from_reply(
+            parsed,
+            response_sink,
+            query=query,
+            rmode=rmode,
+            explains=explains,
+            style_anchor=style_anchor,
+            seen=seen,
+            author=writer(False) if draws else "",
+        )
+
+    return await (expert.draw_for(write()) if expert else write())
 
 
 def _facts_from(raw: Any) -> list[str]:

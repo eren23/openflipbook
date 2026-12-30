@@ -323,19 +323,27 @@ def _words_reply(user: str) -> dict[str, Any]:
         "text": f"Mock text of page {page}. Fire heats the water, and the steam pushes the piston.",
         "labels": [f"Part {page}.{n}" for n in (1, 2, 3)],
         "style": _STYLE,
-        "drawing": [
-            "# a cutaway: a wheel on a stand, and an arrow for its turn",
-            "rect 300 700 1000 60 #d9d6ce",
-            "shape #c4cbd4 700 700 800 430 900 700",
-            "circle 800 430 240 #c4cbd4",
-            "circle 800 430 40 #a4b0bd",
-            "line 560 430 1040 430 w12",
-            "arrow 560 200 800 130 1040 200 #aa3322",
-            f"label 250 200 610 300 Part {page}.1",
-            f"label 1350 200 1000 300 Part {page}.2",
-            f"label 1350 620 1200 720 Part {page}.3",
-        ],
+        "drawing": _drawing([f"Part {page}.{n}" for n in (1, 2, 3)]),
     }
+
+
+def _drawing(labels: list[str]) -> list[str]:
+    places = ("250 200 610 300", "1350 200 1000 300", "1350 620 1200 720")
+    return [
+        "# a cutaway: a wheel on a stand, and an arrow for its turn",
+        "rect 300 700 1000 60 #d9d6ce",
+        "shape #c4cbd4 700 700 800 430 900 700",
+        "circle 800 430 240 #c4cbd4",
+        "circle 800 430 40 #a4b0bd",
+        "line 560 430 1040 430 w12",
+        "arrow 560 200 800 130 1040 200 #aa3322",
+        *(f"label {place} {label}" for place, label in zip(places, labels, strict=False)),
+    ]
+
+
+def _drawing_reply(ctx: _RouteCtx) -> str:
+    """The second hand: it gets the words of a first page and draws them."""
+    return json.dumps({"drawing": _drawing(json.loads(ctx.user)["labels"])})
 
 
 def _plan_reply(ctx: _RouteCtx) -> str:
@@ -360,6 +368,7 @@ def _static_json(payload: dict[str, Any]) -> Callable[[_RouteCtx], str]:
 
 _MOCK_ROUTES: tuple[tuple[Callable[[str], bool], Callable[[_RouteCtx], str]], ...] = (
     (lambda s: "plan places before somebody paints" in s, _place_plan_reply),
+    (lambda s: "words of this page are printed already" in s, _drawing_reply),
     (lambda s: "printed labels name things" in s, _spots_reply),
     (lambda s: "content reviewer" in s, _static_json({"allowed": True, "reason": ""})),
     (

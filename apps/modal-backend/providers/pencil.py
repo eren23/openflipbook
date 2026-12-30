@@ -30,7 +30,7 @@ EDGE = 40
 WORDS = 40  # the height of the letters
 
 # What the writer of a page reads about its key `drawing`.
-DRAWING = (
+_SHEET = (
     "drawing: the pencil plan of the one picture that makes this idea clear at a glance, as "
     "an array of strings. A painter paints over it later. The painter is skilled, but knows "
     "nothing about the subject: what the plan shows wrong, the book teaches wrong. So the "
@@ -60,11 +60,13 @@ DRAWING = (
     "For example: line 640 560 up @cable #444444 w4\n"
     "arrow @sac.middle @vessel #2b6cb0 w6\n"
     "label 300 120 @cable Main cable\n"
-    "First, notes of together at most 90 words. Choose the form that shows the idea best: a "
-    "cutaway, the steps of a process in order, a close-up of a small part, two states side by "
-    "side, or a scene with cause and effect. Then say for each statement of the text which "
-    "part or arrow shows it, where it is joined, and which way it goes.\n"
-    "Then the drawing, from back to front. Before each thing, one short note: its name, what "
+)
+_FORM = (
+    "Choose the form that shows the idea best: a cutaway, the steps of a process in order, a "
+    "close-up of a small part, two states side by side, or a scene with cause and effect. "
+)
+_HAND = (
+    "from back to front. Before each thing, one short note: its name, what "
     "it is, and to which other things it is joined.\n"
     "- Few things, large. The main thing fills most of the sheet. Draw each thing with the "
     "outline that a reader knows it by, not as a plain box.\n"
@@ -76,6 +78,15 @@ DRAWING = (
     "- Last, each label once, letter by letter as in `labels`, in free space beside its thing. "
     "The letters are 40 high and about 20 wide. No label covers a thing or another label. The "
     "drawing has no other words, numbers or letters, and no title.\n"
+)
+DRAWING = (
+    f"{_SHEET}First, notes of together at most 90 words. {_FORM}Then say for each statement of "
+    f"the text which part or arrow shows it, where it is joined, and which way it goes.\nThen the drawing, {_HAND}"
+)
+# The same for a writer that thinks before it answers: notes would only cost time.
+DRAWING_AFTER_THOUGHT = (
+    f"{_SHEET}{_FORM}For each statement of the text, think which part or arrow shows it, where it "
+    f"is joined, and which way it goes. Do not write this down.\nDraw {_HAND}"
 )
 # What the painter reads about the picture of this plan.
 PAINT_OVER = (

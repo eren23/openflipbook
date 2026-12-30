@@ -152,7 +152,7 @@ describe("QueryToolbar", () => {
     const sheet = () => screen.getByPlaceholderText(t.placeholder).closest("form")!.className;
     expect(sheet()).toContain("ask-sheet");
     expect(screen.getByRole("heading", { name: "What do you want to know?" })).toBeTruthy();
-    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.05–0.25 for a new page");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.07–0.25 for a new page");
     rerender(<QueryToolbar {...makeProps({ next: "page", settingsOpen: false })} />);
     expect(sheet()).not.toContain("ask-sheet");
   });

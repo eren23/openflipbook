@@ -58,7 +58,8 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 
 | Operation | fal calls | OpenRouter calls | ≈ cost | the calls |
 |---|---|---|---|---|
-| **A page that explains** | 1 × ~$0.04 | 1 | **$0.05** | the words and the pencil plan (`gemini-3.8-flash`, about 2,000 tokens, $0.0075). A second search on the web only for news |
+| **The first page of a book** | 1 × ~$0.04 | 2 | **$0.07** | the words (`gemini-3.8-flash`, $0.0025), and the pencil plan for these words (`claude-sonnet-5.6`, about 2,300 tokens, $0.025). A second search on the web only for news |
+| **The next page**, when you tap | 1 × ~$0.04 | 1 | **$0.05** | the words and the pencil plan (`gemini-3.8-flash`, about 2,000 tokens, $0.0075) |
 | **The same with "plan ahead"** (on by default) | 1 × ~$0.04 | about 7 | **$0.06** | the next page of each word is written while the reader reads: $0.003 each, from the half-price server. And one look that finds the words in the picture ($0.002) |
 | **A page with "paint ahead"** | 2 or 3 × ~$0.04 | 5 to 7 | **$0.10 to $0.16** | the pages of its first two words, and one look that finds the words in the picture ($0.002, once for each page). The page itself is often there already |
 | **"Make it move" on a page** | 1 × $0.20 | 0 | **$0.20** | a loop of 5 seconds at 768P from `minimax/h3-max-turbo`. Each page orders it once and keeps it |

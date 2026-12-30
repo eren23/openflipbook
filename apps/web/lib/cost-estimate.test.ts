@@ -46,9 +46,9 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(high - low).toBeGreaterThan(page);
   });
 
-  it("balanced fresh page ≈ $0.05 when it explains, or $0.25 for a typed place, never looped", () => {
+  it("balanced fresh page ≈ $0.07 when it explains, or $0.25 for a typed place, never looped", () => {
     const { low, high } = projectCost(BALANCED, "query");
-    expect(low).toBeCloseTo(0.05, 2);
+    expect(low).toBeCloseTo(0.0675, 4);
     expect(high).toBeCloseTo(0.25, 2);
     expect(projectCost({ ...BALANCED, maxAttempts: 4 }, "query").high).toBe(high);
   });
