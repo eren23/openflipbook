@@ -744,6 +744,19 @@ describe("conditioning crop alignment (the reference IS the promise)", () => {
     expect(spec).toEqual({ box: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } });
   });
 
+  it("regionBoxFor: a submap page measures both boxes in its own crop", () => {
+    const submap: SceneView = { node_id: "s", level: "map", observer: null, map_crop: { x: 25, y: 15, w: 50, h: 30 } };
+    const view = { node_id: "n", level: "map" as const, observer: null, map_crop: { x: 37.5, y: 22.5, w: 25, h: 15 } };
+    expect(regionBoxFor({ kind: "submap", focus_id: null, scene_view: view }, submap)).toEqual({
+      box: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+    });
+    const dome = geo("dome", "Glass Dome", 50, 30, { footprint: { w: 10, d: 9 } });
+    const scene = { kind: "scene" as const, focus_id: "dome", scene_view: { ...view, level: "building" as const, map_crop: null } };
+    expect(regionBoxFor(scene, submap, [dome])).toEqual({
+      box: storedPlaceBox("dome", [dome], { x: 25, y: 15, w: 50, h: 30 }),
+    });
+  });
+
   it("regionBoxFor: the transition tap uses the WHOLE image as the region", () => {
     const closeupView: SceneView = {
       node_id: "n-close",
