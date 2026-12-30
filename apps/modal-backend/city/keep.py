@@ -9,6 +9,7 @@ from scipy import ndimage as nd
 TILE, FAR = 128, 40  # pixels of a piece of the picture, and how far away it is searched
 STEADY = 0.01  # a piece that moved less than this share of the width stands still
 ALIKE = 0.45  # the least likeness of two pieces that show the same lines
+OWN = 0.4  # the same around the lines of the view alone. In 31 painted views 95 of 100 pieces are above 0.54, and below 0.26 beside their place
 GRAY = np.array([0.299, 0.587, 0.114])
 
 
@@ -37,16 +38,25 @@ def shift(a: np.ndarray, b: np.ndarray, far: int = FAR) -> tuple[int, int, float
     return int(x) - far, int(y) - far, float(alike)
 
 
+def there(a: np.ndarray, b: np.ndarray, near: int = 17) -> float:
+    """How alike b is around the strong lines of a, at the same place (-1 to 1). New lines beside them do not count."""
+    on = nd.maximum_filter(a, near) > max(0.8, 0.45 * a.max())
+    if on.sum() < 60:
+        return 1.0
+    a, b = a[on] - a[on].mean(), b[on] - b[on].mean()
+    return float((a * b).sum() / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
+
+
 def steps(view: np.ndarray, painted: np.ndarray) -> np.ndarray:
-    """All pieces of the view that have lines: x, y, and what shift() says."""
+    """All pieces of the view that have lines: x, y, what shift() says, and what there() says."""
     a, b = _lines(view), _lines(painted)
     out = []
     for y in range(0, a.shape[0] - TILE + 1, TILE // 2):
         for x in range(0, a.shape[1] - TILE + 1, TILE // 2):
             t = np.s_[y : y + TILE, x : x + TILE]
             if a[t].std() > 0.25:
-                out.append((x, y, *shift(a[t], b[t])))
-    return np.array(out, float).reshape(-1, 5)
+                out.append((x, y, *shift(a[t], b[t]), there(a[t], b[t])))
+    return np.array(out, float).reshape(-1, 6)
 
 
 def still(moved: np.ndarray, width: int) -> float:
@@ -72,13 +82,14 @@ def good(
     moved: np.ndarray,
     most: float = 30,
 ) -> np.ndarray:
-    """Where the paint may stay: the lines stand still, and the area keeps its color."""
+    """Where the paint may stay: the lines stand still, and the area keeps its color. A painter may add detail: boards on a plain wall, a thin iron band."""
     odd, seen = np.zeros(fixed.shape), np.zeros(fixed.shape)
-    for x, y, dx, dy, alike in moved:
+    for x, y, dx, dy, alike, own in moved:
         t = np.s_[int(y) : int(y) + TILE, int(x) : int(x) + TILE]
         seen[t] += 1
-        odd[t] += np.hypot(dx, dy) > STEADY * fixed.shape[1] or alike < ALIKE
-    a, b = _soft(view.astype(float)), _soft(painted.astype(float))
+        other = np.hypot(dx, dy) > STEADY * fixed.shape[1] or alike < ALIKE
+        odd[t] += other and own < OWN
+    a, b = _soft(view.astype(float), 20), _soft(painted.astype(float), 20)
     color = np.abs(b - _in(a, _light(a, b, fixed))).max(-1) < most
     return nd.binary_erosion(
         (odd < 0.5 * np.maximum(seen, 1)) & color, iterations=6, border_value=1

@@ -421,8 +421,9 @@ export const jar = (M, u, v, y, r) => {
     (t) => 0.55 + 0.45 * Math.min(1, (t - y) / (0.5 * s)),
   );
 };
-export const lamp = (M, u, y, v, s = 1) => {
-  M.box(u - 0.015, u + 0.015, y + 0.22 * s, y + 0.26 * s, v - 0.42, v + 0.02, IRON, "");
+/** A lantern with its middle at this point. It hangs on an iron arm from the wall behind it, or it stands and needs no arm. */
+export const lamp = (M, u, y, v, s = 1, arm = true) => {
+  if (arm) M.box(u - 0.015, u + 0.015, y + 0.22 * s, y + 0.26 * s, v - 0.42, v + 0.02, IRON, "");
   M.box(u - 0.08 * s, u + 0.08 * s, y - 0.16 * s, y + 0.12 * s, v - 0.08 * s, v + 0.08 * s, M_(L.window, [1.5, 1.3, 1], { g: 1 }));
   M.turn(
     u,

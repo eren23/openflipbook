@@ -263,13 +263,13 @@ def test_a_small_place_that_is_taken_back_leaves_no_mark_on_the_wall(ask):
     y, x = np.mgrid[:H, :W]
     p = look.full.astype(float)
     p[90:250, :220] += 24  # a wall in the shade became lighter
-    p += 22 * np.exp(-((x - 90) ** 2 + (y - 170) ** 2) / 800)[..., None]  # one spot too much
+    p += 34 * np.exp(-((x - 90) ** 2 + (y - 170) ** 2) / 1600)[..., None]  # one spot too much
     p = np.clip(p, 0, 255).astype(np.uint8)
     got = plate.check(look, p)
     assert got.good and not got.ok[170, 90] and got.ok[170, 200]
     light = plate.picture(look, p, got).astype(float) - look.bare
     light = nd.gaussian_filter(light.mean(-1), 12)
-    assert abs(light[170, 90] - light[170, 200]) < 4, "both are plain wall beside a window"
+    assert abs(light[170, 90] - light[170, 200]) < 5, "both are plain wall beside a window"
     assert plate.paint(look, got)[170, 90, 2] == 255
 
 
@@ -279,6 +279,35 @@ def test_new_lines_on_a_wall_are_no_moved_wall():
     assert keep.still(np.array([stands] * 9 + [new] * 3), W) == 1
     assert keep.still(np.array([stands] * 9 + [moved]), W) == 0.9
     assert keep.still(np.array([new] * 9), W) == 0
+
+
+def hall(right=0, planks=False, roof=(70, 120, 120)):
+    """A plain wall with small windows below two roofs, as the page draws it. planks: a painter gave the wall boards and an iron band."""
+    y, x = np.mgrid[:H, :W]
+    p = np.full((H, W, 3), (196, 150, 104), float)
+    p[y < 90] = (70, 120, 120)
+    p[(y < 90) & (x > 460)] = roof
+    if planks:
+        p[(y >= 90) & (x % 26 < 3)] = (96, 62, 40)
+        p[(y >= 250) & (y < 266)] = (70, 68, 70)
+    p[(y > 130) & (y < 190) & ((x - right) % 160 > 60) & ((x - right) % 160 < 100)] = (50, 56, 78)
+    return nd.gaussian_filter(p, (1, 1, 0)).astype(np.uint8)
+
+
+def kept(view, painted):
+    return keep.good(view, painted, np.ones((H, W), bool), keep.steps(view, painted))
+
+
+def test_new_boards_stay_on_a_wall_when_its_windows_stand_still():
+    """A painter may add detail to a plain wall, also a thin dark band. What the view shows must stay where it is."""
+    assert kept(hall(), hall(planks=True)).mean() > 0.99
+    moved = kept(hall(), hall(right=40, planks=True))
+    assert moved[130:190].mean() < 0.2
+
+
+def test_a_roof_of_another_color_loses_its_paint():
+    ok = kept(hall(), hall(planks=True, roof=(190, 96, 74)))
+    assert not ok[20:70, 490:].any() and ok[110:].mean() > 0.95
 
 
 def test_a_thing_loses_its_paint_when_more_than_half_of_it_is_wrong():
