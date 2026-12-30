@@ -179,3 +179,21 @@ def test_a_strip_of_wall_in_the_shade_says_nothing_about_the_other_walls():
     walls = (b.part == 0) & (np.abs(normals(b.q)[:, 1]) < 0.1)
     assert usual[walls & front].max() < 170 and (walls & ~front).sum() == 3
     assert np.abs(usual[walls & ~front] - CREAM).max() < 30, usual[walls & ~front]
+
+
+def test_a_hidden_wall_takes_only_what_the_painter_showed():
+    """A tower stands before the middle of a long hall, with a dark shade beside it. The back of the hall is no copy of this shade: it goes on with the wall that the painter showed."""
+    at = {"up": 0, "turn": 0}
+    hall = {"form": "box", "color": "#ead7ad", "at": [0, 5], "size": [40, 8, 8], **at}
+    tower = {"form": "box", "color": "#b8b8b8", "at": [0, -2], "size": [14, 6, 14], **at}
+
+    def paint(b: forms.Body, drawing: Any, _: Callable) -> np.ndarray:
+        x, out = drawing.at[..., 0], drawing.picture.copy()
+        front = (b.part == 0) & (normals(b.q)[:, 2] > 0.9)
+        out[(drawing.face >= 0) & front[drawing.face] & (np.abs(x) < 9)] = DARK
+        return out
+
+    b, _, colors = dressed_body([hall, tower], paint)
+    back = (b.part == 0) & (normals(b.q)[:, 2] < -0.9)
+    across = np.median(colors[back].reshape(9, 9, 3), 0)  # nine places from one end to the other
+    assert back.sum() == 1 and (across.min(1) < 120).sum() < 3, across.round()
