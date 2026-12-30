@@ -1453,12 +1453,12 @@ export default function PlayPage() {
         <button type="button" title="Dismiss" aria-label="Dismiss transition error" className="p-2" onClick={spatialCancel}><X size={18} /></button>
       </div>}
 
-      {phase === "error" && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-900">
+      {(phase === "error" || error) && (
+        <div role="alert" className="sticky top-2 z-50 flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-900">
           <span className="min-w-0 break-words">
             {(error ?? "Generation failed.").slice(0, 220)}
           </span>
-          {lastGenerateRef.current && (
+          {phase === "error" && lastGenerateRef.current && (
             <button
               type="button"
               onClick={retryLast}

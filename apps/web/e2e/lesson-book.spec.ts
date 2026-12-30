@@ -96,9 +96,19 @@ test("the sheet turns, the way back is open while the next page is made, and a f
   await words.first().click();
   await expect(painting).toBeVisible();
   fail();
-  await expect(page.getByRole("button", { name: /Try again/ })).toBeVisible();
+  // The reader is at the foot of the page, and sees why the sheet turned back.
+  await expect(page.getByText("The painter is not at home.")).toBeInViewport();
+  await expect(page.getByRole("button", { name: /Try again/ })).toBeInViewport();
   await expect(painting).toHaveCount(0);
   await expect(title).toHaveText(first!);
   await expect(words.first()).toBeEnabled();
   expect(turns).toEqual(["next", "back", "next", "back"]);
+
+  // A page that cannot be saved stays open, and says so. There is nothing to try again.
+  await page.unroute("**/api/generate-page");
+  await page.route("**/api/nodes", (route) => route.fulfill({ status: 503, json: { error: "The store is closed." } }));
+  await words.first().click();
+  await expect(page.getByText("This page is not saved.")).toBeInViewport();
+  await expect(page.getByText("Mock text of page 2.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Try again/ })).toHaveCount(0);
 });
