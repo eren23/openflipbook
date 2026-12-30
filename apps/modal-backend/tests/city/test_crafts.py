@@ -159,3 +159,51 @@ def test_finer_forms_move_no_landmark():
     plain = _foot(forms.whole({**first, "parts": mark["parts"]}).q)
     assert np.isclose(mark["foot"].area, plain.area)
     assert np.ptp(mark["body"].q[..., 0]) > 6.5  # and the walk shows its eaves
+
+
+# ---- lamps
+LAMP = "#ffc860"
+
+
+def test_a_lamp_is_glass_between_a_foot_and_a_cap_of_iron():
+    """A plain block of light looked like an empty sheet of paper on a wall."""
+    tower, lamp = part("cylinder", [8, 8, 12]), part("lamp", [3, 3, 4], up=12, color=LAMP)
+    b = built("a tower with a light", tower, lamp)
+    glass, iron = ((b.part == 1) & (b.on == k) for k in (wild.LIGHT, wild.METAL))
+    assert b.q[glass][..., 1].min() > 12.2 and b.q[glass][..., 1].max() < 15.5
+    assert b.q[iron][..., 1].min() < 12.05 and b.q[iron][..., 1].max() > 15.95
+    assert b.colors[iron].max() < 90 < b.colors[glass].max()
+    side = b.q[iron & (normals(b.q) @ (0, 0, 1) > 0.9)]
+    assert runs(hidden(side, 14, 2)) >= 2  # bars before the glass
+
+
+@pytest.mark.parametrize(
+    "wall, at", [(part("box", [10, 8, 6]), (2, -5.5)), (part("cylinder", [22, 22, 12]), (3.5, -12))]
+)
+def test_a_lamp_that_hangs_in_the_air_is_on_the_wall_beside_it(wall, at):
+    b = built("a tavern", *kit.lit([wall, part("lamp", [1.2, 1.2, 2], at, 3, LAMP)]))
+    x, _, z = b.q[b.part == 1].reshape(-1, 3).T
+    gap = z.min() - 4 if wall["form"] == "box" else np.hypot(x, z).min() - 11
+    assert -0.25 < gap < 0.05
+
+
+def test_a_lamp_on_a_post_stays_on_its_post():
+    house, post = part("box", [10, 8, 6]), part("cylinder", [0.3, 0.3, 3], (4, -7))
+    b = built("a lamp post", *kit.lit([house, post, part("lamp", [0.8, 0.8, 1], (4, -7), 3, LAMP)]))
+    assert np.allclose(
+        np.ptp(b.q[b.part == 2], (0, 1)) / 2 + b.q[b.part == 2].min((0, 1)), (4, 3.5, 7)
+    )
+
+
+def test_a_light_on_the_ground_is_a_fire():
+    """The forge of a smithy was a glowing block. Now flames stand over dark wood. Where the words name a lantern, it is one."""
+    light = part("lamp", [2, 2, 2], color=LAMP)
+    b = built("a smithy with a glowing arch", light)
+    flame, high = b.q[b.on == wild.LIGHT], b.q[..., 1].max()
+    assert high == pytest.approx(2, abs=0.01) and b.q[b.on != wild.LIGHT][..., 1].max() < 0.5
+    wide = [
+        np.ptp(q[..., 0])
+        for q in (flame[flame[..., 1].min(1) < 0.6], flame[flame[..., 1].min(1) > 1])
+    ]
+    assert wide[1] < 0.7 * wide[0]  # it gets narrow to the top
+    assert wild.METAL in built("a stone lantern", light).on

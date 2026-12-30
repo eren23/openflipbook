@@ -15,7 +15,7 @@ from scipy import ndimage as nd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from city import bows, panes, pictures, slim, small, wild
+from city import bows, crafts, panes, pictures, slim, small, wild
 from city.drawn import SUN, draw, normals
 from city.forms import Body
 from city.masks import K
@@ -28,6 +28,7 @@ WALL = 0.45  # how far a wall can lean. The page has the same number (glsl.mjs)
 APART = 0.12  # tones that differ more than this belong to two things
 LINE = 2  # pixels of the painting: a line of the pen, or how far the painter is beside the plan
 ENOUGH = 0.25  # this share of a face says how it looks
+DULL = 130  # iron mirrors less than brass: the page compares its color with this one
 
 
 class Model(NamedTuple):
@@ -321,7 +322,9 @@ def dress(
         shown[box], narrow = inner(shown[box])
     p, which = sheet.places()
     s, ok = seen(cam, p, sheet.out[which], of[which], shown)
-    ok &= which >= 0
+    ok &= (which >= 0) & ~(colors[which] == crafts.IRON).all(
+        -1
+    )  # thinner than the pen of a painter
     even = np.isin(of, narrow)
     if was:
         shown = np.full_like(was.shown, -1)
@@ -347,12 +350,14 @@ def dress(
     paint.tex *= 255 / np.maximum(high, 255)
     tops = bows.built(q, body.part, doors, sheet, (cam, art, seen_))
     windows = panes.built(q, of, sheet, paint, body, tops[0])
+    walls = usual(sheet, which, paint.tex, body.part)
+    walls[(colors == crafts.IRON).all(1)] = DULL
     return _model(
         q,
         of,
         sheet,
         np.where((which >= 0)[..., None], paint.tex, np.median(paint.tex[which >= 0], 0)),
-        np.column_stack([body.on, usual(sheet, which, paint.tex, body.part)]),
+        np.column_stack([body.on, walls]),
         tuple(np.concatenate(two) for two in zip(tops, windows, strict=True)),
     )
 

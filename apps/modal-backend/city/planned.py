@@ -294,6 +294,7 @@ class Planned:
                 continue
             m = {**m, "parts": entrances.hung(m["parts"])}
             body, want = kit.walled(forms.whole(m), m["parts"]), self.xz([m["at"]])[0]
+            fine = crafts.grown({**m, "parts": kit.lit(m["parts"])})
             foot = _foot(body.q)
             near = Point(want).buffer(60 + math.sqrt(foot.area))
             hard, soft = (
@@ -311,7 +312,7 @@ class Planned:
                     "look": m["look"],
                     "parts": m["parts"],
                     "plain": body,  # as the plan has it: its place and its ground come from here
-                    "body": kit.walled(forms.whole({**m, "parts": crafts.grown(m)}), m["parts"]),
+                    "body": kit.walled(forms.whole({**m, "parts": fine}), m["parts"]),
                     "at": at,
                     "foot": affinity.translate(foot, *at),
                     "high": float(body.q[..., 1].max()),

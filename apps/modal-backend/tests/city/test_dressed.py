@@ -159,6 +159,21 @@ def test_the_hidden_half_of_a_door_has_the_color_of_its_other_half():
         assert np.abs(got[leaf] - forms.rgb("#a02030")).max() < 40, got[leaf]
 
 
+def test_iron_keeps_its_own_color_and_shines():
+    """The bands of a door are thinner than the pen of a painter, who shows only red wood in their place."""
+    red, at = forms.rgb("#a02030"), {"up": 0, "turn": 0}
+    hall = {"form": "box", "color": "#b8b8b8", "at": [0, 2], "size": [14, 4, 6], **at}
+    door = {"form": "door", "color": "#a02030", "at": [0, -0.2], "size": [5, 0.5, 5], **at}
+
+    def wood(b: forms.Body, _: Any, again: Callable) -> np.ndarray:
+        return again(np.where((b.colors == crafts.IRON).all(1)[:, None], red, b.colors))
+
+    b, _, colors = dressed_body([hall, door], wood)
+    iron = (b.colors == crafts.IRON).all(1)
+    assert iron.any() and set(b.on[iron]) == {wild.METAL}
+    assert np.median(colors[iron], (0, 1)).max() < 80
+
+
 def test_a_strip_of_wall_in_the_shade_says_nothing_about_the_other_walls():
     """Two towers stand before a long white hall. The painter sees only a strip of its wall between them, and there it is dark. Nobody sees the other sides: they are white, as in the plan."""
     at, white = {"up": 0, "turn": 0}, "#ead7ad"

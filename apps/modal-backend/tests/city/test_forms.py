@@ -199,3 +199,17 @@ def test_nobody_looks_through_the_beam_of_a_door():
     beam = q[down & (q[..., 1].max(1) > 2)]
     assert np.isclose(np.ptp(beam[..., 0]), 2 - 2 * forms.frame(2))
     assert np.isclose(np.ptp(beam[..., 2]), 0.3)
+
+
+@pytest.mark.parametrize("w, bands", [(1.4, 1), (3.0, 2)])
+def test_a_shut_door_has_the_iron_bands_of_the_open_one(w, bands):
+    """The page puts two bands on each leaf that opens (city.js). Without them here they came out of nothing."""
+    q, c = forms.body({"form": "door", "size": [w, 0.5, 4], "color": "#7a3b22", "up": 0, "turn": 0})
+    iron = (c.max(1) - c.min(1) < 12) & (np.ptp(q[..., 2], 1) < 1e-6) & (q[..., 2].mean(1) > 0)
+    rows = q[iron][..., 1]
+    high = 4 - forms.frame(w) - 0.02
+    assert {(round(a, 2), round(b, 2)) for a, b in zip(rows.min(1), rows.max(1), strict=True)} == {
+        (0.3, 0.44),
+        (round(high - 0.5, 2), round(high - 0.36, 2)),
+    }
+    assert iron.sum() == 2 * bands
