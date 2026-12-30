@@ -174,24 +174,51 @@ def _limb(low: Sequence, high: Sequence, thin: float, thick: float, color: tuple
     return q * (1, 0, 1) + low + q[..., 1:2] * np.subtract(high, low), c
 
 
+def _tube(line: Sequence, n: int, color: tuple) -> Faces:
+    """A closed round body along a bent line from the tail to the muzzle. For each ring: its place to the front and up, and its half width and half height."""
+    z, y, wide, high = np.array(line, float).T
+    way = np.gradient(np.stack([z, y], 1), axis=0)
+    way /= np.linalg.norm(way, axis=1)[:, None]
+    a = np.arange(n + 1) / n * 2 * np.pi
+    x = np.outer(wide, np.sin(a))
+    up = y[:, None] + np.outer(high * way[:, 0], np.cos(a))
+    p = np.stack([x, up, z[:, None] - np.outer(high * way[:, 1], np.cos(a))], -1)
+    q = np.concatenate([np.stack([u[1:], u[:-1], v[:-1], v[1:]], 1) for u, v in pairwise(p)])
+    return q, np.tile(np.array(color, float), (len(q), 1))
+
+
+BODY = [
+    *((-1.0, 0.72, 0, 0), (-0.97, 0.72, 0.15, 0.17), (-0.82, 0.71, 0.26, 0.28)),
+    *((-0.5, 0.68, 0.31, 0.31), (-0.1, 0.63, 0.31, 0.32), (0.25, 0.65, 0.3, 0.35)),
+    (0.48, 0.74, 0.27, 0.37),
+]
+HEAD = [  # with the neck
+    *((0.66, 0.92, 0.21, 0.29), (0.78, 1.08, 0.18, 0.22), (0.92, 1.16, 0.19, 0.19)),
+    *((1.08, 1.12, 0.16, 0.16), (1.24, 1.05, 0.13, 0.13), (1.34, 1.02, 0.1, 0.1)),
+    (1.37, 1.01, 0, 0),
+]
+FOOT = [(0, 0), (0.08, 0), (0.08, 0.07), (0.06, 0.13)]
+FORE = [*FOOT, (0.075, 0.38), (0.12, 0.62), (0.1, 0.78), (0, 0.8)]
+HIND = [*FOOT, (0.075, 0.33), (0.16, 0.56), (0.17, 0.74), (0, 0.86)]
+EAR = [(0, 0), (0.05, 0), (0.055, 0.06), (0.02, 0.13), (0, 0.13)]
+
+
 def beast(w: float, d: float, h: float, color: tuple) -> Faces:
-    legs = [
-        _limb((x, 0, z), (0.8 * x, 0.55, 0.9 * z), 0.08, 0.13, color)
-        for x in (-0.22, 0.22)
-        for z in (-0.5, 0.45)
-    ]
-    trunk, neck = (0, 0.6, 0), (0, 0.84, 0.5)
-    return _filled(
-        join(
-            *legs,
-            _blob(trunk, (0.6, 0.5, 1.35), color),
-            _blob(neck, (0.6, 0.66, 0.5), color),
-            _blob((0, 1.04, 0.72), (0.38, 0.4, 0.44), color),
-            _blob((0, 0.96, 0.94), (0.22, 0.22, 0.28), color),
-            _limb((0, 0.35, -0.82), (0, 0.72, -0.6), 0.08, 0.05, color),
-        ),
-        *(w, d, h),
-    )
+    """An animal on four legs. A fat one has round legs too, and a heavy head on a short neck."""
+    fat = math.sqrt((w / 0.62) / (d / 2.5))
+    wide, high = fat**-0.7, fat**0.5
+    out = [_tube([*BODY, *((z, y, a * wide, b * high) for z, y, a, b in HEAD)], 12, color)]
+    for x in (-0.19, 0.19):
+        for line, at, bend in (
+            (HIND, (x, 0, -0.68), (0, -0.09, 0.03)),
+            (FORE, (x, 0, 0.4), (0, 0.03, 0)),
+            (EAR, (0.6 * x * wide, 1.14 + 0.14 * high, 0.87), (0, 0, 0)),
+        ):
+            q, c = _turned(line, 8, color)
+            way = np.interp(q[..., 1], (0, 0.33, 0.6), bend)
+            out.append((np.stack([q[..., 0] / fat, q[..., 1], q[..., 2] * fat + way], -1) + at, c))
+    out.append(_limb((0, 0.24, -1.1), (0, 0.84, -0.94), 0.055, 0.03, color))  # the tail
+    return _filled(join(*out), w, d, h)
 
 
 def figure(w: float, d: float, h: float, color: tuple) -> Faces:

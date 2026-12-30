@@ -196,7 +196,7 @@ def painted(cam: Camera, parts: list[dict], own: np.ndarray, art: np.ndarray) ->
     face = np.where(own, all_, -1)
     seen, mine = (np.bincount(b.part[f[f >= 0]], minlength=len(parts)) for f in (all_, face))
     there = (2 * mine > seen)[b.part]
-    face = inner(face)
+    face = inner(face)[0]
     y, x = np.nonzero(face >= 0)
     f = np.tile(face[y, x], k * k)
     c = np.concatenate([art[y * k + i, x * k + j] for i in range(k) for j in range(k)]).astype(

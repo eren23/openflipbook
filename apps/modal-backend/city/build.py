@@ -6,6 +6,7 @@ Reads what the tools found (painted.py). The steps of Build are here, and export
 import json
 import math
 import random
+import re
 import time
 from collections.abc import Sequence
 from functools import cached_property
@@ -65,7 +66,7 @@ def skin(thing: dict, place: dict, on: Sequence[str] = ()) -> tuple[str, str, in
     look = thing["look"].lower().split("roof")
     walls = (
         named(look[0].rsplit(" with ", 1)[0] if len(look) > 1 else look[0], SKINS)
-        or named(" ".join(look), SKINS)
+        or named(re.sub(r" with [^.,:;]*", "", " ".join(look)), SKINS)  # nor "two brick chimneys"
         or named(place["house_walls"], SKINS)
         or "stone"
     )

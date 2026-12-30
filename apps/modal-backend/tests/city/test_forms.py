@@ -59,6 +59,18 @@ def test_a_statue_of_an_animal_has_legs_and_looks_to_the_front():
     assert seen[-8:, 100:].any() and not seen[-8:, :100].any()  # the head is the highest part
 
 
+@pytest.mark.parametrize("size", [[4, 5.5, 4], [1.7, 6, 5.4]])
+def test_an_animal_has_round_legs_and_a_head_on_a_neck(size):
+    """Its size makes it a hippo or a horse. When a fat one was only a wide horse, its legs were boards and its head was a plate."""
+    q, _ = forms.body(one("beast", size=size))
+    w, d, h = size
+    foot = q[(q[..., 1] < 0.25 * h).all(1) & (q[..., 0] > 0).all(1) & (q[..., 2] > 0).all(1)]
+    wide, _, deep = np.ptp(foot.reshape(-1, 3), 0)
+    assert 0.6 < wide / deep < 1.6
+    head = q[(q[..., 2] > 0.38 * d).all(1)].reshape(-1, 3)
+    assert np.ptp(head[:, 0]) < 0.6 * w and head[:, 1].min() > 0.45 * h
+
+
 def test_a_statue_of_a_person_has_a_head_on_shoulders():
     wide = shape(forms.body(one("figure", size=[2, 1.4, 5]))[0], 0).sum(1)
     assert wide[186] < 0.6 * wide[150] and wide[186] > 20

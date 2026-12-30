@@ -6,6 +6,7 @@ import { land, WATER } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { floors } from "./floors.mjs";
 import { L, mesher, tree } from "./mesh.mjs";
+import { boat } from "./shapes.mjs";
 
 const square = (r) => [
     [-r, -r],
@@ -167,6 +168,20 @@ test("a bridge has the color that the painter gave it", () => {
   const [x, y, z] = stones({})[0];
   assert.ok(Math.max(x, y, z) < 1.5 * Math.min(x, y, z), `stone: ${[x, y, z]}`);
 });
+test("a bridge has as many arches as painters give to one of its length", () => {
+  const piers = (long) => {
+    const at = [],
+      M = new Proxy({}, { get: (_, k) => (...a) => (k === "box" && a[2] === -5 && at.push(a[4]), 0) }),
+      line = [
+        [-long / 2, 0],
+        [long / 2, 0],
+      ];
+    for (const e of name(island({ bridges: [{ name: "Bridge", kind: "stone", wide: 6, line }] }), "Bridge")) e.draw(M);
+    return new Set(at).size;
+  };
+  // measured in nine painted bridges: one arch for 10 to 21 meters, three for 49
+  assert.deepEqual([10, 21, 49].map(piers), [0, 0, 2]);
+});
 const plot = (paved, shore) => (x, z, c) => (c ? -6 * shore(x, z) : -10 * paved(x, z)); // the picture of the ground
 test("a short gap between two houses stays stone, and a small island stays above the water", () => {
   const row = (z) => [850, z * 10, 0, 800, 800, 2, 0, 0],
@@ -300,4 +315,18 @@ test("in a forest you walk below the branches of the firs", () => {
     assert.ok(heights(4, full, true)[1] > 1.95, "forest");
     assert.ok(heights(4, full, false)[1] < 1, "alone, its branches reach the ground");
   }
+});
+test("the sail of a ship hangs on its yard, and its castles stand on its hull", () => {
+  const M = mesher(9000),
+    size = 2;
+  boat(M, 0, 0, 0, size, 2, [1, 1, 1]);
+  const m = M.take(),
+    all = Array.from({ length: m.K.length / 4 }, (_, i) => ({ of: m.K[i * 4], v: m.P[i * 3] / size, y: (m.P[i * 3 + 1] - WATER - 0.1) / size, u: Math.abs(m.P[i * 3 + 2]) / size })),
+    wood = all.filter((q) => q.of === L.wood),
+    yard = Math.min(...wood.filter((q) => q.u > 1.7 && q.y > 3).map((q) => q.y)),
+    sail = Math.max(...all.filter((q) => q.of === L.cloth && q.u > 1.5).map((q) => q.y));
+  assert.ok(Math.abs(yard - sail) < 0.1, `sail ${sail.toFixed(2)}, yard ${yard.toFixed(2)}`);
+  const back = Math.min(...wood.map((q) => q.v)),
+    widest = (low, high) => Math.max(...wood.filter((q) => q.v < back + 0.8 && q.y > low && q.y < high).map((q) => q.u));
+  assert.ok(widest(1.2, 2.2) < widest(0.9, 1.15) + 0.05, "the castle is not wider than the hull below it");
 });

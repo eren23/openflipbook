@@ -1,6 +1,6 @@
 // Shapes: everything that stands in a world is put together from these. Frame of each shape: u to the right, y up, v out of the front.
 import { dice, ease, mix, WATER } from "./rules.mjs";
-import { IRON, L, mat, PALE, WOOD } from "./mesh.mjs";
+import { IRON, L, mat, PALE, SIZE, WOOD } from "./mesh.mjs";
 
 const W = (x, y, z) => [-z, y, x],
   ASH = mat(L.stone, [1.12, 1.08, 1]),
@@ -427,98 +427,157 @@ const columns = (M, u0, u1, v, h, n, m = ASH) => {
     M.box(u - 0.52, u + 0.52, h - 0.3, h, v - 0.52, v + 0.52, m);
   }
 };
+// a boat. Large ones with a mast are ships: castles at both ends, two masts and ropes. mast 2: the sail is set
+// Two lines from the stern (-1) to the bow (1), how wide the side is and how high, and all parts follow them
 function boat(M, x, z, a, s, mast, c) {
   M.frame(x, WATER + 0.1, z, a);
-  const st = [
-      [-1, 0.1, 0.55],
-      [-0.75, 0.72, 0.32],
-      [-0.3, 1, 0.18],
-      [0.25, 1, 0.16],
-      [0.7, 0.74, 0.3],
-      [1, 0.06, 0.72],
-    ].map(([v, w, k]) => [v * 4.4 * s, w * 1.25 * s, k * s + 0.5 * s]),
+  const ship = s > 1.2 && mast,
     m = mat(L.wood, c),
-    at = (i, k, y) => [k * st[i][1] * (y ? 1 : 0.62), y ? st[i][2] : -0.35, st[i][0]];
-  for (let i = 1; i < st.length; i++)
-    for (const k of [1, -1]) {
-      const p = [at(i, k, 0), at(i - 1, k, 0), at(i - 1, k, 1), at(i, k, 1)];
-      k > 0 ? M.quad(...p, m, null, [0.6, 0.6, 1, 1]) : M.quad(p[1], p[0], p[3], p[2], m, null, [0.6, 0.6, 1, 1]);
-      k > 0 ? M.quad(p[1], p[0], p[3], p[2], m, null, 0.6) : M.quad(...p, m, null, 0.6);
-    }
-  for (let i = 1; i < st.length; i++)
-    M.quad(
-      [-st[i - 1][1] * 0.8, 0.22 * s, st[i - 1][0]],
-      [-st[i][1] * 0.8, 0.22 * s, st[i][0]].map((q, k) => (k ? q : q)),
-      [st[i][1] * 0.8, 0.22 * s, st[i][0]],
-      [st[i - 1][1] * 0.8, 0.22 * s, st[i - 1][0]],
-      PALE,
-      null,
-      0.7,
-    );
-  for (const v of [-1.6, 0.3, 1.7]) M.box(-1 * s, 1 * s, 0.5 * s, 0.56 * s, v * s - 0.13, v * s + 0.13, PALE);
-  if (s > 1.2 && mast) {
-    for (const [v0, v1, w, y0, y1] of [
-      [-3.9, -2.3, 0.72, 0.8, 1.75],
-      [2.5, 3.7, 0.5, 0.85, 1.45],
-    ]) {
-      M.box(-w * s, w * s, y0 * s, y1 * s, v0 * s, v1 * s, m, "");
-      M.box(-w * s - 0.06, w * s + 0.06, y1 * s, y1 * s + 0.1, v0 * s - 0.06, v1 * s + 0.06, PALE, "d");
-    }
-    M.turn(
-      0,
-      2.35 * s,
-      [
-        [0.07, 0],
-        [0.04, 4.6 * s],
-      ],
-      6,
-      WOOD,
-    );
-    M.box(-1.4 * s, 1.4 * s, 3.8 * s, 3.88 * s, 2.35 * s - 0.04, 2.35 * s + 0.04, WOOD, "", "u");
-    M.box(-1.3 * s, 1.3 * s, 3.55 * s, 3.8 * s, 2.35 * s + 0.02, 2.35 * s + 0.2, mat(L.cloth, [1.05, 0.96, 0.8]), "");
-  } /* a ship: a raised stern and bow, and a second mast */
-  if (mast > 1) {
-    const n = 6,
-      c2 = mat(L.cloth, [1.12, 1.04, 0.88]),
-      q = (u, j) => [
-        u * s * (1.95 - 0.15 * (j / n)),
-        (4.95 - 2.75 * (j / n)) * s,
-        0.5 * s + 0.12 + 0.75 * s * Math.sin((Math.PI * j) / n) * (1 - 0.35 * u * u),
-      ];
-    for (let j = 0; j < n; j++)
-      for (const [a, b] of [
-        [-1, 0],
-        [0, 1],
-      ]) {
-        const p = [q(a, j + 1), q(b, j + 1), q(b, j), q(a, j)];
-        M.quad(...p, c2);
-        M.quad(p[1], p[0], p[3], p[2], c2, null, 0.85);
+    SAIL = mat(L.cloth, [1.12, 1.04, 0.88]),
+    wide = (t) => 1.3 * (t < 0 ? 1 - 0.3 * t * t : Math.max(0.02, 1 - t ** 2.6) ** 0.8),
+    rail = (t) => 0.66 + (t < 0 ? 0.39 : 0.56) * t * t,
+    at = (t, y, k = 1) => [wide(t) * k * s, y * s, (4.4 * t + 0.4 * Math.max(0, t) ** 5 * y) * s],
+    line = (from, to, n) => Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n),
+    both = (p, uv = p.flatMap(([u, y, v]) => [y / SIZE[L.wood], (u + v) / SIZE[L.wood]])) => {
+      M.quad(...p, m, uv, [0.6, 0.6, 1, 1]); // its planks run along the ship
+      M.quad(p[1], p[0], p[3], p[2], m, null, 0.6);
+    },
+    // the planks on both sides. rows: height at t and share of the width, from below
+    side = (ts, rows) => {
+      for (let i = 1; i < ts.length; i++)
+        for (let j = 1; j < rows.length; j++) {
+          const p = [at(ts[i], ...rows[j - 1](ts[i])), at(ts[i - 1], ...rows[j - 1](ts[i - 1])), at(ts[i - 1], ...rows[j](ts[i - 1])), at(ts[i], ...rows[j](ts[i]))],
+            q = p.map(([u, y, v]) => [-u, y, v]);
+          both(p);
+          both([q[1], q[0], q[3], q[2]]);
+        }
+    },
+    deck = (ts, y, k = 0.97) => {
+      for (let i = 1; i < ts.length; i++) {
+        const [p, q] = [at(ts[i - 1], y(ts[i - 1]), k), at(ts[i], y(ts[i]), k)];
+        M.quad([-p[0], p[1], p[2]], [-q[0], q[1], q[2]], q, p, PALE, null, 0.7);
       }
-  } /* its sail is set */
-  if (mast) {
-    M.turn(
-      0,
-      0.5 * s,
-      [
-        [0.09, 0],
-        [0.05, 6.2 * s],
-      ],
-      6,
-      WOOD,
-    );
-    M.box(-2.1 * s, 2.1 * s, 5.2 * s, 5.3 * s, 0.5 * s - 0.05, 0.5 * s + 0.05, WOOD, "", "u");
-    M.turn(
-      0,
-      0.5 * s + 0.1,
-      [
-        [0.16, 4.9 * s],
-        [0.16, 5.2 * s],
-      ],
-      6,
-      mat(L.cloth, [1, 0.92, 0.78]),
-    );
-    if (mast < 2) M.box(-2 * s, 2 * s, 4.86 * s, 5.2 * s, 0.5 * s + 0.02, 0.5 * s + 0.24, mat(L.cloth, [1.05, 0.96, 0.8]), "");
+    },
+    trim = (ts, y, k, r, of) => {
+      for (const e of [1, -1])
+        tube(
+          M,
+          ts.map((t) => at(t, y(t), k)).map(([u, h, v]) => [e * u, h, v]),
+          r * s,
+          of,
+          4,
+          [0, 1, 0],
+        );
+    },
+    rope = (...p) =>
+      tube(
+        M,
+        p.map((q) => q.map((n) => n * s)),
+        0.018 * s,
+        IRON,
+        3,
+        [1, 0, 0],
+      ),
+    spar = (y, v, w, r, of = WOOD) =>
+      tube(
+        M,
+        [-w, 0, w].map((u) => [u * s, y * s, v * s]),
+        [r * 0.5 * s, r * s, r * 0.5 * s],
+        of,
+        6,
+      ),
+    pole = (v, r, h) =>
+      M.turn(
+        0,
+        v * s,
+        [
+          [r * s, 0],
+          [r * 0.5 * s, h * s],
+        ],
+        6,
+        WOOD,
+      );
+  const all = line(-1, 1, 12),
+    hull = [() => [-0.3, 0.6], (t) => [0.3 * rail(t), 0.9], (t) => [rail(t), 1]];
+  side(all, hull);
+  for (let j = 1; j < 3; j++) {
+    const [p, q] = [at(-1, ...hull[j - 1](-1)), at(-1, ...hull[j](-1))];
+    both([p, [-p[0], p[1], p[2]], [-q[0], q[1], q[2]], q]);
   }
+  trim(all, rail, 1, 0.045, PALE);
+  if (!ship) {
+    deck(all, () => 0.22, 0.86);
+    for (const v of [-1.6, 0.3, 1.7]) M.box(-1.1 * s, 1.1 * s, 0.5 * s, 0.56 * s, v * s - 0.13, v * s + 0.13, PALE);
+  } else {
+    trim(all, (t) => 0.58 * rail(t), 0.97, 0.04, tint(m, 0.6));
+    deck(all, (t) => rail(t) - 0.3);
+    for (const [from, to, h] of [
+      [-1, -0.44, 0.85],
+      [0.6, 1, 0.42],
+    ]) {
+      const ts = line(from, to, 4),
+        inner = from < 0 ? to : from,
+        up = (k) => (t) => [rail(t) + h * k, 1 - 0.06 * k],
+        [u, y, v] = at(inner, rail(inner) + h, 0.94);
+      side(ts, [up(0), up(1)]);
+      deck(ts, (t) => rail(t) + h - 0.16, 0.94);
+      trim(ts, (t) => rail(t) + h, 0.94, 0.045, PALE);
+      M.box(-u, u, (rail(inner) - 0.3) * s, y, v - 0.03 * s, v + 0.03 * s, m, "");
+      if (from > 0) continue;
+      const [w, top, end] = at(-1, rail(-1) + h, 0.94);
+      M.box(-w, w, rail(-1) * s, top, end - 0.03 * s, end + 0.03 * s, m, "");
+      for (const k of [-0.5, 0, 0.5]) M.box((k - 0.13) * s, (k + 0.13) * s, (rail(-1) + 0.2) * s, (rail(-1) + 0.6) * s, end - 0.06 * s, end, GLASS, "f");
+    }
+    // the front mast with its sail rolled up, the spar over the bow, and the ropes
+    pole(2.3, 0.08, 4.9);
+    spar(4.1, 2.36, 1.5, 0.05);
+    spar(3.97, 2.42, 1.35, 0.13, SAIL);
+    tube(
+      M,
+      [
+        [0, 1.2 * s, 3.9 * s],
+        [0, 2.2 * s, 6 * s],
+      ],
+      [0.08 * s, 0.04 * s],
+      WOOD,
+      6,
+      [1, 0, 0],
+    );
+    rope([0, 6.5, 0.1], [0, 4.8, 2.3], [0, 2.2, 6]);
+    rope([0, 6.5, 0.1], [0, rail(-1) + 0.85, -4.3]);
+    for (const [mid, h] of [
+      [0.1, 5.4],
+      [2.3, 4.2],
+    ])
+      for (const e of [1, -1])
+        for (const d of [-0.75, -0.3]) {
+          const t = (mid + d) / 4.4;
+          rope([0, h, mid], [e * wide(t), rail(t), mid + d]);
+        }
+    M.turn(
+      0,
+      0.1 * s,
+      [
+        [0.1, 5.55],
+        [0.3, 5.75],
+        [0.32, 6],
+      ].map((q) => q.map((n) => n * s)),
+      8,
+      m,
+    );
+  }
+  if (!mast) return;
+  pole(0.1, 0.1, 6.7);
+  spar(5.2, 0.18, 2.15, 0.07);
+  if (mast < 2) return spar(5.05, 0.24, 1.95, 0.16, SAIL);
+  const n = 6,
+    q = (u, j) => [u * s * (2 - 0.06 * j), (5.18 - (3.1 * j) / n) * s, (0.24 + 0.8 * Math.sin((Math.PI * j) / n) ** 0.8 * (1 - 0.4 * u * u)) * s];
+  for (let j = 0; j < n; j++)
+    for (const b of [-0.5, 0, 0.5, 1]) {
+      const p = [q(b - 0.5, j + 1), q(b, j + 1), q(b, j), q(b - 0.5, j)];
+      M.quad(...p, SAIL);
+      M.quad(p[1], p[0], p[3], p[2], SAIL, null, 0.85);
+    }
 }
 
 const TEAL = mat(L.plaster, [0.34, 0.66, 0.62]),
