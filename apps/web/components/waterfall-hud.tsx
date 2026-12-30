@@ -21,6 +21,7 @@ const STAGE_INFO: Record<StageKey, StageInfo> = {
   click_resolving: { label: "vlm: read tap", color: "rgba(96,165,250,0.85)" },
   click_resolved: { label: "tap → subject", color: "rgba(59,130,246,0.85)" },
   planning: { label: "planner", color: "rgba(34,197,94,0.85)" },
+  drawing: { label: "pencil plan", color: "rgba(101,163,13,0.85)" },
   generating_image: { label: "image gen", color: "rgba(234,88,12,0.85)" },
   planning_place: { label: "plan in meters", color: "rgba(132,204,22,0.85)" },
   painting_place: { label: "paint the plan", color: "rgba(234,88,12,0.85)" },

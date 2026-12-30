@@ -168,6 +168,17 @@ def painter_tier(tier: str | None, *, explains: bool) -> str | None:
     return "lesson" if explains and _resolve_tier(tier) == DEFAULT_TIER else tier
 
 
+def refused(exc: BaseException) -> bool:
+    """If the safety filter of the painter stopped this order."""
+    said = str(exc).lower()
+    return "content_policy" in said or "moderation" in said
+
+
+def paints_over(tier: str | None, model_override: str | None) -> bool:
+    """If the painter of a page that explains can look at a picture, so it can use a pencil plan."""
+    return _image_provider() == "fal" and _resolve_model(painter_tier(tier, explains=True), model_override) in LOOKING_FORMS
+
+
 def _resolve_model(tier: str | None, model_override: str | None) -> str:
     if model_override:
         return model_override
@@ -368,6 +379,7 @@ async def _generate_with_slug(
     """One slug, one attempt (plus its own transient retries). The dispatch
     body of generate_image, extracted so the failover chain can call it per
     candidate."""
+    from _env import env_flag
     from obs import span
 
     if model.startswith(OPENROUTER_IMAGE_PREFIX):
@@ -407,7 +419,12 @@ async def _generate_with_slug(
         args = _args_for(model, prompt, aspect_ratio)
         if pictures:
             args["image_urls"] = pictures
-        result = await _fal_subscribe(model, args, require_images=True)
+        # The reader waits for this one. A direct answer with the picture in it needs no
+        # queue, no question if it is ready, and no download: about three seconds less.
+        direct = "/flare" in model and env_flag("FAL_DIRECT_PAINT", "true")
+        if direct:
+            args["sync_mode"] = True
+        result = await _fal_subscribe(model, args, require_images=True, direct=direct)
         image_info = _first_image(result)
         jpeg_bytes, mime = await _fetch_image_bytes(image_info)
         ctx["bytes"] = len(jpeg_bytes)
@@ -527,6 +544,8 @@ async def _fetch_image_bytes(image_info: dict) -> tuple[bytes, str]:
     if not isinstance(url, str) or not url:
         raise RuntimeError("fal image missing url")
     mime = str(image_info.get("content_type") or "image/jpeg")
+    if url.startswith("data:"):
+        return base64.b64decode(url.partition(",")[2]), mime
     resp = await _http_client().get(url)
     resp.raise_for_status()
     return resp.content, mime
@@ -749,9 +768,10 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 async def _fal_subscribe(
-    model: str, arguments: dict, *, require_images: bool = False, budget: Any = None
+    model: str, arguments: dict, *, require_images: bool = False, budget: Any = None, direct: bool = False
 ) -> dict:
-    """fal_client.subscribe_async with bounded exponential backoff.
+    """fal_client.subscribe_async with bounded exponential backoff. `direct` sends one
+    plain request in place of an order in the queue.
 
     Three attempts by default; IMAGE_SUBMIT_MAX_ATTEMPTS=1 disables automatic
     retries for a quoted one-submission run. Auth/4xx-other always fails fast.
@@ -785,10 +805,13 @@ async def _fal_subscribe(
         with attempt:
             if budget is not None:
                 budget.reserve(model)
+            call = (
+                fal_client.run_async(model, arguments=arguments)
+                if direct
+                else fal_client.subscribe_async(model, arguments=arguments, with_logs=False)
+            )
             result = await asyncio.wait_for(
-                fal_client.subscribe_async(
-                    model, arguments=arguments, with_logs=False
-                ),
+                call,
                 timeout=min(deadline_s, budget.remaining_seconds()) if budget is not None else deadline_s,
             )
             # Two success shapes exist: `images: [...]` (nano/kontext/fill) and

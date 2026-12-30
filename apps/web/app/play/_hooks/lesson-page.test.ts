@@ -56,12 +56,14 @@ function reader(page: Page | null) {
     setError: (error: string | null) => { if (error) log.push(`error: ${error}`); },
     setHistory: (value: never) => { history = next(value, history as never); log.push(`history: ${history.trail.join(" ")}`); },
     setPage: (value: Page | null | ((prev: Page | null) => Page | null)) => { ref.current = next(value, ref.current); log.push(`page: ${ref.current?.title} ${ref.current?.nodeId}`); },
-    setPending: (value: { title: string | null; lesson: object | null } | null) => log.push(value ? `sheet: ${value.title} ${value.lesson ? "with words" : "empty"}` : "sheet gone"),
+    setPending: (value: { title: string | null; lesson: object | null; strokes: object[] } | null) =>
+      log.push(value ? `sheet: ${value.title} ${value.lesson ? "with words" : "empty"}${value.strokes.length ? `, ${value.strokes.length} strokes` : ""}` : "sheet gone"),
   } as unknown as UsePlayGenerateOptions;
   const { result } = renderHook(() => usePlayGenerate(options));
   const stop = () => (options.abortRef.current as AbortController | null)?.abort();
   const ask = (body: ClientGenerateBody, made?: Made) => act(() => result.current.generate(body, made));
-  return { log, ref, stop, history: () => history, ask };
+  const again = () => act(async () => { result.current.retryLast(); await new Promise((done) => setTimeout(done, 20)); });
+  return { log, ref, stop, history: () => history, ask, again };
 }
 
 beforeEach(() => {
@@ -87,6 +89,43 @@ it("turns to an empty sheet at once, then come the words, then the picture, and 
   expect(r.ref.current).toMatchObject({ lesson, parentId: "old", nodeId: "new" });
   expect(saved.mock.calls[0]![0]).toMatchObject({ lesson, parent_id: "old" });
   expect(world.extract).toBe(0);
+});
+
+it("draws the plan of the page line by line, and the words stay as they are", async () => {
+  const line = { d: "M1 1L9 9", color: "#222222", width: 4 };
+  const drawing = "line 1 1 9 9";
+  world.frames = [
+    words[0]!, words[1]!,
+    { type: "status", stage: "drawing", strokes: [line] },
+    { type: "status", stage: "drawing", strokes: [line, { words: "Cylinder", x: 5, y: 5 }] },
+    { type: "status", stage: "generating_image", page_title: "Inside the Piston", lesson: { ...lesson, drawing } },
+    { ...final, lesson: { ...lesson, drawing } },
+  ];
+  const r = reader(old);
+  await r.ask(tap);
+  expect(r.log.filter((entry) => entry.startsWith("sheet"))).toEqual([
+    "sheet: Piston empty",
+    "sheet: Inside the Piston with words",
+    "sheet: Inside the Piston with words, 1 strokes",
+    "sheet: Inside the Piston with words, 3 strokes",
+    "sheet gone",
+  ]);
+  expect(r.ref.current?.lesson).toMatchObject({ drawing });
+});
+
+it("keeps the pencil drawing as the page when nobody could paint it, and says why", async () => {
+  world.frames = [...words, { ...final, image_model: "pencil", unpainted: "The image service is out of credit." }];
+  const r = reader(old);
+  await r.ask(tap);
+  expect(r.ref.current?.nodeId).toBe("new");
+  expect(r.log).toContain("error: This page is still a pencil drawing. The image service is out of credit.");
+  expect(r.ref.current?.unpainted).toBe(true);
+  // "Try again" sends the plan along, so nobody writes the page again. The painting takes the place of the drawing.
+  Object.assign(world, { frames: [...words, final], save: async () => ({ id: "painted", image_key: "k" }) });
+  await r.again();
+  expect(world.sent.at(-1)).toMatchObject({ mode: "tap", current_node_id: "old", plan: { page_title: "Inside the Piston", text: lesson.text } });
+  expect(r.history().trail).toEqual(["old", "painted"]);
+  expect(r.ref.current?.unpainted).toBeUndefined();
 });
 
 it("turns back to the old page when the picture fails", async () => {

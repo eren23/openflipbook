@@ -106,9 +106,12 @@ from .planner import (
     lesson_picture,
     lesson_reference,
     lesson_wire,
+    plan_from,
     plan_page,
+    plan_wire,
     polish_edit_instruction,
     polish_fill_description,
+    quiet_order,
     rewrite_motion_prompt,
 )
 from .world import (

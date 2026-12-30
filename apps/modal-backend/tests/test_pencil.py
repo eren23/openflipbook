@@ -1,0 +1,159 @@
+"""The pencil plan: each line is one thing on the sheet, and all of them are one picture."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from PIL import Image
+
+from providers import pencil
+
+
+def _one(line: str) -> pencil.Stroke:
+    strokes = pencil.read(line)
+    assert len(strokes) == 1, strokes
+    return strokes[0]
+
+
+def _box(stroke: pencil.Stroke) -> tuple[int, int, int, int]:
+    xs, ys = zip(*stroke.points, strict=True)
+    return round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))
+
+
+@pytest.mark.parametrize(
+    ("line", "box", "closed"),
+    [
+        ("circle 800 450 200 #c4cbd4", (600, 250, 1000, 650), True),
+        ("ellipse 800 450 200 100 #c4cbd4", (600, 350, 1000, 550), True),
+        ("rect 100 120 300 80 #ddd", (100, 120, 400, 200), True),
+        ("rect 100 120 300 80 r20 #ddd", (100, 120, 400, 200), True),
+        ("shape #ddd 10 10 90 10 90 60", (10, 10, 90, 60), True),
+        ("line 10 10 90 10 90 60", (10, 10, 90, 60), False),
+        ("curve #ddd M 100 100 L 200 100 L 200 300 Z", (100, 100, 200, 300), True),
+        ("curve M100,100 h100 v200", (100, 100, 200, 300), False),
+        # Half a circle, as each lit half of the moon is drawn.
+        ("curve #ddd M 800 100 A 40 40 0 0 1 800 180 Z", (800, 100, 840, 180), True),
+        ("curve M 0 0 C 0 100 200 100 200 0", (0, 0, 200, 75), False),
+        ("curve M 0 0 Q 100 100 200 0", (0, 0, 200, 50), False),
+        # Without a Z the color is that of the line, as in a pipe or a coil.
+        ("curve #3399ee M 0 0 L 100 0 L 100 50", (0, 0, 100, 50), False),
+    ],
+)
+def test_a_line_is_one_outline(line: str, box: tuple[int, ...], closed: bool) -> None:
+    stroke = _one(line)
+    assert _box(stroke) == pytest.approx(box, abs=1)
+    assert stroke.closed is closed
+
+
+def test_the_look_of_a_line() -> None:
+    line = _one("line 0 0 100 0 w12 #aa0000 dash")
+    assert (line.color, line.width, line.dash, line.fill) == ("#aa0000", 12, True, "")
+    assert _one("circle 5 5 5 #aaccee").fill == "#aaccee"
+    assert _one("circle 5 5 5").fill == ""
+
+
+def test_an_arrow_ends_with_its_tip_on_the_last_point() -> None:
+    shaft, tip = pencil.read("arrow 100 100 300 100 #cc0000")
+    assert max(x for x, _ in tip.points) == 300
+    assert tip.closed and tip.fill == "#cc0000"
+    # The shaft stops inside the tip, so it does not stick out in front of it.
+    assert 260 < max(x for x, _ in shaft.points) < 300
+
+
+def test_an_arrow_through_three_points_is_bent() -> None:
+    shaft, _tip = pencil.read("arrow 100 300 200 200 300 300")
+    assert len(shaft.points) > 10
+    assert min(y for _, y in shaft.points) == pytest.approx(200, abs=8)
+
+
+def test_a_label_has_its_words_and_a_thin_line_to_its_thing() -> None:
+    line, dot, words = pencil.read("label 300 100 300 400 Connecting rod")
+    assert words.words == "Connecting rod"
+    assert words.points == ((300, 100),)
+    assert line.points[-1] == (300, 400)
+    assert 100 < line.points[0][1] < 150, "the line starts below the words, not in them"
+    assert _box(dot)[1] < 400 < _box(dot)[3]
+
+
+def test_a_label_stays_on_the_sheet() -> None:
+    words = pencil.read("label 10 890 300 400 Connecting rod")[-1]
+    (x, y), half = words.points[0], pencil.words_width("Connecting rod") / 2
+    assert x - half >= 40
+    assert y <= 860
+
+
+def test_two_labels_never_stand_in_the_same_place() -> None:
+    plan = "label 300 100 300 400 Hot steam\nlabel 320 110 500 400 Piston"
+    first, second = (s.points[0] for s in pencil.read(plan) if s.words)
+    assert first == (300, 100), "the words that stand there already do not move"
+    assert abs(second[1] - first[1]) >= pencil.WORDS
+
+
+def test_more_lines_change_nothing_before_them() -> None:
+    plan = "circle 1 2 3\nlabel 300 100 300 400 Hot steam\nlabel 320 110 500 400 Piston"
+    whole = pencil.read(plan)
+    for n in (1, 2):
+        part = pencil.read("\n".join(plan.splitlines()[:n]))
+        assert whole[: len(part)] == part
+
+
+def test_words_on_their_thing_need_no_line() -> None:
+    assert [s.words for s in pencil.read("label 300 100 310 105 Earth")] == ["Earth"]
+
+
+def test_a_label_can_begin_with_a_number() -> None:
+    assert pencil.read("label 300 100 300 400 4 chambers")[-1].words == "4 chambers"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["", "# a note", "circle 1 2", "sing 1 2 3", "label 1 2 x", "curve M", "circle a b c", "<svg>"],
+)
+def test_a_line_that_is_no_command_draws_nothing(line: str) -> None:
+    assert pencil.read(line) == []
+
+
+def test_one_bad_line_does_not_stop_the_drawing() -> None:
+    assert len(pencil.read("circle 1 2 3\ncircle ?\ncircle 4 5 6")) == 2
+
+
+def test_numbers_far_outside_the_sheet_are_pulled_in() -> None:
+    assert _box(_one("line 0 0 99999999 0"))[2] <= 2 * pencil.SHEET[0]
+
+
+def test_the_browser_gets_plain_path_data() -> None:
+    wire = pencil.wire(pencil.read("line 0 0 100 0 dash\nlabel 300 100 300 400 A <b>"))
+    assert wire[0] == {"d": "M0 0L100 0", "color": "#333333", "width": 4, "dash": True}
+    assert wire[-1] == {"words": "A <b>", "x": 300, "y": 100}
+
+
+def test_the_plan_becomes_a_picture_for_the_painter() -> None:
+    png = pencil.picture(pencil.read("rect 0 0 800 900 #ff0000\nline 800 0 800 900 #0000ff w40"))
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    assert image.size == (1024, 576)
+    assert image.getpixel((200, 300)) == (255, 0, 0)
+    assert image.getpixel((512, 300)) == (0, 0, 255)
+    assert image.getpixel((900, 300)) == (255, 255, 255)
+
+
+def test_the_words_are_readable_on_a_dark_ground() -> None:
+    dark = "rect 0 0 1600 900 #101830\n"
+    words = "label 800 450 800 450 Lit half"
+    plain, written = (
+        Image.open(io.BytesIO(pencil.picture(pencil.read(plan)))).convert("L") for plan in (dark, dark + words)
+    )
+    assert plain.getextrema()[1] < 60
+    assert written.getextrema() == (written.getextrema()[0], 255), "a light rim around the letters"
+
+
+def test_the_notes_name_the_shapes_and_nothing_else() -> None:
+    plan = """# Key warding slot insert (180, 150)
+rect 1 2 3 4
+#   upper canal water level y 210
+circle 5 5 5
+# labels
+label 1 1 2 2 Bow
+# Left gate: 12 34 56 78
+"""
+    assert pencil.things(plan) == ["Key warding slot insert", "upper canal water level", "Left gate"]

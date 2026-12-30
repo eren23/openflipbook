@@ -8,6 +8,7 @@ import type {
   GenerateStage,
   GenerateStatusEvent,
   Lesson,
+  PencilStroke,
   SceneView,
 } from "@openflipbook/config";
 import type { MorphFx } from "@/hooks/useImageMorph";
@@ -44,10 +45,11 @@ interface LocalizeStatus {
   status: "running" | "failed";
 }
 
-/** The next page of a book while it is made: first an empty sheet, then its words. */
+/** The next page of a book while it is made: first an empty sheet, then its words, then its pencil plan line by line. */
 export interface PendingSheet {
   title: string | null;
   lesson: Lesson | null;
+  strokes: PencilStroke[];
 }
 
 export interface UsePlayGenerateOptions {
@@ -141,6 +143,7 @@ export function buildPersistedPage(
     sceneView: foldedSceneView ? { ...foldedSceneView, node_id: saved.id } : null,
     ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
     ...newLesson(evt, body),
+    ...(evt.unpainted ? { unpainted: true } : {}),
     ...(body.mode === "tap" && body.click
       ? { clickInParent: { xPct: body.click.x_pct, yPct: body.click.y_pct } }
       : {}),
@@ -276,9 +279,12 @@ export function withItem(items: Page[], page: Page): Page[] {
   return known ? items.map((p) => (p.nodeId === page.nodeId ? page : p)) : [...items, page];
 }
 
-/** Put a saved page behind the pages that were read. */
+/** Put a saved page behind the pages that were read. It takes the place of its own pencil drawing. */
 function withPage(prev: HistoryState, page: Page, id: string): HistoryState {
-  const trail = [...prev.trail.slice(0, prev.trailIdx + 1), id];
+  const read = prev.trail.slice(0, prev.trailIdx + 1);
+  const last = prev.items.find((p) => p.nodeId === read.at(-1));
+  if (last?.unpainted && last.lesson?.text === page.lesson?.text) read.pop();
+  const trail = [...read, id];
   return { items: withItem(prev.items, page), trail, trailIdx: trail.length - 1 };
 }
 
@@ -287,6 +293,11 @@ async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody,
   const sources: Citation[] = Array.isArray(evt.sources) ? evt.sources : [];
   emitFinalTelemetry(evt, body, traceId, opts);
   opts.setProgressiveDraft(false);
+  if (evt.unpainted && evt.lesson) {
+    opts.setError(`This page is still a pencil drawing. ${evt.unpainted}`);
+    // "Try again" paints this plan. Nobody writes the page a second time.
+    opts.lastGenerateRef.current = { ...body, plan: { page_title: evt.page_title, drawing: "", ...evt.lesson } };
+  }
   const { nodeId: _none, ...unsaved } = buildPersistedPage({ id: "", image_url: "" }, evt, body, sources, null);
   // The browser reads the picture first. Without this, the sheet shows the old picture for a moment.
   const shown = decodeSpatialImage(evt.image_data_url).catch(() => null).then(() => turnPage("ink", () => {
@@ -437,8 +448,9 @@ interface StreamRunState {
   lastTitle: string;
   /** The map of a planned place is on the screen until its painting arrives. */
   planned: boolean;
-  /** The title and the words that the sheet shows. */
-  words: string | null;
+  /** What the sheet shows, and the last turn of the paper. A line of the plan waits until the paper has turned. */
+  sheet: PendingSheet;
+  turned: Promise<void>;
   saved: Made["saved"];
 }
 
@@ -506,6 +518,7 @@ function showStatus(
   const msg = formatStatusMessage(evt, body, strict);
   if (msg) opts.setStatusMsg(msg);
   showWords(evt, state, signal, opts);
+  showStrokes(evt, state, signal, opts);
   if (evt.stage === "painting_place") {
     state.planned = true;
     state.lastTitle = evt.page_title ?? state.lastTitle;
@@ -588,23 +601,30 @@ async function fromSavedPage(body: ClientGenerateBody, source: Page | null, opts
 
 /** A tap on a page of a book turns to an empty sheet at once. Whatever stops the order takes the sheet away:
  *  the way back, an uploaded picture or the next order. */
-function turnToSheet(body: ClientGenerateBody, source: Page | null, signal: AbortSignal, opts: GenerateOptions): void {
+function turnToSheet(body: ClientGenerateBody, source: Page | null, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
   signal.addEventListener("abort", () => opts.setPending(null));
   if (!source?.lesson || body.mode !== "tap") return;
-  void turnPage("next", () => {
-    if (!signal.aborted) opts.setPending({ title: body.prefetched_subject ?? null, lesson: null });
-  });
+  state.sheet.title = body.prefetched_subject ?? null;
+  state.turned = turnPage("next", () => showSheet(state, signal, opts));
+}
+
+function showSheet(state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
+  if (!signal.aborted) opts.setPending({ ...state.sheet });
 }
 
 /** The words come twice: while the plan is written, and again with the order for the picture. */
 function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
   const { lesson = null, page_title: title = null } = evt;
-  const words = JSON.stringify([title, lesson]);
-  if (!lesson || words === state.words) return;
-  state.words = words;
-  void turnPage("ink", () => {
-    if (!signal.aborted) opts.setPending({ title, lesson });
-  });
+  const old = state.sheet;
+  if (!lesson || (title === old.title && lesson.text === old.lesson?.text && lesson.labels.join() === old.lesson.labels.join())) return;
+  state.sheet = { ...old, title, lesson };
+  state.turned = turnPage("ink", () => showSheet(state, signal, opts));
+}
+
+function showStrokes({ strokes }: GenerateStatusEvent, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
+  if (!strokes?.length) return;
+  state.sheet = { ...state.sheet, strokes: [...state.sheet.strokes, ...strokes] };
+  void state.turned.then(() => { if (!state.completed) showSheet(state, signal, opts); });
 }
 
 /** The events of a page that is made already, or of a new order. */
@@ -624,15 +644,16 @@ async function executeGenerateRequest(
 ): Promise<void> {
   const sourcePage = opts.pageRef.current;
   const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(asked, opts);
-  turnToSheet(asked, sourcePage, ac.signal, opts);
   const runState: StreamRunState = {
     completed: false,
     errorReported: false,
     lastTitle: asked.query,
     planned: false,
-    words: null,
+    sheet: { title: null, lesson: null, strokes: [] },
+    turned: Promise.resolve(),
     saved: made.saved,
   };
+  turnToSheet(asked, sourcePage, runState, ac.signal, opts);
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
     const body = await fromSavedPage(asked, sourcePage, opts);

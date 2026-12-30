@@ -162,7 +162,7 @@ async def edit_image(
             model,
             args,
             require_images=True,
-            **({"budget": budget} if budget is not None else {}),
+            budget=budget,
         )
         image_info = _first_image(result)
         jpeg_bytes, mime = await _fetch_image_bytes(image_info)

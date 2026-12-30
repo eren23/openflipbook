@@ -87,6 +87,12 @@ describe("the words of a page", () => {
     expect(cleanLesson({ ...lesson, text: "a".repeat(5000) })?.text).toHaveLength(600);
   });
 
+  it("keep the pencil plan of the picture", () => {
+    expect(cleanLesson({ ...lesson, drawing: "circle 5 5 3\nline 1 1 9 9" })?.drawing).toBe("circle 5 5 3\nline 1 1 9 9");
+    expect(cleanLesson({ ...lesson, drawing: "a".repeat(50_000) })?.drawing).toHaveLength(12_000);
+    expect(cleanLesson({ ...lesson, drawing: ["circle 5 5 3"] })).not.toHaveProperty("drawing");
+  });
+
   it.each([undefined, null, "text", {}, { text: "  " }, { text: 7, labels: [] }])("are no words: %j", async (value) => {
     await save(post({ ...page, lesson: value }));
     expect(mocks.insertNode.mock.calls[0]![0]).not.toHaveProperty("lesson");
@@ -224,6 +230,18 @@ describe("the order for the next page", () => {
     expect(sent.session_style_anchor).toBe("Ink on cream paper");
     expect(mocks.resolveEntitiesForPrompt).not.toHaveBeenCalled();
     expect((await order({ current_node_id: "two", session_style_anchor: "Pixel art" })).session_style_anchor).toBe("Pixel art");
+  });
+
+  it("carries the pencil plan of the last page only: the next page shows the same things", async () => {
+    const saved = { id: "three", session_id: "s1", parent_id: "one", page_title: "The Valve", lesson: { ...inside, drawing: "circle 5 5 3" }, image_key: "s1/three.jpg" };
+    const known = mocks.getNode.getMockImplementation() as (id: string) => Promise<object | null>;
+    mocks.getNode.mockImplementation(async (id: string) => {
+      if (id === "three") return saved;
+      const page = (await known(id)) as { lesson?: object } | null;
+      return page?.lesson ? { ...page, lesson: { ...page.lesson, drawing: "rect 1 1 5 5" } } : page;
+    });
+    const { trail } = await order({ current_node_id: "three" });
+    expect(trail.map((page: { drawing?: string }) => page.drawing)).toEqual([undefined, "circle 5 5 3"]);
   });
 
   it("carries the picture of the last page, so that the next page shows the same thing", async () => {

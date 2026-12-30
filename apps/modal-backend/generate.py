@@ -284,6 +284,21 @@ class TrailPage(BaseModel):
     title: str
     text: str
     labels: list[str] = Field(default_factory=list)
+    drawing: str = Field(default="", max_length=20000)  # its pencil plan, only of the last page
+
+
+class PlannedPage(BaseModel):
+    """A page that is written and not painted yet."""
+
+    page_title: str = Field(max_length=300)
+    text: str = Field(max_length=2000)
+    labels: list[str] = Field(default_factory=list, max_length=12)
+    style: str = Field(default="", max_length=1000)
+    drawing: str = Field(default="", max_length=20000)
+    prompt: str = Field(default="", max_length=8000)
+    same: str = Field(default="", max_length=600)
+    view: str = Field(default="", max_length=400)
+    author: str = Field(default="", max_length=120)
 
 
 class LayoutLegendItem(BaseModel):
@@ -416,6 +431,11 @@ class GenerateBody(BaseModel):
     # The web server fills it from the saved pages. With it, a tap opens the
     # next page of the book and never a place.
     trail: list[TrailPage] = Field(default_factory=list)
+    # The next pages are written while the reader reads this one. An order with `plan_words`
+    # goes to no painter: it gets one plan for each of these words. The tap on a word sends
+    # its plan back as `plan`, so nobody writes it again.
+    plan_words: list[str] = Field(default_factory=list, max_length=6)
+    plan: PlannedPage | None = None
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client
     # already knows from geometry (to exclude) + the focus's rung, so the expand
     # bloom proposes NEW peers at that scale. Ignored unless the flag is on.
@@ -900,6 +920,8 @@ def _note_duplicate_generate(body: GenerateBody) -> bool:
 
 def _friendly_error(exc: BaseException) -> tuple[str, str]:
     """(short human message, detail ≤300 chars) for the SSE error frame."""
+    from providers.image import refused
+
     s = str(exc).lower()
     name = type(exc).__name__
     detail = f"{name}: {exc}"[:300]
@@ -924,7 +946,7 @@ def _friendly_error(exc: BaseException) -> tuple[str, str]:
             "The image service is busy right now — retry in a moment.",
         ),
         (
-            "content_policy" in s or "moderation" in s,
+            refused(exc),
             "Blocked by the image model's safety filter — try a different spot or wording.",
         ),
     )

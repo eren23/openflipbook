@@ -56,12 +56,12 @@ describe("SpeedPreset", () => {
 
   it("names the price of the next page on a page that explains", () => {
     const price = chip({ next: "page" });
-    expect(price.textContent).toContain("$0.04/tap");
-    expect(price.getAttribute("title")).toContain("tap $0.04");
+    expect(price.textContent).toContain("$0.05/tap");
+    expect(price.getAttribute("title")).toContain("tap $0.05");
   });
 
   it("names the price of a new page before the first one", () => {
-    expect(chip({ next: "query" }).textContent).toContain("$0.03–0.25 for a new page");
+    expect(chip({ next: "query" }).textContent).toContain("$0.05–0.25 for a new page");
   });
 
   it("quotes an edit at the whole-picture price while area selection is off", () => {
