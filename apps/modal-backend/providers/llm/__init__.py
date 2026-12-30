@@ -92,6 +92,7 @@ from .map_spec import (
     expand_map_spec,
 )
 from .planner import (
+    IN_THE_RING,
     PLAN_SCHEMA,
     Citation,
     Lesson,
@@ -102,6 +103,7 @@ from .planner import (
     _spatial_anchor_clause,
     _world_size_hint,
     lesson_picture,
+    lesson_reference,
     lesson_wire,
     plan_page,
     polish_edit_instruction,

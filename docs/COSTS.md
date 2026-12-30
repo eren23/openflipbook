@@ -24,6 +24,7 @@ front:
 | fresh `balanced` (default) | `bytedance/seedream/v5/pro/text-to-image` | **$0.0675**/img (to 1536²; 2048² $0.135) | `fal-ai/nano-banana-pro` (old pin) | $0.15/img |
 | fresh `pro` | `openrouter:sourceful/riverflow-v2.5-pro` | **~$0.24**/img (+152s) | `nano-banana-pro` | $0.15 |
 | a page that explains (`lesson`, on the `balanced` tier) | `openai/gpt-image-2.6/flare/text-to-image` | **~$0.03**/img (billed by token, 9 s) | `google/nano-banana-3` (as exact, 12 s) | ~$0.045 |
+| the next page of a book (it shows the same thing as the tapped page) | `openai/gpt-image-2.6/flare/edit`, with the last page at 768 px | **~$0.035**/img (12 s) | `google/nano-banana-3/edit` | ~$0.05 |
 | enter (`enter_scene`) | `fal-ai/bytedance/seedream/v5/lite/edit` | **$0.035**/img (10 refs, 9MP) | `fal-ai/nano-banana-pro/edit` (old pin, retry default) | $0.15 |
 | street view (enter at eye level) and closer plan | `google/nano-banana-3/edit` | **~$0.08**/img (billed by token) | `fal-ai/bytedance/seedream/v5/lite/edit` | $0.035 |
 | inpaint (`inpaint`) | `fal-ai/flux-pro/v1/fill` | **$0.05/MP** → ~$0.10/edit at 16:9 | none — it's the only true compositor (the mask smoke proved gpt/nano don't honor masks); lower the resolution to drop the MP | scales with px |

@@ -92,9 +92,17 @@ export function storedKeyFromUrl(
  */
 export async function inlineStoredImage(url: string): Promise<string | null> {
   try {
-    const { s3, bucket, publicBaseUrl } = r2Client();
-    const key = storedKeyFromUrl(url, publicBaseUrl);
-    if (!key) return null;
+    const key = storedKeyFromUrl(url, r2Client().publicBaseUrl);
+    return key ? await inlineStoredKey(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The same for the key of a saved page. */
+export async function inlineStoredKey(key: string): Promise<string | null> {
+  try {
+    const { s3, bucket } = r2Client();
     await requireStoredImageRead(key);
     const got = await s3.send(
       new GetObjectCommand({ Bucket: bucket, Key: key })

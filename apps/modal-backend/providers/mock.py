@@ -297,7 +297,11 @@ def _words_reply(user: str) -> dict[str, Any]:
     page = user.count("(labels: ") + 1
     if page == 1 and not re.search(r"^Query: (?:how|why|what)\b", user, re.IGNORECASE | re.MULTILINE):
         return {}
+    opened = (re.search(r"^Query: (.*)", user, re.MULTILINE) or ["", ""])[1]
     return {
+        "tapped": opened,
+        "same": f"{opened}, as the last page draws it",
+        "view": "one part of it, very close",
         "text": f"Mock text of page {page}. Fire heats the water, and the steam pushes the piston.",
         "labels": [f"Part {page}.{n}" for n in (1, 2, 3)],
         "style": _STYLE,

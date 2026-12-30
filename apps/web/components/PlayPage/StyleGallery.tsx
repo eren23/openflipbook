@@ -1,6 +1,6 @@
 "use client";
 
-import { STYLE_PRESETS } from "@/lib/styles";
+import { STYLE_PRESETS, stylePicture } from "@/lib/styles";
 
 interface Props {
   onPick: (presetId: string) => void;
@@ -38,9 +38,11 @@ export function StyleGallery({ onPick, onSkip }: Props) {
               color: p.textColor,
             }}
           >
+            {/* eslint-disable-next-line @next/next/no-img-element -- a small file of the app itself */}
+            <img src={stylePicture(p)} alt="" width={480} height={360} className="absolute inset-0 h-full w-full object-cover" />
             <span
               aria-hidden
-              className="absolute inset-0 bg-gradient-to-b from-transparent to-black/55"
+              className="absolute inset-0 bg-gradient-to-b from-transparent from-55% to-black/70"
             />
             <span className="absolute bottom-2 left-3 z-10 text-xs font-semibold uppercase tracking-wider drop-shadow-sm">
               {p.name}

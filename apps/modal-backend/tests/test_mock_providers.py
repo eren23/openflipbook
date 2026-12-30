@@ -276,7 +276,8 @@ async def test_a_question_gets_words_and_a_place_gets_none() -> None:
     page = await llm.plan_page("How does a steam engine work?", web_search=False, render_mode="first_page")
     assert page.lesson and page.lesson.labels == ["Part 1.1", "Part 1.2", "Part 1.3"]
     trail = [{"title": page.page_title, "text": page.lesson.text, "labels": page.lesson.labels}]
-    deeper = await llm.plan_page("Part 1.2", web_search=False, trail=trail)
+    deeper = await llm.plan_page("Part 1.2", web_search=False, trail=trail, last_page="data:image/jpeg;base64,YQ==")
+    assert "Part 1.2" in llm.lesson_reference(deeper) and not llm.lesson_reference(page)
     assert deeper.lesson and deeper.lesson.labels[0] == "Part 2.1"
     assert deeper.lesson.text != page.lesson.text
     for wish in ("a quiet harbour at dawn", "an old stone tower"):

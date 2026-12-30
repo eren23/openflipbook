@@ -5,7 +5,8 @@ milestone; it does not change model routing, generation defaults, or geometry.
 
 ## Product Surface
 
-- `/` is My Worlds: saved artwork, titles, view counts, search, pinning,
+- `/` starts with a box for a question and with six finished pages. My Worlds is
+  below them: saved artwork, titles, view counts, search, pinning,
   rename, archive/restore, and links to create or upload a world.
 - Continue loads every page of the saved session graph, restores the selected
   node and its ancestry, and decodes its saved image before displaying it.

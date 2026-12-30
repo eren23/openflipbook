@@ -14,17 +14,21 @@ export function cleanLesson(value: unknown): Lesson | null {
   return { text, labels: [...new Set(labels)].slice(0, MAX_LABELS), style: short(raw.style, 320) };
 }
 
-/** What the reader has read on the way to this saved page, the first page first, and the look of the book.
- *  The way ends at the first page that has no lesson. Null when this page has none. */
-export async function readTrail(nodeId: string, sessionId: string): Promise<{ trail: TrailPage[]; style: string } | null> {
+/** What the reader has read on the way to this saved page, the first page first, the look of the book, and
+ *  the stored picture of this page. The way ends at the first page that has no lesson. Null when this page has none. */
+export async function readTrail(
+  nodeId: string,
+  sessionId: string,
+): Promise<{ trail: TrailPage[]; style: string; imageKey: string } | null> {
   const trail: TrailPage[] = [];
-  let style = "";
+  let style = "", imageKey = "";
   for (let id: string | null = nodeId; id && trail.length < MAX_TRAIL; ) {
     const page = await getNode(id);
     if (!page?.lesson || page.session_id !== sessionId) break;
     trail.unshift({ title: page.page_title, text: page.lesson.text, labels: page.lesson.labels });
     style ||= page.lesson.style;
+    imageKey ||= page.image_key;
     id = page.parent_id;
   }
-  return trail.length ? { trail, style } : null;
+  return trail.length ? { trail, style, imageKey } : null;
 }

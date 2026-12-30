@@ -78,7 +78,7 @@ def _img(model: str) -> GeneratedImage:
 async def test_fallback_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
-    async def boom(model, prompt, aspect, refs):
+    async def boom(model, *_):
         calls.append(model)
         raise RuntimeError("provider down")
 
@@ -94,7 +94,7 @@ async def test_fallback_chain_degrades_to_next_slug(
     monkeypatch.setenv("PROVIDER_FALLBACK", "1")
     calls: list[str] = []
 
-    async def flaky(model, prompt, aspect, refs):
+    async def flaky(model, *_):
         calls.append(model)
         if model == "fal-ai/nano-banana-pro":
             raise RuntimeError("outage")
@@ -114,7 +114,7 @@ async def test_open_circuit_skips_the_dead_slug(
         breaker.record_failure("fal-ai/nano-banana-pro")
     calls: list[str] = []
 
-    async def ok(model, prompt, aspect, refs):
+    async def ok(model, *_):
         calls.append(model)
         return _img(model)
 
@@ -133,7 +133,7 @@ async def test_all_circuits_open_still_tries_the_requested_slug(
             breaker.record_failure(slug)
     calls: list[str] = []
 
-    async def ok(model, prompt, aspect, refs):
+    async def ok(model, *_):
         calls.append(model)
         return _img(model)
 

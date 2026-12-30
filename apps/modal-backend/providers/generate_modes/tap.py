@@ -308,6 +308,11 @@ class _TapContext:
     surroundings_pov: bool = False
     surroundings_behind: str | None = None
     place_form: str | None = None
+    # The last page of a book, small: clean for the painter, and for the writer
+    # with a red ring at the tapped spot when the tap was in the picture.
+    last_page: str | None = None
+    page_for_writer: str | None = None
+    ring: bool = False
     view_subject: str | None = None
     click_status_event: dict[str, Any] | None = None
     arrival_intent: str | None = None
@@ -471,6 +476,33 @@ async def _resolve_live_click(
     ctx.place_form = resolution.place_form or ctx.place_form
 
 
+def _small_or_none(url: str | None) -> str | None:
+    try:
+        return image_provider.small_picture(url) if url else None
+    except (OSError, ValueError) as exc:
+        log("warn", "tap.last_page_unreadable", error=type(exc).__name__)
+        return None
+
+
+def _take_last_page(ctx: _TapContext, body: GenerateBody, hooks: _TapHooks) -> None:
+    marked = _small_or_none(body.image) if body.click else None
+    ctx.last_page = _small_or_none(hooks.condition_url(body, "page"))
+    ctx.page_for_writer = marked or ctx.last_page
+    ctx.ring = marked is not None
+
+
+async def _resolve_tapped_thing(
+    ctx: _TapContext, body: GenerateBody, cleaned_user_hint: str, hooks: _TapHooks
+) -> None:
+    cleaned_subject = _sanitize_hint(body.prefetched_subject, 160)
+    if cleaned_subject:
+        _apply_prefetched_tap(ctx, body, cleaned_subject)
+    elif ctx.ring:
+        ctx.query = llm.IN_THE_RING  # the writer looks at the page itself
+    else:
+        await _resolve_live_click(ctx, body, cleaned_user_hint, hooks)
+
+
 async def _resolve_tap_context(
     body: GenerateBody, canonical_bytes: bytes | None, hooks: _TapHooks
 ) -> _TapContext:
@@ -484,14 +516,12 @@ async def _resolve_tap_context(
         render_mode=raw_mode if raw_mode in _VALID_RENDER_MODES else "",
         canonical_bytes=canonical_bytes,
     )
-    cleaned_subject = _sanitize_hint(body.prefetched_subject, 160)
+    if body.trail:
+        await _asyncio.to_thread(_take_last_page, ctx, body, hooks)
     # A tapped word under the picture has no point in the picture.
-    if body.mode == "tap" and (cleaned_subject or (body.click and body.image)):
+    if body.mode == "tap" and (_sanitize_hint(body.prefetched_subject, 160) or (body.click and body.image)):
         cleaned_user_hint = _sanitize_hint(body.click_hint, 240)
-        if cleaned_subject:
-            _apply_prefetched_tap(ctx, body, cleaned_subject)
-        else:
-            await _resolve_live_click(ctx, body, cleaned_user_hint, hooks)
+        await _resolve_tapped_thing(ctx, body, cleaned_user_hint, hooks)
         if ctx.effective_world_mode and ctx.render_mode in ("", "explainer"):
             label_hit = hooks.match_entity(body.world_context, ctx.query)
             if label_hit is not None:
@@ -580,6 +610,17 @@ def _land_prompt(plan: llm.PagePlan) -> str:
     )
 
 
+def _own_order(body: GenerateBody, plan: llm.PagePlan) -> str | None:
+    """The words for the painter of a place or of a page that explains. None for the other pages."""
+    if plan.place:
+        return _land_prompt(plan)
+    if plan.lesson:
+        return llm.lesson_picture(plan)
+    if body.trail:
+        raise RuntimeError("the next page of the book got no words")  # so nobody pays for its picture
+    return None
+
+
 async def _plan_and_compose(
     body: GenerateBody,
     ctx: _TapContext,
@@ -628,11 +669,12 @@ async def _plan_and_compose(
             label_free=wordless,
             trail=[page.model_dump() for page in body.trail],
             on_words=on_words,
+            last_page=ctx.page_for_writer,
+            ring=ctx.ring,
         )
-    if plan.place:
-        return plan, _land_prompt(plan), False
-    if plan.lesson:
-        return plan, llm.lesson_picture(plan), False
+    own = _own_order(body, plan)
+    if own is not None:
+        return plan, own, False
     composed = plan.prompt
     if ctx.style_anchor:
         composed = f"Style: {ctx.style_anchor}\n\n{composed}"
@@ -1478,6 +1520,22 @@ async def _stream_enter_edit(
     )
 
 
+def _painter_order(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> dict[str, Any]:
+    """The words and the pictures for the painter of a new picture."""
+    if rp.plan.lesson:
+        return {
+            "prompt": rp.composed_prompt,
+            "reference_urls": [ctx.last_page] if ctx.last_page else None,
+            "reference_note": llm.lesson_reference(rp.plan),
+        }
+    refs = body.condition_image_urls or None
+    preamble = ""
+    if refs:
+        cond_mode = "place_scene" if ctx.render_mode == "place_scene" else body.mode
+        preamble = image_provider.conditioning_preamble(body.condition_roles or [], cond_mode)
+    return {"prompt": preamble + rp.composed_prompt, "reference_urls": refs}
+
+
 async def _stream_fresh_with_draft(
     body: GenerateBody,
     ctx: _TapContext,
@@ -1503,21 +1561,15 @@ async def _stream_fresh_with_draft(
         if wants_draft
         else None
     )
-    main_prompt = rp.composed_prompt
-    cond_refs = body.condition_image_urls or None
-    if cond_refs:
-        cond_mode = "place_scene" if ctx.render_mode == "place_scene" else body.mode
-        main_prompt = image_provider.conditioning_preamble(body.condition_roles or [], cond_mode) + main_prompt
     detailed_model = (
         os.environ.get("DETAILED_MAP_MODEL") or "fal-ai/nano-banana-pro" if rp.detailed_map else None
     )
     main_task = _asyncio.create_task(
         image_provider.generate_image(
-            prompt=main_prompt,
             aspect_ratio=body.aspect_ratio,
             tier=image_provider.painter_tier(body.image_tier, explains=rp.plan.lesson is not None),
             model_override=body.image_model or detailed_model,
-            reference_urls=cond_refs,
+            **_painter_order(body, ctx, rp),
         )
     )
     if draft_task is None:

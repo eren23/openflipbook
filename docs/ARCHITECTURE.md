@@ -69,7 +69,7 @@ All pure-visual primitives for the play surface. Each takes plain
 props, has no state of its own beyond UI-local refs (`Quickbar`'s focus
 ref), and no closure over orchestrator data.
 
-- `QueryToolbar` — the top bar (input, upload trigger, locale, theme, image-tier, submit + the hidden file input).
+- `QueryToolbar` — the box for a question, the price, the upload, and the Settings button (locale, theme, image-tier, speed, World Mode). Before the first page it is a big sheet of paper. On a page that explains, the page's own tools also wait for Settings.
 - `MorphImagePair` — the two `<img>` layers used during a scale-from-origin morph (outgoing prevImg + incoming nextImg).
 - `StrokeOverlay` — dual-polyline (white halo + red) for the Shift-drag scribble. Returns null for <2 points.
 - `HoverCrosshair` — custom red-on-white pointer marker over the image (replaces `cursor-none`).
@@ -98,6 +98,7 @@ Pure helpers, easy to unit-test.
 - `mse-player.ts` — Media Source Extensions playback for fragmented mp4.
 - `ltxf-parser.ts` — frame parser for the custom LTXF binary protocol.
 - `env.ts` — env-var validation.
+- `examples.ts` — the finished pages of the start page and of the empty Play page. `/play?example=<id>` opens one as page 1 of a new book, without a model call (`app/play/_lib/start-question.ts`). The pictures are in `public/examples`.
 - `embed.ts` — the oEmbed URL grammar (`parseEmbedTarget`) + iframe snippet builder for the embeddable world viewer.
 - `tour.ts` — turns a session's node graph into the tour camera script (DFS creation order; descend edges dive at `click_in_parent`).
 - `fork.ts` — session deep-copy with node-id reminting; carries the loud COPIED/SKIPPED collection inventory.

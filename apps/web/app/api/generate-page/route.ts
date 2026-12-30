@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import type { GenerateRequestBody } from "@openflipbook/config";
 import { readTrail } from "@/lib/lesson";
 import { locationPhrase } from "@/lib/location-phrase";
-import { inlineStoredImage } from "@/lib/r2";
+import { inlineStoredImage, inlineStoredKey } from "@/lib/r2";
 import { resolveEntitiesForPrompt } from "@/lib/world";
 import { getWorldMap, sizeHint } from "@/lib/world-map";
 import { modalAuthHeaders, modalUrl as joinModalUrl } from "@/lib/modal";
@@ -202,13 +202,19 @@ async function resolveWorldContext(parsed: GenerateRequestBody): Promise<WorldCo
   return worldContext;
 }
 
-/** A tap on a page of a book: the planner gets what the reader has read, and the look of the book. */
+/** A tap on a page of a book: the planner gets what the reader has read, and the look of the book.
+ *  The picture of the page goes along, so that the next page shows the same thing. */
 async function attachTrail(parsed: GenerateRequestBody): Promise<boolean> {
   if (parsed.mode !== "tap" || !parsed.current_node_id) return false;
   const book = await readTrail(parsed.current_node_id, parsed.session_id);
   if (!book) return false;
   parsed.trail = book.trail;
   parsed.session_style_anchor ||= book.style;
+  const picture = await inlineStoredKey(book.imageKey);
+  if (picture) {
+    parsed.condition_image_urls = [picture];
+    parsed.condition_roles = ["page"];
+  }
   return true;
 }
 

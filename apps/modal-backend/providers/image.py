@@ -86,6 +86,14 @@ TIER_ENV_KEYS: dict[str, str] = {
 }
 DEFAULT_TIER = "balanced"
 
+# The form of a painter that looks at pictures. Any other painter gets the words alone.
+LOOKING_FORMS: dict[str, str] = {
+    "openai/gpt-image-2.6/flare/text-to-image": "openai/gpt-image-2.6/flare/edit",
+    "google/nano-banana-3": "google/nano-banana-3/edit",
+    "fal-ai/nano-banana-2": "fal-ai/nano-banana-2/edit",
+}
+REFERENCE_SIZE = 768
+
 # Aspect strings → seedream-style image_size enum (fal expects one of these).
 SEEDREAM_SIZE_MAP: dict[str, str] = {
     "16:9": "landscape_16_9",
@@ -332,11 +340,30 @@ def _openai_size(aspect_ratio: str, model: str) -> str:
     return table.get(aspect_ratio, "1024x1024")
 
 
+def small_picture(url: str) -> str:
+    """A page as a reference for a writer or a painter. At this size a writer starts one
+    second earlier, and a painter needs 12 s and $0.034 in place of 17 s and $0.040, with
+    the same result (seven pages, 2026-12-30)."""
+    import io
+
+    from PIL import Image
+
+    if not url.startswith("data:"):
+        return url
+    with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as source:
+        picture = source.convert("RGB")
+    picture.thumbnail((REFERENCE_SIZE, REFERENCE_SIZE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=90)
+    return encode_data_url(out.getvalue())
+
+
 async def _generate_with_slug(
     model: str,
     prompt: str,
     aspect_ratio: str,
-    _reference_urls: list[str] | None,
+    reference_urls: list[str] | None,
+    reference_note: str = "",
 ) -> GeneratedImage:
     """One slug, one attempt (plus its own transient retries). The dispatch
     body of generate_image, extracted so the failover chain can call it per
@@ -365,16 +392,22 @@ async def _generate_with_slug(
     # still accepted (callers thread it through generate_image) but is a no-op
     # here; genuine reference conditioning lives on the edit/continue endpoints
     # in image_edit.py. The prompt TEXT carries style/continuity on this path.
+    # The one exception is the next page of a book: its `reference_note` says what
+    # the pictures are for, and a painter that can look at them gets both.
+    pictures = reference_urls if reference_note and model in LOOKING_FORMS else None
+    if pictures:
+        model, prompt = LOOKING_FORMS[model], reference_note + prompt
     async with span(
         "image.generate",
         model=model,
         prompt_len=len(prompt),
         provider="fal",
-        refs=0,
+        refs=len(pictures or []),
     ) as ctx:
-        result = await _fal_subscribe(
-            model, _args_for(model, prompt, aspect_ratio), require_images=True
-        )
+        args = _args_for(model, prompt, aspect_ratio)
+        if pictures:
+            args["image_urls"] = pictures
+        result = await _fal_subscribe(model, args, require_images=True)
         image_info = _first_image(result)
         jpeg_bytes, mime = await _fetch_image_bytes(image_info)
         ctx["bytes"] = len(jpeg_bytes)
@@ -392,6 +425,7 @@ async def generate_image(
     tier: str | None = None,
     model_override: str | None = None,
     reference_urls: list[str] | None = None,
+    reference_note: str = "",
 ) -> GeneratedImage:
     from _env import env_flag
     from obs import log, span
@@ -423,7 +457,7 @@ async def generate_image(
     # reliable and stay gated behind the flag.
     force_failover = model.startswith(OPENROUTER_IMAGE_PREFIX)
     if not force_failover and not env_flag("PROVIDER_FALLBACK"):
-        return await _generate_with_slug(model, prompt, aspect_ratio, reference_urls)
+        return await _generate_with_slug(model, prompt, aspect_ratio, reference_urls, reference_note)
 
     # Failover: the resolved slug plus its registry chain, with
     # circuit-open slugs skipped (three consecutive failures → cooldown).
@@ -438,7 +472,7 @@ async def generate_image(
     for i, slug in enumerate(usable):
         try:
             generated = await _generate_with_slug(
-                slug, prompt, aspect_ratio, reference_urls
+                slug, prompt, aspect_ratio, reference_urls, reference_note
             )
         except Exception as exc:
             breaker.record_failure(slug)

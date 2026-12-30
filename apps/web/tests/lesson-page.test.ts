@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(),
   verifyOwnerReadonly: vi.fn(),
   inlineStoredImage: vi.fn(),
+  inlineStoredKey: vi.fn(),
   uploadJpeg: vi.fn(),
   decodeDataUrl: vi.fn(),
   getIdempotentResult: vi.fn(),
@@ -57,8 +58,8 @@ beforeEach(() => {
   mocks.decodeDataUrl.mockReturnValue({ bytes: Buffer.from("a"), contentType: "image/jpeg" });
   mocks.uploadJpeg.mockResolvedValue({ key: "image.jpg", url: "https://images.test/image.jpg" });
   const saved: Record<string, object> = {
-    one: { id: "one", session_id: "s1", parent_id: null, page_title: "Steam Engines", lesson },
-    two: { id: "two", session_id: "s1", parent_id: "one", page_title: "Inside the Piston", lesson: inside },
+    one: { id: "one", session_id: "s1", parent_id: null, page_title: "Steam Engines", lesson, image_key: "s1/one.jpg" },
+    two: { id: "two", session_id: "s1", parent_id: "one", page_title: "Inside the Piston", lesson: inside, image_key: "s1/two.jpg" },
     town: { id: "town", session_id: "s1", parent_id: null, page_title: "Harbor Town" },
     alien: { id: "alien", session_id: "s2", parent_id: null, page_title: "Not yours", lesson },
   };
@@ -98,6 +99,17 @@ describe("the order for the next page", () => {
     expect(sent.session_style_anchor).toBe("Ink on cream paper");
     expect(mocks.resolveEntitiesForPrompt).not.toHaveBeenCalled();
     expect((await order({ current_node_id: "two", session_style_anchor: "Pixel art" })).session_style_anchor).toBe("Pixel art");
+  });
+
+  it("carries the picture of the last page, so that the next page shows the same thing", async () => {
+    mocks.inlineStoredKey.mockImplementation(async (key: string) => `data:image/jpeg;base64,${key}`);
+    const sent = await order({ current_node_id: "two" });
+    expect(sent.condition_image_urls).toEqual(["data:image/jpeg;base64,s1/two.jpg"]);
+    expect(sent.condition_roles).toEqual(["page"]);
+    mocks.inlineStoredKey.mockResolvedValue(null);
+    const without = await order({ current_node_id: "two" });
+    expect(without.trail).toHaveLength(2);
+    expect(without).not.toHaveProperty("condition_image_urls");
   });
 
   it("never takes that list from the browser, nor from the page of somebody else", async () => {

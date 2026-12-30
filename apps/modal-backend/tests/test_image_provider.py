@@ -500,6 +500,36 @@ def test_the_painter_of_words_gets_the_order_that_was_tested() -> None:
     assert upright == {"width": 864, "height": 1536}
 
 
+@pytest.mark.parametrize(
+    ("model", "note", "slug"),
+    [
+        ("openai/gpt-image-2.6/flare/text-to-image", "Image 1 is the last page. ", "openai/gpt-image-2.6/flare/edit"),
+        ("google/nano-banana-3", "Image 1 is the last page. ", "google/nano-banana-3/edit"),
+        # Without a note nobody says what the pictures are for: a place is painted from its words, as before.
+        ("google/nano-banana-3", "", "google/nano-banana-3"),
+        # A painter that cannot look at pictures does not hear of them.
+        ("bytedance/seedream/v5/pro/text-to-image", "Image 1 is the last page. ", "bytedance/seedream/v5/pro/text-to-image"),
+    ],
+)
+async def test_a_painter_that_can_look_gets_the_last_page(
+    monkeypatch: pytest.MonkeyPatch, model: str, note: str, slug: str
+) -> None:
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setenv("FAL_KEY", "k")
+    fal = AsyncMock(return_value={"images": [{"url": "https://fal.test/a.jpg"}]})
+    monkeypatch.setattr(image, "_fal_subscribe", fal)
+    monkeypatch.setattr(image, "_fetch_image_bytes", AsyncMock(return_value=(b"jpeg", "image/jpeg")))
+    page = "data:image/jpeg;base64,cGFnZQ=="
+    painted = await image.generate_image("A boiler.", "16:9", None, model, [page], note)
+    assert fal.await_args is not None
+    asked, args = fal.await_args.args
+    looks = slug.endswith("/edit")
+    assert asked == painted.model == slug
+    assert args["prompt"] == ("Image 1 is the last page. A boiler." if looks else "A boiler.")
+    assert args.get("image_urls") == ([page] if looks else None)
+
+
 async def test_generate_image_routes_openrouter_prefix_without_fal_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -627,7 +657,7 @@ async def test_openrouter_image_failure_falls_back_to_fal_by_default(
     )
     seen: list[str] = []
 
-    async def fake_slug(model: str, prompt: str, aspect: str, refs: object) -> image.GeneratedImage:
+    async def fake_slug(model: str, *_: object) -> image.GeneratedImage:
         seen.append(model)
         if model.startswith(image.OPENROUTER_IMAGE_PREFIX):
             raise image._EmptyImageResponse("no image (content='None')")

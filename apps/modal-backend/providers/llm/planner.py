@@ -52,6 +52,8 @@ class PagePlan:
     sources: list[Citation]
     place: bool = False  # a typed place: its picture is the land itself, and `facts` are its landmarks
     lesson: Lesson | None = None
+    same: str = ""  # the opened thing as the last page draws it, from a writer who saw that page
+    view: str = ""  # how the new drawing looks at it
 
 
 PLAN_SCHEMA: dict[str, Any] = {
@@ -75,6 +77,17 @@ LESSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": _LESSON_KEYS,
     "required": ["page_title", "text", "labels", "prompt"],
+}
+NEXT_PAGE_SCHEMA: dict[str, Any] = {  # for a writer who sees the last page
+    "type": "object",
+    "properties": {
+        "tapped": {"type": "string"},
+        **{key: kind for key, kind in _LESSON_KEYS.items() if key != "prompt"},
+        "same": {"type": "string"},
+        "view": {"type": "string"},
+        "prompt": {"type": "string"},
+    },
+    "required": ["tapped", "same", "view", *LESSON_SCHEMA["required"]],
 }
 FIRST_PAGE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -353,6 +366,36 @@ def _already_read(trail: list[dict[str, Any]]) -> str:
     )
 
 
+IN_THE_RING = "the thing in the red ring"  # the query of a tap in the picture
+
+
+def _last_page_seen(query: str, ring: bool) -> str:
+    """What the writer does with the picture of the last page. Three decisions come out of it:
+    which thing was opened, how it looks there, and what the new drawing does differently."""
+    opened = (
+        "The reader tapped the spot in the red ring. The query is the thing under the middle "
+        "of this ring. On a label it is the thing that the label names, and on empty paper "
+        "it is the nearest thing."
+        if ring
+        else f'The query is the thing with the label "{query}".'
+    )
+    return (
+        f"The attached picture is the last page, as the reader sees it. {opened}\n"
+        "Put one more key FIRST in the JSON, before all others. tapped: <=8 words: this "
+        "thing. The whole page is about exactly this thing.\n"
+        "The new page shows the SAME thing, so that the reader knows it again at once: the "
+        "same shape, material, colors and number of parts, joined to the same things. If the "
+        "picture and your knowledge of the usual form differ, the picture wins.\n"
+        "Add two more keys, right before `prompt`:\n"
+        "same: <=40 words: this thing exactly as the last page draws it: its shape, its "
+        "material, its colors, how many there are, and what it is joined to.\n"
+        "view: <=15 words: how the new drawing looks at this thing. It is clearly another "
+        "view than the last page: a small part of it very close, from another side, cut open "
+        "another way, or one moment in slow steps.\n"
+        "In `prompt`, draw this thing with these features in this view."
+    )
+
+
 def _build_plan_user_prompt(
     *,
     query: str,
@@ -363,6 +406,7 @@ def _build_plan_user_prompt(
     parent_query: str | None,
     subject_context: str | None,
     trail: list[dict[str, Any]] | None = None,
+    seen: str = "",
 ) -> str:
     # Web-search benefits hugely from a parent-anchored query. "Memory Bank"
     # alone hits Cursor docs; "Memory Bank SAM 2 video segmentation" lands
@@ -389,7 +433,7 @@ def _build_plan_user_prompt(
                 "of the phrase in unrelated fields."
             )
     if trail:
-        user_parts.append(_already_read(trail))
+        user_parts.append("\n".join(filter(None, (_already_read(trail), seen))))
     user_parts.append(_PLAN_USER_CLOSERS.get(rmode, _DEFAULT_PLAN_USER_CLOSER))
     user = "\n\n".join(user_parts)
     if style_anchor:
@@ -462,9 +506,33 @@ def lesson_picture(plan: PagePlan) -> str:
     )
 
 
+def lesson_reference(plan: PagePlan) -> str:
+    """What the painter does with the picture of the last page. Empty when the writer did not see it."""
+    if not plan.same:
+        return ""
+    return (
+        "Image 1 is the page that the reader comes from. The new picture shows one thing of "
+        f"it: {plan.same} It is the same thing: keep its shape, its material, its colors and "
+        "its parts, drawn by the same hand. But it is a new drawing with another view: "
+        f"{plan.view} Do not repeat the composition of image 1, and take none of its words.\n\n"
+    )
+
+
+def _sentence(value: Any, most: int) -> str:
+    words = " ".join(str(value or "").split())[:most].rstrip(". ")
+    return f"{words}." if words else ""
+
+
+def _with_picture(user: str, picture: str | None) -> Any:
+    if not picture:
+        return user
+    return [{"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": picture}}]
+
+
 async def _ask_planner(
     system: str,
     user: str,
+    picture: str | None,
     schema: dict[str, Any],
     effort: str,
     on_text: Callable[[str], None] | None,
@@ -481,7 +549,7 @@ async def _ask_planner(
             model=text_model,
             messages=[
                 _system_message(system),
-                {"role": "user", "content": user},
+                {"role": "user", "content": _with_picture(user, picture)},
             ],
             schema=schema,
             schema_name="page_plan",
@@ -512,6 +580,8 @@ async def plan_page(
     label_free: bool = False,
     trail: list[dict[str, Any]] | None = None,
     on_words: Callable[[PagePlan], None] | None = None,
+    last_page: str | None = None,
+    ring: bool = False,
 ) -> PagePlan:
     """Produce a page title, image-gen prompt, and factual snippets for the query.
 
@@ -531,6 +601,10 @@ async def plan_page(
     `trail` is what the reader has read on the way to this page, from the saved
     lessons of the pages before it. `on_words` gets the words of a page that
     explains once, before the rest of the plan is written.
+
+    `last_page` is the picture that the reader comes from. The new page then
+    shows the same thing (`PagePlan.same`). With `ring`, a red ring in this
+    picture marks the tapped thing, and `query` does not name it.
     """
     # World Mode reframes the page from a labelled explainer into a PLACE: a
     # scene the reader has stepped into, or a closer cartographic sub-map.
@@ -556,15 +630,17 @@ async def plan_page(
         parent_query=parent_query,
         subject_context=subject_context,
         trail=trail,
+        seen=_last_page_seen(query, ring) if last_page else "",
     )
     explains = rmode in ("explainer", "first_page") and not label_free
-    schema = LESSON_SCHEMA if explains else PLAN_SCHEMA
+    schema = PLAN_SCHEMA if not explains else NEXT_PAGE_SCHEMA if last_page else LESSON_SCHEMA
 
     async def ask(*, online: bool) -> tuple[dict[str, Any], list[Any]]:
         tell = on_words if explains else None
         return await _ask_planner(
             system,
             user,
+            last_page,
             FIRST_PAGE_SCHEMA if rmode == "first_page" else schema,
             # The reader waits for the words, and short words need no long thoughts.
             "low" if explains else "",
@@ -593,6 +669,8 @@ async def plan_page(
         sources=sources,
         place=place,
         lesson=_lesson_from(parsed, style_anchor) if explains and not place else None,
+        same=_sentence(parsed.get("same"), 400) if last_page else "",
+        view=_sentence(parsed.get("view"), 200) if last_page else "",
     )
 
 

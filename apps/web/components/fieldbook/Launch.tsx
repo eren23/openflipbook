@@ -6,7 +6,7 @@ export default function Launch() {
   return (
     <section className={styles.launch} aria-label="Create">
       <div>
-        <h2>What would you like to explore?</h2>
+        <h2>Make your own picture in the studio</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();

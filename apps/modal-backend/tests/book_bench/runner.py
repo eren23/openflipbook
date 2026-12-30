@@ -70,7 +70,12 @@ async def make_book(out: Path, question: dict[str, str], depth: int, model: str 
         if word is None:
             return
         seen.add(word.lower())
-        body = {
+        picture = out / f"{name}.jpg"
+        shown = {} if text_only or not picture.exists() else {
+            "condition_image_urls": ["data:image/jpeg;base64," + base64.b64encode(picture.read_bytes()).decode()],
+            "condition_roles": ["page"],
+        }
+        body = shown | {
             "query": page["ask"], "mode": "tap", "prefetched_subject": word, "trail": trail[-6:],
             "parent_title": page["page_title"], "parent_query": page["ask"], "session_style_anchor": lesson["style"],
         }

@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Archive, ArchiveRestore, ArrowRight, BookOpen, Box, Check, Compass, ImageOff, Map, Pencil, Pin, Plus, Search, Upload, X } from "lucide-react";
 import { creatorArtworkUrl, creatorWorldUrl, type WorldSummary } from "@/lib/creator-types";
+import { getStrings } from "@/lib/i18n";
 import { placeScenesEnabled } from "@/lib/place-scene-enabled";
 import CityStarters from "./CityStarters";
 import { createStudioEnabled } from "@/lib/create-studio-enabled";
 import CreatorNotebook from "./creator-notebook";
+import { ExamplePages } from "./ExamplePages";
 import Launch from "./fieldbook/Launch";
+import { WishBox } from "./PlayPage/WishBox";
 import WorldImporter from "./world-importer";
 import WorldRecovery from "./world-recovery";
 import s from "./creator-workspace.module.css";
@@ -69,6 +72,23 @@ function WorkspaceActionButtons({ onImported }: { onImported: () => void }) {
   );
 }
 
+/** The first thing on the page: ask, or open a finished page. */
+function AskFirst() {
+  const text = getStrings("en").placeholder;
+  return (
+    <section className={s.ask} aria-label="Ask">
+      <form action="/play" className="ask-sheet paper">
+        <h1>What do you want to know?</h1>
+        <WishBox tall name="q" rows={2} required aria-label={text} placeholder={text} />
+        <p className="flex-1 text-sm opacity-70">You get an illustrated page. Tap any part of it to go deeper.</p>
+        <button type="submit" className="rounded-full bg-[var(--color-ink)] text-[var(--color-canvas)]">Go</button>
+      </form>
+      <p className="mb-2 mt-9 text-center text-sm">Or open a finished page</p>
+      <ExamplePages />
+    </section>
+  );
+}
+
 export default function CreatorWorkspace() {
   const [worlds, setWorlds] = useState<WorldSummary[]>([]);
   const [query, setQuery] = useState("");
@@ -107,9 +127,9 @@ export default function CreatorWorkspace() {
 
   return <main className={s.workspace}>
     <header className={s.header}><a href="/" className={s.brand}>openflipbook</a><nav className={s.actions} aria-label="Workspace"><WorldRecovery onRecovered={() => { setQuery(""); setArchived(false); triggerRefresh(); }} /><a href="/gallery" className={s.button}><Compass size={16} />Explore</a><a href="/status" className={s.button}>Status</a></nav></header>
-    {createStudioEnabled() && <Launch />}
+    <AskFirst />
     <section className={s.content} aria-labelledby="worlds-title">
-      <div className={s.title}><h1 id="worlds-title">My Worlds</h1><WorkspaceActionButtons onImported={triggerRefresh} /></div>
+      <div className={s.title}><h2 id="worlds-title">My Worlds</h2><WorkspaceActionButtons onImported={triggerRefresh} /></div>
       <div className={s.filters}><div className={s.tabs} role="tablist" aria-label="World collection">{[false, true].map(value => <button key={String(value)} role="tab" aria-selected={archived === value} onClick={() => setArchived(value)}>{value ? "Archived" : "Active"}</button>)}</div><label className={s.search}><Search size={17} /><input aria-label="Search worlds" placeholder="Search worlds" value={query} onChange={e => setQuery(e.target.value)} maxLength={160} /></label></div>
       <CityStarters worlds={worlds} archived={archived} query={query} />
       <WorkspaceErrorBanner error={error} unconfigured={unconfigured} onRetry={triggerRefresh} />
@@ -118,6 +138,7 @@ export default function CreatorWorkspace() {
       <div className={s.grid}>{worlds.map(world => <WorldCard key={world.id} world={world} onChanged={triggerRefresh} onNotebook={() => setNotebook(world)} />)}</div>
       {cursor && <div className={s.footer}><button className={s.button} disabled={loading} onClick={() => { const ac = new AbortController(); request.current?.abort(); request.current = ac; void load(cursor, ac.signal); }}>{loading ? "Loading..." : "Load more"}</button></div>}
     </section>
+    {createStudioEnabled() && <Launch />}
     {notebook && <CreatorNotebook sessionId={notebook.id} title={notebook.title} onClose={() => setNotebook(null)} />}
   </main>;
 }

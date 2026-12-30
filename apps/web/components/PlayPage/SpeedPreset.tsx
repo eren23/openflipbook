@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { ImageTier } from "@openflipbook/config";
 
 import { EDIT_REGION_ENABLED } from "@/app/play/_lib/play-helpers";
-import { formatCostRange, projectCost } from "@/lib/cost-estimate";
+import { type CostAction, formatCostRange, projectCost } from "@/lib/cost-estimate";
 import {
   type LoopKnobs,
   PRESET_BUNDLES,
@@ -19,11 +19,8 @@ interface Props {
   setImageTier: (t: ImageTier) => void;
   knobs: LoopKnobs;
   setKnobs: (k: LoopKnobs) => void;
-  /** The open page explains: a tap paints the next page, it enters no place. */
-  explains?: boolean | undefined;
-  /** Running backend spend estimate for this session ($); null/absent until
-   * the first final frame lands. */
-  sessionSpend?: number | null | undefined;
+  /** What the reader does next. The price names it. */
+  next: CostAction;
   /** Dev-only explicit model override (NEXT_PUBLIC_DEV_PROVIDERS=1): rides
    * the wire's image_model field per request. null = the tier decides. */
   devModel?: string | null | undefined;
@@ -32,7 +29,16 @@ interface Props {
 
 const DEV_PROVIDERS = process.env.NEXT_PUBLIC_DEV_PROVIDERS === "1";
 
-function CostChip({ tap, edit, fresh, sessionSpend }: { tap: string; edit: string; fresh: string } & Pick<Props, "sessionSpend">) {
+function prices({ imageTier, knobs, next }: Pick<Props, "imageTier" | "knobs" | "next">) {
+  const bundle = { tier: imageTier, ...knobs, editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const) };
+  const price = (action: CostAction) => formatCostRange(projectCost(bundle, action));
+  return { tap: price(next === "page" ? "page" : "tap"), edit: price("edit"), fresh: price("query") };
+}
+
+/** The price of the next step, BEFORE it is spent. `sessionSpend` is the running estimate of the backend:
+ *  null or absent until the first page is there. */
+export function CostChip({ next, sessionSpend, ...how }: Pick<Props, "imageTier" | "knobs" | "next"> & { sessionSpend?: number | null | undefined }) {
+  const { tap, edit, fresh } = prices({ ...how, next });
   const session = typeof sessionSpend === "number" ? `$${sessionSpend.toFixed(2)}` : null;
   return (
     <span
@@ -42,7 +48,7 @@ function CostChip({ tap, edit, fresh, sessionSpend }: { tap: string; edit: strin
         session ? ` Session so far ≈ ${session} (backend estimate).` : ""
       }`}
     >
-      ≈ {tap}/tap
+      ≈ {next === "query" ? `${fresh} for a new page` : `${tap}/tap`}
       {session && <span data-testid="session-spend"> · session ≈ {session}</span>}
     </span>
   );
@@ -54,8 +60,7 @@ interface RegistryModel {
   est_cost: number;
 }
 
-// The 3-stop speed/quality preset + the live cost chip — the projected spend
-// shown BEFORE you spend it. A preset is a shortcut that sets the image tier
+// The 3-stop speed/quality preset. A preset is a shortcut that sets the image tier
 // (the existing toggle stays in sync — it's the same store) plus the loop
 // knobs; the ⚙ popover exposes the knobs directly, and any hand-tuned combo
 // reads as "custom". Presentational; the page owns the state.
@@ -65,8 +70,7 @@ export function SpeedPreset({
   setImageTier,
   knobs,
   setKnobs,
-  explains,
-  sessionSpend,
+  next,
   devModel,
   setDevModel,
 }: Props) {
@@ -88,14 +92,7 @@ export function SpeedPreset({
     };
   }, [open, models]);
   const active = presetFor(imageTier, knobs);
-  const bundle = {
-    tier: imageTier,
-    ...knobs,
-    editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const),
-  };
-  const tap = formatCostRange(projectCost(bundle, explains ? "page" : "tap"));
-  const edit = formatCostRange(projectCost(bundle, "edit"));
-  const fresh = formatCostRange(projectCost(bundle, "query"));
+  const { tap, edit, fresh } = prices({ imageTier, knobs, next });
 
   const applyPreset = (p: Preset) => {
     const b = PRESET_BUNDLES[p];
@@ -163,7 +160,6 @@ export function SpeedPreset({
           ⚙
         </button>
       </div>
-      <CostChip tap={tap} edit={edit} fresh={fresh} sessionSpend={sessionSpend} />
       {open && (
         <div className="absolute left-0 top-full z-20 mt-2 w-60 rounded-xl border border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 shadow-md">
           <div className="mb-2 flex items-center justify-between">

@@ -15,6 +15,14 @@ it("shows title, text and page number, and each word opens the next page", () =>
   expect(onWord).toHaveBeenCalledWith("Piston");
 });
 
+it("says on the first page how to go on", () => {
+  const page = (number: number) => <BookPage title="Steam Engines" lesson={lesson} number={number} hint="Tap anywhere on the image to explore." onWord={vi.fn()}><i /></BookPage>;
+  const { rerender } = render(page(1));
+  expect(screen.getByText("Tap anywhere on the image to explore.")).toBeTruthy();
+  rerender(page(2));
+  expect(screen.queryByText("Tap anywhere on the image to explore.")).toBeNull();
+});
+
 it("has no words to tap while the next page is made", () => {
   render(<BookPage title="Steam Engines" lesson={lesson} number={1} busy onWord={vi.fn()}><i /></BookPage>);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Boiler" }).disabled).toBe(true);

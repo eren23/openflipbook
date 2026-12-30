@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXAMPLES } from "@/lib/examples";
 import CreatorWorkspace from "./creator-workspace";
 vi.mock("./creator-notebook", () => ({ default: ({ title, onClose }: { title: string; onClose: () => void }) => <div role="dialog" aria-label={title}><button onClick={onClose}>Close notebook</button></div> }));
 const world = { id: "s1", title: "Harbor", image_url: "/saved.jpg", node_count: 2, pinned: false, archived: false, last_opened_at: "2026-09-09T00:00:00Z", resume_node_id: "n1" };
@@ -51,6 +52,19 @@ describe("creator workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Load more" })); await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
     fireEvent.change(screen.getByRole("textbox", { name: "Search worlds" }), { target: { value: "unknown" } }); await screen.findByText("No matching worlds"); expect(screen.queryByRole("article")).toBeNull();
   });
+  it("starts with a question and with finished pages, and the worlds come next", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ worlds: [world], next_cursor: null })));
+    render(<CreatorWorkspace />); await screen.findByRole("article");
+    const box = screen.getByRole("textbox", { name: "Ask anything, or describe a place…" });
+    expect([box.closest("form")!.getAttribute("action"), box.getAttribute("name")]).toEqual(["/play", "q"]);
+    const go = vi.spyOn(screen.getByRole<HTMLButtonElement>("button", { name: "Go" }), "click").mockImplementation(() => {});
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(go).toHaveBeenCalledTimes(1);
+    const pages = within(screen.getByRole("list", { name: "Finished pages" })).getAllByRole("link");
+    expect(pages.map(link => link.getAttribute("href"))).toEqual(EXAMPLES.map(page => `/play?example=${page.id}`));
+    expect(pages[0]!.textContent).toBe(EXAMPLES[0]!.question);
+    expect(screen.getAllByRole("heading").map(h => h.textContent).slice(0, 2)).toEqual(["What do you want to know?", "My Worlds"]);
+  });
   it("offers the Create studio only when it is on, and carries an idea to it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ worlds: [world], next_cursor: null })));
     const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
@@ -58,6 +72,8 @@ describe("creator workspace", () => {
     expect(screen.queryByRole("region", { name: "Create" })).toBeNull();
     view.unmount(); vi.stubEnv("NEXT_PUBLIC_CREATE_STUDIO", "1");
     render(<CreatorWorkspace />); await screen.findByRole("article");
+    const studio = screen.getByRole("region", { name: "Create" });
+    expect(screen.getByRole("region", { name: "My Worlds" }).compareDocumentPosition(studio)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const idea = screen.getByRole("textbox", { name: "Describe an idea" });
     fireEvent.change(idea, { target: { value: "  " } }); fireEvent.submit(idea.closest("form")!);
     expect(assign).not.toHaveBeenCalled();

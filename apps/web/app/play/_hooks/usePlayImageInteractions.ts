@@ -976,16 +976,17 @@ function abortBlankTap(
 }
 
 function orderLessonPage(
-  tap: Pick<Parameters<typeof buildLessonTapBody>[0], "page" | "word" | "click" | "annotated" | "hint">,
+  tap: Pick<Parameters<typeof buildLessonTapBody>[0], "page" | "click" | "annotated" | "hint">,
   opts: UsePlayImageInteractionsOptions,
 ): void {
   const { imageTier, loopWire, devModel, outputLocale, styleAnchor } = opts;
   void opts.generate(buildLessonTapBody({ ...tap, imageTier, loopWire, devModel, outputLocale, styleAnchorStyle: styleAnchor?.style ?? null }));
 }
 
-/** The word of this spot, when the look-ahead already knows it. */
+/** The word of this spot, when the look-ahead already knows it. A page of a book has no
+ *  look-ahead: its writer sees the ring on the drawing, and finds the right part more often. */
 function knownTap(isDirectTap: boolean, page: Page, click: NormalizedClick, opts: UsePlayImageInteractionsOptions): PrefetchEntry | undefined {
-  if (!isDirectTap) return undefined;
+  if (!isDirectTap || page.lesson) return undefined;
   const cached = opts.prefetchCacheRef.current.get(opts.bucketKey(page.nodeId, click.x_pct, click.y_pct));
   hudEmit(cached ? "prefetch:hit" : "prefetch:miss", {});
   return cached;
@@ -1022,7 +1023,7 @@ async function dispatchTapGeneration(args: {
   }
 
   if (page.lesson) {
-    orderLessonPage({ page, word: cached?.subject, click, annotated, hint }, opts);
+    orderLessonPage({ page, click, annotated, hint }, opts);
     return;
   }
 
@@ -1209,6 +1210,9 @@ export function usePlayImageInteractions(opts: UsePlayImageInteractionsOptions):
       void handleImageClick(evt, img, cur.page ?? page, currentImage, cur, resolveClickRemote);
     };
 
+    /** A place has its map, and a page of a book has its words. Only other pictures ask. */
+    const hoverAsks = (cur: UsePlayImageInteractionsOptions, shown: Page) => !cur.worldEnabled && !shown.lesson;
+
     const canHoverPrefetch = (cur: UsePlayImageInteractionsOptions) =>
       cur.phase !== "generating" && !cur.editMode && cur.clipStatus === "off";
 
@@ -1228,7 +1232,7 @@ export function usePlayImageInteractions(opts: UsePlayImageInteractionsOptions):
       if (updateEditDragOverlay(cur, evt, rect) || !pointer || !canHoverPrefetch(cur)) {
         return;
       }
-      if (appendStrokePointIfActive(cur, pointer, evt, rect) || cur.worldEnabled) return;
+      if (appendStrokePointIfActive(cur, pointer, evt, rect) || !hoverAsks(cur, activePage)) return;
       if (cur.prefetchTimerRef.current !== null) {
         window.clearTimeout(cur.prefetchTimerRef.current);
       }

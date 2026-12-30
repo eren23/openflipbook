@@ -125,9 +125,10 @@ h3,
   }
 }
 
-/* A page of a book that explains: a sheet of paper on a small pile. It is opaque, so that nothing
- * shines through while it turns. */
-.book-sheet {
+/* A sheet of paper on a small pile: a page of a book that explains, the big box for a question, and a
+ * small finished page. It is opaque, so that nothing shines through while a page turns. */
+.book-sheet,
+.paper {
   --sheet: color-mix(in srgb, white 55%, var(--color-canvas));
   scroll-margin-top: 0.75rem;
   border: 1px solid var(--color-edge);
@@ -138,7 +139,33 @@ h3,
     6px 6px 0 -1px var(--sheet), 6px 6px 0 0 var(--color-edge),
     0 14px 30px -8px rgb(0 0 0 / 0.28);
 }
-:root[data-theme="dark"] .book-sheet { --sheet: color-mix(in srgb, white 6%, var(--color-canvas)); }
+:root[data-theme="dark"] :is(.book-sheet, .paper) { --sheet: color-mix(in srgb, white 6%, var(--color-canvas)); }
+
+/* The first sheet of the book: a big box for a question or a place, on two ruled lines. */
+.ask-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 0.5rem;
+  width: min(100%, 52rem);
+  margin-inline: auto;
+  padding: clamp(1.25rem, 3vw, 2.25rem) clamp(1rem, 4vw, 2.75rem) clamp(1rem, 2vw, 1.5rem);
+}
+.ask-sheet h1 {
+  flex-basis: 100%;
+  text-align: center;
+  text-wrap: balance;
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+}
+.ask-sheet textarea {
+  font-size: clamp(1.125rem, 2vw, 1.375rem);
+  line-height: 2.25rem;
+  background: repeating-linear-gradient(transparent 0 calc(2.25rem - 1px), var(--color-edge) calc(2.25rem - 1px) 2.25rem) local;
+}
+.ask-sheet [type="submit"] { padding: 0.5rem 1.5rem; }
+@media (max-width: 40rem) { .ask-sheet .price { flex-basis: 100%; text-align: right; } }
 
 /* A word that opens the next page. */
 .book-word {
