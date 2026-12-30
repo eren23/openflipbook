@@ -787,6 +787,53 @@ def _world_size_hint(entry: dict[str, Any]) -> str:
     return "; size " + ", ".join(parts) if parts else ""
 
 
+def _aliases_part(raw: Any) -> str:
+    """` (aka: a, b, c)` for the first three names, or ''."""
+    if not isinstance(raw, list):
+        return ""
+    names = [str(a).strip() for a in raw if isinstance(a, str) and a.strip()]
+    return f" (aka: {', '.join(names[:3])})" if names else ""
+
+
+def _state_part(raw: Any) -> str:
+    """`; state=k=v, ...` for the first four plain values, or ''."""
+    if not isinstance(raw, dict):
+        return ""
+    pairs = [
+        f"{k}={v}"
+        for k, v in raw.items()
+        if isinstance(k, str) and isinstance(v, (str, int, float, bool))
+    ][:4]
+    return "; state=" + ", ".join(pairs) if pairs else ""
+
+
+def _world_context_line(entry: Any) -> str | None:
+    """One entity as one line of the continuity clause. None when the entry
+    lacks a name or an appearance."""
+    if not isinstance(entry, dict):
+        return None
+    name = str(entry.get("name", "")).strip()
+    appearance = str(entry.get("appearance", "")).strip()
+    if not name or not appearance:
+        return None
+    kind = str(entry.get("kind", "")).strip().lower() or "entity"
+    line = (
+        f"- [{kind}] {name}{_aliases_part(entry.get('aliases'))}"
+        f" — {appearance[:240]}{_state_part(entry.get('state'))}"
+    )
+    # Carry geometric size so recurring entities keep a consistent relative
+    # scale across pages (a place rendered large once shouldn't come back
+    # tiny). Best-effort; absent → no hint.
+    line += _world_size_hint(entry)
+    # The spatial half of continuity: where the world map pins this entity
+    # ("the north-west of the map"). Without it the model relocates
+    # landmarks to fit the composition — the palace-on-the-riverbank drift.
+    location = str(entry.get("location_hint", "") or "").strip()
+    if location:
+        line += f"; fixed position: {location}"
+    return line
+
+
 def _format_world_context_clause(
     world_context: list[dict[str, Any]] | None,
 ) -> str:
@@ -803,47 +850,11 @@ def _format_world_context_clause(
     """
     if not world_context:
         return ""
-    lines: list[str] = []
-    for entry in world_context[:16]:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name", "")).strip()
-        appearance = str(entry.get("appearance", "")).strip()
-        if not name or not appearance:
-            continue
-        kind = str(entry.get("kind", "")).strip().lower() or "entity"
-        aliases_raw = entry.get("aliases", []) or []
-        aliases = (
-            [str(a).strip() for a in aliases_raw if isinstance(a, str) and a.strip()]
-            if isinstance(aliases_raw, list)
-            else []
-        )
-        state_raw = entry.get("state", {}) or {}
-        state_pairs = ""
-        if isinstance(state_raw, dict) and state_raw:
-            allowed_state = [
-                f"{k}={v}"
-                for k, v in state_raw.items()
-                if isinstance(k, str)
-                and isinstance(v, (str, int, float, bool))
-            ][:4]
-            if allowed_state:
-                state_pairs = "; state=" + ", ".join(allowed_state)
-        line = f"- [{kind}] {name}"
-        if aliases:
-            line += f" (aka: {', '.join(aliases[:3])})"
-        line += f" — {appearance[:240]}{state_pairs}"
-        # Carry geometric size so recurring entities keep a consistent relative
-        # scale across pages (a place rendered large once shouldn't come back
-        # tiny). Best-effort; absent → no hint.
-        line += _world_size_hint(entry)
-        # The spatial half of continuity: where the world map pins this entity
-        # ("the north-west of the map"). Without it the model relocates
-        # landmarks to fit the composition — the palace-on-the-riverbank drift.
-        location = str(entry.get("location_hint", "") or "").strip()
-        if location:
-            line += f"; fixed position: {location}"
-        lines.append(line)
+    lines = [
+        line
+        for entry in world_context[:16]
+        if (line := _world_context_line(entry)) is not None
+    ]
     if not lines:
         return ""
     return (
