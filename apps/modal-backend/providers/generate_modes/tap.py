@@ -1177,14 +1177,10 @@ def _prepare_render_plan(
     )
 
 
-async def _run_strict_tap(
-    body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, hooks: _TapHooks
-) -> _RenderOutcome:
-    from providers.arrival import reference_inputs
-    from providers.place_identity import verify_and_render
-    from providers.render_budget import RenderBudget
-
-    can_verify = (
+def _can_verify(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> bool:
+    """A strict image can be judged only when it has a camera, a saved place
+    reference and an edit source."""
+    return bool(
         (rp.use_continuation or rp.use_enter_edit)
         and ctx.canonical_bytes is not None
         and rp.region_ref is not None
@@ -1193,16 +1189,64 @@ async def _run_strict_tap(
         and not rp.layout_suppressed
         and rp.view_spec is not None
     )
-    if not can_verify:
-        return _RenderOutcome(
-            error_event={"type": "error", "message": "This view cannot be verified. Your world is unchanged."}
-        )
+
+
+def _strict_model(body: GenerateBody, rp: _RenderPlan) -> str | None:
+    """The model of the strict render. None when it cannot take a place reference."""
     model = (
         (body.image_model or model_router.resolve_model("submap_redraw"))
         if rp.use_continuation
         else rp.enter_model_slug
     )
     if not model or not image_edit_provider.supports_identity_reference(model):
+        return None
+    return model
+
+
+def _strict_extras(
+    context_url: str | None, rp: _RenderPlan, model: str, aspect_ratio: str
+) -> dict[str, Any]:
+    """The arguments of the strict edit that not every render has."""
+    extra: dict[str, Any] = {}
+    if context_url:
+        extra["context_ref_url"] = context_url
+    if not rp.use_continuation:
+        extra |= image_edit_provider.page_shape(model, aspect_ratio)
+    return extra
+
+
+def _log_arrival_references(body: GenerateBody, ctx: _TapContext, policy: str) -> None:
+    assert body.place_reference is not None and ctx.canonical_bytes is not None
+    log(
+        "info",
+        "arrival.references",
+        target_geo_id=body.target_geo_id,
+        policy=policy,
+        reference_sha256=hashlib.sha256(ctx.canonical_bytes).hexdigest(),
+        provenance=body.place_reference.provenance,
+        bbox=(
+            ctx.physical_receipt.get("effective_bbox")
+            if ctx.physical_receipt
+            else body.place_reference.bbox.model_dump()
+        ),
+        original_bbox=body.place_reference.bbox.model_dump(),
+        physical_reference=ctx.physical_receipt,
+    )
+
+
+async def _run_strict_tap(
+    body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, hooks: _TapHooks
+) -> _RenderOutcome:
+    from providers.arrival import reference_inputs
+    from providers.place_identity import verify_and_render
+    from providers.render_budget import RenderBudget
+
+    if not _can_verify(body, ctx, rp):
+        return _RenderOutcome(
+            error_event={"type": "error", "message": "This view cannot be verified. Your world is unchanged."}
+        )
+    model = _strict_model(body, rp)
+    if model is None:
         return _RenderOutcome(
             error_event={"type": "error", "message": "The selected model cannot honor a place reference."}
         )
@@ -1221,31 +1265,12 @@ async def _run_strict_tap(
         body.place_reference.visual,
         exterior=ctx.arrival_intent == "exterior",
     )
-    log(
-        "info",
-        "arrival.references",
-        target_geo_id=body.target_geo_id,
-        policy=refs.policy,
-        reference_sha256=hashlib.sha256(ctx.canonical_bytes).hexdigest(),
-        provenance=body.place_reference.provenance,
-        bbox=(
-            ctx.physical_receipt.get("effective_bbox")
-            if ctx.physical_receipt
-            else body.place_reference.bbox.model_dump()
-        ),
-        original_bbox=body.place_reference.bbox.model_dump(),
-        physical_reference=ctx.physical_receipt,
-    )
+    _log_arrival_references(body, ctx, refs.policy)
     strict_prompt = refs.instruction
 
     async def _render(suffix: str, index: int) -> GeneratedImage:
         nonlocal strict_prompt
         strict_prompt = refs.instruction + "\n" + suffix
-        extra: dict[str, Any] = {}
-        if refs.context:
-            extra["context_ref_url"] = refs.context
-        if not rp.use_continuation:
-            extra |= image_edit_provider.page_shape(model, body.aspect_ratio)
         rendered = await image_edit_provider.edit_image(
             refs.source,
             strict_prompt,
@@ -1253,7 +1278,7 @@ async def _run_strict_tap(
             identity_ref_url=refs.identity,
             budget=budget,
             layout_ref_url=rp.enter_layout_ref,
-            **extra,
+            **_strict_extras(refs.context, rp, model, body.aspect_ratio),
         )
         log(
             "info",
