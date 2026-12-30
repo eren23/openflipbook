@@ -48,3 +48,12 @@ it("keeps global error details operator-only on deployed status pages", async ()
   expect(screen.getByText("Private bucket: reachable")).toBeTruthy();
   expect(screen.getByText("Worker heartbeat: fresh")).toBeTruthy();
 });
+
+it("shows a requesty health row only when the backend reports it", async () => {
+  const { unmount } = render(await StatusPage());
+  expect(screen.queryByText(/^requesty:/)).toBeNull();
+  unmount();
+  vi.mocked(fetch).mockResolvedValue(Response.json({ ok: true, uptime_s: 2, providers: { fal: true, openrouter: true, requesty: true } }));
+  render(await StatusPage());
+  expect(screen.getByText(/^requesty:/).textContent).toContain("ok");
+});
