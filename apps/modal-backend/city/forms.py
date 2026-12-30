@@ -7,7 +7,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from city import small, wild
+from city import crafts, small, wild
 from city.materials import rgb
 from city.small import Faces, box, faces, join, ring, turned
 from city.woods import CROWN, FIR, HIGH, PALM, ROUND, SLIM
@@ -133,6 +133,7 @@ FORMS: dict[str, Callable[[float, float, float, tuple], Faces]] = {
     "cone": lambda w, _, h, c: ring(corners(w), 0, h, 0.5, 0, c),
     "dome": lambda w, _, h, c: small.dome(corners(w), 0, h, 0.5, c),
     **wild.FORMS,
+    **crafts.FORMS,
 }
 ROUNDS = ("cylinder", "cone", "dome")
 
@@ -147,13 +148,19 @@ def size(part: dict) -> list[float]:
 
 
 def body(part: dict) -> Faces:
-    """One part, with its foot at height 0. One that hangs above the ground also has a lower side. The wild forms always have it."""
+    """One part, with its foot at height 0. One that hangs above the ground also has a lower side. The wild forms and the fine ones have it where somebody sees it."""
     w, d, h = size(part)
     form = part["form"] if part["form"] in FORMS else "box"
     got = FORMS[form](w, d, h, rgb(part["color"]))
     if form in ROUNDS:
         got = got[0] * (w, 1, d), got[1]
-    if float(part["up"]) > 0.3 and form not in ("arch", "steps", "door", *wild.FORMS):
+    if float(part["up"]) > 0.3 and form not in (
+        "arch",
+        "steps",
+        "door",
+        *wild.FORMS,
+        *crafts.FORMS,
+    ):
         color = rgb(part["color"])
         low = (
             ring(corners(w), 0, 0, 0.5, 0, color)[0] * (w, 1, d)
@@ -173,7 +180,10 @@ def whole(mark: dict) -> Body:
         one = np.add(_turn(q, float(p["turn"] or 0)), (x, max(0.0, float(p["up"])), -y))
         got.append((one, c))
         part.append(np.full(len(q), n))
-        on.append(np.full(len(q), wild.surface(p, mark["parts"])))
+        if p["form"] in crafts.FORMS:
+            on.append(crafts.surface(p, c, rgb(p["color"])))
+        else:
+            on.append(np.full(len(q), wild.surface(p, mark["parts"])))
     q, c = join(*got)
     return Body(_turn(q, float(mark["turn"])), c, np.concatenate(part), np.concatenate(on))
 

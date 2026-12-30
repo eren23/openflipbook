@@ -70,7 +70,8 @@ def skin(thing: dict, place: dict, on: Sequence[str] = ()) -> tuple[str, str, in
         or named(place["house_walls"], SKINS)
         or "stone"
     )
-    tops = named(" ".join(look[0].split()[-4:]), TOPS) if len(look) > 1 else None
+    thatched = "straw" if "thatch" in look[0] else None  # this word needs no "roof" beside it
+    tops = named(" ".join(look[0].split()[-4:]), TOPS) if len(look) > 1 else thatched
     return (
         walls,
         walls if walls == "cloth" else tops or named(place["house_roofs"], TOPS) or "tiles",

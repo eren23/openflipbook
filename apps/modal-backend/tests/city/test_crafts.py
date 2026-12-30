@@ -1,0 +1,161 @@
+"""The finer forms of a landmark: what the words of its plan say, and what a mason or a carpenter always does."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import city
+from city import crafts, forms, kit, wild
+from city.drawn import normals
+from city.planned import Planned, _foot, draft
+
+WALL, ROOF = "#e3d3ae", "#8c3b2e"
+
+
+def part(form: str, size: list, at: tuple = (0, 0), up: float = 0, color: str = WALL) -> dict:
+    return {"form": form, "size": size, "at": list(at), "up": up, "turn": 0, "color": color}
+
+
+def built(look: str, *parts: dict) -> forms.Body:
+    mark = {"look": look, "turn": 0, "parts": list(parts)}
+    return kit.walled(forms.whole({**mark, "parts": crafts.grown(mark)}), mark["parts"])
+
+
+def hidden(q: np.ndarray, y: float, half: float) -> np.ndarray:
+    """From the front, between -half and half: where a body hides the sky at this height. One value for each 5 cm."""
+    x, out = np.arange(-half, half, 0.05), np.zeros(round(40 * half), bool)
+    for f in q:
+        a, b = f, np.roll(f, -1, 0)
+        cut = (a[:, 1] - y) * (b[:, 1] - y) < 0
+        if cut.sum() >= 2:
+            a, b = a[cut], b[cut]
+            at = a[:, 0] + (b[:, 0] - a[:, 0]) * (y - a[:, 1]) / (b[:, 1] - a[:, 1])
+            out |= (x[: len(out)] >= at.min()) & (x[: len(out)] <= at.max())
+    return out
+
+
+def runs(v: np.ndarray) -> int:
+    return int((np.diff(np.concatenate([[0], v.astype(int)])) == 1).sum())
+
+
+@pytest.mark.parametrize("form", ("box", "cylinder"))
+def test_battlements_are_teeth_on_the_edge_of_a_flat_top(form):
+    q = built("a grey tower with battlements", part(form, [10, 10, 20])).q
+    teeth = q[q[..., 1].max(1) > 20.05]
+    far = np.abs(teeth[..., [0, 2]]).max(-1) if form == "box" else np.hypot(*teeth[..., [0, 2]].T).T
+    assert len(teeth) and far.min() > 3.8 and far.max() < 5.05
+    front = teeth[(teeth[..., 2] > 2).all(1)]
+    assert runs(hidden(front, 20.5, 5)) >= 3  # with air between them
+    assert len(built("a grey tower", part(form, [10, 10, 20])).q) < len(q)
+
+
+def test_no_battlements_stand_below_a_roof():
+    tower = part("box", [10, 10, 20])
+    q = built("battlements and a red roof", tower, part("pyramid", [11, 11, 8], up=20)).q
+    body = built("a red roof", tower, part("pyramid", [11, 11, 8], up=20)).q
+    assert len(q) == len(body)
+
+
+def test_broken_battlements_are_a_ring_of_stumps_and_no_needles():
+    """A plan has no form for them, so it takes needles. The painter draws an open ring."""
+    rim = part("cylinder", [14, 14, 3], up=64)
+    body = built(
+        "a wider rim on top with broken battlements", rim, part("needles", [12, 12, 5], up=67)
+    )
+    ring = body.q[body.part == 1]
+    assert np.hypot(ring[..., 0], ring[..., 2]).min() > 4.5
+    tops = [f[..., 1].max() for f in ring if normals(f[None])[0, 1] > 0.9]
+    assert len(tops) > 6 and np.std(tops) > 0.15 and max(tops) < 67 + 5
+
+
+def test_a_market_stall_is_open_and_has_goods():
+    body = built(
+        "six small market stalls heaped with goods, each under its own cloth canopy",
+        part("box", [5, 4, 2.2]),
+        part("pyramid", [6, 5, 2], up=2.2, color=ROOF),
+    )
+    low = body.q[body.part == 0]
+    assert hidden(low, 1.7, 2.5).mean() < 0.15 and hidden(low, 0.5, 2.5).mean() > 0.95
+    goods = (body.part == 0) & (body.on == wild.PLAIN)
+    assert len(np.unique(body.colors[goods], axis=0)) >= 4
+    assert body.q[goods][..., 1].min() > 0.7 and body.q[goods][..., 1].max() < 1.8
+    cloth = body.part == 1
+    assert (body.on[cloth] == wild.PLAIN).all()
+    assert (normals(body.q[cloth])[:, 1] < -0.3).any()  # somebody below it sees cloth
+
+
+def test_a_hut_with_a_door_is_no_stall():
+    body = built(
+        "a hut beside the market",
+        part("box", [5, 4, 2.4]),
+        part("pyramid", [6, 5, 2], up=2.4),
+        part("door", [1.4, 0.4, 2], at=(0, -2.1)),
+    )
+    assert hidden(body.q[body.part == 0], 1.7, 2.5).mean() > 0.95
+
+
+@pytest.mark.parametrize("size", ([32, 0.6, 1.4], [0.6, 32, 1.4]))
+def test_a_fence_has_posts_and_rails(size):
+    body = built("a cattle pen with low wooden rail fences", part("box", size))
+    q = body.q if size[0] > 1 else body.q[..., [2, 1, 0]]
+    share = [hidden(q, y, 16).mean() for y in np.arange(0.05, 1.4, 0.05)]
+    assert min(share) < 0.12 and max(share) > 0.95 and np.mean(share) < 0.6
+    wide, high, deep = np.ptp(q, (0, 1))
+    assert abs(wide - 32) < 0.01 and abs(high - 1.4) < 0.01 and deep < 0.3
+    assert (built("a low garden wall", part("box", size)).on == 0).all()
+
+
+def test_a_roof_reaches_over_its_walls():
+    house, roof = part("box", [22, 18, 12]), part("gable", [22, 18, 8], up=12, color=ROOF)
+    body = built("a playhouse with a red roof", house, roof)
+    top, red = body.q[body.part == 1], np.array(forms.rgb(ROOF), float)
+    assert np.abs(top[..., 2]).max() > 9.3 and np.abs(top[..., 0]).max() > 11.2
+    assert top[..., 1].min() < 11.9 and abs(top[..., 1].max() - 20) < 1e-6
+    out, shade = normals(top), body.colors[body.part == 1] / red
+    is_red = np.ptp(shade, 1) < 0.01
+    ends = np.abs(out[:, 0]) > 0.999
+    assert ends.sum() == 2 and not is_red[ends].any()  # the wall below it goes up to the ridge
+    assert np.allclose(np.abs(top[ends][..., 0]), 11) and is_red[~ends].sum() >= 8
+    assert (out[:, 1] < -0.3).any()  # somebody below the eaves does not look into the roof
+
+
+def test_thatch_is_thicker_than_tiles():
+    parts = part("box", [22, 18, 12]), part("gable", [22, 18, 8], up=12, color=ROOF)
+    tiles, straw = (built(look, *parts) for look in ("a tiled roof", "a thatched roof"))
+    assert straw.q[straw.part == 1][..., 1].min() < tiles.q[tiles.part == 1][..., 1].min() - 0.2
+
+
+def test_a_pointed_roof_as_wide_as_its_tower_gets_eaves():
+    tower, roof = part("box", [16, 26, 23]), part("pyramid", [16, 26, 10], up=23, color=ROOF)
+    top = (body := built("a black roof", tower, roof)).q[body.part == 1]
+    assert np.abs(top[..., 0]).max() > 8.3 and np.abs(top[..., 2]).max() > 13.3
+    assert abs(top[..., 1].max() - 33) < 1e-6 and 22 < top[..., 1].min() < 23
+    wide = part("pyramid", [18, 28, 10], up=23, color=ROOF)
+    assert np.abs(built("a black roof", tower, wide).q[..., 0]).max() == pytest.approx(9)
+
+
+def test_a_row_of_columns_carries_a_triangle():
+    columns = [part("cylinder", [2, 2, 11], at=(x, -11)) for x in (-12, -7, -2, 2, 7, 12)]
+    beam, roof = (
+        part("box", [29, 5, 2], at=(0, -10), up=11),
+        part("gable", [29, 5, 4], (0, -10), 13),
+    )
+    body = built("six columns carry a flat beam and a low red roof", *columns, beam, roof)
+    top = body.q[body.part == 7]
+    ends = np.abs(normals(top)[:, 2]) > 0.999
+    assert ends.sum() == 2 and np.ptp(top[ends][..., 0]) == pytest.approx(29)
+    top = built("a low red roof", beam, roof).q
+    assert np.ptp(top[np.abs(normals(top)[:, 0]) > 0.999][-2:][..., 2]) == pytest.approx(5)
+
+
+def test_finer_forms_move_no_landmark():
+    """A place that is painted already keeps each landmark where the painting has it."""
+    plan = json.loads((Path(city.__file__).parent / "reed-bank.json").read_text())
+    hut, roof = part("box", [6, 5, 2.4]), part("gable", [6, 5, 2], up=2.4, color=ROOF)
+    first = {**plan["landmarks"][0], "look": "a low hut with a thatched roof", "parts": [hut, roof]}
+    mark = Planned(draft({**plan, "landmarks": [first]})).marks[0]
+    plain = _foot(forms.whole({**first, "parts": mark["parts"]}).q)
+    assert np.isclose(mark["foot"].area, plain.area)
+    assert np.ptp(mark["body"].q[..., 0]) > 6.5  # and the walk shows its eaves
