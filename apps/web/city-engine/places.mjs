@@ -565,8 +565,9 @@ export function places(city, land, up = () => 0) {
             M.box(s > 0 ? e : -e - 1.5, s > 0 ? e + 1.5 : -e, -5, y(v) - (old ? 0.2 : 1), v - 1.1, v + 1.1, m, "", "y", [0.5, 1]);
             if (old) continue;
             M.box(s * (e + 0.1) - 0.35, s * (e + 0.1) + 0.35, y(v) - 0.5, y(v) + 1.5, v - 0.35, v + 0.35, m);
-            lamp(M, s * (e + 0.1), y(v) + 1.9, v + 0.4, 1.5);
-            (list.find((q) => q.name === b.name).lamps ??= []).push(M.world(s * (e + 0.1), y(v) + 1.9, v + 0.4));
+            const up = y(v) + 1.5 + 0.19 * 1.5; // its foot is on the stone
+            lamp(M, s * (e + 0.1), up, v, 1.5, false);
+            (list.find((q) => q.name === b.name).lamps ??= []).push(M.world(s * (e + 0.1), up, v));
           }
         if (fine)
           for (const s of [-1, 1])

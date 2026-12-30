@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { land, WATER } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { floors } from "./floors.mjs";
-import { L, mesher, tree } from "./mesh.mjs";
+import { IRON, L, mesher, tree } from "./mesh.mjs";
 import { boat } from "./shapes.mjs";
 
 const square = (r) => [
@@ -181,6 +181,23 @@ test("a bridge has as many arches as painters give to one of its length", () => 
   };
   // measured in nine painted bridges: one arch for 10 to 21 meters, three for 49
   assert.deepEqual([10, 21, 49].map(piers), [0, 0, 2]);
+});
+test("a lantern on a bridge stands on its pillar, and nothing sticks out into the air", () => {
+  const boxes = [],
+    M = new Proxy({}, { get: (_, k) => (...a) => (k === "box" && boxes.push(a), 0) }),
+    line = [
+      [-24, 0],
+      [24, 0],
+    ];
+  for (const e of name(island({ bridges: [{ name: "Bridge", kind: "stone", wide: 6, line }] }), "Bridge")) e.draw(M);
+  const iron = boxes.filter((b) => b[6] === IRON),
+    pillars = boxes.filter((b) => b[2] > -5 && b[6] !== IRON && Math.abs(b[1] - b[0] - 0.7) < 0.01);
+  assert.equal(pillars.length, 4);
+  for (const [u0, u1, , top, v0, v1] of pillars) {
+    const own = iron.filter((b) => b[0] > u0 - 1 && b[1] < u1 + 1 && b[4] > v0 - 1 && b[5] < v1 + 1);
+    assert.ok(own.length && own.every((b) => b[4] > v0 && b[5] < v1), `past the pillar: ${own.map((b) => [b[4] - v0, b[5] - v1])}`);
+    assert.ok(Math.abs(Math.min(...own.map((b) => b[2])) - top) < 0.01, "it touches the stone");
+  }
 });
 const plot = (paved, shore) => (x, z, c) => (c ? -6 * shore(x, z) : -10 * paved(x, z)); // the picture of the ground
 test("a short gap between two houses stays stone, and a small island stays above the water", () => {
