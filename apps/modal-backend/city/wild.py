@@ -5,13 +5,14 @@ from collections.abc import Callable, Sequence
 from itertools import pairwise
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from scipy.spatial import ConvexHull
 
 from city.small import Faces, box, faces, join, turned
 
 POLE = (112, 88, 66)
 # what a part looks like up close (MODEL_F in glsl.mjs). 0: the walls and the roof of its landmark
-LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG, GLASS, FRAME = 1, 2, 3, 4, 5, 6, 7, 8
+LEAVES, STONE, LIGHT, PLAIN, WOOD, TWIG, GLASS, FRAME, METAL = 1, 2, 3, 4, 5, 6, 7, 8, 9
 SURFACE = {"crown": LEAVES, "rock": STONE, "lamp": LIGHT}
 SURFACE |= dict.fromkeys(("door", "trunk", "wheel", "sails"), WOOD)
 
@@ -162,9 +163,9 @@ def wheel(w: float, d: float, h: float, color: tuple) -> Faces:
     return _upright(join(*rims, *spokes, *boards, axle), w, d, h)
 
 
-def _blob(at: Sequence, size: Sequence, color: tuple) -> Faces:
+def _blob(at: Sequence, size: Sequence, color: tuple, n: int = 12, rows: int = 8) -> Faces:
     """A ball at its place: its middle, and its width, height and depth."""
-    q, c = _ball(12, 8, color)
+    q, c = _ball(n, rows, color)
     return q * np.divide(size, 2) + at, c
 
 
@@ -187,37 +188,97 @@ def _tube(line: Sequence, n: int, color: tuple) -> Faces:
     return q, np.tile(np.array(color, float), (len(q), 1))
 
 
-BODY = [
-    *((-1.0, 0.72, 0, 0), (-0.97, 0.72, 0.15, 0.17), (-0.82, 0.71, 0.26, 0.28)),
-    *((-0.5, 0.68, 0.31, 0.31), (-0.1, 0.63, 0.31, 0.32), (0.25, 0.65, 0.3, 0.35)),
-    (0.48, 0.74, 0.27, 0.37),
+# An animal on four legs, once slender like a horse and once heavy like a hippo. Cattle are between the two.
+# Rings from the tail to the muzzle: the place to the front and up, half the width and half the height. The neck begins at ring NECK
+NECK = 7
+BODY = np.array(
+    [
+        [
+            *((-1.0, 0.72, 0, 0), (-0.97, 0.72, 0.15, 0.17), (-0.82, 0.71, 0.26, 0.28)),
+            *((-0.5, 0.68, 0.31, 0.31), (-0.1, 0.63, 0.31, 0.32), (0.25, 0.65, 0.3, 0.35)),
+            *((0.48, 0.74, 0.27, 0.37), (0.66, 0.92, 0.21, 0.29), (0.78, 1.08, 0.18, 0.22)),
+            *((0.92, 1.16, 0.19, 0.19), (1.08, 1.12, 0.16, 0.16), (1.24, 1.05, 0.13, 0.13)),
+            *((1.34, 1.02, 0.1, 0.1), (1.37, 1.01, 0, 0)),
+        ],
+        [
+            *((-1.0, 0.98, 0, 0), (-0.95, 0.98, 0.36, 0.3), (-0.79, 0.97, 0.63, 0.5)),
+            *((-0.45, 0.93, 0.78, 0.63), (0.0, 0.9, 0.8, 0.66), (0.3, 0.91, 0.74, 0.62)),
+            *((0.47, 0.94, 0.63, 0.55), (0.6, 0.97, 0.52, 0.47), (0.74, 0.96, 0.47, 0.41)),
+            *((0.9, 0.86, 0.42, 0.34), (1.04, 0.74, 0.42, 0.29), (1.2, 0.62, 0.5, 0.29)),
+            *((1.3, 0.56, 0.45, 0.22), (1.34, 0.54, 0, 0)),
+        ],
+    ]
+)
+# Half the width of a leg or an ear at each height
+FOOT = [
+    [(0, 0), (0.08, 0), (0.08, 0.07), (0.06, 0.13)],
+    [(0, 0), (0.22, 0), (0.22, 0.09), (0.18, 0.16)],
 ]
-HEAD = [  # with the neck
-    *((0.66, 0.92, 0.21, 0.29), (0.78, 1.08, 0.18, 0.22), (0.92, 1.16, 0.19, 0.19)),
-    *((1.08, 1.12, 0.16, 0.16), (1.24, 1.05, 0.13, 0.13), (1.34, 1.02, 0.1, 0.1)),
-    (1.37, 1.01, 0, 0),
-]
-FOOT = [(0, 0), (0.08, 0), (0.08, 0.07), (0.06, 0.13)]
-FORE = [*FOOT, (0.075, 0.38), (0.12, 0.62), (0.1, 0.78), (0, 0.8)]
-HIND = [*FOOT, (0.075, 0.33), (0.16, 0.56), (0.17, 0.74), (0, 0.86)]
-EAR = [(0, 0), (0.05, 0), (0.055, 0.06), (0.02, 0.13), (0, 0.13)]
+HIND = np.array(
+    [
+        [*FOOT[0], (0.075, 0.33), (0.16, 0.56), (0.17, 0.74), (0, 0.86)],
+        [*FOOT[1], (0.2, 0.33), (0.27, 0.52), (0.28, 0.75), (0, 0.9)],
+    ]
+)
+FORE = np.array(
+    [
+        [*FOOT[0], (0.075, 0.38), (0.12, 0.62), (0.1, 0.78), (0, 0.8)],
+        [*FOOT[1], (0.19, 0.33), (0.23, 0.52), (0.22, 0.75), (0, 0.9)],
+    ]
+)
+EAR = np.array(
+    [
+        [(0, 0), (0.05, 0), (0.055, 0.06), (0.02, 0.13), (0, 0.13)],
+        [(0, 0), (0.07, 0), (0.1, 0.08), (0.07, 0.16), (0, 0.18)],
+    ]
+)
+# An ear, an eye and a nostril on the skin of the head: the place to the front, the angle from the top, and the size
+FACE = np.array(
+    [
+        [(0.87, 40, 0), (1.0, 66, 0.06), (1.3, 35, 0.035)],
+        [(0.62, 40, 0), (0.8, 50, 0.14), (1.24, 38, 0.1)],
+    ]
+)
+TAIL = np.array([[(0, 0.24, -1.1), (0, 0.84, -0.94)], [(0, 0.66, -1.06), (0, 1.15, -0.96)]])
+
+
+def _skin(line: np.ndarray, z: float, turn: float) -> tuple:
+    """A place on the outside of a body (_tube)."""
+    way = np.gradient(line[:, :2], axis=0)
+    way /= np.linalg.norm(way, axis=1)[:, None]
+    y, wide, high, front, up = (np.interp(z, line[:, 0], v) for v in (*line[:, 1:].T, *way.T))
+    out = high * math.cos(math.radians(turn))
+    return wide * math.sin(math.radians(turn)), y + out * front, z - out * up
 
 
 def beast(w: float, d: float, h: float, color: tuple) -> Faces:
-    """An animal on four legs. A fat one has round legs too, and a heavy head on a short neck."""
-    fat = math.sqrt((w / 0.62) / (d / 2.5))
-    wide, high = fat**-0.7, fat**0.5
-    out = [_tube([*BODY, *((z, y, a * wide, b * high) for z, y, a, b in HEAD)], 12, color)]
-    for x in (-0.19, 0.19):
-        for line, at, bend in (
-            (HIND, (x, 0, -0.68), (0, -0.09, 0.03)),
-            (FORE, (x, 0, 0.4), (0, 0.03, 0)),
-            (EAR, (0.6 * x * wide, 1.14 + 0.14 * high, 0.87), (0, 0, 0)),
+    """An animal on four legs. One as wide as high is a hippo: it has short legs, and carries a big head low. A higher one is an ox, a lion or a horse."""
+    heavy = float(np.clip(4 * w / h - 3, 0, 1))
+    body, hind, fore, ear, face, tail = (
+        one + (other - one) * heavy for one, other in (BODY, HIND, FORE, EAR, FACE, TAIL)
+    )
+    fat = math.sqrt(w / d * np.ptp(body[:, 0]) / (2 * body[:, 2].max()))
+    body[NECK:, 2:] *= fat**-0.7, fat**0.5  # a head, also when its size makes the body wide
+    line = PchipInterpolator(range(len(body)), body)(np.linspace(0, len(body) - 1, 27))
+    line[[0, -1], 2:] = 0  # closed at both ends
+    out = [_tube(line, 14, color), _limb(*tail, 0.055, 0.03, color)]
+    (z, turn, _), *dots = face
+    for side in (-1, 1):
+        for rows, at, bend in (
+            (hind, (0.19 + 0.23 * heavy, 0, -0.68 + 0.06 * heavy), (0, -0.09, 0.03)),
+            (fore, (0.19 + 0.23 * heavy, 0, 0.4 - 0.04 * heavy), (0, 0.03, 0)),
+            (ear, _skin(line, z, turn) - np.array((0, 0.02, 0)), (0, 0, 0)),
         ):
-            q, c = _turned(line, 8, color)
+            q, c = _turned(rows, 10, color)
             way = np.interp(q[..., 1], (0, 0.33, 0.6), bend)
-            out.append((np.stack([q[..., 0] / fat, q[..., 1], q[..., 2] * fat + way], -1) + at, c))
-    out.append(_limb((0, 0.24, -1.1), (0, 0.84, -0.94), 0.055, 0.03, color))  # the tail
+            leg = np.stack(
+                [q[..., 0] / fat, q[..., 1], q[..., 2] * fat + way], -1
+            )  # it stays round
+            out.append((leg + np.multiply(at, (side, 1, 1)), c))
+        for front, angle, big in dots:
+            at = np.multiply(_skin(line, front, angle), (side, 1, 1))
+            size = big / fat, big, big * fat
+            out.append(_blob(at, size, tuple(0.15 * v for v in color), 8, 4))
     return _filled(join(*out), w, d, h)
 
 
@@ -281,4 +342,6 @@ def surface(part: dict, parts: list[dict]) -> int:
         return WOOD
     if part["form"] == "box" and {p["form"] for p in parts} == {"box", "rock"}:
         return STONE  # an altar among standing stones is no masonry
+    if part.get("metal"):
+        return METAL
     return SURFACE.get(part["form"], PLAIN if part["form"] in FORMS else 0)

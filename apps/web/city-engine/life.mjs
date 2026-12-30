@@ -1037,7 +1037,7 @@ export function life(city, homes, { hit = () => false, table = {}, share = 2 } =
     });
   }
   const carried = (p, s) =>
-    s.act === "sleep"
+    s.act === "sleep" && !s.on
       ? gear(["quilt", ...(p.look ?? dress(p)).gear.filter((k) => k === "beard" || k === "bun")])
       : gear([
           ...(p.look ?? dress(p)).gear,

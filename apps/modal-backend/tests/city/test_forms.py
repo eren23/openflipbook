@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.spatial import ConvexHull
 
-from city import drawn, forms, layout, wild
+from city import crafts, drawn, forms, layout, wild
 from city.fit import Camera
 
 ALL = [*layout.FORMS, *layout.WILD, *layout.FLAT]
@@ -59,16 +59,55 @@ def test_a_statue_of_an_animal_has_legs_and_looks_to_the_front():
     assert seen[-8:, 100:].any() and not seen[-8:, :100].any()  # the head is the highest part
 
 
-@pytest.mark.parametrize("size", [[4, 5.5, 4], [1.7, 6, 5.4]])
-def test_an_animal_has_round_legs_and_a_head_on_a_neck(size):
-    """Its size makes it a hippo or a horse. When a fat one was only a wide horse, its legs were boards and its head was a plate."""
+def ahead(size: list) -> np.ndarray:
+    """The corners of the front tenth of an animal: its muzzle. As shares of its size."""
     q, _ = forms.body(one("beast", size=size))
     w, d, h = size
-    foot = q[(q[..., 1] < 0.25 * h).all(1) & (q[..., 0] > 0).all(1) & (q[..., 2] > 0).all(1)]
+    return q[(q[..., 2] > 0.4 * d).all(1)].reshape(-1, 3) / (w, h, d)
+
+
+@pytest.mark.parametrize("size", [[4, 5.5, 4], [2, 4, 2.4], [1.7, 6, 5.4]])
+def test_an_animal_has_round_legs(size):
+    """When a fat one was only a wide horse, its legs were boards."""
+    q, _ = forms.body(one("beast", size=size))
+    _, _, h = size
+    foot = q[(q[..., 1] < 0.12 * h).all(1) & (q[..., 0] > 0).all(1) & (q[..., 2] > 0).all(1)]
     wide, _, deep = np.ptp(foot.reshape(-1, 3), 0)
     assert 0.6 < wide / deep < 1.6
-    head = q[(q[..., 2] > 0.38 * d).all(1)].reshape(-1, 3)
-    assert np.ptp(head[:, 0]) < 0.6 * w and head[:, 1].min() > 0.45 * h
+
+
+def test_a_heavy_animal_has_a_big_low_head_and_a_slender_one_holds_it_high():
+    """Its size makes it a hippo or a horse. Statues of hippos looked like bears: a small head stood above a fat body."""
+    hippo, horse = ahead([4, 5.5, 4]), ahead([1.7, 6, 5.4])
+    assert np.ptp(hippo[:, 0]) > 0.45 and hippo[:, 1].max() < 0.75
+    assert np.ptp(horse[:, 0]) < 0.6 and horse[:, 1].min() > 0.6
+
+
+@pytest.mark.parametrize("size", [[4, 5.5, 4], [1.7, 6, 5.4]])
+def test_an_animal_has_two_eyes(size):
+    q, c = forms.body(one("beast", size=size))
+    eyes = q[c.sum(1) < 0.5 * np.median(c.sum(1))].mean(1) / (size[0], size[2], size[1])
+    left, right = (eyes[eyes[:, 0] * s > 0].mean(0) for s in (-1, 1))
+    assert np.allclose(left, right * (-1, 1, 1), atol=0.01)
+    assert left[1] > 0.5 and left[2] > 0.2
+
+
+def test_statues_of_brass_shine_and_the_stone_below_them_does_not():
+    """The words of a plan name the metal, and the color of a part says which part it is."""
+    lion = dict(form="beast", at=[0, 0], size=[2, 4, 3], up=2.0, turn=0.0)
+    parts = [
+        dict(form="box", at=[0, 0], size=[3, 5, 2], up=0.0, turn=0.0, color="#8f877a"),
+        dict(lion, color="#d0a03c"),
+        dict(lion, color="#a8a49a", at=[6, 0]),
+    ]
+
+    def looks(words: str) -> list:
+        mark = dict(look=words, parts=parts, turn=0.0)
+        body = forms.whole(dict(mark, parts=crafts.grown(mark)))
+        return [set(body.on[body.part == n]) for n in range(3)]
+
+    assert looks("A gleaming brass lion and a stone lion") == [{0}, {wild.METAL}, {wild.PLAIN}]
+    assert looks("Two painted lions") == [{0}, {wild.PLAIN}, {wild.PLAIN}]
 
 
 def test_a_statue_of_a_person_has_a_head_on_shoulders():

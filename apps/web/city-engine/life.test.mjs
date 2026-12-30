@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { chamber, global, house, inside, land, near, plotter } from "./rules.mjs";
 import { ACTS, HOUR, JOBS, life, past } from "./life.mjs";
-import { GEAR } from "./figures.mjs";
+import { GEAR, gear } from "./figures.mjs";
 import { MOVES } from "./body.mjs";
 
 test("each act, job and thing names only movements and things that exist", () => {
@@ -61,6 +61,18 @@ test("people in a hot, dry land wear long robes and a cloth on the head", () => 
   assert.ok(share({ ...city.scene, dry: 1 }, ["skirt"]) > 0.8 && share({ ...city.scene, dry: 1 }, ["hood", "scarf"]) > 0.95);
   assert.equal(share({ ...city.scene, dry: 1 }, ["brim", "cap", "vane"]), 0);
   assert.ok(share({ ...city.scene, dry: 0 }, ["brim", "cap"]) > 0.1);
+});
+test("the blanket stays in the bed: nobody walks home in it", () => {
+  const A = start(),
+    quilt = String(gear(["quilt"])),
+    seen = { true: new Set(), false: new Set() };
+  for (const p of A.people)
+    for (let T = 19; T < 25; T += 0.05) {
+      const s = A.state(p, T % 24);
+      if (s.act === "sleep") seen[s.on].add(String(A.carried(p, s)) === quilt);
+    }
+  assert.ok(seen.true.size && !seen.true.has(true), "on the way");
+  assert.ok(seen.false.has(true), "in bed");
 });
 const withHall = (kind) => {
   // the town with a hall, and the place in front of it

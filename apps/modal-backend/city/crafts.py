@@ -11,12 +11,14 @@ from itertools import pairwise
 import numpy as np
 
 from city import wild
+from city.materials import rgb
 from city.small import Faces, box, faces, join, ring, turned
 
 STALL = re.compile(r"\b(stalls?|booths?|market|bazaar)\b")
 FENCE = re.compile(r"\b(fences?|fenced|railings?|paddock|corral)\b")
 TEETH = re.compile(r"battlement|crenel|merlon")
 THATCH = re.compile(r"thatch|straw|reed")
+METAL = re.compile(r"\b(brass|bronze|copper|gold|golden|gilded|gilt)\b")
 LOW = 2.8  # meters: under such a low roof nobody lives
 FLUSH = 0.6  # meters: a roof that is hardly wider than its walls has no eaves in the plan
 SMALL = ("flag", "figure", "lamp", "beast", "door")  # these stand on a flat top and leave it flat
@@ -289,8 +291,16 @@ def _roofed(p: dict, parts: list[dict], look: str) -> dict | None:
     return {"form": "thatch" if THATCH.search(look) else "eaves"}
 
 
+def _cast(p: dict, _: list[dict], look: str) -> dict | None:
+    """A statue or a ball of metal. The words name the metal, and a stone lion beside a golden one is gray."""
+    if p["form"] not in ("ball", "beast", "figure") or not METAL.search(look):
+        return None
+    red, green, blue = rgb(p["color"])
+    return {"metal": True} if red > green > 1.4 * blue else None
+
+
 def grown(mark: dict) -> list[dict]:
     """The parts of a landmark as they are built. Each one keeps its number."""
     parts, look = mark["parts"], mark["look"].lower()
-    rules = _market, _railed, _armed, _roofed
+    rules = _market, _railed, _armed, _roofed, _cast
     return [{**p, **next((q for r in rules if (q := r(p, parts, look))), {})} for p in parts]
