@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { facing, flight, hide, inPicture, lookout, meant, meets, SIGHTS, spread } from "./landing.mjs";
+import { blocked, facing, flight, hide, inPicture, lookout, meant, meets, SIGHTS, spread } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -126,6 +126,15 @@ test("a landmark hides its own far side, and in its yard or right at its wall it
     };
   assert.ok(Math.abs(see(60).seen - 0.25) < 0.08, "of its four walls you see one: " + see(60).seen);
   assert.ok(see(60).size < 0.9 && see(26).size > 1.5 && see(0).size > 4, [60, 26, 0].map((z) => see(z).size).join(" "));
+});
+test("a wall right beside you takes the edge of your picture", () => {
+  const house = { x: 5.07, z: -5.04, a: 0.11, w: 4.045, d: 4.495, top: 8.5 }, // its front corner is one step to your right
+    part = (thing) => blocked([{ ...house, ...thing }], [0, 1.7, 0], -0.6, 0.35, 0.5);
+  assert.ok(part() > 0.08 && part() < 0.2, "the edge: " + part());
+  assert.ok(part({ x: 0, z: -7 }) > 0.5, "right before you it is most of what you see: " + part({ x: 0, z: -7 }));
+  assert.ok(part({ x: 0, z: -7, top: 2 }) < 0.2, "over a low wall you see the rest: " + part({ x: 0, z: -7, top: 2 }));
+  assert.equal(part({ x: 20 }), 0, "a house across the street stands where it should");
+  assert.equal(blocked([], [0, 1.7, 0], 0, 0.35, 0.5), 0);
 });
 test("in the open you look away from the painter, and past the next tree", () => {
   assert.equal(lookout(flat, 0, 0), 0);

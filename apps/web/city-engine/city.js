@@ -33,7 +33,7 @@ import { clock, descent, light, SKIES, turned, weather } from "./day.mjs";
 import { artUniforms, artwork } from "./art.js";
 import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
-import { across, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
+import { across, blocked, facing, flight, hide, inPicture, lookout, meant, meets, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { along, detour, straight } from "./way.mjs";
 import { trail } from "./trail.js";
 import { apart, fit, groups, margin, points, usual } from "./tune.mjs";
@@ -1228,7 +1228,7 @@ function sights(m, x, z) {
     }
   }
   for (const b of bodies) hide(rays, b.points, [x, eye, z], yaw);
-  return { eye, yaw, below, rays };
+  return { eye, yaw, below, rays, near: [...near] };
 }
 const UP = 0.35,
   half = () => (me.fov * 0.92 * Math.PI) / 360; // how far you look up at most, and how much you see above the middle
@@ -1249,17 +1249,17 @@ function front(m) {
       const x = cx + Math.sin(a) * d,
         z = cz + Math.cos(a) * d;
       if (land.outside(x, z) > -6 || !stands(x, z)) continue;
-      const { eye, yaw, below, rays } = sights(m, x, z),
-        close = rays.filter((l) => l.some(([d, top]) => d < 8 && top > 0)).length / SIGHTS; // walls right before your eyes
-      places.push({ x, z, a, close, below, ...inPicture(m.points, [x, eye, z], yaw, tilt(m, x, z), half(), rays, doors) });
+      const { eye, yaw, below, rays, near } = sights(m, x, z),
+        look = [[x, eye, z], yaw, tilt(m, x, z), half()];
+      places.push({ x, z, a, below, wall: blocked(near, ...look), ...inPicture(m.points, ...look, rays, doors) });
     }
   const [most, low] = ["seen", "foot"].map((k) => Math.max(0.01, ...places.map((p) => p[k]))), // no side shows all of a building, so the best one counts as all
-    cost = ({ a, close, below, seen, foot, size }) =>
+    cost = ({ a, wall, below, seen, foot, size }) =>
       (1 - seen / most) * 100 +
       (doors || below ? Math.max(0, 0.75 - foot / low) * 40 : 0) /* you want to see its door, and the top of its hill */ +
       Math.max(0, 0.6 - size) * 120 +
       Math.max(0, size - 0.85) * 200 +
-      close * 50 +
+      wall * 200 +
       Math.abs(a) * 26,
     { x, z } = places.sort((p, q) => cost(p) - cost(q))[0] ?? { x: cx, z: cz + m.r };
   return [x, z, Math.atan2(cx - x, z - cz), tilt(m, x, z)];

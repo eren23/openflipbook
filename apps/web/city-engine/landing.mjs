@@ -72,6 +72,26 @@ export function meets(s, x, z, dx, dz) {
   return from <= to ? from : Infinity;
 }
 
+// The share of your picture that walls right before your eyes take. Lines of sight end before the edge of the picture, and a wall beside you fills just that edge.
+// up: how much you see above the middle of the picture
+const EDGE = 0.82, // from the middle of the picture to its edge, in radians
+  NEAR = 8; // metres
+export function blocked(walls, [x, y, z], yaw, pitch, up) {
+  const all = walls.filter((s) => Math.hypot(s.x - x, s.z - z) < NEAR + (s.r ? (s.crown ?? s.r) : Math.hypot(s.w, s.d)));
+  let hit = 0;
+  for (let i = 0; i < 16; i++)
+    for (let j = 0; j < 9; j++) {
+      const right = ((2 * i + 1) / 16 - 1) * Math.tan(EDGE),
+        high = ((2 * j + 1) / 9 - 1) * Math.tan(up),
+        on = Math.cos(pitch) - high * Math.sin(pitch),
+        steep = (Math.sin(pitch) + high * Math.cos(pitch)) / Math.hypot(on, right),
+        a = yaw + Math.atan2(right, on),
+        wall = (s, d = meets(s, x, z, Math.sin(a), -Math.cos(a))) => d < NEAR && y + d * steep < s.top;
+      if (all.some((s) => wall(s))) hit++;
+    }
+  return hit / 144;
+}
+
 // The line of sight that a point is on, counted from the left edge of your picture. Beyond both edges there is none
 export const SIGHTS = 24;
 export const SIDE = 0.7; // from the middle of the picture almost to its edge, in radians
