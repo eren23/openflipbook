@@ -35,6 +35,15 @@ class Model(NamedTuple):
     half: float  # meters of its one unit
 
 
+class Before(NamedTuple):
+    """What the plan has of a landmark whose walk has finer forms (crafts.py). The painter saw the plan."""
+
+    shown: np.ndarray  # the finer part that each pixel of the drawing shows, else -1
+    fine: np.ndarray  # the faces of these parts in the walk
+    new: np.ndarray  # those with a color that the plan does not have there: goods, a lower side
+    even: np.ndarray  # those of cloth or wood, and those that look another way than in the plan
+
+
 def surfaces(q: np.ndarray, part: np.ndarray) -> np.ndarray:
     """A number for each face. Faces of one part that meet in a flat angle are one surface."""
     out, edges = normals(q), {}
@@ -267,10 +276,24 @@ def usual(sheet: Sheet, which: np.ndarray, tex: np.ndarray, part: np.ndarray) ->
     return out.clip(0, 255).astype(np.uint8)
 
 
+def _showed(s: np.ndarray, ok: np.ndarray, part: np.ndarray, shown: np.ndarray) -> np.ndarray:
+    """Which of these good places show this part also in the plan."""
+    i, j = ((s[ok][:, k] * K).astype(int) for k in (1, 0))
+    out = ok.copy()
+    out[ok] = shown[i, j] == part[ok]
+    return out
+
+
 def dress(
-    cam: Any, q: np.ndarray, colors: np.ndarray, body: Body, face: np.ndarray, art: np.ndarray
+    cam: Any,
+    q: np.ndarray,
+    colors: np.ndarray,
+    body: Body,
+    face: np.ndarray,
+    art: np.ndarray,
+    was: Before | None = None,
 ) -> Model:
-    """One body at its place. face: which of its faces each pixel of the drawing shows, else -1."""
+    """One body at its place. face: which of its faces each pixel of the drawing shows, else -1. What is finer than the plan lies before something else in the painting."""
     sheet, of = Sheet(q), surfaces(q, body.part)
     shown, narrow = np.where(face >= 0, of[face], -1), of[:0]
     y, x = (np.flatnonzero((shown >= 0).any(k)) for k in (1, 0))
@@ -281,6 +304,12 @@ def dress(
     p, which = sheet.places()
     s, ok = seen(cam, p, sheet.out[which], of[which], shown)
     ok &= which >= 0
+    even = np.isin(of, narrow)
+    if was:
+        shown = np.full_like(was.shown, -1)
+        shown[box] = inner(was.shown[box])[0]
+        ok &= ~was.new[which] & (~was.fine[which] | _showed(s, ok, body.part[which], shown))
+        even |= was.even
     to = (cam.at - q.mean((0, 1))) * (1, 0, 1)
     paint = Paint(sheet, colors, body.part, to / np.linalg.norm(to))
     k = art.shape[1] / cam.w
@@ -292,7 +321,7 @@ def dress(
         tree = np.unique(body.part[np.isin(body.on, (wild.LEAVES, wild.WOOD))]).tolist()
         beside = cv2.resize(art, face.shape[::-1], interpolation=cv2.INTER_AREA)[box][face[box] < 0]
         paint.known &= ~strays(paint.tex, np.where(ok, body.part[which], -1), tree, beside)
-    paint.even(which, np.isin(of, narrow))
+    paint.even(which, even)
     paint.fill()
     high = paint.tex.max(-1, keepdims=True)
     # Too bright for a picture: the whole color goes down, and not one channel of it.
@@ -337,14 +366,51 @@ def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.
     return Model(slim.write(mesh, picture), middle, half)
 
 
+def _changed(a: Body, b: Body) -> np.ndarray:
+    """The parts of the plan that got a finer form in the walk."""
+    parts = range(a.part.max() + 1)
+    fine = [not np.array_equal(a.q[a.part == n], b.q[b.part == n]) for n in parts]
+    return np.flatnonzero(fine)
+
+
+def _before(a: Body, b: Body, fine: np.ndarray, shown: np.ndarray) -> Before:
+    """a: a body of the plan, b: the same one in the walk. shown: the part of a that each pixel shows."""
+    same = b.part[:, None] == a.part
+    color = (same & (b.colors[:, None] == a.colors).all(-1)).any(1)
+    way = (same & (normals(b.q) @ normals(a.q).T > 0.95)).any(1)
+    mine = np.isin(b.part, fine)
+    even = mine & ((b.on > 0) | ~way)
+    return Before(np.where(np.isin(shown, fine), shown, -1), mine, mine & ~color, even)
+
+
+def before(place: Any, cam: Any) -> list[Before | None]:
+    """For each landmark what the plan has of it. None: the walk has the same forms."""
+    things, out, first = list(place.things), [], 0
+    fine = [_changed(m["plain"], m["body"]) for m in place.marks]
+    if not any(map(len, fine)):
+        return [None] * len(fine)
+    for i, m in enumerate(place.marks):
+        at = m["at"][0], m["up"], m["at"][1]
+        things[i] = things[i]._replace(q=np.add(m["plain"].q, at), colors=m["plain"].colors)
+    q, colors, n = pictures.faces(things)
+    face = draw(cam, place.ground, q, colors).face
+    for i, m in enumerate(place.marks):
+        mine = (face >= 0) & (n[face] == i)
+        shown = np.where(mine, m["plain"].part[(face - first) * mine], -1)
+        out.append(_before(m["plain"], m["body"], fine[i], shown) if len(fine[i]) else None)
+        first += len(m["plain"].part)
+    return out
+
+
 def models(place: Any, painting: Image.Image) -> list[Model]:
     """One model for each landmark of the place. They are the first of its things."""
     q, colors, n = pictures.faces(place.things)
-    face = draw(pictures.larger(place.cam, K), place.ground, q, colors).face
+    big = pictures.larger(place.cam, K)
+    face, plan = draw(big, place.ground, q, colors).face, before(place, big)
     art = np.asarray(painting.convert("RGB")).astype(np.float32)
     out = []
     for i, mark in enumerate(place.marks):
         mine = np.flatnonzero(n == i)
         own = np.where((face >= mine[0]) & (face <= mine[-1]), face - mine[0], -1)
-        out.append(dress(place.cam, q[mine], colors[mine], mark["body"], own, art))
+        out.append(dress(place.cam, q[mine], colors[mine], mark["body"], own, art, plan[i]))
     return out

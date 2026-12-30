@@ -19,7 +19,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import nearest_points
 
-from city import blocks, entrances, forms, kit, pictures, small, woods
+from city import blocks, crafts, entrances, forms, kit, pictures, small, woods
 from city.areas import AREAS
 from city.drawn import Ground
 from city.fit import Camera
@@ -310,7 +310,8 @@ class Planned:
                     "name": m["name"],
                     "look": m["look"],
                     "parts": m["parts"],
-                    "body": body,
+                    "plain": body,  # as the plan has it: its place and its ground come from here
+                    "body": kit.walled(forms.whole({**m, "parts": crafts.grown(m)}), m["parts"]),
                     "at": at,
                     "foot": affinity.translate(foot, *at),
                     "high": float(body.q[..., 1].max()),
