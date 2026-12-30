@@ -1010,22 +1010,15 @@ def _finish_enter_instruction(
     return text
 
 
-def _prepare_render_plan(
+def _steer_prompt(
     body: GenerateBody,
     ctx: _TapContext,
-    plan: llm.PagePlan,
     composed_prompt: str,
-    detailed_map: bool,
+    view_spec: ViewSpecDict | None,
     hooks: _TapHooks,
-) -> _RenderPlan:
-    from providers.prompt_library import camera as camera_lib
-
-    region_ref = _pick_region_ref(body, ctx.canonical_bytes)
-    image_op = model_router.select_operation(ctx.render_mode, region_ref is not None)
-    use_continuation = image_op == "zoom_continue"
-    submap_redraw = use_continuation and ctx.render_mode == "place_submap"
-    view_spec = _resolve_view_spec(body, ctx, region_ref is not None, image_op, hooks)
-
+) -> tuple[str, str, bool]:
+    """Add the layout and camera text to the prompt.
+    Returns (prompt, layout_clause, layout_suppressed)."""
     layout_suppressed = hooks.layout_mismatch(body, view_spec)
     if layout_suppressed:
         log("warn", "view.layout_register_mismatch", projection=view_spec.get("projection") if view_spec else None)
@@ -1036,31 +1029,85 @@ def _prepare_render_plan(
     camera_text = "" if ctx.render_mode == "place_scene" else hooks.camera_clause(body, view_spec)
     if camera_text:
         composed_prompt += "\n\n" + camera_text
+    return composed_prompt, layout_clause, layout_suppressed
 
-    enter_source = region_ref or body.image
-    use_enter_edit = image_op == "enter_scene" and enter_source is not None
-    zoom_register = "view" if ctx.render_mode == "place_closeup" else "map"
-    zoom_instruction = image_edit_provider.build_zoom_instruction(
+
+def _zoom_instruction(
+    body: GenerateBody,
+    ctx: _TapContext,
+    plan: llm.PagePlan,
+    layout_clause: str,
+    view: ViewSpecDict | None,
+    *,
+    register: str,
+    redraw: bool,
+) -> str:
+    from providers.prompt_library import camera as camera_lib
+
+    return image_edit_provider.build_zoom_instruction(
         plan.page_title,
         plan.facts,
         layout_clause,
         style_anchor=ctx.style_anchor,
-        view=view_spec if use_continuation else None,
+        view=view,
         family=camera_lib.model_family(body.image_model or model_router.resolve_model("zoom_continue")),
         label_free=body.suppress_map_labels,
-        register=zoom_register,
+        register=register,
         faithful=bool(body.scene_view and body.scene_view.closeup),
+        redraw=redraw,
+    )
+
+
+def _enter_models(
+    body: GenerateBody, enter_view: ViewSpecDict | None, projection: str | None
+) -> tuple[str | None, str | None, str]:
+    """The model of the first enter attempt, the model of the retry, and the
+    family of the first. A model that the request names wins for both."""
+    from providers.prompt_library import camera as camera_lib
+
+    slug = body.image_model or model_router.select_enter_model(projection)
+    retry_slug = slug if body.image_model else model_router.select_enter_retry_model(slug)
+    family = camera_lib.model_family(slug)
+    if enter_view is not None and family == "kontext":
+        log("warn", "view.kontext_enter_fallback", model=slug)
+    return slug, retry_slug, family
+
+
+def _prepare_render_plan(
+    body: GenerateBody,
+    ctx: _TapContext,
+    plan: llm.PagePlan,
+    composed_prompt: str,
+    detailed_map: bool,
+    hooks: _TapHooks,
+) -> _RenderPlan:
+    region_ref = _pick_region_ref(body, ctx.canonical_bytes)
+    image_op = model_router.select_operation(ctx.render_mode, region_ref is not None)
+    use_continuation = image_op == "zoom_continue"
+    submap_redraw = use_continuation and ctx.render_mode == "place_submap"
+    view_spec = _resolve_view_spec(body, ctx, region_ref is not None, image_op, hooks)
+
+    composed_prompt, layout_clause, layout_suppressed = _steer_prompt(
+        body, ctx, composed_prompt, view_spec, hooks
+    )
+
+    enter_source = region_ref or body.image
+    use_enter_edit = image_op == "enter_scene" and enter_source is not None
+    zoom_register = "view" if ctx.render_mode == "place_closeup" else "map"
+    zoom_instruction = _zoom_instruction(
+        body,
+        ctx,
+        plan,
+        layout_clause,
+        view_spec if use_continuation else None,
+        register=zoom_register,
         redraw=submap_redraw,
     )
     enter_view = view_spec if image_op == "enter_scene" else None
     enter_projection = str(enter_view.get("projection")) if enter_view else None
-    enter_model_slug = body.image_model or model_router.select_enter_model(enter_projection)
-    enter_retry_slug = (
-        enter_model_slug if body.image_model else model_router.select_enter_retry_model(enter_model_slug)
+    enter_model_slug, enter_retry_slug, enter_family = _enter_models(
+        body, enter_view, enter_projection
     )
-    enter_family = camera_lib.model_family(enter_model_slug)
-    if enter_view is not None and enter_family == "kontext":
-        log("warn", "view.kontext_enter_fallback", model=enter_model_slug)
     interior_enter = ctx.place_form == "interior" and ctx.render_mode == "place_scene"
     known_place, effective_subject_context = _known_place_context(
         body, ctx, interior_enter, hooks
