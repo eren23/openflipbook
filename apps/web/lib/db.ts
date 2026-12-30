@@ -640,6 +640,12 @@ export async function setLessonSpots(id: string, spots: LessonSpot[]): Promise<v
   await collection.updateOne({ _id: id, lesson: { $type: "object" } }, { $set: { "lesson.spots": spots } });
 }
 
+/** Keep the clip of a page that moves, so that nobody orders it twice. */
+export async function setLessonLoop(id: string, key: string): Promise<void> {
+  const collection = await nodes();
+  await collection.updateOne({ _id: id, lesson: { $type: "object" } }, { $set: { "lesson.loop": key } });
+}
+
 /** Lift the mark of a failed check. Extraction skipped the page, so it may run again. */
 export async function setCheckWaived(id: string): Promise<void> {
   const collection = await nodes();

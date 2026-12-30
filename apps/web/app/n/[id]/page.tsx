@@ -151,7 +151,7 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
 
   const imageUrl = publicImageUrl(node)!;
   const next = await nextPages(node);
-  const picture = <PermalinkImage nodeId={node.id} imageUrl={imageUrl} query={node.query} sessionId={node.session_id} plain={!!node.lesson} />;
+  const picture = <PermalinkImage nodeId={node.id} imageUrl={imageUrl} query={node.query} sessionId={node.session_id} plain={!!node.lesson} moves={!!node.lesson?.loop} />;
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 py-6">

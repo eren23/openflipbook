@@ -15,6 +15,7 @@ export type LocaleStrings = {
   go: string;
   generating: string;
   animateClip: string;
+  moveIt: string;
   animatePrompt: string;
   descendClip: string;
   animateStream: string;
@@ -39,6 +40,7 @@ const en: LocaleStrings = {
   go: "Go",
   generating: "…",
   animateClip: "Animate (5s clip)",
+  moveIt: "Make it move",
   animatePrompt: "What should move? (optional)",
   descendClip: "Descend (5s clip)",
   animateStream: "Animate (stream)",
@@ -64,6 +66,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ Ajustes",
     go: "Ir",
     animateClip: "Animar (5s)",
+    moveIt: "Haz que se mueva",
     descendClip: "Descender (5s)",
     animateStream: "Animar (stream)",
     animateStop: "Detener",
@@ -85,6 +88,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ Réglages",
     go: "Aller",
     animateClip: "Animer (5s)",
+    moveIt: "Animer le dessin",
     descendClip: "Descendre (5s)",
     animateStream: "Animer (stream)",
     animateStop: "Arrêter",
@@ -106,6 +110,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ Einstellungen",
     go: "Los",
     animateClip: "Animieren (5s)",
+    moveIt: "Zum Leben erwecken",
     descendClip: "Abstieg (5s)",
     animateStream: "Animieren (Stream)",
     animateStop: "Stopp",
@@ -127,6 +132,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ Ayarlar",
     go: "Git",
     animateClip: "Animasyon (5s)",
+    moveIt: "Hareket ettir",
     descendClip: "İniş (5s)",
     animateStream: "Animasyon (akış)",
     animateStop: "Durdur",
@@ -148,6 +154,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ 設定",
     go: "実行",
     animateClip: "アニメ化 (5s)",
+    moveIt: "動かす",
     descendClip: "降下 (5s)",
     animateStream: "アニメ化 (ストリーム)",
     animateStop: "停止",
@@ -169,6 +176,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ 设置",
     go: "开始",
     animateClip: "动画 (5秒)",
+    moveIt: "让它动起来",
     descendClip: "俯冲 (5秒)",
     animateStream: "动画 (流式)",
     animateStop: "停止",
@@ -190,6 +198,7 @@ const STRINGS: Record<string, Partial<LocaleStrings>> = {
     settings: "⚙ الإعدادات",
     go: "ابدأ",
     animateClip: "تحريك (٥ث)",
+    moveIt: "اجعلها تتحرك",
     descendClip: "هبوط (٥ث)",
     animateStream: "تحريك (بث)",
     animateStop: "إيقاف",

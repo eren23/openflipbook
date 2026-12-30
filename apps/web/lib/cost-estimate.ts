@@ -44,6 +44,8 @@ const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
 // up in COUNT, not dollars.
 const VLM_CALL = 0.0015;
+/** A page moves: 5 s of minimax/h3-max-turbo at 768P, ordered once. */
+export const LOOP_PRICE = 0.2;
 // A typed place gets a plan in meters ($0.16) and another painter (~$0.08).
 const PLANNED_PLACE_PRICE = 0.24;
 

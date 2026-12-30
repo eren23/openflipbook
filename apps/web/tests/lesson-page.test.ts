@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
   insertNode: vi.fn(),
   setCheckWaived: vi.fn(),
   setLessonSpots: vi.fn(),
+  setLessonLoop: vi.fn(),
+  downloadDescentVideo: vi.fn(),
+  worldReadResponse: vi.fn(),
   setNodeDescentClip: vi.fn(),
   recordError: vi.fn(),
   requireOwner: vi.fn(),
@@ -14,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   inlineStoredImage: vi.fn(),
   inlineStoredKey: vi.fn(),
   uploadJpeg: vi.fn(),
+  getStoredBytes: vi.fn(),
   decodeDataUrl: vi.fn(),
   getIdempotentResult: vi.fn(),
   saveIdempotentResult: vi.fn(),
@@ -33,11 +37,14 @@ vi.mock("@/lib/idempotency", () => mocks);
 vi.mock("@/lib/world", () => mocks);
 vi.mock("@/lib/world-map", () => mocks);
 vi.mock("@/lib/spend-ledger", () => mocks);
+vi.mock("@/lib/world-read-response", () => ({ worldReadResponse: mocks.worldReadResponse, worldReadHeaders: {} }));
+vi.mock("@/lib/descent-video-store", async (real) => ({ ...(await real<object>()), downloadDescentVideo: mocks.downloadDescentVideo }));
 vi.mock("@/lib/env", () => ({
   readServerEnv: () => ({ MONGODB_URI: "mongodb://test", MONGODB_DB: "test", R2_BUCKET: "test" }),
 }));
 
 import { POST as generate } from "@/app/api/generate-page/route";
+import { GET as openLoop, POST as makeLoop } from "@/app/api/nodes/[id]/loop/route";
 import { POST as findSpots } from "@/app/api/nodes/[id]/spots/route";
 import { POST as save } from "@/app/api/nodes/route";
 import { cleanLesson } from "@/lib/lesson";
@@ -128,6 +135,77 @@ describe("the place of the words in the picture", () => {
     const kept = { ...lesson, word: "Fire box", spots: [boiler] };
     expect(cleanLesson(kept)).toEqual(kept);
     expect(cleanLesson({ ...lesson, word: 7, spots: "no" })).toEqual(lesson);
+  });
+});
+
+describe("a page that moves", () => {
+  const at = (id: string) => ({ params: Promise.resolve({ id }) });
+  const move = (id: string) => makeLoop(post({}), at(id));
+  beforeEach(() => {
+    mocks.inlineStoredKey.mockImplementation(async (key: string) => `data:image/jpeg;base64,${key}`);
+    mocks.downloadDescentVideo.mockResolvedValue(Buffer.from("clip"));
+    mocks.claimIdempotencyKey.mockResolvedValue("fresh");
+    upstream.mockImplementation(async () => Response.json({ video_url: "https://v3b.fal.media/loop.mp4" }));
+  });
+
+  it("shows what its text explains, and the clip is kept with the page", async () => {
+    expect(await (await move("one")).json()).toEqual({ loop: "s1/loops/one.mp4" });
+    expect(upstream.mock.lastCall![0]).toBe("https://modal.test/animate");
+    expect(JSON.parse(upstream.mock.lastCall![1].body)).toEqual({ image_data_url: "data:image/jpeg;base64,s1/one.jpg", prompt: lesson.text, loop: true, session_id: "s1" });
+    expect(mocks.downloadDescentVideo).toHaveBeenCalledWith("https://v3b.fal.media/loop.mp4");
+    expect(mocks.uploadJpeg.mock.lastCall!.slice(0, 3)).toEqual(["s1/loops/one.mp4", Buffer.from("clip"), "video/mp4"]);
+    expect(mocks.setLessonLoop).toHaveBeenCalledWith("one", "s1/loops/one.mp4");
+    expect(mocks.recordSpend).toHaveBeenCalledWith("s1", 0.2);
+    expect(mocks.releaseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("orders nothing while the first order runs, and nothing when a money limit is full", async () => {
+    mocks.claimIdempotencyKey.mockResolvedValue("duplicate"); // press, reload, press again
+    expect((await move("one")).status).toBe(409);
+    mocks.claimIdempotencyKey.mockResolvedValue("fresh");
+    mocks.spendOverCap.mockResolvedValue("daily cap reached");
+    expect((await move("one")).status).toBe(429);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(mocks.recordSpend).not.toHaveBeenCalled();
+  });
+
+  it("is ordered once, and every reader of the book sees it", async () => {
+    mocks.getNode.mockResolvedValue({ id: "one", session_id: "s1", image_key: "k", lesson: { ...lesson, loop: "s1/loops/one.mp4" } });
+    expect(await (await move("one")).json()).toEqual({ loop: "s1/loops/one.mp4" });
+    expect(upstream).not.toHaveBeenCalled();
+    mocks.getStoredBytes.mockResolvedValue({ bytes: Buffer.from("the clip"), contentType: "video/mp4" });
+    const open = async (range?: string) => {
+      const res = await openLoop(new Request("http://localhost/x", range ? { headers: { range } } : {}), at("one"));
+      return [res.status, await res.text()];
+    };
+    expect(await open()).toEqual([200, "the clip"]);
+    expect(mocks.getStoredBytes.mock.lastCall![0]).toBe("s1/loops/one.mp4");
+    expect(await open("bytes=0-1")).toEqual([206, "th"]); // Safari plays only what comes in parts
+    mocks.worldReadResponse.mockResolvedValue(new Response("closed", { status: 403 }));
+    expect(await open()).toEqual([403, "closed"]);
+  });
+
+  it("costs nothing on a place, on a page that rests, and for a reader who does not own the book", async () => {
+    expect((await move("town")).status).toBe(404);
+    expect((await openLoop(new Request("http://localhost/x"), at("one"))).status).toBe(404);
+    mocks.requireOwner.mockResolvedValue({ ok: false, res: new Response("", { status: 403 }) });
+    expect((await move("one")).status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("says why it does not move, and saves nothing", async () => {
+    upstream.mockResolvedValue(Response.json({ error: "daily spend cap reached" }, { status: 502 }));
+    expect(await (await move("one")).json()).toEqual({ error: "daily spend cap reached" });
+    upstream.mockResolvedValue(Response.json({ video_url: "https://v3b.fal.media/loop.mp4" }));
+    mocks.downloadDescentVideo.mockRejectedValue(new Error("gone"));
+    expect((await move("one")).status).toBe(502);
+    expect(mocks.setLessonLoop).not.toHaveBeenCalled();
+    expect(mocks.releaseIdempotencyKey).toHaveBeenCalledTimes(2); // the reader can try again
+    expect(mocks.releaseIdempotencyKey.mock.lastCall).toEqual(mocks.claimIdempotencyKey.mock.lastCall);
+  });
+
+  it("cannot be claimed by a page that a client saves", () => {
+    expect(cleanLesson({ ...lesson, loop: "someone/else.mp4" })).toEqual(lesson);
   });
 });
 

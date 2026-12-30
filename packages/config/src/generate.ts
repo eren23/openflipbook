@@ -32,6 +32,8 @@ export interface Lesson {
   word?: string;
   /** Where the labels are in the picture. Only when somebody has looked. */
   spots?: LessonSpot[];
+  /** The page moves: the stored clip that starts and ends with its picture. */
+  loop?: string;
 }
 
 /** [left, top, right, bottom], from 0 to 1. */

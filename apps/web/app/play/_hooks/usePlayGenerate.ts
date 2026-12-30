@@ -262,11 +262,11 @@ export function keepFailedMark(
     : evt;
 }
 
-/** An edited page of a book keeps its words. In the new picture they can stand at another place. */
+/** An edited page of a book keeps its words. In the new picture they can stand at another place, and it does not move yet. */
 function keepLesson(evt: GenerateEvent, body: ClientGenerateBody, source: Page | null): GenerateEvent {
   const edited = evt.type === "final" && body.mode === "edit" && source?.nodeId === body.current_node_id;
   if (!edited || !source?.lesson) return evt;
-  const { word: _word, spots: _spots, ...lesson } = source.lesson;
+  const { word: _word, spots: _spots, loop: _loop, ...lesson } = source.lesson;
   return { ...evt, lesson };
 }
 
