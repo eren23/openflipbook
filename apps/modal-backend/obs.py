@@ -20,8 +20,6 @@ from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from typing import Any
 
-from fastapi import Request
-
 TRACE_HEADER = "x-trace-id"
 
 trace_var: ContextVar[str | None] = ContextVar("openflipbook_trace_id", default=None)
@@ -324,41 +322,12 @@ async def span(name: str, **kv: Any) -> AsyncIterator[dict[str, Any]]:
         _in_flight = max(0, _in_flight - 1)
 
 
-async def trace_id_dep(request: Request) -> str:
-    """FastAPI dependency: extract a trace_id and bind it to the contextvar.
-
-    Order: header X-Trace-Id > query ?trace_id= > body field trace_id (if
-    JSON) > newly-minted UUID. The contextvar binding lasts the request.
-    """
-    trace_id = request.headers.get(TRACE_HEADER) or request.query_params.get("trace_id")
-    if not trace_id and request.method in ("POST", "PUT", "PATCH"):
-        try:
-            body_bytes = await request.body()
-            if body_bytes:
-                parsed = json.loads(body_bytes.decode("utf-8"))
-                if isinstance(parsed, dict):
-                    candidate = parsed.get("trace_id")
-                    if isinstance(candidate, str) and candidate:
-                        trace_id = candidate
-            request._body = body_bytes
-        except Exception:
-            pass
-    if not trace_id:
-        trace_id = str(uuid.uuid4())
-    trace_var.set(trace_id)
-    return trace_id
-
-
 def bind_trace(trace_id: str | None) -> str:
     """Set the trace contextvar to a known id (e.g. from a body model)."""
     if not trace_id:
         trace_id = str(uuid.uuid4())
     trace_var.set(trace_id)
     return trace_id
-
-
-def current_trace() -> str | None:
-    return trace_var.get()
 
 
 def record_error(kind: str, exc: Exception, **kv: Any) -> None:

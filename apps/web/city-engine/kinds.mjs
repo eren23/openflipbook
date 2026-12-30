@@ -40,7 +40,6 @@ const WORDS = {
   copper: "#5c9c8a",
   bronze: "#8d7445",
 };
-export const COLORS = Object.keys(WORDS);
 const linear = (h) =>
   [1, 3, 5].map((i) => {
     const a = parseInt(h.slice(i, i + 2), 16) / 255;
@@ -1098,7 +1097,6 @@ export const SHAPE = {
     return y;
   },
 };
-export const SHAPES = Object.keys(SHAPE);
 
 // ---- recipes. w: width, d: depth, h: height, r: dice, n: sides (when the world file asks for a number)
 const f1 = (v) => +v.toFixed(2);

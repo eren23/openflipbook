@@ -2,12 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
-import type { MapCrop, StoredWalk, WalkClipRow, WorldEntityGeo, WorldVec2 } from "@openflipbook/config";
+import type { MapCrop, ObserverPose, StoredWalk, WalkClipRow, WorldEntityGeo, WorldVec2 } from "@openflipbook/config";
 
 import { useContainRect } from "@/hooks/useContainRect";
 import { pointInBlock } from "@/lib/layout-control";
 import { placeScenesEnabled } from "@/lib/place-scene-enabled";
-import { type Route } from "@/lib/route-line";
 import type { ImageLedPoint } from "@/lib/image-led-walk";
 import { ImageLedWalk } from "./ImageLedWalk";
 import { observerToWalk, routeQuery } from "@/lib/walk-position";
@@ -37,6 +36,20 @@ interface Props {
 
 const MIN_STEP = 0.004;
 
+interface RouteCheckpoint {
+  observer: ObserverPose;
+  /** Distance from the start of the route, world units. */
+  distance: number;
+  reason: "start" | "turn" | "distance" | "end";
+}
+
+interface Route {
+  /** The drawn line in world units, for drawing back onto the map. */
+  path: WorldVec2[];
+  checkpoints: RouteCheckpoint[];
+  length: number;
+}
+
 /** Sample the drawn source-image line, without moving points to fit proxy buildings. */
 export function imageLedCheckpoints(points: readonly ImageLedPoint[], count = 6): ImageLedPoint[] {
   const clean = points.filter((p,i) => !i || Math.hypot(p.x-points[i-1]!.x,p.y-points[i-1]!.y)>1e-7);
@@ -59,9 +72,7 @@ export function imageLedCheckpoints(points: readonly ImageLedPoint[], count = 6)
 
 type WalkState =
   | { state: "idle" }
-  | { state: "painting"; shots: number }
-  | { state: "done"; clips: Pick<WalkClipRow, "video_url" | "play_until">[]; usd: number }
-  | { state: "failed"; why: string };
+  | { state: "done"; clips: Pick<WalkClipRow, "video_url" | "play_until">[]; usd: number };
 
 type ContainRect = ReturnType<typeof useContainRect>;
 
@@ -91,8 +102,6 @@ function buildRoute(
       },
       distance,
       reason,
-      moved: false,
-      blocked: false,
     };
   });
   return { path, checkpoints, length: distance };
@@ -147,20 +156,15 @@ function markerStyle(p: { x: number; y: number }, content: ContainRect) {
   return { left: `${p.x * 100}%`, top: `${p.y * 100}%` };
 }
 
-function checkpointClassName(blocked: boolean, isSelected: boolean): string {
+function checkpointClassName(isSelected: boolean): string {
   const base = "absolute -translate-x-1/2 -translate-y-1/2 rounded-full border px-1 text-[10px] leading-4 ";
-  if (blocked) return base + "border-amber-600 bg-amber-500 text-white";
   if (isSelected) return base + "border-rose-600 bg-rose-600 text-white";
   return base + "border-rose-600 bg-white/85 text-rose-700";
 }
 
-function formatWalkStatus(walk: Exclude<WalkState, { state: "idle" }>): string {
-  if (walk.state === "painting") return `Painting ${walk.shots} shots…`;
-  if (walk.state === "done") {
-    const plural = walk.clips.length === 1 ? "" : "s";
-    return `${walk.clips.length} clip${plural} · $${walk.usd.toFixed(2)}`;
-  }
-  return walk.why;
+function formatWalkStatus(walk: Extract<WalkState, { state: "done" }>): string {
+  const plural = walk.clips.length === 1 ? "" : "s";
+  return `${walk.clips.length} clip${plural} · $${walk.usd.toFixed(2)}`;
 }
 
 function RoutePathOverlay({
@@ -211,11 +215,10 @@ function RoutePathOverlay({
           <button
             key={`${c.distance}-${i}`}
             data-checkpoint={c.reason}
-            data-blocked={c.blocked ? "1" : undefined}
             aria-label={`Checkpoint ${i + 1}, ${c.reason}, estimated source-image position`}
             aria-pressed={i === selected}
             onClick={() => onSelect(i)}
-            className={checkpointClassName(c.blocked, i === selected)}
+            className={checkpointClassName(i === selected)}
             style={{ ...markerStyle(p, content), transform: "translate(-50%, -50%)" }}
           >
             {i + 1}

@@ -23,7 +23,7 @@ Endless Canvas has no hosted backend. To deploy to Modal + R2 yourself you need 
 
 1. **OpenRouter API key** — planning + VLM click interpretation + web search.
 2. **fal API key** — image generation (nano-banana).
-3. **Modal account + token** — hosts the orchestration FastAPI app (and, optionally, the LTX streaming-video worker `ltx_stream.py`).
+3. **Modal account + token** — hosts the orchestration FastAPI app.
 4. **Cloudflare R2 bucket** — blob storage for generated images.
 5. **MongoDB database** — the node graph + world state. Railway's one-click Mongo or Atlas M0 (free) both work.
 
@@ -86,8 +86,6 @@ R2_ACCESS_KEY_ID=...
 R2_SECRET_ACCESS_KEY=...
 R2_BUCKET=openflipbook
 R2_PUBLIC_BASE_URL=https://pub-<hash>.r2.dev
-# Optional: WS URL from `modal deploy ltx_stream.py`.
-NEXT_PUBLIC_LTX_WS_URL=
 ```
 
 No DB migration step — the web app creates the `nodes` collection + indexes
@@ -167,10 +165,3 @@ cost/lock-in lever — but image quality varies a lot by model.
 - Railway MongoDB: hobby tier is enough to start; Mongo Atlas M0 is free.
 
 Expected cost per "page explored": ~$0.02–0.03 of mixed spend, mostly fal.
-
-## Optional: live video streaming
-
-`modal deploy ltx_stream.py` deploys the GPU streaming worker; put its WS URL in
-`NEXT_PUBLIC_LTX_WS_URL` (step 4). Costs jump to ~$2–4/GPU-hr while actively
-streaming — that's why it's a per-page toggle and the default animate path is the
-cheap one-shot fal clip instead.

@@ -8,7 +8,7 @@ adding a new file. The repo is small but the play surface is dense, and
 
 ```
 apps/web/             Next.js 15 app (landing, /play, /n/:id, /atlas, /status)
-apps/modal-backend/   FastAPI on Modal — SSE generate, click VLM, optional LTX worker
+apps/modal-backend/   FastAPI on Modal — SSE generate, click VLM
 packages/config/      Shared TS types (GenerateEvent, GenerateRequestBody, …)
 infra/                Mongo doc-shape notes
 docs/                 You are here
@@ -18,7 +18,7 @@ scripts/record-demo/  Playwright recorder for the README demo gif
 
 Web talks to the backend exclusively via SSE / JSON over `/api/*` Next
 routes that proxy to `MODAL_API_URL`. There is no direct browser →
-backend link beyond the optional LTX WebSocket.
+backend link.
 
 ## The play surface
 
@@ -88,15 +88,12 @@ ref), and no closure over orchestrator data.
 
 Pure helpers, easy to unit-test.
 
-- `trace.ts` — `newTraceId`, `withTrace`, the HUD pubsub (`emit` / `on`), `mark` / `measure`. **Single-source-of-truth for tracing**; do not reimplement.
+- `trace.ts` — `newTraceId`, the HUD pubsub (`emit` / `on`), `mark` / `measure`. **Single-source-of-truth for tracing**; do not reimplement.
 - `image-click.ts` — `normalizeClickOnImage` (letterbox math), `summarizeStroke`, `annotateClickPoint` / `annotateStroke` (canvas re-encode + crosshair / polyline).
-- `i18n.ts` — locale tables, `detectLocale`, `getStrings`, `isRTL`, `resolveOutputLocale`.
+- `i18n.ts` — locale tables, `getStrings`, `isRTL`, `resolveOutputLocale`.
 - `world-layout.ts` — branching-tile layout math for the world-map view.
 - `db.ts` — Mongo client; only used in `/api/*` route handlers.
 - `r2.ts` — S3 client for Cloudflare R2.
-- `stream-client.ts` — LTX WebSocket client (or fal-fetch fallback).
-- `mse-player.ts` — Media Source Extensions playback for fragmented mp4.
-- `ltxf-parser.ts` — frame parser for the custom LTXF binary protocol.
 - `env.ts` — env-var validation.
 - `examples.ts` — the finished pages of the start page and of the empty Play page. `/play?example=<id>` opens one as page 1 of a new book, without a model call (`app/play/_lib/start-question.ts`). The pictures are in `public/examples`.
 - `lesson-words.ts` — which page a word opens (`wordPage`), and which word a tap in the drawing means (`wordAt`). `/api/nodes/<id>/spots` asks the backend once where the words of a page are, and saves that with the page.
@@ -104,7 +101,7 @@ Pure helpers, easy to unit-test.
 - `embed.ts` — the oEmbed URL grammar (`parseEmbedTarget`) + iframe snippet builder for the embeddable world viewer.
 - `tour.ts` — turns a session's node graph into the tour camera script (DFS creation order; descend edges dive at `click_in_parent`).
 - `fork.ts` — session deep-copy with node-id reminting; carries the loud COPIED/SKIPPED collection inventory.
-- `view-verdict.ts` — render-receipt display buckets + copy (never raw-number scolding).
+- `view-verdict.ts` — render-receipt display copy (never raw-number scolding).
 
 ### `apps/web/app/play/page.tsx`
 
@@ -152,8 +149,6 @@ docker stack those are localhost minio URLs external providers refuse.
 ```
 generate.py        FastAPI app: /sse/generate, /resolve-click, /precompute-candidates,
                    /animate, /health. _event_stream is the orchestrator.
-ltx_stream.py      Optional LTX-Video GPU worker (Modal H100). Deploys separately.
-ltxf.py            LTXF binary frame protocol encoder/decoder.
 local_server.py    uvicorn driver for `pnpm backend` (no Modal needed).
 obs.py             trace_var ContextVar, span() async timer, log() to stdout JSON,
                    sentry-sdk init (no-op without SENTRY_DSN), provider health probes.

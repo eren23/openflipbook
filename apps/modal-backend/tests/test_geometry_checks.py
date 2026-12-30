@@ -8,14 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from providers.geometry_checks import (
-    GeoIssue,
-    check_geo_entities,
-    check_map_crop,
-    check_observer,
-    check_projected,
-    check_scene_view,
-)
+from providers.geometry_checks import GeoIssue, check_geo_entities
 
 _FIXTURE = json.loads(
     (
@@ -36,22 +29,6 @@ def _codes(issues: list[GeoIssue]) -> set[str]:
 
 def test_valid_geo_entity_clean() -> None:
     assert check_geo_entities([_S["WorldEntityGeo"]]) == []
-
-
-def test_valid_observer_clean() -> None:
-    assert check_observer(_S["ObserverPose"]) == []
-
-
-def test_valid_scene_view_clean() -> None:
-    assert check_scene_view(_S["SceneView"]) == []
-
-
-def test_valid_projected_clean() -> None:
-    assert check_projected([_S["ProjectedEntity"]]) == []
-
-
-def test_valid_map_crop_clean() -> None:
-    assert check_map_crop(_S["MapCrop"]) == []
 
 
 # ── crafted-bad inputs → expected codes ───────────────────────────────────────
@@ -98,37 +75,3 @@ def test_bad_scale_tier_flagged() -> None:
     assert "geo.bad_tier" in _codes(
         check_geo_entities([e], valid_tiers=frozenset({"place", "city"}))
     )
-
-
-def test_observer_fov_too_wide_flagged() -> None:
-    o = {**_S["ObserverPose"], "fov": 4.0}
-    assert "obs.bad_fov" in _codes(check_observer(o))
-
-
-def test_observer_zero_eye_height_flagged() -> None:
-    o = {**_S["ObserverPose"], "eye_height": 0}
-    assert "obs.bad_eye_height" in _codes(check_observer(o))
-
-
-def test_observer_pitch_out_of_range_flagged() -> None:
-    o = {**_S["ObserverPose"], "pitch": 2.0}
-    assert "obs.bad_pitch" in _codes(check_observer(o))
-
-
-def test_projected_pct_out_of_range_flagged() -> None:
-    p = {**_S["ProjectedEntity"], "x_pct": 1.5}
-    assert "proj.pct_range" in _codes(check_projected([p]))
-
-
-def test_projected_bad_bin_flagged() -> None:
-    p = {**_S["ProjectedEntity"], "h_pos": "middle"}
-    assert "proj.bad_hpos" in _codes(check_projected([p]))
-
-
-def test_scene_view_bad_level_flagged() -> None:
-    sv = {**_S["SceneView"], "level": "orbit"}
-    assert "view.bad_level" in _codes(check_scene_view(sv))
-
-
-def test_map_crop_nonpositive_flagged() -> None:
-    assert "crop.nonpositive" in _codes(check_map_crop({"x": 0, "y": 0, "w": 0, "h": 60}))

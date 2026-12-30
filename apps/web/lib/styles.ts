@@ -96,7 +96,3 @@ export function getStylePreset(id: string): StylePreset | undefined {
 export function presetNodeId(presetId: string): string {
   return `${PRESET_ANCHOR_PREFIX}${presetId}`;
 }
-
-export function isPresetAnchor(nodeId: string): boolean {
-  return nodeId.startsWith(PRESET_ANCHOR_PREFIX);
-}

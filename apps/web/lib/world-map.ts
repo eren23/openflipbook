@@ -861,33 +861,6 @@ export function registerPlanToImage(
   return fitAndApplyRegister(plans, images, nowIso, opts);
 }
 
-/** Move one frame's places onto another frame's, by label.
- *
- *  Redrawing a map -- an expand, a zoom, an edit -- makes a new IMAGE, and
- *  extraction seeds what it finds into a frame of its own. Nothing reconciles
- *  the two, so a world accumulates the same place twice in two frames and the
- *  geometry a viewer sees never moves to match the picture it is drawn over.
- *  A live world held The Copper Kettle in two frames at once, 14x11 in one and
- *  10x12 in the other.
- *
- *  Fit a similarity from `from`'s places to their label-matched twins in `to`
- *  and re-express `from` through it, so the older geometry tracks the newer
- *  image instead of sitting where an earlier render put it. Same gate as the
- *  plan register, for the same reason: an unhealthy fit re-expresses EVERY
- *  place through a bad transform and doubles the error. */
-export function registerFrames(
-  geos: readonly WorldEntityGeo[],
-  fromFrame: string | null,
-  toFrame: string | null,
-  nowIso: string,
-  opts?: { gate?: boolean },
-): { updated: WorldEntityGeo[]; fit: SimilarityFit } | null {
-  if (fromFrame === toFrame) return null;
-  const inFrame = (f: string | null) =>
-    geos.filter((g) => (g.parent_id ?? null) === f && g.kind === "place");
-  return fitAndApplyRegister(inFrame(fromFrame), inFrame(toFrame), nowIso, opts);
-}
-
 /** Bulk entity counts for the gallery shelf — one projected read over the
  *  requested sessions (world_map is keyed by _id = session id). */
 export async function countMapEntities(

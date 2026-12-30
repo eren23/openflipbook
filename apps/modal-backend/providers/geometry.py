@@ -21,7 +21,7 @@ from typing import TypedDict
 # --- Wire shapes (mirror apps/web/lib/world-geometry.ts ↔ packages/config) -----
 # These TypedDicts pin the dict shapes the projector reads/returns to the exact
 # field names + value types of the TS witness (WorldVec2, ProjectInput,
-# ObserverPose, MapCrop, ProjectedEntity, Neighbor). The data is still plain
+# ObserverPose, MapCrop, ProjectedEntity). The data is still plain
 # JSON-decoded dicts at runtime — TypedDict is a type-checker-only annotation, so
 # the golden-vector parity check is unaffected. `total=False` marks the optional
 # fields the TS reads with `?? 0` (elevation, pitch).
@@ -74,12 +74,6 @@ class MapCrop(TypedDict):
     y: float
     w: float
     h: float
-
-
-class Neighbor(TypedDict):
-    id: str
-    bearing: float
-    dist: float
 
 
 _TWO_PI = 2.0 * math.pi
@@ -235,40 +229,3 @@ def project_top_down(
         )
     out.sort(key=lambda p: (p["depth"], p["id"]))
     return out
-
-
-def crop_entities(
-    entities: list[ProjectInput], crop: MapCrop
-) -> list[ProjectInput]:
-    """Entities whose map position falls inside a world-coord window (sub-map)."""
-    x0, y0 = crop["x"], crop["y"]
-    x1, y1 = x0 + crop["w"], y0 + crop["h"]
-    return [
-        e
-        for e in entities
-        if x0 <= e["pos"]["x"] <= x1 and y0 <= e["pos"]["y"] <= y1
-    ]
-
-
-def neighbors_of(
-    entities: list[ProjectInput], entity_id: str, k: int
-) -> list[Neighbor]:
-    """The k nearest entities to `entity_id`, with bearing + distance (anchors)."""
-    src = next((e for e in entities if e["id"] == entity_id), None)
-    if src is None:
-        return []
-    sx, sy = src["pos"]["x"], src["pos"]["y"]
-    others: list[Neighbor] = []
-    for e in entities:
-        if e["id"] == entity_id:
-            continue
-        dx, dy = e["pos"]["x"] - sx, e["pos"]["y"] - sy
-        others.append(
-            {
-                "id": e["id"],
-                "bearing": math.atan2(dy, dx),
-                "dist": math.hypot(dx, dy),
-            }
-        )
-    others.sort(key=lambda o: (o["dist"], o["id"]))
-    return others[:k]

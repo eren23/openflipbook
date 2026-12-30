@@ -106,12 +106,11 @@ If the browser lacks MSE, they fall back to `degraded_to_image` — the static J
 
 ## What this repo does differently
 
-Endless Canvas replicates the paradigm and the wire protocol, but makes different choices where the original is closed:
+Endless Canvas replicates the paradigm, but makes different choices where the original is closed:
 
 - **BYO-keys**. Instead of a hosted service, clone the repo and plug in your own fal + OpenRouter + Modal + R2 + Mongo. No per-user billing for the maintainer.
-- **Two animation paths**, not one:
+- **One-shot animation**, not a stream:
   - Default: call `fal-ai/ltx-video/image-to-video` and get a 5-second MP4 for ~$0.02. No GPU infra on your side. Labelled honestly as "Animate (5s clip)" — not "stream".
-  - Streaming path: the LTXF WebSocket protocol is implemented, so you *can* deploy `ltx_stream.py` on your own Modal account and get true streaming. The UI switches when `NEXT_PUBLIC_LTX_WS_URL` is set.
 - **Qwen via OpenRouter instead of closed LLMs.** `qwen/qwen-2.5-vl-72b-instruct` for click resolution, `qwen/qwen-2.5-72b-instruct:online` for page planning with web search. Cheap, open-weights, swappable.
 - **Seed-image uploads.** Drag any image onto `/play` (or click "Upload"). It becomes the starting page; taps on regions go through the same VLM → planner pipeline.
 - **Visible status UX.** The SSE stream emits `status` events between "planning", "drawing" etc. We surface them as an overlay on the image so you can see the VLM resolve your click in real time, instead of staring at a dead image for 15 s.

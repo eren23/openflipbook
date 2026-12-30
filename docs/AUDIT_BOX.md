@@ -36,8 +36,6 @@ hiding. Each is small and independent; do them as separate flagged/observable ch
 - Grounding loop swallow (`generate.py:~673`): returns original image, no feedback.
 - Rate-limit env parse (`providers/ratelimit.py`): malformed `RATE_LIMIT_RPM` silently → off;
   validate at startup.
-- Streaming resume (`apps/web/lib/stream-client.ts`): corrupt/out-of-order packet → closes
-  stream with no retry; add unit tests for the dedup/sequence path.
 - Click-annotation fallback (`apps/web/lib/image-click.ts:~143,199`): canvas/stroke failure
   silently drops the visual hint.
 **Acceptance:** each failure emits an observable signal (trace/log/HUD) without changing the

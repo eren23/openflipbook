@@ -7,12 +7,6 @@ export function newTraceId(): string {
   return `t-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 }
 
-export function withTrace(init: RequestInit | undefined, traceId: string): RequestInit {
-  const headers = new Headers(init?.headers ?? {});
-  headers.set(TRACE_HEADER, traceId);
-  return { ...(init ?? {}), headers };
-}
-
 const lastTrace = { current: null as string | null };
 
 export function setLastTrace(id: string): void {
