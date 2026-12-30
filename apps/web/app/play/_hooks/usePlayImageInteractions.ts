@@ -59,6 +59,7 @@ import {
   type Phase,
 } from "@/app/play/_lib/play-helpers";
 import {
+  buildLessonTapBody,
   buildTapGenerateBody,
   isHoverPointEnterable,
   isRootMapPage,
@@ -974,6 +975,22 @@ function abortBlankTap(
   opts.clickInFlightRef.current = false;
 }
 
+function orderLessonPage(
+  tap: Pick<Parameters<typeof buildLessonTapBody>[0], "page" | "word" | "click" | "annotated" | "hint">,
+  opts: UsePlayImageInteractionsOptions,
+): void {
+  const { imageTier, loopWire, devModel, outputLocale, styleAnchor } = opts;
+  void opts.generate(buildLessonTapBody({ ...tap, imageTier, loopWire, devModel, outputLocale, styleAnchorStyle: styleAnchor?.style ?? null }));
+}
+
+/** The word of this spot, when the look-ahead already knows it. */
+function knownTap(isDirectTap: boolean, page: Page, click: NormalizedClick, opts: UsePlayImageInteractionsOptions): PrefetchEntry | undefined {
+  if (!isDirectTap) return undefined;
+  const cached = opts.prefetchCacheRef.current.get(opts.bucketKey(page.nodeId, click.x_pct, click.y_pct));
+  hudEmit(cached ? "prefetch:hit" : "prefetch:miss", {});
+  return cached;
+}
+
 async function dispatchTapGeneration(args: {
   evt: MouseEvent;
   img: HTMLImageElement;
@@ -994,16 +1011,18 @@ async function dispatchTapGeneration(args: {
   const py = evt.clientY - rect.top;
   opts.setClickRipple({ xPx: px, yPx: py, key: Date.now() });
   const isDirectTap = !hint && !opts.worldEnabled;
-  const cached = isDirectTap
-    ? opts.prefetchCacheRef.current.get(opts.bucketKey(page.nodeId, click.x_pct, click.y_pct))
-    : undefined;
+  const cached = knownTap(isDirectTap, page, click, opts);
   const willZoom = shouldZoomIntoTap(hint, opts, cached);
   beginTapMorphFx(opts, computeDiveOrigin(img, rect, px, py, click, willZoom), currentImage, willZoom);
 
   const annotated = await annotateClickSafely(currentImage, click, page.nodeId);
-  if (isDirectTap) hudEmit(cached ? "prefetch:hit" : "prefetch:miss", {});
-  if (isDirectTap && cached?.groundable === false) {
+  if (cached?.groundable === false) {
     abortBlankTap(opts, px, py);
+    return;
+  }
+
+  if (page.lesson) {
+    orderLessonPage({ page, word: cached?.subject, click, annotated, hint }, opts);
     return;
   }
 

@@ -62,7 +62,7 @@ export function isRootMapPage(
   page: Page | null | undefined,
   geoEntities: WorldEntityGeo[] = [],
 ): boolean {
-  if (!page || page.parentId !== null || page.relation === "edit") return false;
+  if (!page || page.parentId !== null || page.relation === "edit" || page.lesson) return false;
   if (page.query !== "Uploaded image" || page.title !== "Uploaded image") return true;
   // Old sessions saved no view for an uploaded map, but its places are mapped.
   return geoEntities.some((e) => e.kind === "place" && !e.parent_id);
@@ -372,6 +372,44 @@ function applyPinnedZoom(
     layout_legend: [],
     surroundings_pov: false,
     ...(mode === "place_closeup" ? { suppress_map_labels: true } : {}),
+  };
+}
+
+/** The next page of a book. The reader tapped a word under the picture, or a spot in the
+ *  picture. For a spot whose word is not known yet, the server looks at the marked picture. */
+export function buildLessonTapBody(args: {
+  page: Page;
+  word?: string | undefined;
+  click?: NormalizedClick;
+  annotated?: string;
+  hint?: string;
+  imageTier: ImageTier;
+  loopWire: Partial<GenerateRequestBody>;
+  devModel: string | null;
+  outputLocale: SupportedLocale;
+  styleAnchorStyle: string | null;
+}): ClientGenerateBody {
+  const { page } = args;
+  return {
+    query: page.query,
+    aspect_ratio: "16:9",
+    web_search: true,
+    session_id: page.sessionId,
+    current_node_id: page.nodeId ?? "",
+    mode: "tap",
+    parent_query: page.query,
+    parent_title: page.title,
+    image_tier: args.imageTier,
+    ...args.loopWire,
+    ...(args.devModel ? { image_model: args.devModel } : {}),
+    output_locale: resolveOutputLocale(args.outputLocale),
+    render_mode: "explainer",
+    world_mode: false,
+    ...(args.click ? { click: args.click } : {}),
+    ...(args.word ? { prefetched_subject: args.word } : {}),
+    ...(args.annotated ? { image: args.annotated } : {}),
+    ...(args.hint ? { click_hint: args.hint } : {}),
+    ...(args.styleAnchorStyle ? { session_style_anchor: args.styleAnchorStyle } : {}),
   };
 }
 

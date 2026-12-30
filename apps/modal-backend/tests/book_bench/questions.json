@@ -1,0 +1,14 @@
+[
+  {"id": "steam", "ask": "How does a steam engine work?",
+   "must": "Heat turns water into steam, and the pressure of the steam pushes a piston. The straight motion of the piston becomes the turning of a wheel."},
+  {"id": "sky", "ask": "Why is the sky blue?",
+   "must": "Sunlight holds all colors. Air molecules scatter short, blue light much more than red light, so blue light reaches the eye from every side."},
+  {"id": "sleep", "ask": "What happens in the body when you fall asleep?",
+   "must": "The body slows down: heartbeat, breath and temperature go down and the muscles relax, while the brain changes to slower waves and passes through stages."},
+  {"id": "bees", "ask": "How do bees choose a new home?",
+   "must": "Scout bees look for places, report them with a waggle dance, and the swarm moves when enough scouts agree on one place."},
+  {"id": "bank", "ask": "How does a bank create money?",
+   "must": "When a bank gives a loan it writes new money into the account of the borrower. It does not hand out money that somebody saved."},
+  {"id": "roman", "ask": "How did the Romans build aqueducts?",
+   "must": "They led water from a high spring down one gentle slope to the city, mostly in covered channels, and carried it over valleys on arches."}
+]

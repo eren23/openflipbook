@@ -1,0 +1,161 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { Page } from "@/lib/session-pages";
+import type { ClientGenerateBody } from "@/app/play/_lib/play-helpers";
+
+// A page that explains: its words come before the picture, it shows before it is saved, and nobody looks for places in it.
+
+const world = vi.hoisted(() => ({
+  frames: [] as object[],
+  sent: [] as Record<string, unknown>[],
+  save: (() => Promise.resolve({ id: "new", image_key: "k" })) as (body: Record<string, unknown>) => Promise<object | null>,
+  extract: 0,
+}));
+vi.mock("@/lib/spatial-mode", async (original) => ({ ...(await original<object>()), SPATIAL_TRANSITIONS_ENABLED: true }));
+vi.mock("../_lib/generate-stream", async (original) => ({
+  ...(await original<object>()),
+  fetchGenerateStream: async (body: Record<string, unknown>) => {
+    world.sent.push(body);
+    return new Response(world.frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")).body;
+  },
+}));
+vi.mock("@/app/play/_lib/play-helpers", async (original) => ({
+  ...(await original<object>()),
+  persistNode: (body: Record<string, unknown>) => world.save(body),
+  triggerExtraction: async () => { world.extract++; return null; },
+}));
+
+import { usePlayGenerate, type UsePlayGenerateOptions } from "./usePlayGenerate";
+
+const lesson = { text: "Hot steam pushes a metal disk.", labels: ["Cylinder"], style: "Ink" };
+const old: Page = {
+  nodeId: "old", parentId: null, sessionId: "s", query: "How does a steam engine work?", title: "Steam Engines", imageDataUrl: "old.jpg",
+  lesson: { text: "Fire turns water into steam.", labels: ["Piston"], style: "Ink" },
+};
+const tap = { query: old.query, session_id: "s", mode: "tap", current_node_id: "old", prefetched_subject: "Piston" } as ClientGenerateBody;
+const words = [
+  { type: "status", stage: "planning" },
+  { type: "status", stage: "planning", page_title: "Inside the Piston", lesson },
+  { type: "status", stage: "generating_image", page_title: "Inside the Piston", lesson },
+];
+const final = { type: "final", image_data_url: "data:image/jpeg;base64,cGFpbnQ=", page_title: "Inside the Piston", image_model: "m", prompt_author_model: "p", session_id: "s", lesson };
+
+/** One reader with one page on the screen. Everything that was shown is in `log`, in its order. */
+function reader(page: Page | null) {
+  const log: string[] = [], ref = { current: page };
+  let history = { items: page ? [page] : [], trail: page?.nodeId ? [page.nodeId] : [], trailIdx: 0 };
+  const nothing = vi.fn();
+  const next = <T,>(value: T | ((prev: T) => T), prev: T) => (typeof value === "function" ? (value as (prev: T) => T)(prev) : value);
+  const options = {
+    abortRef: { current: null }, lastGenerateRef: { current: null }, erroredWhileHiddenRef: { current: false }, pageRef: ref,
+    bindTrace: nothing, spatialCancel: nothing, setFailedCandidate: nothing, setEditVerdictChip: nothing, setStatusMsg: nothing,
+    setProgressiveDraft: nothing, setSessionSpend: nothing, setMorphFx: nothing, setLocalizeStatus: nothing,
+    spatialNavigate: async (_from: unknown, _to: unknown, commit: () => void) => { commit(); return true; },
+    setPhase: (phase: string) => log.push(phase),
+    setError: (error: string | null) => { if (error) log.push(`error: ${error}`); },
+    setHistory: (value: never) => { history = next(value, history as never); log.push(`history: ${history.trail.join(" ")}`); },
+    setPage: (value: Page | null | ((prev: Page | null) => Page | null)) => { ref.current = next(value, ref.current); log.push(`page: ${ref.current?.title} ${ref.current?.nodeId}`); },
+    setPending: (value: { title: string | null; lesson: object | null } | null) => log.push(value ? `sheet: ${value.title} ${value.lesson ? "with words" : "empty"}` : "sheet gone"),
+  } as unknown as UsePlayGenerateOptions;
+  const { result } = renderHook(() => usePlayGenerate(options));
+  const stop = () => (options.abortRef.current as AbortController | null)?.abort();
+  return { log, ref, stop, history: () => history, ask: (body: ClientGenerateBody) => act(() => result.current.generate(body)) };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+  Object.assign(world, { frames: [...words, final], sent: [], extract: 0, save: async () => ({ id: "new", image_key: "k" }) });
+});
+
+it("turns to an empty sheet at once, then come the words, then the picture, and then it is saved", async () => {
+  const saved = vi.fn((_body: Record<string, unknown>) => new Promise<object>((done) => { setTimeout(() => done({ id: "new", image_key: "k" }), 5); }));
+  world.save = saved;
+  const r = reader(old);
+  await r.ask(tap);
+  await act(() => new Promise<void>((done) => { setTimeout(done, 20); }));
+  expect(r.log.filter((x) => !x.startsWith("generating"))).toEqual([
+    "sheet: Piston empty",
+    "sheet: Inside the Piston with words",
+    "sheet: Inside the Piston with words",
+    "page: Inside the Piston null",
+    "sheet gone",
+    "ready",
+    "page: Inside the Piston new",
+    "history: old new",
+  ]);
+  expect(r.ref.current).toMatchObject({ lesson, parentId: "old", nodeId: "new" });
+  expect(saved.mock.calls[0]![0]).toMatchObject({ lesson, parent_id: "old" });
+  expect(world.extract).toBe(0);
+});
+
+it("turns back to the old page when the picture fails", async () => {
+  world.frames = [...words, { type: "error", message: "no money left" }];
+  const r = reader(old);
+  await r.ask(tap);
+  expect(r.log.at(-1)).toBe("sheet gone");
+  expect(r.log).toContain("error: no money left");
+  expect(r.ref.current).toBe(old);
+});
+
+it("takes the sheet away when something else stops the order", async () => {
+  world.frames = words;
+  const r = reader(old);
+  const asked = r.ask(tap);
+  r.stop();
+  await asked;
+  expect(r.log.at(-1)).toBe("sheet gone");
+  expect(r.ref.current).toBe(old);
+});
+
+it("saves a page also when the reader is already on the way to the next one", async () => {
+  let done: (saved: object) => void = () => {};
+  world.save = () => new Promise((resolve) => { done = resolve; });
+  const r = reader(old);
+  await r.ask(tap);
+  expect(r.ref.current?.nodeId).toBeNull();
+  world.save = async () => ({ id: "third", image_key: "k" });
+  setTimeout(() => done({ id: "new", image_key: "k" }), 5);
+  await r.ask({ ...tap, current_node_id: "", prefetched_subject: "Cylinder" });
+  // The order for the next page waits for the number of the page that it comes from.
+  expect(world.sent[1]).toMatchObject({ current_node_id: "new", prefetched_subject: "Cylinder" });
+  expect(r.history().trail).toEqual(["old", "new", "third"]);
+});
+
+it("does not move a reader who went back while the page is saved", async () => {
+  let done: (saved: object) => void = () => {};
+  world.save = () => new Promise((resolve) => { done = resolve; });
+  const r = reader(old);
+  await r.ask(tap);
+  r.ref.current = old;
+  done({ id: "new", image_key: "k" });
+  await act(() => new Promise<void>((next) => { setTimeout(next, 5); }));
+  expect(r.ref.current).toBe(old);
+  // The page is kept in the book, and the way that the reader is on stays as it is.
+  expect(r.history()).toMatchObject({ trail: ["old"], trailIdx: 0, items: [{ nodeId: "old" }, { nodeId: "new" }] });
+});
+
+it("keeps the page on the screen and says so when it cannot be saved", async () => {
+  world.save = async () => null;
+  const r = reader(old);
+  await r.ask(tap);
+  expect(r.ref.current).toMatchObject({ title: "Inside the Piston", nodeId: null });
+  expect(r.log.join("\n")).toMatch(/error: .*not saved/);
+});
+
+it("keeps the words when the picture is edited", async () => {
+  const saved = vi.fn(async (_body: Record<string, unknown>) => ({ id: "new", image_key: "k" }));
+  world.save = saved;
+  const { lesson: _none, ...edited } = final;
+  world.frames = [edited];
+  const r = reader(old);
+  await r.ask({ ...tap, mode: "edit" } as ClientGenerateBody);
+  expect(saved.mock.calls[0]![0]).toMatchObject({ lesson: old.lesson, relation: "edit" });
+  expect(r.ref.current).toMatchObject({ lesson: old.lesson });
+});
+
+it("looks for places on a page that is a place, as before", async () => {
+  const { lesson: _none, ...place } = final;
+  world.frames = [place];
+  await reader(null).ask({ ...tap, mode: "query", current_node_id: "" } as ClientGenerateBody);
+  expect(world.extract).toBe(1);
+});

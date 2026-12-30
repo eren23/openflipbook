@@ -19,9 +19,9 @@ from providers import llm
 
 
 def test_render_base_explainer_is_default() -> None:
-    assert "visual-explainer page" in llm._render_base_instruction(None)
-    assert "visual-explainer page" in llm._render_base_instruction("explainer")
-    assert "visual-explainer page" in llm._render_base_instruction("bogus")
+    assert "book that explains things" in llm._render_base_instruction(None)
+    assert "book that explains things" in llm._render_base_instruction("explainer")
+    assert "book that explains things" in llm._render_base_instruction("bogus")
 
 
 def test_render_base_place_scene_is_immersive_without_labels() -> None:

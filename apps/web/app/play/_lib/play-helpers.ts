@@ -1,6 +1,7 @@
 import type {
   GenerateRequestBody,
   GroundingSummary,
+  Lesson,
   RejectedAttemptRecord,
   ScaleTier,
   SceneView,
@@ -103,6 +104,7 @@ export interface PersistBody {
   sent_refs?: SentRefRecord[] | null;
   rejected_attempts?: RejectedAttemptRecord[] | null;
   grounding?: GroundingSummary | null;
+  lesson?: Lesson;
 }
 
 export interface PersistedNodeResult {

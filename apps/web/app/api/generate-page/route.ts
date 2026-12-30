@@ -1,6 +1,7 @@
 import { prepareEvidence, filterEvidence } from "@/lib/render-evidence";
 import { NextResponse } from "next/server";
 import type { GenerateRequestBody } from "@openflipbook/config";
+import { readTrail } from "@/lib/lesson";
 import { locationPhrase } from "@/lib/location-phrase";
 import { inlineStoredImage } from "@/lib/r2";
 import { resolveEntitiesForPrompt } from "@/lib/world";
@@ -201,12 +202,27 @@ async function resolveWorldContext(parsed: GenerateRequestBody): Promise<WorldCo
   return worldContext;
 }
 
+/** A tap on a page of a book: the planner gets what the reader has read, and the look of the book. */
+async function attachTrail(parsed: GenerateRequestBody): Promise<boolean> {
+  if (parsed.mode !== "tap" || !parsed.current_node_id) return false;
+  const book = await readTrail(parsed.current_node_id, parsed.session_id);
+  if (!book) return false;
+  parsed.trail = book.trail;
+  parsed.session_style_anchor ||= book.style;
+  return true;
+}
+
 async function enrichUpstreamBody(rawText: string): Promise<string> {
   try {
     const parsed = JSON.parse(rawText) as GenerateRequestBody | null;
     if (!parsed) return rawText;
-    const mutated = await inlineRequestImages(parsed);
-    const worldContext = await resolveWorldContext(parsed);
+    // Only the saved pages count, never a list from the browser.
+    const forged = parsed.trail !== undefined;
+    delete parsed.trail;
+    const inlined = await inlineRequestImages(parsed);
+    const mutated = (await attachTrail(parsed)) || forged || inlined;
+    // The places of a world have no part in a page that explains.
+    const worldContext = parsed.trail ? null : await resolveWorldContext(parsed);
     if (worldContext) {
       return JSON.stringify({ ...parsed, world_context: worldContext });
     }

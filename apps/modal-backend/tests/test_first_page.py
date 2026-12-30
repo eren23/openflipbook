@@ -75,7 +75,7 @@ async def test_the_planner_says_if_it_is_a_place(monkeypatch: pytest.MonkeyPatch
     assert ask.await_args is not None
     assert "place" in ask.await_args.kwargs["schema"]["required"]
     system = str(ask.await_args.kwargs["messages"][0])
-    assert "visual-explainer page" in system and "from high above" in system
+    assert "book that explains things" in system and "from high above" in system
     ask.return_value = {"page_title": "Boilers", "prompt": "a cutaway", "facts": []}
     assert (await llm_mod.plan_page("boilers", web_search=False)).place is False
     assert "place" not in ask.await_args.kwargs["schema"]["properties"]

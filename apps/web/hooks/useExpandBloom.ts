@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from "react";
 import type {
   GenerateEvent,
   GenerateRequestBody,
+  Lesson,
   ScaleKind,
   ScaleTier,
   SceneView,
@@ -44,6 +45,7 @@ export type PersistNeighbour = (
     // when the bloom was constrained by SCALE_AROUND_LOGICAL. Omitted otherwise.
     scale_tier?: ScaleTier;
     scene_view?: SceneView;
+    lesson?: Lesson;
   },
   traceId: string | null,
   idempotencyKey?: string,
@@ -94,6 +96,7 @@ function handleNeighborBloomEvent(args: {
       scale: evt.scale,
       ...(body.around_tier ? { scale_tier: body.around_tier } : {}),
       ...(evt.scene_view ? { scene_view: evt.scene_view } : {}),
+      ...(evt.lesson ? { lesson: evt.lesson } : {}),
     },
     traceId,
     `${traceId}:neighbor:${evt.index}`,

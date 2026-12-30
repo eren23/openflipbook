@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CreatorError } from "@/lib/creator-error";
 
@@ -63,6 +64,20 @@ it.each(readers)("allows authorized or legacy-public %s without a shared cache",
   expect(response.status).toBe(200);
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   expect(response.headers.get("Vary")).toBe("Cookie");
+});
+
+it("shows and shares the words of a page that explains", async () => {
+  const lesson = { text: "Fire turns water into steam.", labels: ["Boiler"], style: "Ink" };
+  const place = state.row;
+  state.row = { ...place, lesson } as typeof place;
+  state.children.mockResolvedValue([state.row]);
+  try {
+    expect((await (await childrenGET(request, byId)).json()).children[0].lesson).toEqual(lesson);
+    expect(renderToStaticMarkup(await PermalinkPage(byId))).toContain(lesson.text);
+    expect((await generateMetadata(byId)).description).toBe(lesson.text);
+  } finally {
+    state.row = place;
+  }
 });
 
 it("does not expose a private permalink title or image through page metadata", async () => {

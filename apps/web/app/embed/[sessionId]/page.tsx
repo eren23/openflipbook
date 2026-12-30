@@ -50,6 +50,7 @@ export default async function EmbedPage({ params, searchParams }: EmbedPageProps
         context: start.transition_context,
         click: start.click_in_parent,
         relation: start.relation,
+        text: start.lesson?.text,
       }}
       continueUrl={`/play?continue=${encodeURIComponent(sessionId)}`}
       initialReceipt={

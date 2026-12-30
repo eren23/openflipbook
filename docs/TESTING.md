@@ -89,6 +89,13 @@ conftest scrubs all model/flag env so host config can't flip tests. Artifacts
 land in `tests/continuity_bench/reports/` (gitignored) — eyeball them; the
 images are the ground truth the scores summarize.
 
+## The book bench (pages that explain)
+
+`tests/book_bench/` asks six fixed questions and then opens the first new label
+again and again, the way a reader does. It saves each text, each picture and the
+time of each step. Nothing gives a score: read the pages. `--text-only` costs
+less than one cent for each page. The head of `runner.py` shows the commands.
+
 ## The matrix bench (evolvable eval)
 
 `tests/matrix_bench/` runs **scenarios × arms × models × prompt-variants**

@@ -36,7 +36,7 @@ async function run(frames: object[], page: Page | null) {
   const options = {
     abortRef: { current: null }, lastGenerateRef: { current: null }, erroredWhileHiddenRef: { current: false }, pageRef: ref,
     bindTrace: nothing, spatialCancel: nothing, setPhase: nothing, setError: nothing, setFailedCandidate: nothing, setEditVerdictChip: nothing,
-    setSessionSpend: nothing, setHistory: nothing, setMorphFx: nothing, setLocalizeStatus: nothing,
+    setSessionSpend: nothing, setHistory: nothing, setMorphFx: nothing, setLocalizeStatus: nothing, setPending: nothing,
     spatialNavigate: async (_from: unknown, _to: unknown, commit: () => void) => { commit(); return true; },
     setStatusMsg: (text: string | null) => { texts.push(text); },
     setProgressiveDraft: (on: boolean) => { blurred.push(on); },

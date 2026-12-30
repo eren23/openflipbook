@@ -42,6 +42,7 @@ import { QueryToolbar } from "@/components/PlayPage/QueryToolbar";
 import { StyleGallery } from "@/components/PlayPage/StyleGallery";
 import { FirstRunCoach } from "@/components/PlayPage/FirstRunCoach";
 import { TapHint } from "@/components/PlayPage/TapHint";
+import { BookPage, EmptyPicture } from "@/components/PlayPage/BookPage";
 import { BloomGlyph } from "@/components/PlayPage/BloomGlyph";
 import { MorphImagePair } from "@/components/PlayPage/MorphImagePair";
 import { StrokeOverlay } from "@/components/PlayPage/StrokeOverlay";
@@ -111,7 +112,8 @@ import {
 } from "@/app/play/_lib/play-helpers";
 import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
 import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
-import { usePlayGenerate } from "@/app/play/_hooks/usePlayGenerate";
+import { usePlayGenerate, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
+import { buildLessonTapBody } from "@/app/play/_lib/play-tap-body";
 import { usePlayImageInteractions } from "@/app/play/_hooks/usePlayImageInteractions";
 import { usePlayPrecompute } from "@/app/play/_hooks/usePlayPrecompute";
 import { typedQuery, usePlayUploadsAndEdits } from "@/app/play/_hooks/usePlayUploadsAndEdits";
@@ -166,6 +168,7 @@ export default function PlayPage() {
   const [error, setError] = useState<string | null>(null);
   const [failedCandidate, setFailedCandidate] = useState<string | null>(null);
   const [page, setPage] = useState<Page | null>(null);
+  const [pending, setPending] = useState<PendingSheet | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
   const { motion: spatialMotion, pending: spatialPending, error: spatialError, navigate: spatialNavigate, cancel: spatialCancel, retry: spatialRetry } = useSpatialNavigation();
@@ -616,13 +619,15 @@ export default function PlayPage() {
   // instead of explaining it, and entered places persist + reopen. `autonomy`
   // chooses auto (just go) vs semi (ask a quick question first).
   const {
-    enabled: worldEnabled,
+    enabled: worldSwitch,
     autonomy: worldAutonomy,
     domLabels: worldDomLabels,
     setEnabled: setWorldEnabled,
     setAutonomy: setWorldAutonomy,
     setDomLabels: setWorldDomLabels,
   } = useWorldMode(sessionId);
+  // A page that explains is a page of a book: it has no places that one can enter.
+  const worldEnabled = worldSwitch && !page?.lesson;
   const [styleGalleryDismissed, dismissStyleGallery] =
     useStyleGalleryDismissed(sessionId);
   const togglePinStyle = useCallback(
@@ -674,7 +679,12 @@ export default function PlayPage() {
     setHistory,
     setMorphFx,
     setLocalizeStatus,
+    setPending,
   });
+  const openWord = useCallback((word: string) => {
+    if (!page?.lesson) return;
+    void generate(buildLessonTapBody({ page, word, imageTier, loopWire, devModel, outputLocale, styleAnchorStyle: styleAnchor?.style ?? null }));
+  }, [generate, page, imageTier, loopWire, devModel, outputLocale, styleAnchor]);
 
   const {
     onFileInputChange,
@@ -699,7 +709,8 @@ export default function PlayPage() {
     devModel,
     outputLocale,
     styleAnchor,
-    worldEnabled,
+    // A typed text starts something new: a place or a question.
+    worldEnabled: worldSwitch,
     worldDomLabels,
     editInstruction,
     editRegion,
@@ -1073,8 +1084,8 @@ export default function PlayPage() {
     const q = params.get("q")?.trim();
     if (!q) return;
     autoSubmittedRef.current = true;
-    void generate(typedQuery({ query: q, sessionId, page: null, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled, worldDomLabels }));
-  }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled, worldDomLabels]);
+    void generate(typedQuery({ query: q, sessionId, page: null, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldEnabled: worldSwitch, worldDomLabels }));
+  }, [generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldSwitch, worldDomLabels]);
 
   // The owner's way out of a failed check: lift the mark and save that on the page.
   const waiveCheck = useCallback(() => {
@@ -1150,7 +1161,7 @@ export default function PlayPage() {
         sessionSpend={sessionSpend}
         devModel={devModel}
         setDevModel={setDevModel}
-        worldMode={worldEnabled}
+        worldMode={worldSwitch}
         setWorldMode={setWorldEnabled}
         autonomy={worldAutonomy}
         setAutonomy={setWorldAutonomy}
@@ -1258,7 +1269,7 @@ export default function PlayPage() {
               )}
             </>
           )}
-          {page.nodeId && !isFailedCheckPage(page) && (!page.sceneView || page.sceneView.level === "map") && (
+          {page.nodeId && !page.lesson && !isFailedCheckPage(page) && (!page.sceneView || page.sceneView.level === "map") && (
             <WalkablePlace key={page.nodeId} sessionId={page.sessionId ?? sessionId} nodeId={page.nodeId} onBuilt={setBuiltPlace} />
           )}
           </div>
@@ -1363,8 +1374,16 @@ export default function PlayPage() {
           )}
         />
       ) : page?.imageDataUrl ? (
+        <BookPage
+          title={pending ? pending.title : page.title}
+          lesson={pending ? pending.lesson : page.lesson ?? null}
+          empty={pending !== null}
+          number={history.trailIdx + 1 + (page.nodeId ? 0 : 1) + (pending ? 1 : 0)}
+          busy={phase === "generating"}
+          onWord={openWord}
+        >
         <figure
-          className="relative overflow-hidden rounded-2xl border border-[var(--color-ink)]/20 bg-white shadow-lg"
+          className={page.lesson || pending ? "relative" : "relative overflow-hidden rounded-2xl border border-[var(--color-ink)]/20 bg-white shadow-lg"}
           onContextMenu={(e) => {
             if (!page?.imageDataUrl) return;
             e.preventDefault();
@@ -1390,7 +1409,7 @@ export default function PlayPage() {
           {page.sources && page.sources.length > 0 && (
             <CitationsChip sources={page.sources} />
           )}
-          {page.nodeId && (
+          {page.nodeId && !page.lesson && (
             <button
               type="button"
               onClick={(e) => {
@@ -1740,7 +1759,8 @@ export default function PlayPage() {
                 />
               )}
 
-            {phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
+            {pending ? <EmptyPicture />
+              : phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
 
             {phase === "ready" &&
               localizeStatus?.status === "failed" &&
@@ -1796,14 +1816,17 @@ export default function PlayPage() {
               />
             ) : (
               // While a page is made, a tap does nothing, and the banner needs this room.
-              phase !== "generating" && <TapHint text={t.tapHint} />
+              phase !== "generating" && !page.lesson && <TapHint text={t.tapHint} />
             )}
           </div>
             {/* On phones, wrapped controls must not cover the tappable map.
                 With the World pill in the top-left corner, stop short of it:
                 full width, the first row ran under the pill and hid half its
                 label (1200px viewport, Wander over it by 40px). */}
-            <div role="toolbar" aria-label="Image tools" className={`relative z-10 flex flex-wrap items-center gap-2 border-t border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 sm:absolute sm:right-3 sm:top-3 ${worldEnabled ? "sm:max-w-[calc(100%-14rem)]" : "sm:max-w-[calc(100%-1.5rem)]"} sm:justify-end sm:border-0 sm:bg-transparent sm:p-0 sm:pointer-events-none [&>button]:pointer-events-auto [&>div]:pointer-events-auto`}>
+            <div role="toolbar" aria-label="Image tools" className={page.lesson
+              // Nothing covers the drawing of a page that explains.
+              ? "relative z-10 mt-3 flex flex-wrap items-center justify-center gap-2"
+              : `relative z-10 flex flex-wrap items-center gap-2 border-t border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 sm:absolute sm:right-3 sm:top-3 ${worldEnabled ? "sm:max-w-[calc(100%-14rem)]" : "sm:max-w-[calc(100%-1.5rem)]"} sm:justify-end sm:border-0 sm:bg-transparent sm:p-0 sm:pointer-events-none [&>button]:pointer-events-auto [&>div]:pointer-events-auto`}>
               {wanderNote && (
                 <span className="flex items-center rounded-full bg-black/70 px-2.5 py-1 text-xs text-white/95">
                   {wanderNote}
@@ -2010,6 +2033,11 @@ export default function PlayPage() {
               )}
             </div>
         </figure>
+        </BookPage>
+      ) : pending ? (
+        <BookPage title={pending.title} lesson={pending.lesson} empty number={1} busy onWord={openWord}>
+          <div className="relative aspect-[16/9]"><EmptyPicture /></div>
+        </BookPage>
       ) : resuming || resumeError ? null : phase !== "generating" &&
         history.items.length === 0 &&
         styleAnchor === null &&

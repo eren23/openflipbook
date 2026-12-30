@@ -30,7 +30,7 @@ def test_label_free_submap_asks_for_no_lettering() -> None:
 def test_label_free_explainer_swaps_labels_for_layout() -> None:
     base = _render_base_instruction("explainer")
     free = _render_base_instruction("explainer", label_free=True)
-    assert "include labels" in base
+    assert "labels: 3 to 6 things" in base
     assert "NO text in the" in free
     assert "visible as labels" not in free
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MapCrop, WorldEntityGeo } from "@openflipbook/config";
 import type { Page } from "@/lib/session-pages";
 import {
+  buildLessonTapBody,
   buildTapGenerateBody,
   isHoverPointEnterable,
   isRootMapPage,
@@ -212,5 +213,30 @@ describe("an old session with an uploaded map", () => {
     expect(isRootMapPage(upload, entities)).toBe(true);
     expect(isHoverPointEnterable(true, entities, upload, { x_pct: 0.5, y_pct: 0.5 })).toBe(true);
     expect(route(entities)?.focus_id).toBe("geo_dome");
+  });
+});
+
+describe("a tap on a page that explains", () => {
+  const lesson = { text: "Fire turns water into steam.", labels: ["Piston"], style: "Ink" };
+  const book = page({ query: "How does a steam engine work?", title: "Steam Engines", lesson });
+  const common = { page: book, imageTier: "balanced" as const, loopWire: {}, devModel: null, outputLocale: "en" as const, styleAnchorStyle: null };
+
+  it("never counts as the map of a world", () => {
+    expect(isRootMapPage(book)).toBe(false);
+  });
+
+  it("asks for a tapped word without a picture", () => {
+    const body = buildLessonTapBody({ ...common, word: "Piston" });
+    expect(body).toMatchObject({ mode: "tap", prefetched_subject: "Piston", current_node_id: "n1", parent_title: "Steam Engines" });
+    // Also a page that could not be saved, whose words the server cannot look up, leads to an explanation.
+    expect(body).toMatchObject({ render_mode: "explainer", world_mode: false });
+    for (const key of ["image", "click", "condition_image_urls", "scene_view", "transitionSeed"]) expect(body).not.toHaveProperty(key);
+  });
+
+  it("sends the marked picture for a tapped spot, and the word when it is known", () => {
+    const spot = { ...common, click: { x_pct: 0.4, y_pct: 0.5 }, annotated: "data:marked" };
+    expect(buildLessonTapBody(spot)).toMatchObject({ image: "data:marked", click: { x_pct: 0.4, y_pct: 0.5 } });
+    expect(buildLessonTapBody(spot)).not.toHaveProperty("prefetched_subject");
+    expect(buildLessonTapBody({ ...spot, word: "Piston" })).toMatchObject({ prefetched_subject: "Piston", click: { x_pct: 0.4, y_pct: 0.5 } });
   });
 });

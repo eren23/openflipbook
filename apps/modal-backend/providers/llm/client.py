@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import re
+from collections.abc import Callable
 from typing import Any, cast
 
 from openai import (
@@ -640,11 +641,25 @@ def _request_timeout_s() -> float:
         return 60.0
 
 
+async def _create(client: Any, on_text: Callable[[str], None] | None, **kwargs: Any) -> Any:
+    """One answer. With `on_text`, somebody reads along while it is written: each
+    call gets all the text so far. A client that cannot stream answers at once."""
+    completions = client.chat.completions
+    if on_text is None or not hasattr(completions, "stream"):
+        return await completions.create(**kwargs)
+    async with completions.stream(**kwargs, stream_options={"include_usage": True}) as stream:
+        async for event in stream:
+            if event.type == "content.delta":
+                on_text(event.snapshot)
+        return await stream.get_final_completion()
+
+
 async def _create_with_retry(
     client: Any,
     *,
     max_retries: int = 2,
     base_delay: float = 1.0,
+    on_text: Callable[[str], None] | None = None,
     **kwargs: Any,
 ) -> Any:
     """chat.completions.create with exponential backoff on TRANSIENT errors.
@@ -659,7 +674,7 @@ async def _create_with_retry(
     last: Exception | None = None
     for attempt in range(max_retries + 1):
         try:
-            return await client.chat.completions.create(**kwargs)
+            return await _create(client, on_text, **kwargs)
         except _TRANSIENT_LLM_ERRORS as err:
             last = err
             too_late = "timeout" in kwargs and isinstance(err, APITimeoutError)
@@ -727,6 +742,7 @@ async def _run_json_rung(
     schema_name: str,
     extra_body: dict[str, Any] | None,
     timeout_s: float | None = None,
+    on_text: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, Any], Any]:
     kw = _rung_kwargs(rung, schema, schema_name)
     if timeout_s is not None:
@@ -741,6 +757,7 @@ async def _run_json_rung(
         temperature=temperature,
         max_tokens=max_tokens,
         extra_body=extra_body,
+        on_text=on_text,
         **kw,
     )
     parsed = _parse_tool_json(response) if rung == "tool" else _parse_choice_json(response)
@@ -770,6 +787,7 @@ async def _complete_json(
     span_ctx: dict[str, Any] | None = None,
     response_sink: list[Any] | None = None,
     timeout_s: float | None = None,
+    on_text: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Issue a chat completion and return parsed JSON, degrading gracefully.
 
@@ -791,6 +809,7 @@ async def _complete_json(
     caller that needs more than the parsed JSON (e.g. the planner reading
     OpenRouter citation annotations) can reach it without changing the return.
     `timeout_s` replaces LLM_REQUEST_TIMEOUT_S for one long answer.
+    `on_text` reads the answer while it is written (see `_create`).
     """
     client = _llm._client()
     tier, attempts = _plan_tier_attempts(model, schema)
@@ -812,6 +831,7 @@ async def _complete_json(
                 schema_name=schema_name,
                 extra_body=eb,
                 timeout_s=timeout_s,
+                on_text=on_text,
             )
             _record_completion_meta(span_ctx, response_sink, response)
             return parsed

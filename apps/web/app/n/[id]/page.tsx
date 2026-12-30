@@ -49,7 +49,8 @@ export async function generateMetadata({
   }
   const imageUrl = publicImageUrl(node);
   const title = node.page_title || node.query || "Generated page";
-  const description = `AI-generated page for "${node.query}" — explore openflipbook, an open-source click-to-explore image canvas.`;
+  const description = node.lesson?.text
+    ?? `AI-generated page for "${node.query}" — explore openflipbook, an open-source click-to-explore image canvas.`;
   return {
     title,
     description,
@@ -85,6 +86,10 @@ export async function generateMetadata({
       },
     },
   };
+}
+
+function PageText({ node }: { node: NodeRow }) {
+  return node.lesson ? <p className="mx-auto max-w-2xl text-pretty text-lg leading-relaxed">{node.lesson.text}</p> : null;
 }
 
 export default async function PermalinkPage({ params }: PermalinkPageProps) {
@@ -166,6 +171,7 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
         query={node.query}
         sessionId={node.session_id}
       />
+      <PageText node={node} />
       <footer className="text-center text-xs opacity-60">
         Query: <code>{node.query}</code> · Image: {node.image_model} · Prompt:{" "}
         {node.prompt_author_model}

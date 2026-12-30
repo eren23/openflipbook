@@ -1,6 +1,7 @@
 import { MongoClient, type ClientSession, type Collection, type Db, type Document, type TransactionOptions } from "mongodb";
 import type {
   GroundingSummary,
+  Lesson,
   RejectedAttemptRecord,
   ScaleTier,
   SceneView,
@@ -192,6 +193,8 @@ export interface NodeDoc extends Document {
   // Geometric world (GEOMETRIC_WORLD): the observer pose + view level this
   // scene was rendered from. Optional + null for pre-geometry / classic nodes.
   scene_view?: SceneView | null;
+  // The words of a page that explains. A page that has them is no place.
+  lesson?: Lesson | null;
   // The render receipt: the judges' scores on the kept attempt (judged
   // enter/zoom paths only). Optional + null for unjudged / legacy nodes.
   view_verdict?: ViewVerdict | null;
@@ -241,6 +244,7 @@ export interface NodeInsert {
   scale?: "component" | "peer" | "container" | null;
   scale_tier?: ScaleTier | null;
   scene_view?: SceneView | null;
+  lesson?: Lesson | null;
   view_verdict?: ViewVerdict | null;
   sent_refs?: SentRefRecord[] | null;
   rejected_attempts?: RejectedAttemptRecord[] | null;
@@ -248,6 +252,7 @@ export interface NodeInsert {
 }
 
 export interface NodeRow {
+  lesson?: Lesson | null;
   unframed?: boolean;
   scene_outdated?: boolean;
   transition_context?: TransitionContextV1 | null;
@@ -384,6 +389,7 @@ export async function insertNode(n: NodeInsert, session?: ClientSession): Promis
     aspect_ratio: n.aspect_ratio,
     final_prompt: n.final_prompt,
     ...nodeInsertOptionalFields(n),
+    ...(n.lesson ? { lesson: n.lesson } : {}),
     created_at: new Date(),
   };
   if (session) await collection.insertOne(doc, { session });
