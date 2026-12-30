@@ -25,7 +25,7 @@ class Window(NamedTuple):
     y: float  # its lower edge, in meters above the lower end of the wall
     w: float
     h: float
-    arch: bool
+    arch: bool | None  # None: the eaves hide its top
     color: tuple  # around it
     on: int = 0  # the wall
 
@@ -86,7 +86,7 @@ def find(art: np.ndarray, known: np.ndarray | None = None, on: int = 0) -> list[
     lum = (art @ (0.3, 0.59, 0.11)).astype(np.float32)
     _, number, boxes, _ = cv2.connectedComponentsWithStats(_dark(lum))
     for n, (x, y, w, h, _) in enumerate(boxes[1:].tolist(), 1):
-        if y < 2:  # it ends below the eaves
+        if cut := y < 2:  # it ends below the eaves
             y, h = eave, h + y - eave
         a, b = w / PER, h / PER
         beside = x > 1 and x + w < wide - 1 and y + h < high - 2
@@ -96,7 +96,7 @@ def find(art: np.ndarray, known: np.ndarray | None = None, on: int = 0) -> list[
         full, arch = _form(number[here] == n)
         if full > 0.8 and known[here].mean() > 0.5 and _alone(lum, x, y, w, h):
             at = (x + w / 2) / PER, (high - y - h) / PER
-            out.append(Window(*at, a, b, arch, _around(art, x, y, w, h), on))
+            out.append(Window(*at, a, b, None if cut else arch, _around(art, x, y, w, h), on))
     return out
 
 
@@ -112,7 +112,8 @@ def even(found: list[Window]) -> list[Window]:
         if len(same) < 2:
             continue
         w, h = np.median([(p.w, p.h) for p in same], 0).tolist()
-        arch = 2 * sum(p.arch for p in same) > len(same)
+        tops = [p.arch for p in same if p.arch is not None]
+        arch = 2 * sum(tops) > len(tops)
         for p in same:
             row = [o.y for o in same if o.on == p.on and abs(o.y - p.y) < 0.4]
             out.append(p._replace(y=float(np.median(row)), w=w, h=h, arch=arch))

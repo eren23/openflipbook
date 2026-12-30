@@ -322,9 +322,7 @@ def dress(
         shown[box], narrow = inner(shown[box])
     p, which = sheet.places()
     s, ok = seen(cam, p, sheet.out[which], of[which], shown)
-    ok &= (which >= 0) & ~(colors[which] == crafts.IRON).all(
-        -1
-    )  # thinner than the pen of a painter
+    ok &= (which >= 0) & ~(colors[which] == crafts.IRON).all(-1)
     even = np.isin(of, narrow)
     if was:
         shown = np.full_like(was.shown, -1)
@@ -415,6 +413,12 @@ def _before(a: Body, b: Body, fine: np.ndarray, shown: np.ndarray) -> Before:
     return Before(np.where(np.isin(shown, fine), shown, -1), mine, mine & ~color, even)
 
 
+def shows(cam: Any, ground: Any, q: np.ndarray, colors: np.ndarray) -> np.ndarray:
+    """The face that each pixel of the drawing shows. Iron is thinner than the pen of a painter, so it hides nothing."""
+    iron = (colors == crafts.IRON).all(1)
+    return draw(cam, ground, np.where(iron[:, None, None], q[:, :1], q), colors).face
+
+
 def before(place: Any, cam: Any) -> list[Before | None]:
     """For each landmark what the plan has of it. None: the walk has the same forms."""
     things, out, first = list(place.things), [], 0
@@ -425,7 +429,7 @@ def before(place: Any, cam: Any) -> list[Before | None]:
         at = m["at"][0], m["up"], m["at"][1]
         things[i] = things[i]._replace(q=np.add(m["plain"].q, at), colors=m["plain"].colors)
     q, colors, n = pictures.faces(things)
-    face = draw(cam, place.ground, q, colors).face
+    face = shows(cam, place.ground, q, colors)
     for i, m in enumerate(place.marks):
         mine = (face >= 0) & (n[face] == i)
         shown = np.where(mine, m["plain"].part[(face - first) * mine], -1)
@@ -438,7 +442,7 @@ def models(place: Any, painting: Image.Image) -> list[Model]:
     """One model for each landmark of the place. They are the first of its things."""
     q, colors, n = pictures.faces(place.things)
     big = pictures.larger(place.cam, K)
-    face, plan = draw(big, place.ground, q, colors).face, before(place, big)
+    face, plan = shows(big, place.ground, q, colors), before(place, big)
     art = np.asarray(painting.convert("RGB")).astype(np.float32)
     out = []
     for i, mark in enumerate(place.marks):

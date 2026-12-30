@@ -103,6 +103,17 @@ def test_a_window_below_the_eaves_ends_below_them():
     assert len(panes.even(panes.find(art))) == 3
 
 
+def test_the_windows_whose_tops_you_see_say_if_all_of_their_kind_are_round():
+    """The roof hides the tops of the upper row, and a cut looks like a flat top. These four outvoted the two round ones below."""
+    art = wall(20, 10)
+    for x in (2, 7, 12, 17):
+        put(art, x, 7.4, 1.4, 2.6, DARK)  # up to the upper edge of the wall
+    assert [p.arch for p in panes.even(panes.find(art))] == [False] * 4
+    for x in (7, 12):
+        arched(art, x, 3, 1.4, 2.6)
+    assert [p.arch for p in panes.even(panes.find(art))] == [True] * 6
+
+
 def test_a_darker_piece_of_the_shade_is_no_window():
     """Beside a wall in the sun all of its shady side is dark. A window has lighter wall on both of its sides."""
     art = wall(20, 8)
