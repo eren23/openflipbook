@@ -81,8 +81,9 @@ const SKIN = /* glsl */ `float thick = 0.; vec4 skin = painted > .5 || mode > .5
 const SWAY = /* glsl */ `vec3 sway(vec3 p, float s) { return s * vec3(.11 * sin(time * 1.3 + p.x * .7 + p.z * .4), .035 * sin(time * 2.3 + p.x * 1.9), .09 * sin(time * 1.7 + p.z * .9)); }`;
 
 // The glass of a window. t: its picture, which shows a lit room, g: how long it stays lit, 0: never. By day a window is dark and shows the sky
+const ROOMS = "smoothstep(.45, 1., lit)"; // how far the lamps in the rooms are on: in the evening, at night and in the rain
 const PANE = /* glsl */ `
-vec3 pane(vec3 t, float g) { return mix(dot(t, vec3(.3, .55, .15)) * vec3(.62, .8, 1.) * (g > 0. ? .36 : 1.), t, smoothstep(.45, 1., lit)); } // .36: by day a room with a lamp is as dark as the others
+vec3 pane(vec3 t, float g) { return mix(dot(t, vec3(.3, .55, .15)) * vec3(.62, .8, 1.) * (g > 0. ? .36 : 1.), t, ${ROOMS}); } // .36: by day a room with a lamp is as dark as the others
 vec3 mirror(vec3 n, float shine) { if (shine <= .02) return vec3(0.); vec3 v = normalize(vW - cameraPosition), r = reflect(v, n); return shine * (.03 + .5 * pow(1. - max(dot(-v, n), 0.), 4.)) * air(normalize(vec3(r.x, abs(r.y) + .1, r.z))); }`;
 const CALM = ".42"; // of the stains of plaster. The picture repeats, so strong stains look like a stamp
 const LEAF = "vI > .995 && vI < .998"; // the leaf of a door that opens (254 of 255, city.js)
@@ -111,7 +112,7 @@ void main() { vec4 t = texture(pics, vec3(vT, vL)); float leaf = 0.; if (vI < .5
   float h = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); if (h < cut.x || h >= cut.y) discard;
   if (vL == 13.) { leaf = 1.; float m = max(0., log2(max(length(dFdx(vT)), length(dFdy(vT))) * 512.)); if (t.a * (1. + m * .3) < .5) discard; t.rgb /= max(t.a, .05); loose = 1.; }
 #endif
-  bool moved = ${LEAF}; if (moved) ajar = .5; float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 || painted > .5 && mode < .5 && moved ? coat(vP, normalize(vM), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - night; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
+  bool moved = ${LEAF}; if (moved) ajar = .5; float thick = 0.; vec4 skin = (painted > .5 || mode > .5) && vI < .5 || painted > .5 && mode < .5 && moved ? coat(vP, normalize(vM), thick) : vec4(0.); if (vG > 0.) skin.a *= 1. - ${ROOMS}; /* a lit window shines through the paint */ if (worn > 0.) fine = clamp(dot(t.rgb, vec3(1.)) / max(dot(textureLod(pics, vec3(vT, vL), 10.).rgb, vec3(1.)), .01), .4, 1.7); if (mode < .5 && skin.a > .996) { gl_FragColor = vec4(aged(skin.rgb), bare); return; }
   if (vL == 4.) t.rgb *= pave;
   if (vL == 0.) t.rgb = mix(vec3(.529, .406, .281), t.rgb, ${CALM});
   int own = int(vI * 255. + .5); if (own == 3 && vL == 3.) t.rgb = vec3(.3 + .28 * min(dot(t.rgb, vec3(.333)) / .0733, 1.6)); // painted boards: the grain of the wood without its color
@@ -228,7 +229,7 @@ vec4 twig(vec3 p, vec3 w, vec3 x, vec3 y) { return textureGrad(pics, vec3(p.zy, 
 float bunch(vec3 w, vec3 x, vec3 y) { mat3 m = mat3(.64, .6, -.48, -.768, .48, -.424, -.024, .64, .768); vec4 a = twig(vW / 1.9, w, x * 1.37, y * 1.37), b = twig(m * vW / 1.37 + .37, w, m * x * 1.9, m * y * 1.9); return .4 * (1. - a.a) * (1. - b.a) + 1.28 * dot(a.rgb * (1. - b.a) + b.rgb, vec3(.333)) / .067; }
 void main() { vec3 t = texture2D(map, vT).rgb, at = along(vW), dx = dFdx(at) / 2.6, dy = dFdy(at) / 2.6; if (vK == 8.) t = vO; bool lantern = vK == 3., window = vK == 7.; float g = lantern ? 1. : vK > 6. ? 0. : glow.a * smoothstep(.93, .985, dot(normalize(t + .002), normalize(glow.rgb))) * smoothstep(.2, .5, max(t.g, max(t.r, t.b)));
   if (open_(vW)) discard; bool twig = vK == 6.; vec2 qx = dFdx(vQ), qy = dFdy(vQ), px = dFdx(vT), py = dFdy(vT); if (twig) { vec4 bud = textureGrad(pics, vec3(vQ, 13.), qx, qy); if (bud.a * (1. + .3 * max(0., log2(max(length(qx), length(qy)) * 512.))) < .5) discard; t *= clamp(dot(bud.rgb, vec3(.333)) / max(bud.a, .05) / .072, .35, 2.); loose = 1.; } float soft_ = twig || vK == 1. ? .55 : 0.;
-  bool gem = clear != 0. && g > .5 && length(vW.xz - ring.xy) > ring.z; lucid = gem || window && night > .5 ? 1. : 0.; /* a lit window shines through the paint */ if (clear != 0. && mode < .5 && gem == (clear > 0.)) discard; if (only > .5) { gl_FragColor = vec4(0.); return; } /* crystals are not in the solid part. This comes before the paint: painted points end there */
+  bool gem = clear != 0. && g > .5 && length(vW.xz - ring.xy) > ring.z; lucid = gem || window && ${ROOMS} > .5 ? 1. : 0.; /* a lit window shines through the paint */ if (clear != 0. && mode < .5 && gem == (clear > 0.)) discard; if (only > .5) { gl_FragColor = vec4(0.); return; } /* crystals are not in the solid part. This comes before the paint: painted points end there */
   ${SKIN} /* read the picture first: the neighbors of a painted pixel need it to find the size of a texture */
   vec3 n = normalize(vN), a = t * gain * pow(max(dot(t, vec3(.3, .55, .15)), .012), -.5); /* the picture of a model holds painted shadows, and the light here makes its own: lift the painted ones */ float s = soft_ == 0. && dot(n, sun) < 0. ? 0. : shade(), k = lantern ? 1. : glow.a * g, see = 1.;
   if (clear < 0. && mode < .5) see = mix(min(1., -clear * mix(.55, 1.4, smoothstep(.2, .85, max(t.g, t.b)))), 1., pow(1. - abs(dot(n, normalize(cameraPosition - vW))), 2.));
