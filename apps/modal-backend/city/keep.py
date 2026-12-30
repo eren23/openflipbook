@@ -50,8 +50,8 @@ def steps(view: np.ndarray, painted: np.ndarray) -> np.ndarray:
 
 
 def still(moved: np.ndarray, width: int) -> float:
-    """The share of the pieces that stand still."""
-    way = np.hypot(moved[:, 2], moved[:, 3])
+    """The share of the pieces that stand still, among those that are in both pictures. A piece with new lines has no way, and good() takes its paint back."""
+    way = np.hypot(moved[:, 2], moved[:, 3])[moved[:, 4] >= ALIKE]
     return float((way < STEADY * width).mean()) if len(way) else 0.0
 
 

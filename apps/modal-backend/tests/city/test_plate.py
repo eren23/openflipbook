@@ -273,6 +273,14 @@ def test_a_small_place_that_is_taken_back_leaves_no_mark_on_the_wall(ask):
     assert plate.paint(look, got)[170, 90, 2] == 255
 
 
+def test_new_lines_on_a_wall_are_no_moved_wall():
+    """The painter puts planks on a blurry wall. This piece looks like nothing in the view, so nobody knows its way. Its paint is taken back, and that is enough."""
+    stands, moved, new = (0, 0, 1, 0, 0.9), (0, 0, 30, 0, 0.9), (0, 0, 30, 9, 0.2)
+    assert keep.still(np.array([stands] * 9 + [new] * 3), W) == 1
+    assert keep.still(np.array([stands] * 9 + [moved]), W) == 0.9
+    assert keep.still(np.array([new] * 9), W) == 0
+
+
 def test_a_thing_loses_its_paint_when_more_than_half_of_it_is_wrong():
     thing = np.repeat([[0] * 10 + [1] * 10], 20, axis=0)
     bad = np.zeros((20, 20), bool)
