@@ -119,7 +119,7 @@ function Sheet({ node, next, children }: { node: NodeRow; next: NodeRow[]; child
     <article className="book-sheet px-4 pb-6 pt-6 sm:px-8 sm:pt-8">
       <h1 className="mb-4 text-balance text-center text-2xl font-semibold leading-tight sm:mb-6 sm:text-4xl">{node.page_title}</h1>
       {children}
-      <p className="mx-auto mt-5 max-w-2xl text-pretty text-lg leading-relaxed">{node.lesson?.text}</p>
+      <p className={`mx-auto mt-5 max-w-2xl text-pretty text-lg leading-relaxed ${node.lesson?.loop ? "max-lg:mt-12" : ""}`}>{node.lesson?.text}</p>
       <nav aria-label="Pages" className="mt-3 flex flex-wrap justify-center gap-x-5">
         {node.parent_id && <a href={`/n/${node.parent_id}`} className="book-word">← back</a>}
         {next.map((page) => <a key={page.id} href={`/n/${page.id}`} className="book-word">{page.page_title}</a>)}

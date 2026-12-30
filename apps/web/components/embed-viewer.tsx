@@ -254,7 +254,7 @@ function EmbedClip({ node, content }: { node: EmbedNode; content: ReturnType<typ
   if (!node.moves || !content) return null;
   return (
     <div className="pointer-events-none absolute" style={{ left: content.offsetX, top: content.offsetY, width: content.width, height: content.height }}>
-      <MovingPicture key={node.id} nodeId={node.id} />
+      <MovingPicture key={node.id} nodeId={node.id} inside />
     </div>
   );
 }
