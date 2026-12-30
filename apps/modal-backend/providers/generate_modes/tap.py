@@ -507,39 +507,64 @@ async def _resolve_tapped_thing(
         await _resolve_live_click(ctx, body, cleaned_user_hint, hooks)
 
 
-async def _resolve_tap_context(
-    body: GenerateBody, canonical_bytes: bytes | None, hooks: _TapHooks
+def _new_tap_context(
+    body: GenerateBody,
+    canonical_bytes: bytes | None,
+    hooks: _TapHooks,
+    style_anchor: str | None,
 ) -> _TapContext:
-    session_lock = (body.session_style_anchor or "").strip() or None
     raw_mode = "explainer" if body.trail else (body.render_mode or "").strip().lower()
-    ctx = _TapContext(
+    return _TapContext(
         query=body.query,
-        style_anchor=session_lock,
+        style_anchor=style_anchor,
         subject_context=None,
         effective_world_mode=not body.trail and hooks.world_mode_on(body.world_mode),
         render_mode=raw_mode if raw_mode in _VALID_RENDER_MODES else "",
         canonical_bytes=canonical_bytes,
     )
+
+
+def _has_tapped_thing(body: GenerateBody) -> bool:
+    """A tapped word under the picture has no point in the picture."""
+    return body.mode == "tap" and bool(
+        _sanitize_hint(body.prefetched_subject, 160) or (body.click and body.image)
+    )
+
+
+async def _apply_tap(ctx: _TapContext, body: GenerateBody, hooks: _TapHooks) -> None:
+    """Name the tapped thing, and enter it when it is a mapped place."""
+    cleaned_user_hint = _sanitize_hint(body.click_hint, 240)
+    await _resolve_tapped_thing(ctx, body, cleaned_user_hint, hooks)
+    if ctx.effective_world_mode and ctx.render_mode in ("", "explainer"):
+        label_hit = hooks.match_entity(body.world_context, ctx.query)
+        if label_hit is not None:
+            ctx.render_mode = "place_scene"
+            log("info", "world.label_match", subject=ctx.query, entity=label_hit.get("name") or "")
+    ctx.view_subject = ctx.query
+    if cleaned_user_hint:
+        ctx.query = f"{ctx.query} — {cleaned_user_hint}"
+
+
+def _keep_places_only(ctx: _TapContext) -> None:
+    ctx.subject_context = place_only(ctx.subject_context or "") or None
+    ctx.surroundings = place_only(ctx.surroundings or "") or None
+    ctx.surroundings_behind = place_only(ctx.surroundings_behind or "") or None
+
+
+async def _resolve_tap_context(
+    body: GenerateBody, canonical_bytes: bytes | None, hooks: _TapHooks
+) -> _TapContext:
+    session_lock = (body.session_style_anchor or "").strip() or None
+    ctx = _new_tap_context(body, canonical_bytes, hooks, session_lock)
     if body.trail:
         await _asyncio.to_thread(_take_last_page, ctx, body, hooks)
-    # A tapped word under the picture has no point in the picture.
-    if body.mode == "tap" and (_sanitize_hint(body.prefetched_subject, 160) or (body.click and body.image)):
-        cleaned_user_hint = _sanitize_hint(body.click_hint, 240)
-        await _resolve_tapped_thing(ctx, body, cleaned_user_hint, hooks)
-        if ctx.effective_world_mode and ctx.render_mode in ("", "explainer"):
-            label_hit = hooks.match_entity(body.world_context, ctx.query)
-            if label_hit is not None:
-                ctx.render_mode = "place_scene"
-                log("info", "world.label_match", subject=ctx.query, entity=label_hit.get("name") or "")
-        ctx.view_subject = ctx.query
-        if cleaned_user_hint:
-            ctx.query = f"{ctx.query} — {cleaned_user_hint}"
+    if _has_tapped_thing(body):
+        await _apply_tap(ctx, body, hooks)
+    # Again: the click resolver can write its own style over the session lock.
     if session_lock:
         ctx.style_anchor = session_lock
     if ctx.render_mode == "place_scene":
-        ctx.subject_context = place_only(ctx.subject_context or "") or None
-        ctx.surroundings = place_only(ctx.surroundings or "") or None
-        ctx.surroundings_behind = place_only(ctx.surroundings_behind or "") or None
+        _keep_places_only(ctx)
     ctx.arrival_intent = (
         body.arrival_intent if body.strict_world and ctx.render_mode == "place_scene" else None
     )

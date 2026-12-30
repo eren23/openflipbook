@@ -1844,3 +1844,26 @@ async def test_zoom_judge_outage_does_not_hide_a_failed_floor(
     cont.assert_awaited_once()
     final = next(e for e in events if e["type"] == "final")
     assert final["view_verdict"]["accepted"] is False
+
+
+async def test_world_tap_that_names_a_mapped_place_enters_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_plan(monkeypatch)
+    _mock_edit(monkeypatch)
+    _mock_fresh(monkeypatch)
+
+    body = _tap_body(
+        render_mode=None,
+        world_mode=True,
+        click_hint="the north gate",
+        world_context=[{"id": "g1", "name": "The Stone Castle", "appearance": "concentric walls", "kind": "place"}],
+        verify=False,
+    )
+    events = await _collect(_event_stream(body, "t1"))
+
+    kwargs = llm_mod.plan_page.await_args.kwargs
+    assert kwargs["render_mode"] == "place_scene"
+    assert kwargs["query"] == "The Stone Castle — the north gate"
+    assert kwargs["style_anchor"] == "hand-drawn engraving, sepia ink"
+    assert any(e["type"] == "final" for e in events)
