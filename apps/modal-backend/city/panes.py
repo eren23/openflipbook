@@ -149,17 +149,17 @@ def _spot(wall: Wall, sheet: Any, x: float, y: float) -> np.ndarray | None:
     return sheet.zero[i] + a * sheet.u[i] + y * sheet.v[i]
 
 
-def _rim(w: float, h: float, arch: bool, more: float = 0) -> np.ndarray:
-    """The line around a window from its left foot over the top to its right foot."""
+def rim(w: float, h: float, rise: float, more: float = 0) -> np.ndarray:
+    """The line around an opening from its left foot over the top to its right foot. rise: how high its bow is, 0: it is flat."""
     r = w / 2 + more
-    if not arch:
+    if not rise:
         return np.array([(-r, 0), (-r, h + more), (r, h + more), (r, 0)])
-    rise, a = min(w, h) / 2, np.linspace(np.pi, 0, 9)
+    a = np.linspace(np.pi, 0, 9 if w < 3 else 17)
     bow = np.stack([r * np.cos(a), h - rise + (rise + more) * np.sin(a)], 1)
     return np.concatenate([[(-r, 0)], bow, [(r, 0)]])
 
 
-def _band(line: np.ndarray, a: float, to: np.ndarray, b: float) -> list:
+def band(line: np.ndarray, a: float, to: np.ndarray, b: float) -> list:
     """Faces between two lines. a, b: how far each one is before the wall."""
     return [
         [(*p, a), (*q, a), (*s, b), (*r, b)]
@@ -169,17 +169,18 @@ def _band(line: np.ndarray, a: float, to: np.ndarray, b: float) -> list:
 
 def pane(w: float, h: float, arch: bool, back: float) -> tuple[np.ndarray, np.ndarray]:
     """Faces of the glass and of its frame: right, up and out from the middle of the lower edge. back: how far the wall can lie behind."""
-    rim, wide = _rim(w, h, arch), _rim(w, h, arch, BOARD)
-    foot = rim * (1, 0)
-    glass = _band(foot, PANE, rim, PANE)
+    rise = min(w, h) / 2 if arch else 0
+    line, wide = rim(w, h, rise), rim(w, h, rise, BOARD)
+    foot = line * (1, 0)
+    glass = band(foot, PANE, line, PANE)
     frame = [
-        *_band(rim, OUT, wide, OUT),
-        *_band(rim, PANE, rim, OUT),
-        *_band(wide, OUT, wide, back),
+        *band(line, OUT, wide, OUT),
+        *band(line, PANE, line, OUT),
+        *band(wide, OUT, wide, back),
     ]
     r, low, out = w / 2 + BOARD + 0.06, -BOARD, OUT + 0.08
     ends = [(-r, low), (-r, 0), (r, 0), (r, low), (-r, low)]
-    frame += [*_band(np.array(ends), out, np.array(ends), back)]
+    frame += [*band(np.array(ends), out, np.array(ends), back)]
     frame += [[(-r, low, out), (r, low, out), (r, 0, out), (-r, 0, out)]]
     keep = [f for f in glass if abs(f[1][0] - f[0][0]) > 1e-6]
     return np.array(keep), np.array(frame)
@@ -205,13 +206,15 @@ def _beside(q: np.ndarray, doors: np.ndarray) -> bool:
     return bool((np.maximum(np.maximum(a - high, low - b), 0).max(1) < 0.5).any())
 
 
-def built(q: np.ndarray, of: np.ndarray, sheet: Any, paint: Any, body: Any) -> tuple:
-    """All windows of a body: their corners, the place of each corner in the picture of a window, and its surface (wild.py). For glass: how long it stays lit, and how many pictures lie side by side and one above the other. For a frame: its color."""
+def built(
+    q: np.ndarray, of: np.ndarray, sheet: Any, paint: Any, body: Any, other: np.ndarray
+) -> tuple:
+    """All windows of a body: their corners, the place of each corner in the picture of a window, and its surface (wild.py). other: faces that no window may touch. For glass: how long it stays lit, and how many pictures lie side by side and one above the other. For a frame: its color."""
     all_ = list(walls(of, sheet, paint, body.on == 0))
     found: dict[int, list[Window]] = {}
     for k, wall in enumerate(all_):
         found.setdefault(int(body.part[wall.faces[0]]), []).extend(find(wall.art, wall.known, k))
-    doors, dice = q[body.on == wild.WOOD], np.random.default_rng(len(q))
+    doors, dice = np.concatenate([q[body.on == wild.WOOD], other]), np.random.default_rng(len(q))
     corners, spots, kinds = [np.zeros((0, 4, 3))], [np.zeros((0, 4, 2))], [np.zeros((0, 4))]
     for p in (p for same in found.values() for p in even(same)):
         here = _stand(all_[p.on], sheet, p)
