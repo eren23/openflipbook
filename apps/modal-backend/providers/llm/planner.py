@@ -723,9 +723,9 @@ class _Expert:
         return _drawing_from(parsed.get("drawing"))
 
 
-def _writer_model(online: bool, draws: bool, ahead: bool) -> str:
+def _writer_model(online: bool, draws: bool) -> str:
     """The model that writes the page: the drawing writer also plans the picture."""
-    return _drawing_model(online, ahead) if draws else _text_model(online)
+    return _drawing_model(online) if draws else _text_model(online)
 
 
 async def plan_page(
@@ -746,7 +746,6 @@ async def plan_page(
     ring: bool = False,
     draws: bool = False,
     last_drawing: str = "",
-    ahead: bool = False,
 ) -> PagePlan:
     """Produce a page title, image-gen prompt, and factual snippets for the query.
 
@@ -774,7 +773,6 @@ async def plan_page(
     shows the same thing (`PagePlan.same`). With `ring`, a red ring in this
     picture marks the tapped thing, and `query` does not name it. `last_drawing` is the
     pencil plan of that page: with it a writer knows the thing without the picture.
-    `ahead`: nobody waits for this page.
     """
     # World Mode reframes the page from a labelled explainer into a PLACE: a
     # scene the reader has stepped into, or a closer cartographic sub-map.
@@ -783,8 +781,8 @@ async def plan_page(
     explains = rmode in ("explainer", "first_page") and not label_free
     draws = draws and explains
     seen = bool(last_page or last_drawing)
-    writer = functools.partial(_writer_model, draws=draws, ahead=ahead)
-    expert = _Expert(on_words) if draws and not (seen or trail or ahead) and _first_plan_model() else None
+    writer = functools.partial(_writer_model, draws=draws)
+    expert = _Expert(on_words) if draws and not (seen or trail) and _first_plan_model() else None
     draws = draws and expert is None
     system = _build_plan_system_prompt(
         rmode=rmode,

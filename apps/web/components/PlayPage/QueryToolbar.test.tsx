@@ -126,21 +126,21 @@ describe("QueryToolbar", () => {
     const { rerender } = render(<QueryToolbar {...props} />);
     const ahead = () => screen.getByRole("button", { name: "paint ahead" });
     expect(ahead().getAttribute("aria-pressed")).toBe("false");
-    expect(ahead().title).toContain("$0.10–0.16 and not $0.05");
+    expect(ahead().title).toContain("$0.10–0.14 and not $0.05");
     fireEvent.click(ahead());
     expect(props.setPaintAhead).toHaveBeenCalledWith(true);
     rerender(<QueryToolbar {...props} next="ahead" paintAhead />);
     expect(ahead().getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.10–0.16/tap");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.10–0.14/tap");
   });
 
   it("says what plan ahead gives and costs", () => {
-    const props = makeProps({ next: "planned" });
+    const props = makeProps({ next: "page" });
     const { rerender } = render(<QueryToolbar {...props} planAhead />);
     const plan = () => screen.getByRole("button", { name: "plan ahead" });
     expect(plan().getAttribute("aria-pressed")).toBe("true");
-    expect(plan().title).toContain("$0.06 and not $0.05");
-    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.06/tap");
+    expect(plan().title).toContain("$0.07 and not $0.05");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.07/tap");
     fireEvent.click(plan());
     expect(props.setPlanAhead).toHaveBeenCalledWith(false);
     rerender(<QueryToolbar {...props} next="page" planAhead={false} />);
@@ -153,6 +153,8 @@ describe("QueryToolbar", () => {
     expect(sheet()).toContain("ask-sheet");
     expect(screen.getByRole("heading", { name: "What do you want to know?" })).toBeTruthy();
     expect(screen.getByTestId("cost-chip").textContent).toContain("$0.07–0.25 for a new page");
+    rerender(<QueryToolbar {...makeProps({ next: "query", big: true, settingsOpen: false, planAhead: true })} />);
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.09–0.25 for a new page");
     rerender(<QueryToolbar {...makeProps({ next: "page", settingsOpen: false })} />);
     expect(sheet()).not.toContain("ask-sheet");
   });

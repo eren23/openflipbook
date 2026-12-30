@@ -2,7 +2,7 @@ import type { Collection, Document } from "mongodb";
 import type { GenerateRequestBody } from "@openflipbook/config";
 
 import { getDb } from "./db";
-import { PLAN_AHEAD_PRICE, projectCost, type CostAction, type CostBundle } from "./cost-estimate";
+import { WRITER, projectCost, type CostAction, type CostBundle } from "./cost-estimate";
 
 /**
  * Durable, cross-container spend cap — the front-door counterpart to the Modal
@@ -102,12 +102,13 @@ export async function recordSpend(
  * figure, enough to bound runaway abuse without false-blocking normal use.
  */
 export function estimateGenerationCost(body: GenerateRequestBody): number {
-  if (body.plan_words?.length) return body.plan_words.length * PLAN_AHEAD_PRICE;
+  if (body.plan_words?.length) return body.plan_words.length * WRITER;
   const bundle: CostBundle = {
     tier: body.image_tier ?? "balanced",
     editScope: body.edit_mask ? "region" : "whole",
     maxAttempts: body.max_attempts ?? 2,
     verify: body.verify ?? true,
+    planAhead: Boolean(body.plan_next),
   };
   const { low, high } = projectCost(bundle, costAction(body));
   // A typed text becomes a cheap page or a dear place, so it counts the middle.

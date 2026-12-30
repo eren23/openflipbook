@@ -67,7 +67,7 @@ _VIDEO_PRICES: tuple[tuple[str, float, bool], ...] = (
     ("fal-ai/ltx-video", 0.02, False),
     ("fal-ai/wan-i2v", 0.05, False),
 )
-PLAN_AHEAD = 0.004  # the words and the pencil plan of one page, from the cheapest server
+PLAN_AHEAD = 0.0075  # the words and the pencil plan of one page
 VLM_STACK_FLAT = 0.02  # planner + judges + extraction, per generation
 
 VLM_CALL_FLAT = 0.005  # one standalone VLM/text-LLM call (extract/edit/plan/precompute)

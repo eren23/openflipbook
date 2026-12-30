@@ -13,7 +13,7 @@ const opened = async (page: Page) => {
   return (await (await page.request.get(`/api/nodes/${id}`)).json()) as { lesson: { word?: string } };
 };
 
-interface Order { prefetched_subject?: string; click?: unknown; plan_words?: string[]; plan?: { labels: string[]; drawing: string } }
+interface Order { prefetched_subject?: string; click?: unknown; plan_words?: string[]; plan_next?: number; plan?: { labels: string[]; drawing: string } }
 
 /** Every order of a page, and every order that only writes the next pages. */
 function listen(page: Page) {
@@ -42,15 +42,19 @@ async function read(page: Page) {
   return asked;
 }
 
-test("the next pages are written while the reader reads, and a tap brings only the painter", async ({ page }) => {
+test("the next pages are written with the page, and a tap brings only the painter", async ({ page }) => {
   const { asked, written } = listen(page);
   const answers: string[] = [];
-  page.on("response", async (res) => { if (res.request().postDataJSON()?.plan_words) answers.push(await res.text()); });
+  page.on("response", async (res) => { if (res.url().endsWith("/api/generate-page")) answers.push(await res.text()); });
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
   await waitForStableImage(page);
-  await expect.poll(() => answers.length).toBe(1);
-  expect(written.map((order) => order.plan_words)).toEqual([["Part 1.1", "Part 1.2", "Part 1.3"]]);
+  await expect.poll(() => answers.join("").match(/"type": ?"planned"/g)?.length).toBe(3);
+  expect(answers[0]!.indexOf('"final"')).toBeLessThan(answers[0]!.indexOf('"planned"'));
   expect(asked).toHaveLength(1);
+  expect(asked[0]?.plan_next).toBe(3);
+  // The look for the words in the picture comes after some seconds of reading. Nobody writes a page again then.
+  await page.waitForResponse((res) => res.url().endsWith("/spots"));
+  expect(written).toEqual([]);
 
   // The words of the next page are known, so a tap on a thing in the drawing opens the page of its word.
   await clickAtImageFraction(page, 0.83, 0.5);
@@ -61,12 +65,13 @@ test("the next pages are written while the reader reads, and a tap brings only t
   expect(asked[1]?.plan?.drawing).toContain("Part 2.3");
   expect((await opened(page)).lesson.word).toBe("Part 1.3");
 
-  // Back on the first page nothing is written again.
-  await expect.poll(() => written.length).toBe(2);
+  // Back on the first page nothing is written again. After a reload the browser has no plans, and gets them with one order.
   await page.getByRole("button", { name: "← back" }).click();
   await expect(words(page).first()).toHaveText("Part 1.1");
   await page.waitForTimeout(3500);
-  expect(written).toHaveLength(2);
+  expect(written).toEqual([]);
+  await page.reload();
+  await expect.poll(() => written.map((order) => order.plan_words)).toEqual([["Part 1.1", "Part 1.2"]]);
 });
 
 test("two pages are there before the tap, and nothing is ordered twice", async ({ page }) => {

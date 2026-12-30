@@ -121,6 +121,7 @@ import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
 import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
 import { useMovingPages } from "@/app/play/_hooks/useMovingPages";
 import { usePaintAhead } from "@/app/play/_hooks/usePaintAhead";
+import { usePlans } from "@/app/play/_hooks/usePlans";
 import { usePlayGenerate, withItem, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
 import { buildLessonTapBody } from "@/app/play/_lib/play-tap-body";
 import { openExample, startQuestion } from "@/app/play/_lib/start-question";
@@ -673,11 +674,13 @@ export default function PlayPage() {
     bucketKey,
   } = usePrefetchCache();
 
+  const plans = usePlans(planSwitch === "on" && !wandering);
   const { generate, retryLast } = usePlayGenerate({
     abortRef,
     lastGenerateRef,
     erroredWhileHiddenRef,
     pageRef,
+    plans,
     bindTrace,
     spatialNavigate,
     spatialCancel,
@@ -965,7 +968,7 @@ export default function PlayPage() {
   const moving = useMovingPages({ onLoop: (nodeId, loop) => addToLesson(nodeId, { loop }), onError: setError });
   const ahead = usePaintAhead({
     on: aheadSwitch === "on" && !wandering,
-    plans: planSwitch === "on" && !wandering,
+    plans,
     page: phase === "ready" ? page : null,
     pages: history.items,
     order: orderWord,
@@ -982,7 +985,7 @@ export default function PlayPage() {
     if (!page?.lesson) return;
     const there = wordPage(history.items, page.nodeId, word)?.nodeId;
     if (there) selectFromMap(there);
-    else void generate({ ...orderWord(page, word), ...ahead.planned(page.nodeId, word) }, ahead.take(page.nodeId, word));
+    else void generate({ ...orderWord(page, word), ...plans.of(page.nodeId, word) }, ahead.take(page.nodeId, word));
   };
   const openSpot = (at: NormalizedClick) => {
     const word = page?.lesson && wordAt(page.lesson, at, (w) => isReady(w) || ahead.isMade(page.nodeId, w));
@@ -1446,7 +1449,7 @@ export default function PlayPage() {
         setImageTier={setImageTier}
         loopKnobs={loopKnobs}
         setLoopKnobs={setLoopKnobs}
-        next={!page ? "query" : !page.lesson ? "tap" : aheadSwitch === "on" ? "ahead" : planSwitch === "on" ? "planned" : "page"}
+        next={!page ? "query" : !page.lesson ? "tap" : aheadSwitch === "on" ? "ahead" : "page"}
         big={beforeFirstPage}
         settingsOpen={settings === "open"}
         setSettingsOpen={(open) => setSettings(open ? "open" : "closed")}

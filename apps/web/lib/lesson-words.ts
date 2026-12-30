@@ -4,6 +4,9 @@ import type { Page } from "@/lib/session-pages";
 /** So many pages are painted while the reader reads one, when "paint ahead" is on. */
 export const WORDS_AHEAD = 2;
 
+/** So many next pages are written with each page, when "plan ahead" is on. The writer puts the most interesting words first. */
+export const PLANS_AHEAD = 3;
+
 /** The page that a word of this page opens, when the book has it already. A page that nobody could paint is ordered again. */
 export function wordPage(pages: Page[], parentId: string | null, word: string): Page | undefined {
   if (!parentId) return undefined;

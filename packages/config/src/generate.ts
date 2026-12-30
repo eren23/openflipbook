@@ -123,6 +123,8 @@ export interface GenerateRequestBody {
   trail?: TrailPage[];
   /** Write the pages behind these words and paint none of them. */
   plan_words?: string[];
+  /** Write so many next pages while this page is painted. Their plans come after its `final` event. */
+  plan_next?: number;
   /** The page is written already: only paint it. */
   plan?: PlannedPage;
   suppress_map_labels?: boolean;
@@ -335,7 +337,7 @@ export interface GenerateStatusEvent {
   trace_id?: string;
 }
 
-/** The answer to `plan_words`: one for each word, as soon as it is ready. */
+/** The answer to `plan_words` and `plan_next`: one for each word, as soon as it is ready. */
 export interface GeneratePlannedEvent {
   type: "planned";
   word: string;

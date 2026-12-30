@@ -1,5 +1,7 @@
 import { useRef, type ReactNode, type TouchEvent } from "react";
-import type { Lesson, PencilStroke } from "@openflipbook/config";
+import type { Lesson } from "@openflipbook/config";
+
+import type { SheetStroke } from "@/app/play/_hooks/usePlayGenerate";
 
 import { WaitingTime } from "./WaitingTime";
 
@@ -90,15 +92,17 @@ export function BookPage({ title, onBack, onForward, empty = false, children, ..
 }
 
 /** The pencil plan of the page. Each new line draws itself. */
-function PencilPlan({ strokes }: { strokes: PencilStroke[] }) {
+function PencilPlan({ strokes }: { strokes: SheetStroke[] }) {
   return (
     <svg aria-hidden viewBox="0 0 1600 900" className="pencil-plan absolute inset-0 h-full w-full">
-      {strokes.map((stroke, i) =>
-        "words" in stroke ? (
-          <text key={i} x={stroke.x} y={stroke.y}>{stroke.words}</text>
+      {strokes.map((stroke, i) => {
+        const wait = stroke.after ? { style: { animationDelay: `${stroke.after}ms` } } : {};
+        return "words" in stroke ? (
+          <text key={i} x={stroke.x} y={stroke.y} {...wait}>{stroke.words}</text>
         ) : (
           <path
             key={i}
+            {...wait}
             d={stroke.d}
             pathLength={stroke.dash ? undefined : 1}
             data-dash={stroke.dash}
@@ -106,14 +110,14 @@ function PencilPlan({ strokes }: { strokes: PencilStroke[] }) {
             strokeWidth={stroke.width}
             fill={stroke.fill ?? "none"}
           />
-        ),
-      )}
+        );
+      })}
     </svg>
   );
 }
 
 /** The place of the picture while it is painted. The reader sees the plan that the painter works from. */
-export function EmptyPicture({ strokes }: { strokes: PencilStroke[] }) {
+export function EmptyPicture({ strokes }: { strokes: SheetStroke[] }) {
   const drawn = strokes.length > 0;
   return (
     <div className={`absolute inset-0 z-40 ${drawn ? "bg-[#fffdf8]" : "bg-[var(--color-canvas)]"}`}>
