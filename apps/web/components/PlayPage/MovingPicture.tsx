@@ -10,8 +10,9 @@ const press = (act: () => void) => (e: MouseEvent) => {
 };
 
 /** The drawing of a page moves: a loop that starts and ends with the picture below it. It plays by itself and
- *  without a sound. A tap goes through it to the drawing. Give it the key of its page. */
-export function MovingPicture({ nodeId }: { nodeId: string }) {
+ *  without a sound. A tap goes through it to the drawing. Give it the key of its page.
+ *  Its two buttons stand below the drawing, because on it they hide a word. `inside`: nothing is below. */
+export function MovingPicture({ nodeId, inside = false }: { nodeId: string; inside?: boolean }) {
   const clip = useRef<HTMLVideoElement>(null);
   const [moves, setMoves] = useState(false);
   const [sound, setSound] = useState(false);
@@ -35,7 +36,7 @@ export function MovingPicture({ nodeId }: { nodeId: string }) {
         onPause={() => setMoves(false)}
         className="h-full w-full object-contain"
       />
-      <div className="absolute bottom-2 end-2 flex gap-1">
+      <div className={`absolute flex gap-1 ${inside ? "bottom-2 end-2" : "end-0 top-full pt-1"}`}>
         <button type="button" aria-label={moves ? "Pause" : "Play"} onClick={press(moves ? () => clip.current?.pause() : start)} className={BUTTON}>
           {moves ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
         </button>

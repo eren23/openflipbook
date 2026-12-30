@@ -48,7 +48,7 @@ function useSwipe({ onBack, onForward }: Pick<Props, "onBack" | "onForward">) {
 /** What stands under the picture: the text, the words that open the next page, and the page number. */
 function Words({ lesson, number, busy, hint, isReady, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "onWord">) {
   return (
-    <div className="mx-auto mt-5 max-w-2xl" aria-live="polite">
+    <div className={`mx-auto mt-5 max-w-2xl ${lesson?.loop ? "max-lg:mt-12" : ""}`} aria-live="polite">
       <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
       <ul aria-label="Open one of these" className="mt-3 flex min-h-11 flex-wrap justify-center gap-x-5 gap-y-1">
         {lesson?.labels.map((word) => (

@@ -54,6 +54,16 @@ async def test_a_page_of_a_book_moves_as_a_loop(monkeypatch: pytest.MonkeyPatch)
     assert video.clip_model(loop=True) == video.LTX_DESCENT_MODEL
 
 
+def test_a_moving_page_shows_only_what_is_drawn() -> None:
+    """The text of the volcano page says "trapped gas". The model drew bubbles that flew
+    through solid rock. On the page of the dance the arrows turned around."""
+    prompt = video.loop_prompt("Trapped gas builds up pressure.")
+    assert "Show this happening: Trapped gas builds up pressure." in prompt
+    assert "add nothing" in prompt
+    assert "through a solid part" in prompt
+    assert "the arrows" in prompt
+
+
 def test_animate_model_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     # tier slot defaults
     assert video._animate_model() == video.H3_TURBO_MODEL
