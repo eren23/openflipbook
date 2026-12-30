@@ -12,7 +12,3 @@ export function environmentCamera() {
   camera.updateMatrixWorld();
   return camera;
 }
-export function projectEnvironmentPoint(point: [number, number, number]) {
-  const projected = new Vector3(...point).project(environmentCamera());
-  return { x: (projected.x + 1) / 2, y: (1 - projected.y) / 2, visible: Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && projected.z >= -1 && projected.z <= 1 };
-}

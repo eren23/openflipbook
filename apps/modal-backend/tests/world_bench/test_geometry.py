@@ -121,16 +121,3 @@ def test_vertical_fov_cull_below_frame() -> None:
     # Looking UP (pitch>0) at a close ground entity → it sits entirely below the
     # frame → culled by the vertical-FOV cull (codex-audit #4).
     assert geometry.project(_ent("a", 5, 0, height=2), {**_OBS, "pitch": 0.6}, _ASPECT) is None
-
-
-def test_crop_entities_window() -> None:
-    ents = [_ent("a", 5, 5), _ent("b", 50, 50), _ent("c", 9, 1)]
-    got = [e["id"] for e in geometry.crop_entities(ents, {"x": 0, "y": 0, "w": 10, "h": 10})]
-    assert got == ["a", "c"]
-
-
-def test_neighbors_nearest_first() -> None:
-    ents = [_ent("a", 0, 0), _ent("b", 100, 0), _ent("c", 5, 0)]
-    nb = geometry.neighbors_of(ents, "a", 5)
-    assert [n["id"] for n in nb] == ["c", "b"]
-    assert nb[0]["dist"] == pytest.approx(5.0)

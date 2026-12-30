@@ -41,9 +41,7 @@ Sped up 4×: landing → `"how does a steam engine work"` deeplink → two click
 - **Start with one box.** The start page asks what you want to know. Six finished pages wait below the box. They open at once, cost nothing, and you can go deeper from there. All switches and extra tools wait behind one Settings button, so you see the book first.
 - **Click → next page.** A vision model resolves the clicked region; a planner turns it into the next image request. Current defaults live in the [LLM provider](apps/modal-backend/providers/llm/client.py).
 - **Seed from your own image.** Upload / drag-and-drop works as a starting point.
-- **Optional animation toggle.**
-  - Ambient animation: a one-shot MP4; no GPU required on your side. Arrival transitions use a separate first-and-last-frame model slot. Both cost money when generated, but saved arrival clips replay without another model call.
-  - Streaming: the same LTXF binary WebSocket protocol Flipbook uses, deployed to your own Modal account — true fragmented-MP4 streaming into a `<video>` tag via Media Source Extensions.
+- **Optional animation.** Ambient animation is a one-shot MP4; no GPU required on your side. Arrival transitions use a separate first-and-last-frame model slot. Both cost money when generated, but saved arrival clips replay without another model call.
 - **Permalinks.** `/n/:id` hydrates from Mongo + R2 without regenerating.
 - **Embeddable worlds.** Publish a world (right-click → Publish) and it becomes frameable: `/embed/:sessionId` is a read-only interactive viewer — tap the dots to walk the already-generated pages, zero model calls, works in any iframe. Platforms that speak oEmbed unfurl `/n/` links into it automatically; everyone else gets the one-line `<script src=".../embed.js">` + `<div data-openflipbook="...">` wrapper. Deployer recipes (Discourse, the oEmbed registry, Iframely/Notion) live in [docs/EMBEDDING.md](docs/EMBEDDING.md).
 - **Pin a style.** Carry a saved style reference into subsequent generation requests. The pin persists across reload; the model can still fail to match it.
@@ -78,9 +76,7 @@ Sped up 4×: landing → `"how does a steam engine work"` deeplink → two click
                                                        ▼
                                ┌────────────────────────────────────┐
                                │  optional: Animate toggle          │
-                               │  ├─ default: fal MiniMax H3 clip   │
-                               │  └─ streaming: Modal LTX-2 via WS  │
-                               │     with custom LTXF fMP4 framing  │
+                               │  one short clip (fal MiniMax H3)   │
                                └────────────────────────────────────┘
 
                             persistence: Cloudflare R2 + MongoDB
@@ -131,7 +127,7 @@ Mongo + blob storage run locally in Docker — no cloud accounts required for `m
 | [OpenRouter](https://openrouter.ai/keys) | planning + click VLM + web search | `OPENROUTER_API_KEY` |
 | [Cloudflare R2](https://dash.cloudflare.com/?to=/:account/r2) | generated-image storage | `R2_*` + `R2_PUBLIC_BASE_URL` |
 | MongoDB | node graph + session metadata | `MONGODB_URI`, `MONGODB_DB` |
-| [Modal](https://modal.com) | Python backend host; optional GPU worker for streaming | `modal token new` |
+| [Modal](https://modal.com) | Python backend host | `modal token new` |
 
 Full setup walkthrough: [`docs/BYO-KEYS.md`](docs/BYO-KEYS.md).
 
@@ -140,9 +136,9 @@ Full setup walkthrough: [`docs/BYO-KEYS.md`](docs/BYO-KEYS.md).
 ```
 apps/
   web/                Next.js 15 app (My Worlds, /play, /n/:id, /status)
-  modal-backend/      FastAPI — SSE page gen, click VLM, optional LTX GPU worker
+  modal-backend/      FastAPI — SSE page gen, click VLM
 packages/
-  config/             Shared TS types (GenerateEvent, LTXStreamStartMessage, …)
+  config/             Shared TS types (GenerateEvent, GenerateRequestBody, …)
 infra/
   MONGO.md            Document shape + hosting notes
 docs/

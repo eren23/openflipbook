@@ -43,10 +43,10 @@ const acceptedPolicy = (policy: unknown): policy is AcceptedPolicy => policy ===
 export interface AcceptedVideoAnchor {
   view_id: string; asset_id: string; sha256: string; bytes: number; input_sha256: string; camera_sha256: string; source_sha256: string; review_sha256: string;
 }
-// Mirrors LEG_MIN_SECONDS and leg_seconds() in providers/video.py: H3 moves
-// for the whole clip (research 37), so a leg asks for its planned length in
-// whole seconds. Change both together. A backend that does not advertise its
-// floor in /motion/capabilities (an old one) takes 5 s legs at least.
+// Mirrors LEG_MIN_SECONDS in providers/video.py: H3 moves for the whole clip
+// (research 37), so a leg asks for its planned length in whole seconds. Change
+// both together. A backend that does not advertise its floor in
+// /motion/capabilities (an old one) takes 5 s legs at least.
 export const LEG_MIN_SECONDS = 3;
 export const legSeconds = (planned: number, floor = LEG_MIN_SECONDS) => Math.max(floor, Math.min(15, Math.ceil(Number(planned.toFixed(6)))));
 
