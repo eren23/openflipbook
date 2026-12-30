@@ -199,9 +199,10 @@ h3,
 :root[data-turn="ink"]::view-transition-old(sheet),
 :root[data-turn="ink"]::view-transition-new(sheet) { animation-duration: 450ms; }
 
+/* The sheet ends as a line. After 90 degrees its back shows as a strip, and the strip goes away with a jump. */
 @keyframes book-turn {
   from { transform: perspective(2400px) rotateY(0deg); filter: brightness(1); }
-  to   { transform: perspective(2400px) rotateY(-92deg); filter: brightness(0.72); }
+  to   { transform: perspective(2400px) rotateY(-90deg); filter: brightness(0.72); }
 }
 
 /* Atlas: tiles fan in by BFS depth; connectors draw on slightly after.
