@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+from itertools import pairwise
 
 import pytest
 from PIL import Image
@@ -244,3 +245,23 @@ label 1 1 2 2 Bow
 # Left gate: 12 34 56 78
 """
     assert pencil.things(plan) == ["Key warding slot insert", "upper canal water level", "Left gate"]
+
+
+def test_a_label_can_name_a_thing_and_the_point_on_it() -> None:
+    line, dot, words = pencil.read("# beam: light\nline 100 100 900 500 #22aa22\nlabel 1420 500 @beam 500 300 Reflected light")[-3:]
+    assert words.words == "Reflected light"
+    assert line.points[1] == (500, 300) and dot.closed
+
+
+def test_a_wide_round_pipe_has_no_slits() -> None:
+    pipe = pencil.read("line 200 700 400 300 800 200 1200 300 1400 700 soft #555555 w120")
+    sheet = Image.open(io.BytesIO(pencil.picture(pipe, (1600, 900)))).convert("L")
+    slits = 0
+    for a, b in pairwise(pipe[0].points[1:-1]):
+        long = math.dist(a, b)
+        for side in (-50, 50):  # beside the middle of the pipe, and well inside it
+            at = ((a[0] + b[0]) / 2 - (b[1] - a[1]) / long * side, (a[1] + b[1]) / 2 + (b[0] - a[0]) / long * side)
+            slits += sheet.getpixel((round(at[0]), round(at[1]))) > 100
+            joint = (b[0] - (b[1] - a[1]) / long * side, b[1] + (b[0] - a[0]) / long * side)
+            slits += sheet.getpixel((round(joint[0]), round(joint[1]))) > 100
+    assert slits == 0

@@ -335,7 +335,7 @@ def words_width(words: str) -> float:
     return ImageFont.load_default(WORDS).getlength(words)
 
 
-_LABEL = re.compile(r"((?:-?\d*\.?\d+[\s,]+){2}(?:(?:-?\d*\.?\d+[\s,]+){2}|(?:(?:up|down|left|right)\s+)?@\S+\s+))(.+)")
+_LABEL = re.compile(r"((?:-?\d*\.?\d+[\s,]+){2}(?:(?:-?\d*\.?\d+[\s,]+){2}|(?:(?:up|down|left|right)\s+)?@\S+\s+(?:(?:-?\d*\.?\d+[\s,]+){2})?))(.+)")
 
 
 def _label(rest: str, sheet: _Sheet) -> list[Stroke]:
@@ -346,6 +346,7 @@ def _label(rest: str, sheet: _Sheet) -> list[Stroke]:
         return []
     try:
         x, y, *target = _order(found[1], sheet).numbers
+        target = target[-2:]  # some writers give a thing and also the point on it
     except ValueError:  # its thing is not there, but the words are never lost
         x, y = target = _order(" ".join(found[1].split()[:2]), sheet).numbers
     words = found[2].strip().strip('"')[:60]
@@ -566,6 +567,9 @@ def picture(strokes: Iterable[Stroke], size: tuple[int, int] = (1024, 576)) -> b
         ring = [*points, points[0]] if stroke.closed else points
         for piece in _dashes(ring, 22 * scale) if stroke.dash else [ring]:
             draw.line(piece, stroke.color, max(1, round(stroke.width * scale)), "curve")
+            half = stroke.width * scale / 2
+            for x, y in piece[1:-1] if half > 6 else []:  # the bend of a pipe has slits without this
+                draw.ellipse((x - half, y - half, x + half, y + half), stroke.color)
     out = io.BytesIO()
     sheet.resize(size, Image.Resampling.LANCZOS).save(out, "PNG")
     return out.getvalue()
