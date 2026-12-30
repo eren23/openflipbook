@@ -14,7 +14,7 @@ from scipy import ndimage as nd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from city import pictures, slim, small, wild
+from city import panes, pictures, slim, small, wild
 from city.drawn import SUN, draw, normals
 from city.forms import Body
 from city.masks import K
@@ -96,6 +96,10 @@ class Sheet:
     def cut(self, i: int) -> tuple[slice, slice]:
         (x, y), (w, h) = self.at[i], self.box[i]
         return slice(y, y + h), slice(x, x + w)
+
+    def own(self, tex: np.ndarray, i: int) -> np.ndarray:
+        """What a texture shows on one face, without the gap around it."""
+        return tex[self.cut(i)][GAP:-GAP, GAP:-GAP]
 
     def places(self) -> tuple[np.ndarray, np.ndarray]:
         """For each point its place in the world and the number of its face, -1 where no face is."""
@@ -332,11 +336,14 @@ def dress(
         sheet,
         np.where((which >= 0)[..., None], paint.tex, np.median(paint.tex[which >= 0], 0)),
         np.column_stack([body.on, usual(sheet, which, paint.tex, body.part)]),
+        panes.built(q, of, sheet, paint, body),
     )
 
 
-def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.ndarray) -> Model:
-    """on: for each face the number of its surface (wild.py) and the usual color of its walls."""
+def _model(
+    q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.ndarray, windows: tuple
+) -> Model:
+    """on: for each face the number of its surface (wild.py) and the usual color of its walls. windows: from panes.py."""
     p, spots, kind = q.reshape(-1, 3), sheet.spots(), np.repeat(on, 4, 0)
     low, high = p.min(0), p.max(0)
     middle, half = (low + high) / 2, float((high - low).max() / 2)
@@ -347,14 +354,17 @@ def _model(q: np.ndarray, of: np.ndarray, sheet: Sheet, tex: np.ndarray, on: np.
     way = way[at.ravel()]
     way /= np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None]
     spot, crown = spots.reshape(-1, 2), on[:, 0] == wild.LEAVES
+    glass, where, look = windows
+    out = np.repeat(normals(glass), 4, 0)
+    more = [(glass.reshape(-1, 3), out, where.reshape(-1, 2), np.repeat(look, 4, 0))]
     if crown.any():
         cards, face, share = wild.twigs(q[crown])
         here = (
             np.einsum("nk,nkd->nd", share, a[crown][face]) for a in (way.reshape(-1, 4, 3), spots)
         )
-        more = cards.reshape(-1, 3), *(np.repeat(a, 4, 0) for a in here)
-        p, way, spot = (np.concatenate(two) for two in zip((p, way, spot), more, strict=True))
-        kind = np.concatenate([kind, np.tile((wild.TWIG, 0, 0, 0), (4 * len(cards), 1))])
+        look = np.tile((wild.TWIG, 0, 0, 0), (4 * len(cards), 1))
+        more.append((cards.reshape(-1, 3), *(np.repeat(a, 4, 0) for a in here), look))
+    p, way, spot, kind = (np.concatenate(a) for a in zip((p, way, spot, kind), *more, strict=True))
     mesh = {
         "P": ((p - middle) / half).astype(np.float32),
         "N": way / np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None],
