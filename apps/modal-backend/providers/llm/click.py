@@ -716,9 +716,10 @@ _FIND_THINGS = (
     "thing in the list, look for it in the painting and give:\n"
     "box: the whole thing as it is painted, [ymin, xmin, ymax, xmax], each number from 0 to 1000.\n"
     "point: the best place for the end of the line, [y, x] from 0 to 1000: on the thing itself, "
-    "where nobody can take it for another thing. For a hollow room, a point inside it. For a tube "
-    "or a wire, a point on its middle. For a thing that is there more than once, on one of them "
-    "that stands free.\n"
+    "where nobody can take it for another thing. For a hollow room, a point inside it. For a case, "
+    "a shell or a wall with other things inside, a point on its own cut edge or outer side, and not "
+    "on a thing inside it. For a tube or a wire, a point on its middle. For a thing that is there "
+    "more than once, on one of them that stands free.\n"
     "Look closely: trust the painting and not the words that the painter got. If a thing is not in "
     "the painting, or you cannot tell which one it is, give null for both.\n"
     'Return only compact JSON: {"things":[{"label":"...","box":[0,0,0,0],"point":[0,0]}]}'
