@@ -28,6 +28,33 @@ def test_estimate_image_longest_prefix_wins() -> None:
     assert spend.estimate_image(None) == 0.15
 
 
+def test_the_video_and_edit_models_have_a_price() -> None:
+    # Without a price, a keyframe fell to the 0.15 default. That is four times
+    # what fal bills, so a session limit stopped four times too early.
+    assert spend.estimate_image("fal-ai/qwen-image-edit-2511") == 0.035
+    # 5 s at 768P, the published regular rate ($0.08/s)
+    assert spend.estimate_video("minimax/h3-max/image-to-video") == pytest.approx(0.4)
+    # longest prefix wins, so the 2.3 slugs do not collide
+    assert spend.estimate_video("fal-ai/ltx-2.3/image-to-video/fast") == 0.04
+    assert spend.estimate_video("fal-ai/ltx-2.3-quality/reference-video-to-video") == 0.12
+    # an unknown slug stays conservative rather than free
+    assert spend.estimate_video("who/knows") == spend._DEFAULT_IMAGE_PRICE
+
+
+def test_h3_is_priced_per_second_and_turbo_is_not_priced_as_max() -> None:
+    turbo = "minimax/h3-max-turbo/image-to-video"
+    # fal's pricing API returns only the 480P rate; 768P and 1080P cost more
+    assert spend.estimate_video(turbo, 10, "768P") == pytest.approx(0.4)
+    assert spend.estimate_video("minimax/h3-max/image-to-video", 10, "768P") == pytest.approx(0.8)
+    assert spend.estimate_video("minimax/h3-max/image-to-video", 5, "1080P") == pytest.approx(0.8)
+    assert spend.estimate_video("minimax/h3-max/camera-controls", 4, "480P") == pytest.approx(0.2)
+    # an unknown resolution is priced at the dearest one
+    assert spend.estimate_video(turbo, 5, "4K") == pytest.approx(0.4)
+    # a per-clip slug ignores the duration; a bad duration is never a refund
+    assert spend.estimate_video("fal-ai/ltx-2.3/image-to-video/fast", 10) == 0.04
+    assert spend.estimate_video(turbo, -5) == 0.0
+
+
 def test_record_generation_accumulates_per_session_and_day() -> None:
     total = spend.record_generation("s1", "fal-ai/nano-banana-pro", images=2)
     assert total == pytest.approx(0.15 * 2 + spend.VLM_STACK_FLAT)
