@@ -72,6 +72,22 @@ def test_a_free_run_has_no_way_to_send_an_order(monkeypatch):
     assert program.main(["--free"]) == 2
 
 
+def test_a_free_run_makes_the_landmarks_of_a_planned_place_again(tmp_path, monkeypatch):
+    """They get their forms and their paint in the first step. An old place kept its old ones."""
+    ran = []
+
+    def does(name, file):
+        return lambda place: (ran.append(name), (place.folder / file).write_text("{}"))
+
+    work = {"read": does("read", "plan.json"), "build": does("build", "out/city.json")}
+    monkeypatch.setattr(program, "PLANNED", work)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "draft.json").write_text("{}")
+    (tmp_path / "job.json").write_text(json.dumps({"id": "p", "max_usd": "2.00"}))
+    assert run(tmp_path) == run(tmp_path) == 0 and ran == ["read", "build"]
+    assert run(tmp_path, http=None) == 0 and ran == ["read", "build"] * 2
+
+
 def test_a_new_build_keeps_the_painted_views(tmp_path):
     for name in ("city.json", "m0.glb", "view-a.jpg", "view-a.png"):
         (tmp_path / name).touch()
