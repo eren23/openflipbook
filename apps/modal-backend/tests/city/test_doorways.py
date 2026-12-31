@@ -102,23 +102,23 @@ def test_the_door_is_where_the_painter_has_it(body):
     assert abs(found["at"][0] - 4) < 0.6 and found["at"][1] > 4.9
 
 
-def test_a_door_deep_in_its_arch(body):
-    """The dark wall of the arch is 1.2 m behind the front, and it begins 2.4 m above the ground."""
-    back = {**block([10, 8.8, 30]), "at": [0, 0.6]}
-    beside = [{**block([3.5, 1.2, 30]), "at": [x, -4.4]} for x in (-3.25, 3.25)]
-    below, above = ({**block([3, 1.2, h], up), "at": [0, -4.4]} for h, up in ((2.4, 0), (22, 8)))
+@pytest.mark.parametrize(("deep", "up", "under"), [(1.2, 2.4, np.nan), (1.9, 3.0, 0.0)])
+def test_a_door_deep_in_its_arch(body, deep, up, under):
+    """The dark wall of the arch is behind the front, and it begins high above the ground."""
+    back, front = {**block([10, 10 - deep, 30]), "at": [0, deep / 2]}, [0, deep / 2 - 5]
+    beside = [{**block([3.5, deep, 30]), "at": [x, front[1]]} for x in (-3.25, 3.25)]
+    below, above = ({**block([3, deep, h], z), "at": front} for h, z in ((up, 0), (22, 8)))
     v, f, paint = body(back, *beside, below, above)
-    dark = (np.abs(v[:, 0]) < 1.6) & (np.abs(v[:, 2] - 3.8) < 0.1)
+    dark = (np.abs(v[:, 0]) < 1.6) & (np.abs(v[:, 2] - 5 + deep) < 0.1)
     paint = np.where(dark[:, None], [42, 28, 16], paint)
 
     def floor(x, z):
-        return np.where((np.abs(x) < 5.5) & (np.abs(z) < 5.5), np.nan, 0.0)
+        return np.where((np.abs(x) < 5.5) & (np.abs(z) < 5.5), under, 0.0)
 
     door = doorways.found(v, f, paint, floor, "down")
-    assert (
-        abs(door["at"][0]) < 0.6 and abs(door["at"][1] - 3.8) < 0.2 and abs(door["y"] - 2.4) < 0.4
-    )
-    assert abs(door["flat"] - 1.2) < 0.2, (
+    assert abs(door["at"][0]) < 0.6 and abs(door["at"][1] - 5 + deep) < 0.2
+    assert abs(door["y"] - up) < 0.4
+    assert abs(door["flat"] - deep) < 0.2, (
         "the way through the arch is level, and its steps begin before it"
     )
 
@@ -151,6 +151,13 @@ def test_a_pillar_of_an_arcade_has_no_door(body):
     roof, hall = {**block([20, 12, 2], 5), "at": [0, 0]}, {**block([20, 7, 5]), "at": [0, 2.5]}
     door = doorways.found(*body(*pillars, roof, hall), flat, "down")
     assert door is None or door["at"][1] < 2, "not on the front of a pillar"
+
+
+def test_an_open_hall_has_no_door(body):
+    """Three rows of pillars. The near ones hide that beside a far one there is no wall."""
+    rows = ((-5.5, (-9, -3, 3, 9)), (0, (-6, 0, 6)), (5.5, (-9, -3, 3, 9)))
+    pillars = [{**block([2, 1, 5]), "at": [x, y]} for y, along in rows for x in along]
+    assert doorways.found(*body(*pillars, block([20, 12, 2], 5)), flat, "down") is None
 
 
 def test_nobody_goes_in_from_the_water(body):

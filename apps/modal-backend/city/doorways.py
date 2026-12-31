@@ -21,6 +21,7 @@ SIZES = ((3.4, 5.4), (2.6, 4.1), (2.0, 3.1), (1.6, 2.6))
 FLAT = 0.35  # meters: rougher than this is no wall for a door
 # meters: so much wall goes on at both sides of a door, not deeper than this. A pillar is no wall
 BESIDE, DEEP = 0.75, 1.5
+ARCH = 3.0  # meters: a door lies at most so deep in an arch
 HIGHEST = 6.0  # meters from the foot of the model to the highest door
 # meters: the page builds steps from the floor up to a door, and one meter more up to a painted door
 STAIRS = 2.2
@@ -81,6 +82,10 @@ class Side:
         o = np.argsort(out)  # the outermost point comes last and stays
         o = o[k[o] < far.shape[1]]
         far[i[o], k[o]], self.color[i[o], k[o]] = out[o], paint[o]
+        self.back, n = out.min(), ((out[o] - out.min()) / DEEP).astype(int) + 1
+        self.there = np.zeros((*far.shape, n.max() + 2), bool)
+        self.there[i[o], k[o], n] = True  # behind the outermost points, too
+        self.there = nd.maximum_filter1d(self.there, 3, axis=2)
         self.seen = (far > NOTHING).astype(float)
         self.far = nd.grey_closing(far, 3)  # a square without a point shows the wall behind it
 
@@ -114,6 +119,17 @@ class Side:
         wall = (most - least < FLAT) & (most - around < DEEP)
         return np.where(wall, most, NOTHING), other, np.maximum.accumulate(most, axis=1)
 
+    def goes_on(self, i: np.ndarray, k: np.ndarray, u: np.ndarray, size: tuple) -> np.ndarray:
+        """If there is wall on both sides of a door at its own depth. The nearest thing beside it can be a pillar with air behind it."""
+        wide, high = (round(v / C) for v in size)
+        n = ((u - self.back) / DEEP).astype(int) + 1
+        rows, more = k[:, None] + np.arange(high), np.arange(round(BESIDE / C))
+        both = [
+            self.there[at[:, :, None], rows[:, None], n[:, None, None]].mean((1, 2))
+            for at in (i[:, None] - 1 - more, i[:, None] + wide + more)
+        ]
+        return np.min(both, 0) > 0.9
+
     def spots(self, floor: Floor, tall: float) -> list[tuple]:
         """The best places for a door on this side of a building of this height: what speaks against each one, x, z, height, its size, and how deep it lies in an arch."""
         got = []
@@ -124,14 +140,15 @@ class Side:
             i, k = np.nonzero(wall[:, 1 : int(HIGHEST / C)] > NOTHING)
             u, v, y = wall[i, k + 1], self.v0 + i * C + wide / 2, self.low + k * C
             near, other, out = floor(*self.world(u + 1, v)), other[i, k + 1], reach[i, k + 1] - u
-            # nobody can stand in an arch: the floor begins before the building
-            deep = np.where(np.isnan(near) & (out < DEEP), out, 0)
+            # steps up to an arch begin before the building
+            deep = np.where(~(y - near < C) & (out < ARCH), out, 0)
             near = np.where(deep > 0, floor(*self.world(u + deep + 1, v)), near)
             up = y - near
             steps = u + deep + np.fmax(2.5, 1 + STEP * up)  # they begin here
             on = floor(*self.world(steps, v))
-            most = np.where(out < DEEP, STAIRS + (other > PAINTED), 1)  # high steps need free space
+            most = np.where(out < ARCH, STAIRS + (other > PAINTED), 1)  # high steps need free space
             ok = np.flatnonzero((up > -0.6 * C) & (up < most) & (np.abs(on - near) < 0.7))
+            ok = ok[self.goes_on(i[ok], k[ok] + 1, u[ok], (wide, high))]
             bad = 0.35 * np.abs(v - self.middle) + up.clip(0) + 0.5 * k * C + 1.2 * n
             bad -= 4 * np.tanh(3 * other)
             x, z = self.world(u, v)
