@@ -254,10 +254,9 @@ function timberPosts({ M, F, y0, y1, beam }, s, c, g, a, b, holes) {
   }
 }
 
-// the frame of a skylight, or the beams of a hall. A house without a hall plan gets none
-function ceilingBeams(st) {
-  const { M, q, F, y1, beam } = st,
-    { U0, U1, V0 } = q,
+// the frame of a glass roof, or the beams of a hall, with a free place for its skylight. A house gets none
+function ceilingBeams({ M, q, F, y1, beam }) {
+  const { U0, U1, V0 } = q,
     V1 = F.v1;
   if (F.sky && F.plan.sky === true) {
     for (let v = V0 + 0.7; v < V1 - 0.2; v += 1.5) M.box(U0, U1, y1 - 0.2, y1, v - 0.05, v + 0.05, PALE, "lr", "u");
@@ -265,21 +264,6 @@ function ceilingBeams(st) {
   } else if (F.plan)
     for (let v = V0 + 0.7; v < V1 - 0.2; v += 2.3)
       if (!F.sky || v < F.sky[2] - 0.2 || v > F.sky[3] + 0.2) M.box(U0, U1, y1 - 0.42, y1, v - 0.17, v + 0.17, beam, "tlr", "u");
-      else joists(st);
-}
-
-// close small beams, where a wide beam would cross a skylight
-function joists({ M, q, F, y1, beam }) {
-  const { stair, strip, U0, U1, V0 } = q;
-  for (let v = V0 + 0.55; v < F.v1 - 0.2; v += 0.98) {
-    let a = U0,
-      b = U1;
-    if (F.up && v > strip[2] - 0.1 && v < strip[3] + 0.1) {
-      if (stair.along === "u") continue;
-      strip[0] <= U0 + 0.01 ? (a = strip[1]) : (b = strip[0]);
-    }
-    M.box(a, b, y1 - 0.17, y1, v - 0.085, v + 0.085, beam, "tlr", "u");
-  }
 }
 
 // the wall between the front room and the back room, with its opening
