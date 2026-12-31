@@ -61,3 +61,7 @@ export async function clickAtImageFraction(
   expect(box, "image must have a bounding box before clicking").not.toBeNull();
   await page.mouse.click(box!.x + box!.width * xFrac, box!.y + box!.height * yFrac, { button });
 }
+
+/** Switches "plan ahead" off: no page is written before somebody opens it, and each tap has its own writer. */
+export const writeAtTheTap = (page: Page) =>
+  page.addInitScript(() => window.localStorage.setItem("openflipbook.plan-ahead", "off"));

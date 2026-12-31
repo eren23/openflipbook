@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-import { clickAtImageFraction, waitForStableImage } from "./helpers";
+import { clickAtImageFraction, waitForStableImage, writeAtTheTap } from "./helpers";
 
 // "Paint ahead": while a page is read, the pages of its first two words are painted. A tap opens such a
 // page at once, and no page is ordered twice. The mock finder puts three words side by side: a tap in the
@@ -30,7 +30,7 @@ function listen(page: Page) {
 /** Ask a question and switch it on. The next pages are not written ahead here: each tap has its own writer. */
 async function read(page: Page) {
   const { asked, written } = listen(page);
-  await page.addInitScript(() => window.localStorage.setItem("openflipbook.plan-ahead", "off"));
+  await writeAtTheTap(page);
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
   await waitForStableImage(page);
   await expect(words(page)).toHaveText(["Part 1.1", "Part 1.2", "Part 1.3"]);
