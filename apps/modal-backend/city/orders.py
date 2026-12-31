@@ -21,10 +21,7 @@ from typing import Any
 
 import httpx
 
-FAL, ROUTER = (
-    "https://api.fal.ai/v1/models/pricing",
-    "https://openrouter.ai/api/v1/chat/completions",
-)
+FAL = "https://api.fal.ai/v1/models/pricing"
 NO = (400, 401, 402, 403, 404, 413, 422, 429)  # a clear no: the service did not take the order
 LATER = (408, 429, 502, 503, 504)  # the result can still come
 WHY = {
@@ -49,6 +46,13 @@ class LimitReached(OrderError):
 
 class NoAnswer(OrderError):
     pass
+
+
+def router() -> str:
+    """The address for questions to a language model: OpenRouter, or the same models at another service (LLM_BASE_URL). Another LLM_PROVIDER does not have these models."""
+    same = os.environ.get("LLM_PROVIDER", "").strip().lower() in ("", "openrouter")
+    other = os.environ.get("LLM_BASE_URL", "").strip() if same else ""
+    return (other or "https://openrouter.ai/api/v1").rstrip("/") + "/chat/completions"
 
 
 def key(name: str) -> str:
@@ -334,7 +338,7 @@ class Orders:
             body["reasoning"] = {"effort": effort}
         head = self._head("Bearer", "OPENROUTER_API_KEY")
         self.reserve(name, model, Decimal(reserve_usd), "upper limit for one question", _sha(body))
-        r = self.http.post(ROUTER, json=body, timeout=600, headers=head)
+        r = self.http.post(router(), json=body, timeout=600, headers=head)
         if r.status_code in NO:
             self.refused(name, r.status_code, r.text)
         d = r.json()
