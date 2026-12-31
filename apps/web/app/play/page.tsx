@@ -67,7 +67,7 @@ import { StartScreen } from "@/components/PlayPage/StartScreen";
 import { SessionCornerMap, SessionWorldMap } from "@/components/PlayPage/SessionMaps";
 import { PlaceChoice } from "@/components/PlayPage/PlaceChoice";
 import { PageContextMenu } from "@/components/PlayPage/PageContextMenu";
-import { PermalinkRow } from "@/components/PlayPage/PermalinkRow";
+import { linkUse, PermalinkRow } from "@/components/PlayPage/PermalinkRow";
 import { TopLinks } from "@/components/PlayPage/TopLinks";
 import { PageNotices } from "@/components/PlayPage/PageNotices";
 import { HistoryBar } from "@/components/PlayPage/HistoryBar";
@@ -242,14 +242,13 @@ export default function PlayPage() {
     const t = setTimeout(() => setShareNote(null), 2500);
     return () => clearTimeout(t);
   }, [shareNote]);
-  const SHARE_COPIED_NOTE = "Link copied — anyone can open it to explore this world";
   const SHARE_COPY_FAILED_NOTE = "Couldn't copy — long-press the link to copy it";
   const copyPermalink = async (nodeId: string) => {
     const link = `${window.location.origin}/n/${nodeId}`;
     try {
       if (!navigator.clipboard) throw new Error("clipboard unavailable");
       await navigator.clipboard.writeText(link);
-      setShareNote(SHARE_COPIED_NOTE);
+      setShareNote(`Link copied — ${linkUse(page)}`);
     } catch {
       setShareNote(SHARE_COPY_FAILED_NOTE);
     }
@@ -890,7 +889,7 @@ export default function PlayPage() {
     setPage((prev) => prev && add(prev));
     setHistory((prev) => ({ ...prev, items: prev.items.map(add) }));
   };
-  const moving = useMovingPages({ onLoop: (nodeId, loop) => addToLesson(nodeId, { loop }), onError: setError });
+  const moving = useMovingPages({ onLoop: (nodeId, loop) => addToLesson(nodeId, { loop }), onError: setError, onSpend: setSessionSpend });
   const ahead = usePaintAhead({
     on: aheadSwitch === "on" && !wandering,
     plans,
@@ -1101,7 +1100,7 @@ export default function PlayPage() {
   // (1200px viewport, Wander over it by 40px).
   const imageTools = page?.imageDataUrl && (
     <div role="toolbar" aria-label="Image tools" className={onSheet
-      ? "flex flex-wrap items-center justify-center gap-2"
+      ? "touch-tools flex flex-wrap items-center justify-center gap-2"
       : `relative z-10 flex flex-wrap items-center gap-2 border-t border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 sm:absolute sm:right-3 sm:top-3 ${worldEnabled ? "sm:max-w-[calc(100%-14rem)]" : "sm:max-w-[calc(100%-1.5rem)]"} sm:justify-end sm:border-0 sm:bg-transparent sm:p-0 sm:pointer-events-none [&>button]:pointer-events-auto [&>div]:pointer-events-auto`}>
       {!quiet && (
         <WorldTools

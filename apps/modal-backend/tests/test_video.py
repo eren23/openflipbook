@@ -333,6 +333,8 @@ def _animate_endpoint(monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_animate_reserves_the_clip_estimate(_animate_endpoint) -> None:
+    import json
+
     from providers import spend
 
     generate = _animate_endpoint
@@ -342,6 +344,8 @@ async def test_animate_reserves_the_clip_estimate(_animate_endpoint) -> None:
     res = await generate.animate(_Req(), body)
     assert res.status_code == 200
     assert spend.session_total("s1") == pytest.approx(video.estimate_usd(5, "fast"))
+    # The price meter of the reader gets the new sum with the clip, not with the next page.
+    assert json.loads(bytes(res.body))["session_spend_estimate"] == pytest.approx(spend.session_total("s1"))
 
 
 async def test_animate_refuses_over_the_cap_before_it_submits(

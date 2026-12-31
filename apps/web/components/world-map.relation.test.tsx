@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import WorldMap from "./world-map";
 import type { LayoutInput } from "@/lib/world-layout";
@@ -83,4 +83,14 @@ describe("WorldMap in-session relation rendering", () => {
     expect(badges.some((t) => /expanded/.test(t))).toBe(true);
     expect(badges.some((t) => /inside/.test(t))).toBe(true);
   });
+});
+
+it("does not hold the pointer for a press on a button, so that the button gets its click", () => {
+  const { container } = render(<WorldMap pages={PAGES} activeNodeId="root" onSelect={() => {}} onClose={() => {}} />);
+  const map = container.firstElementChild as HTMLElement, hold = vi.fn();
+  map.setPointerCapture = hold;
+  for (const name of ["fit all", "recenter", "close map"]) fireEvent.pointerDown(screen.getByRole("button", { name }));
+  expect(hold).not.toHaveBeenCalled();
+  fireEvent.pointerDown(map); // the empty map moves with the pointer
+  expect(hold).toHaveBeenCalledOnce();
 });

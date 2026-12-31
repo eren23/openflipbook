@@ -189,7 +189,7 @@ export function HistoryBar(props: Props) {
         <AscendControls {...props} />
         <PlaceWalk {...props} />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs opacity-80">
+        <div className="touch-tools flex flex-wrap items-center justify-between gap-3 text-xs opacity-80">
         <TrailButtons {...props} />
         <StepCount {...props} />
         <IncomingPage {...props} />

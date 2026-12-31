@@ -73,7 +73,7 @@ export function TopLinks(props: Props) {
   } = props;
   return (
     <>
-      <div className={`-mt-2 flex gap-2 overflow-x-auto sm:flex-wrap sm:justify-end [&>*]:shrink-0 ${beforeFirstPage ? "order-first" : ""}`}>
+      <div className={`touch-tools -mt-2 flex flex-wrap justify-end gap-2 ${beforeFirstPage ? "order-first" : ""}`}>
         <a href="/" className="mr-auto flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Library size={15} />My Worlds</a>
         {createStudioEnabled() && page?.nodeId && <a href={`/create?node=${encodeURIComponent(page.nodeId)}`} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Aperture size={15} />Create &amp; film</a>}
         <SketchLink {...props} />

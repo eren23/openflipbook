@@ -39,6 +39,8 @@ interface Camera {
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 4;
 
+const MAP_TOOL = "pointer-events-auto rounded-full border border-[var(--color-ink)]/30 bg-[var(--color-canvas)]/80 px-3 py-1 text-xs hover:bg-[var(--color-canvas)] disabled:opacity-40";
+
 export default function WorldMap({
   pages,
   activeNodeId,
@@ -148,11 +150,10 @@ export default function WorldMap({
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // Only begin pan on background — tile clicks are handled separately.
-      // Walk up the DOM since the actual target may be the inner <img> inside
-      // the tile button; checking only the immediate target misses those.
-      const tgt = e.target as HTMLElement;
-      if (tgt.closest('[data-tile="1"]')) return;
+      // Only begin pan on background. The map holds the pointer while it pans,
+      // so a tile or a tool that is pressed here would never get its click.
+      // Walk up the DOM: the actual target may be the inner <img> of a tile.
+      if ((e.target as HTMLElement).closest("button")) return;
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
       setAnimateCamera(false);
       dragRef.current = {
@@ -364,7 +365,7 @@ export default function WorldMap({
         <button
           type="button"
           onClick={() => focusOn(null, true)}
-          className="pointer-events-auto rounded-full border border-[var(--color-ink)]/30 bg-white/80 px-3 py-1 text-xs hover:bg-white"
+          className={MAP_TOOL}
         >
           fit all
         </button>
@@ -372,14 +373,14 @@ export default function WorldMap({
           type="button"
           onClick={() => focusOn(activeNodeId, true)}
           disabled={!activeNodeId}
-          className="pointer-events-auto rounded-full border border-[var(--color-ink)]/30 bg-white/80 px-3 py-1 text-xs hover:bg-white disabled:opacity-40"
+          className={MAP_TOOL}
         >
           recenter
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="pointer-events-auto rounded-full border border-[var(--color-ink)]/30 bg-white/80 px-3 py-1 text-xs hover:bg-white"
+          className={MAP_TOOL}
         >
           close map
         </button>
