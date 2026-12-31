@@ -32,8 +32,6 @@ import { useWorldMode } from "@/hooks/useWorldMode";
 import { useStyleGalleryDismissed } from "@/hooks/useStyleGalleryDismissed";
 import { useTraceEmitter } from "@/hooks/useTraceEmitter";
 import { QueryToolbar } from "@/components/PlayPage/QueryToolbar";
-import { ExamplePages } from "@/components/ExamplePages";
-import { StyleGallery } from "@/components/PlayPage/StyleGallery";
 import { FirstRunCoach } from "@/components/PlayPage/FirstRunCoach";
 import { BookPage, EmptyPicture } from "@/components/PlayPage/BookPage";
 import {
@@ -41,14 +39,13 @@ import {
   WANDER_MAX_PAGES,
   type WanderStopReason,
 } from "@/hooks/useWander";
-import { WaitingTime } from "@/components/PlayPage/WaitingTime";
 import { Quickbar } from "@/components/PlayPage/Quickbar";
 import { HelpOverlay } from "@/components/PlayPage/HelpOverlay";
 import { CodexPanel } from "@/components/PlayPage/CodexPanel";
 import { type ClickDetailResult } from "@/components/PlayPage/ClickDetailPopover";
 import StreetWalkPlayer, { STREET_WALK_ENABLED } from "@/components/PlayPage/StreetWalkPlayer";
 import { type BuiltPlace } from "@/components/PlayPage/WalkablePlace";
-import { ContextMenu, type ContextMenuItem } from "@/components/PlayPage/ContextMenu";
+import type { ContextMenuItem } from "@/components/PlayPage/ContextMenu";
 import { regionToDisplayRect, type EditRegionBox } from "@/lib/edit-mask";
 import { useContainRect } from "@/hooks/useContainRect";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -66,6 +63,7 @@ import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { StartScreen } from "@/components/PlayPage/StartScreen";
 import { SessionCornerMap, SessionWorldMap } from "@/components/PlayPage/SessionMaps";
 import { PlaceChoice } from "@/components/PlayPage/PlaceChoice";
 import { PageContextMenu } from "@/components/PlayPage/PageContextMenu";
@@ -1429,37 +1427,17 @@ export default function PlayPage() {
         <BookPage title={pending.title} lesson={pending.lesson} empty number={1} busy onWord={openWord}>
           <div className="relative aspect-[16/9]"><EmptyPicture strokes={pending.strokes} /></div>
         </BookPage>
-      ) : resuming || resumeError ? null : phase !== "generating" &&
-        history.items.length === 0 &&
-        styleAnchor === null &&
-        !styleGalleryDismissed ? (
-        <StyleGallery
-          onPick={(presetId) => {
-            setFromPreset(presetId);
-            dismissStyleGallery();
-          }}
-          onSkip={dismissStyleGallery}
+      ) : resuming || resumeError ? null : (
+        <StartScreen
+          phase={phase}
+          history={history}
+          styleAnchor={styleAnchor}
+          styleGalleryDismissed={styleGalleryDismissed}
+          setFromPreset={setFromPreset}
+          dismissStyleGallery={dismissStyleGallery}
+          statusMsg={statusMsg}
+          fileInputRef={fileInputRef}
         />
-      ) : phase === "generating" ? (
-        <div className="flex h-[60dvh] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--color-ink)]/30 text-center opacity-70">
-          <p>{statusMsg ?? "Generating first page..."}</p>
-          <WaitingTime />
-        </div>
-      ) : (
-        <div className="py-6 text-center">
-          <ExamplePages />
-          <p className="mt-6 text-sm opacity-70">
-            Or{" "}
-            <button
-              type="button"
-              className="underline"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              upload an image
-            </button>{" "}
-            or drag one anywhere on this page.
-          </p>
-        </div>
       )}
 
       {STREET_WALK_ENABLED && page?.nodeId && page.imageDataUrl && page.sceneView?.level === "street" && (
