@@ -284,7 +284,7 @@ class TrailPage(BaseModel):
     title: str
     text: str
     labels: list[str] = Field(default_factory=list)
-    drawing: str = Field(default="", max_length=20000)  # its pencil plan, only of the last page
+    scene: str = Field(default="", max_length=4000)  # what its picture shows, only of the last page
 
 
 class PlannedPage(BaseModel):
@@ -294,11 +294,9 @@ class PlannedPage(BaseModel):
     text: str = Field(max_length=2000)
     labels: list[str] = Field(default_factory=list, max_length=12)
     style: str = Field(default="", max_length=1000)
-    drawing: str = Field(default="", max_length=20000)
-    prompt: str = Field(default="", max_length=8000)
+    scene: str = Field(default="", max_length=4000)
     same: str = Field(default="", max_length=600)
     view: str = Field(default="", max_length=400)
-    author: str = Field(default="", max_length=120)
 
 
 class LayoutLegendItem(BaseModel):
@@ -1557,13 +1555,15 @@ async def precompute_candidates(req: Request, body: PrecomputeBody) -> JSONRespo
 class FindLabelsBody(BaseModel):
     image_data_url: str
     labels: list[str] = Field(min_length=1, max_length=6)
+    text: str = Field(default="", max_length=2000)
+    scene: str = Field(default="", max_length=4000)
     session_id: str
     trace_id: str | None = None
 
 
 @fastapi_app.post("/find-labels")
 async def find_labels(req: Request, body: FindLabelsBody) -> JSONResponse:
-    """Where the words of a page are in its picture. The web server asks once and saves the answer."""
+    """Where the things of a page are in its painting. The web server asks once and saves the answer."""
     from obs import TRACE_HEADER, bind_trace, record_error
     from providers import llm as llm_provider
     from providers import spend
@@ -1575,7 +1575,9 @@ async def find_labels(req: Request, body: FindLabelsBody) -> JSONResponse:
     spend.record_vlm_call(body.session_id)
     headers = {"X-Trace-Id": trace_id}
     try:
-        spots = await llm_provider.find_labels(body.image_data_url, body.labels)
+        spots = await llm_provider.find_labels(
+            body.image_data_url, body.labels, text=body.text, scene=body.scene
+        )
     except Exception as exc:
         record_error("find_labels", exc)
         return JSONResponse({"error": f"{type(exc).__name__}: {exc}", "trace_id": trace_id}, 502, headers)

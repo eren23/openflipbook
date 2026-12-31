@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, RotateCw } from "lucide-react";
-import type { Lesson } from "@openflipbook/config";
+import type { Lesson, LessonSpot } from "@openflipbook/config";
 
 import TourButton from "@/components/tour-button";
 import { objectContainRect } from "@/lib/image-click";
@@ -10,6 +10,7 @@ import type { SpatialFrame } from "@/lib/spatial-transition";
 import { SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import { useSpatialNavigation } from "@/hooks/useSpatialNavigation";
 import { MovingPicture } from "./PlayPage/MovingPicture";
+import { PictureWords, WordKey } from "./PlayPage/PictureWords";
 import { SpatialTransitionLayer } from "./SpatialTransitionLayer";
 
 // Read-only navigable world viewer for the /embed surface. Zero model calls:
@@ -32,6 +33,8 @@ export interface EmbedNode {
   text?: string | undefined;
   /** Its drawing moves. */
   moves?: boolean;
+  /** The names on its picture. */
+  spots?: LessonSpot[] | undefined;
 }
 
 interface ChildRow {
@@ -176,8 +179,8 @@ function EmbedStageOverlays({
 
 /** A place shows only its picture. A page that explains is a sheet with its text, and with the pages
  *  that a word has opened: the picture has no point for them. */
-function EmbedSheet({ text, pages, busy, onEnter, children }: {
-  text: string | undefined; pages: ChildRow[]; busy: boolean; onEnter: (c: ChildRow) => void; children: ReactNode;
+function EmbedSheet({ text, spots, pages, busy, onEnter, children }: {
+  text: string | undefined; spots: LessonSpot[] | undefined; pages: ChildRow[]; busy: boolean; onEnter: (c: ChildRow) => void; children: ReactNode;
 }) {
   if (!text) return children;
   return (
@@ -185,6 +188,7 @@ function EmbedSheet({ text, pages, busy, onEnter, children }: {
       {children}
       <div className="mx-auto max-w-3xl px-1 pt-3 text-center text-sm leading-relaxed sm:text-base">
         <p className="text-pretty">{text}</p>
+        <WordKey spots={spots} />
         {pages.length > 0 && (
           <ul aria-label="Open one of these" className="flex flex-wrap justify-center gap-x-5">
             {pages.map((c) => (
@@ -249,12 +253,13 @@ function EmbedViewerHeader({
   );
 }
 
-/** The clip of a page that moves. It lies exactly on the picture, in a window of any shape. */
-function EmbedClip({ node, content }: { node: EmbedNode; content: ReturnType<typeof objectContainRect> }) {
-  if (!node.moves || !content) return null;
+/** The clip of a page that moves, and the names of its things. They lie exactly on the picture, in a window of any shape. */
+function EmbedLayers({ node, content }: { node: EmbedNode; content: ReturnType<typeof objectContainRect> }) {
+  if (!content) return null;
   return (
     <div className="pointer-events-none absolute" style={{ left: content.offsetX, top: content.offsetY, width: content.width, height: content.height }}>
-      <MovingPicture key={node.id} nodeId={node.id} inside />
+      {node.moves && <MovingPicture key={node.id} nodeId={node.id} inside />}
+      <PictureWords spots={node.spots} />
     </div>
   );
 }
@@ -338,7 +343,7 @@ export default function EmbedViewer({
   };
 
   const enter = (c: ChildRow) => {
-    const target: EmbedNode = { id: c.id, title: c.page_title, imageUrl: c.image_url, parentId: current.id, imageKey: c.image_key, view: c.scene_view, context: c.transition_context, click: c.click_in_parent, relation: c.relation, text: c.lesson?.text, moves: !!c.lesson?.loop };
+    const target: EmbedNode = { id: c.id, title: c.page_title, imageUrl: c.image_url, parentId: current.id, imageKey: c.image_key, view: c.scene_view, context: c.transition_context, click: c.click_in_parent, relation: c.relation, text: c.lesson?.text, moves: !!c.lesson?.loop, spots: c.lesson?.spots };
     const commit = () => {
       setStack((s) => [...s, current]);
       setCurrent(target);
@@ -405,7 +410,7 @@ export default function EmbedViewer({
         continueUrl={continueUrl}
       />
 
-      <EmbedSheet text={current.text} pages={wordPages} busy={spatial.pending} onEnter={enter}>
+      <EmbedSheet text={current.text} spots={current.spots} pages={wordPages} busy={spatial.pending} onEnter={enter}>
         <div ref={stageRef} className="relative min-h-0 flex-1 cursor-pointer overflow-hidden" onClick={onGroundClick} data-testid="embed-stage">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -427,7 +432,7 @@ export default function EmbedViewer({
               setFailedImage(current.id);
             }}
           />
-          <EmbedClip node={current} content={content} />
+          <EmbedLayers node={current} content={content} />
           <SpatialTransitionLayer motion={spatial.motion} background="#faf7f1" />
           <EmbedStageOverlays
             spatialError={spatial.error}

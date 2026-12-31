@@ -1430,7 +1430,7 @@ export default function PlayPage() {
         </>
       ) : pending ? (
         <BookPage title={pending.title} lesson={pending.lesson} empty number={1} busy onWord={openWord}>
-          <div className="relative aspect-[16/9]"><EmptyPicture strokes={pending.strokes} /></div>
+          <div className="relative aspect-[16/9]"><EmptyPicture near={pending.near} /></div>
         </BookPage>
       ) : resuming || resumeError ? null : (
         <StartScreen

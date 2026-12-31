@@ -18,7 +18,8 @@ test("tap on rendered image generates a next page", async ({ page }) => {
     { timeout: 60_000 },
   );
 
-  await clickAtImageFraction(page, 0.5, 0.55);
+  // No named thing lies here. A tap on a named thing opens the page of its name and sends no place.
+  await clickAtImageFraction(page, 0.5, 0.1);
 
   const req = await reqPromise;
   const body = JSON.parse(req.postData() ?? "{}");

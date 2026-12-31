@@ -61,7 +61,7 @@ describe("SpeedPreset", () => {
   });
 
   it("names the price of a new page before the first one", () => {
-    expect(chip({ next: "query" }).textContent).toContain("$0.07–0.25 for a new page");
+    expect(chip({ next: "query" }).textContent).toContain("$0.05–0.25 for a new page");
   });
 
   it("quotes an edit at the whole-picture price while area selection is off", () => {

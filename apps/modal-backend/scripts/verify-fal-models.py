@@ -47,7 +47,9 @@ SLUGS = [
     "fal-ai/bria/expand",
     "openai/gpt-image-2",
     "openai/gpt-image-2/edit",
-    "openai/gpt-image-2.6/flare/text-to-image",
+    "openai/gpt-image-2.6/sunburst/text-to-image",
+    "openai/gpt-image-2.6/sunburst/edit",
+    "google/nano-banana-3",
 ]
 PROBE = ["prompt", "image_url", "image_urls", "mask_url", "negative_prompt", "aspect_ratio", "guidance_scale"]
 

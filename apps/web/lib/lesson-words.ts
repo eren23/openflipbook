@@ -1,17 +1,24 @@
-import type { Lesson, SpotBox } from "@openflipbook/config";
+import type { Lesson, LessonSpot, SpotBox } from "@openflipbook/config";
 import type { Page } from "@/lib/session-pages";
 
 /** So many pages are painted while the reader reads one, when "paint ahead" is on. */
 export const WORDS_AHEAD = 2;
 
 /** So many next pages are written with each page, when "plan ahead" is on. The writer puts the most interesting words first. */
-export const PLANS_AHEAD = 3;
+export const PLANS_AHEAD = 2;
 
-/** The page that a word of this page opens, when the book has it already. A page that nobody could paint is ordered again. */
+/** The page that a word of this page opens, when the book has it already. */
 export function wordPage(pages: Page[], parentId: string | null, word: string): Page | undefined {
   if (!parentId) return undefined;
-  return pages.findLast((page) => page.nodeId && page.parentId === parentId && page.lesson?.word === word && !page.unpainted);
+  return pages.findLast((page) => page.nodeId && page.parentId === parentId && page.lesson?.word === word);
 }
+
+/** What the picture of a page shows, for a reader who cannot see it. */
+export const altText = (query: string, lesson?: Lesson | null): string =>
+  lesson?.scene ? `Generated illustration: ${lesson.scene}` : `Generated illustration for ${query}`;
+
+/** The names that the app writes on the picture. In an older picture the names are in the paint. */
+export const namedSpots = (spots?: LessonSpot[]) => (spots ?? []).filter((spot): spot is LessonSpot & Required<Pick<LessonSpot, "point">> => !!spot.point);
 
 const size = ([left, top, right, bottom]: SpotBox) => Math.max(right - left, 0) * Math.max(bottom - top, 0);
 
@@ -31,15 +38,19 @@ function fits(box: SpotBox, at: { x_pct: number; y_pct: number }): number {
   return Math.exp(-8 * (across ** 2 + down ** 2)) / size(box);
 }
 
-/** The word of a spot in the picture. A printed word always counts. The thing that it names counts only when
- *  the page of the word is there or written: a box also holds a bit of the neighbours, and the ring on the drawing is
- *  more exact (17 of 20 taps against 19). Two words can name one place, for example a pipe and what rises in
- *  it. Then the word with a page counts. */
+/** A tap so near to the end of a name's line means this name. In widths of the picture. */
+const NEAR = 0.03;
+
+/** The word of a spot in the picture. A name always counts, and so does the end of its line. The thing that it names
+ *  counts only when the page of the word is there or written: a box also holds a bit of the neighbours, and the ring on
+ *  the drawing is more exact (17 of 20 taps against 19). Two words can name one place, for example a pipe and what
+ *  rises in it. Then the word with a page counts. */
 export function wordAt(lesson: Lesson, at: { x_pct: number; y_pct: number }, isThere: (word: string) => boolean): string | undefined {
   const inside = ([left, top, right, bottom]: SpotBox) => at.x_pct >= left && at.x_pct <= right && at.y_pct >= top && at.y_pct <= bottom;
   const spots = lesson.spots ?? [];
-  const printed = spots.find((spot) => inside(spot.word));
-  if (printed) return printed.label;
+  const away = ({ point }: LessonSpot) => (point ? Math.hypot(at.x_pct - point[0], (at.y_pct - point[1]) * 9 / 16) : 1);
+  const named = spots.find((spot) => inside(spot.word)) ?? spots.filter((spot) => away(spot) < NEAR).sort((a, b) => away(a) - away(b))[0];
+  if (named) return named.label;
   const things = spots.filter((spot) => inside(spot.thing)).sort((a, b) => fits(b.thing, at) - fits(a.thing, at));
   return things.find((spot) => isThere(spot.label) && overlap(spot.thing, things[0]!.thing) >= SAME_PLACE)?.label;
 }

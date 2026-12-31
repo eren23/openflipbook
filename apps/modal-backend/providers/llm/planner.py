@@ -8,24 +8,18 @@ the old providers/llm.py.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import dataclasses
-import functools
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from obs import log
 from providers import llm as _llm
-from providers import pencil
 
 from .client import (
-    _drawing_model,
-    _first_plan_model,
+    _lesson_model,
     _log_cache_usage,
     _reasoning_extra,
     _system_message,
@@ -47,9 +41,11 @@ class Lesson:
     text under it, the words to tap and the next page all use these."""
 
     text: str
-    labels: list[str]  # the only words in the picture, the most interesting one first
+    labels: list[str]  # things in the picture, the most interesting one first. The app writes them on it
     style: str  # one look for the whole book
-    drawing: str = ""  # the pencil plan of the picture, one command on each line (providers/pencil.py)
+    # What the picture shows, in words. The painter paints it, the next writer knows the page
+    # from it, and it is the picture for a reader who cannot see.
+    scene: str = ""
 
 
 @dataclass
@@ -60,9 +56,8 @@ class PagePlan:
     sources: list[Citation]
     place: bool = False  # a typed place: its picture is the land itself, and `facts` are its landmarks
     lesson: Lesson | None = None
-    same: str = ""  # the opened thing as the last page draws it, from a writer who saw that page
-    view: str = ""  # how the new drawing looks at it
-    author: str = ""  # the model that wrote it
+    same: str = ""  # the opened thing as the last page shows it
+    view: str = ""  # how the new picture looks at it
 
 
 PLAN_SCHEMA: dict[str, Any] = {
@@ -74,43 +69,36 @@ PLAN_SCHEMA: dict[str, Any] = {
     },
     "required": ["page_title", "prompt"],
 }
-_LESSON_KEYS: dict[str, Any] = {
-    "news": {"type": "boolean"},
-    "page_title": {"type": "string"},
-    "text": {"type": "string"},
-    "labels": {"type": "array", "items": {"type": "string"}},
-    "style": {"type": "string"},
-    "prompt": {"type": "string"},
+# Which keys a page has depends on what it is, so only the title is always needed.
+LESSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "place": {"type": "boolean"},
+        "tapped": {"type": "string"},
+        "news": {"type": "boolean"},
+        "page_title": {"type": "string"},
+        "text": {"type": "string"},
+        "labels": {"type": "array", "items": {"type": "string"}},
+        "style": {"type": "string"},
+        "shows": {"type": "string"},
+        "same": {"type": "string"},
+        "view": {"type": "string"},
+        "prompt": {"type": "string"},
+        "facts": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["page_title"],
 }
-_DRAWING_KEY: dict[str, Any] = {"drawing": {"type": "array", "items": {"type": "string"}}}
-
-
-def _lesson_schema(*, first: bool, seen: bool, draws: bool) -> dict[str, Any]:
-    """The answer of the writer. `first`: a typed text, which can be a place. `seen`: the
-    writer knows the last page. `draws`: a pencil plan in place of an order in words."""
-    words = {key: kind for key, kind in _LESSON_KEYS.items() if key != "prompt"}
-    picture = _DRAWING_KEY if draws else {"prompt": _LESSON_KEYS["prompt"]}
-    if first:
-        # A place has no words of a lesson, so only the title is always there.
-        facts = PLAN_SCHEMA["properties"]["facts"]
-        keys = {"place": {"type": "boolean"}, **words, **picture, "prompt": {"type": "string"}, "facts": facts}
-        return _object(keys, ["place", "page_title"])
-    text = {"type": "string"}
-    keys = {**words, **({"same": text, "view": text} if seen else {}), **picture}
-    needed = [key for key in keys if key not in ("news", "style")]
-    return _object({"tapped": text, **keys}, ["tapped", *needed]) if seen else _object(keys, needed)
-
-
-def _object(keys: dict[str, Any], required: list[str]) -> dict[str, Any]:
-    return {"type": "object", "properties": keys, "required": required}
-
 
 MAX_LABELS = 6
-MAX_DRAWING = 12000
+MAX_SCENE = 2400
+# The words of the blind test of 2026-12-31. `shows` comes before the picture: a writer that
+# first says what the reader must see chooses a picture that explains, and not only a fine one.
 _LESSON = (
-    "You write and draw one page of an illustrated book that explains things to a "
-    "curious reader who knows nothing about the subject yet. One page explains ONE "
-    "idea. Return JSON with these keys, in this order:\n"
+    "You make one page of an illustrated book that explains things to a curious reader who "
+    "knows nothing about the subject yet. One page explains ONE idea. You write the words, "
+    "and a skilled painter paints the picture from your description alone. The painter knows "
+    "nothing about the subject: what you describe wrong or leave out, the book shows wrong. "
+    "Return JSON with these keys, in this order:\n"
     "news: true only if the right answer depends on something that may have changed in "
     "the last two years: news, prices, records, laws, versions, or who holds an office.\n"
     "page_title: 2 to 6 words.\n"
@@ -118,31 +106,43 @@ _LESSON = (
     "directly: what happens, and what makes it happen. Every statement is true, also about "
     "an invented subject: leave out what you are not sure of, and repeat no popular mistake. "
     "Plain words. Explain a term of the trade in the same sentence, or leave it out. Say "
-    "nothing about the drawing.\n"
-    "labels: 3 to 6 things that one can point at in the drawing: its parts, or its steps "
-    "in their order. They say the same as the text, in words that a child of twelve "
-    "knows: no term that the text does not use. Each has 1 to 3 words, with a capital "
-    "only at the start, and no two are alike. Each one is worth a page of its own. If "
-    "they are not steps, the one that a reader wants to open next comes first.\n"
+    "nothing about the picture.\n"
+    "labels: 3 to 6 things that the reader can see and point at in the picture, each one a "
+    "part, a material, a creature or a place with a form of its own. A force, a signal, a "
+    "direction or an idea is no label. They use the words of the text, or words that a child "
+    "of twelve knows. Each has 1 to 3 words, with a capital only at the start, and no two are "
+    "alike. Each one is worth a page of its own. The one that a reader wants to open next "
+    "comes first.\n"
     "style: <=25 words: the art medium, the line, the colors and the paper. A beautiful "
     "printed book, drawn by hand, in a medium that fits the subject. No photo, no 3D "
     "render. All pages of this book get this look.\n"
-)
-_PICTURE_IN_WORDS = (
-    "prompt: <=130 words: the one drawing that makes this idea clear at a glance. Choose "
-    "the form that shows it best: a cutaway, the steps of a process in order, a close-up "
-    "of a small part, two states side by side, or a scene with cause and effect. Say what "
-    "stands where and how large, and what the arrows show. Few things, large and clear, "
-    "and everything that is drawn is correct. Each label names something that is easy to "
-    "see, with quiet space beside it. Do not mention a title, words, letters, numbers or "
-    "formulas here: the labels are added later.\n"
-)
-_ONLY_JSON = "Do not include any text outside the JSON."
-_DRAW_THE_WORDS = (
-    "You draw the pencil plan for one page of an illustrated book that explains things to a "
-    "curious reader who knows nothing about the subject yet. The words of this page are "
-    "printed already: its title, its text and its labels. The plan shows what the text says. "
-    "A detail of the text that is not true stays out of the plan. Return JSON with this key:\n"
+    "shows: <=40 words: what the reader must see to understand the text without reading it, "
+    "and the form that shows this best: one moment of the work, the same thing in two or "
+    "three moments side by side, one clean cut from the side so that a finger can follow what "
+    "goes through it or around in it, or a path that stays visible as a soft trail.\n"
+    "prompt: 90 to 170 words: the picture, for the painter. It is a painting of real things, "
+    "as in the best printed books, and never a diagram. It fills a wide sheet from the left "
+    "edge to the right edge. In this order:\n"
+    "- At first glance: what `shows` says, large and simple, from which side one sees it, and "
+    "which wall is cut open so that one can look inside.\n"
+    "- Each thing of `labels`, one after the other, by its name: its true form, material and "
+    "color, how large it is, where it is (left, right, above, behind what), and what it is "
+    "joined to. Each one is easy to see and apart from the others.\n"
+    "- The work: the things are in the middle of it, so that one can see the text happen. A "
+    "valve stands open, a wheel turns, water runs, steam pushes. What the text tells apart "
+    "looks different at a glance: open and shut, high and low, dark and bright. What runs "
+    "inside a pipe, a wire or a vessel stays inside it, and one sees it only through the cut.\n"
+    "Everything in it is true: form, number, joints, what is open and what is closed, which "
+    "side is which. Things beside each other have their true sizes to each other. When that "
+    "cannot be, each one gets its own picture, with plain paper between them. No real person who "
+    "lives today is in it or in the labels: the place, the thing or the work stands for them. Few things: "
+    "what the text does not need stays out, or soft and pale in the background. What no eye "
+    "can see, such as a sound, a force or a current, appears at most once: as soft ripples in "
+    "the air, or as a soft glow on the thing that carries it.\n"
+    "The picture has no words, letters or numbers, no arrows, signs, symbols, icons or "
+    "graphs, and no boxes, frames or lines that point at something. The prompt does not "
+    "mention them.\n"
+    "Do not include any text outside the JSON."
 )
 _FIRST_PAGE = (
     "First decide if the query names or describes a PLACE that one could visit: a "
@@ -151,7 +151,8 @@ _FIRST_PAGE = (
     "when a place is mentioned in it. Add the key `place` (true or false) to the "
     "JSON.\n"
     "If `place` is true, design no explainer page. Design the land itself, seen "
-    "from high above, because people will walk in it later. prompt: <=150 words: "
+    "from high above, because people will walk in it later. page_title: its name, "
+    "<=6 words. prompt: <=150 words: "
     "its 6 to 10 landmarks and where each one stands in the picture (left, middle, "
     "right, back, front), the roads, coast or river that connect them, the "
     "material and color of the walls and roofs of its ordinary houses, the season, "
@@ -183,9 +184,7 @@ def _spatial_anchor_clause(render_mode: str | None, surroundings: str | None) ->
     )
 
 
-def _render_base_instruction(
-    render_mode: str | None, *, label_free: bool = False, draws: bool = False
-) -> str:
+def _render_base_instruction(render_mode: str | None, *, label_free: bool = False) -> str:
     """The opening planner instruction, keyed by World Mode render mode.
 
     `place_scene` → an immersive scene the reader steps into (no diagram
@@ -237,7 +236,7 @@ def _render_base_instruction(
             "include any text outside the JSON."
         )
     if not label_free:
-        return _LESSON + (pencil.DRAWING if draws else _PICTURE_IN_WORDS) + _ONLY_JSON
+        return _LESSON
     return (
         "You design a visual-explainer page for a given user query. Return "
         "JSON with keys: page_title (<=8 words, title case), prompt (<=120 "
@@ -262,7 +261,6 @@ _PLAN_USER_CLOSERS: dict[str, str] = {
         "Draw the containing frame with the source as a small central "
         "sub-region. Keep the same art medium; readable at 1280x720."
     ),
-    "first_page": "Design the first picture.",
 }
 _DEFAULT_PLAN_USER_CLOSER = (
     "Design the illustrated page. Keep the layout readable at 1280x720."
@@ -308,6 +306,11 @@ def _domain_lock_clause(
     return clause
 
 
+def _explains(rmode: str, label_free: bool) -> bool:
+    """If the page gets words of its own (`Lesson`)."""
+    return rmode in ("explainer", "first_page") and not label_free
+
+
 def _build_plan_system_prompt(
     *,
     rmode: str,
@@ -319,14 +322,14 @@ def _build_plan_system_prompt(
     subject_context: str | None,
     world_context: list[dict[str, Any]] | None,
     surroundings: str | None,
-    draws: bool = False,
 ) -> str:
-    base = _render_base_instruction(rmode, label_free=label_free, draws=draws)
+    base = _render_base_instruction(rmode, label_free=label_free)
     system_parts = [_FIRST_PAGE + base if rmode == "first_page" else base]
     domain_clause = _domain_lock_clause(parent_title, parent_query, subject_context)
     if domain_clause:
         system_parts.append(domain_clause)
-    if style_anchor and not draws:  # a pencil plan has no medium: the painter gets the style
+    explains = _explains(rmode, label_free)
+    if style_anchor and not explains:  # the painter of a page that explains gets the style itself
         system_parts.append(
             "VISUAL STYLE / MEDIUM LOCK (CRITICAL): the new illustration MUST be "
             f'drawn in this exact style — "{style_anchor}". Match the art '
@@ -344,13 +347,17 @@ def _build_plan_system_prompt(
     if output_locale and output_locale.lower() not in ("en", "auto", ""):
         system_parts.append(
             "OUTPUT LANGUAGE LOCK (CRITICAL): `page_title`, `text` and every entry "
-            f"in `labels` and `facts` MUST be written in language code '{output_locale}'. The "
-            "image-gen prompt itself stays in English (the renderer is "
-            "English-trained), BUT it MUST instruct the renderer to draw all "
-            "in-image labels, callouts, and on-page text in "
-            f"'{output_locale}'. Include a sentence like \"All labels, "
-            "callouts, and text inside the illustration are written in "
-            f'{output_locale}." near the start of the prompt.'
+            f"in `labels` and `facts` MUST be written in language code '{output_locale}'. "
+            + (
+                "All other keys stay in English."
+                if explains
+                else "The image-gen prompt itself stays in English (the renderer is "
+                "English-trained), BUT it MUST instruct the renderer to draw all "
+                "in-image labels, callouts, and on-page text in "
+                f"'{output_locale}'. Include a sentence like \"All labels, "
+                "callouts, and text inside the illustration are written in "
+                f'{output_locale}." near the start of the prompt.'
+            )
         )
     anchor_clause = _spatial_anchor_clause(rmode, surroundings)
     if anchor_clause:
@@ -377,8 +384,8 @@ def _already_read(trail: list[dict[str, Any]]) -> str:
         f"The reader has already read these pages, the last one just now:\n{pages}\n"
         "The query is what the reader opened on the last page. Explain exactly this, one "
         "level deeper: what it is made of, how it works inside, or why it happens. The "
-        "reader must learn something new: repeat no sentence, no fact and no drawing from "
-        "the pages above. Draw at another scale than the last page: closer, cut open, or "
+        "reader must learn something new: repeat no sentence, no fact and no picture from "
+        "the pages above. Show it at another scale than the last page: closer, cut open, or "
         "one moment in slow steps. The labels are new too."
     )
 
@@ -386,14 +393,13 @@ def _already_read(trail: list[dict[str, Any]]) -> str:
 IN_THE_RING = "the thing in the red ring"  # the query of a tap in the picture
 
 
-def _last_page_seen(query: str, ring: bool, picture: bool, drawing: str, draws: bool) -> str:
-    """What the writer does with the last page: its picture, its pencil plan or both. Three
+def _last_page_seen(query: str, ring: bool, picture: bool, scene: str) -> str:
+    """What the writer does with the last page: its picture, its description or both. Three
     decisions come out of it: which thing was opened, how it looks there, and what the new
-    drawing does differently."""
-    key = "drawing" if draws else "prompt"
+    picture does differently."""
     seen = "The attached picture is the last page, as the reader sees it. " if picture else ""
-    if drawing:
-        seen += f"The last page was painted over this pencil plan:\n{drawing}\n"
+    if scene:
+        seen += f"The picture of the last page was painted from this description:\n{scene}\n"
     opened = (
         "The reader tapped the spot in the red ring. The query is the thing under the middle "
         "of this ring. On a label it is the thing that the label names, and on empty paper "
@@ -408,13 +414,13 @@ def _last_page_seen(query: str, ring: bool, picture: bool, drawing: str, draws: 
         "The new page shows the SAME thing, so that the reader knows it again at once: the "
         "same shape, material, colors and number of parts, joined to the same things. If the "
         "last page and your knowledge of the usual form differ, the last page wins.\n"
-        f"Add two more keys, right before `{key}`:\n"
-        "same: <=40 words: this thing exactly as the last page draws it: its shape, its "
+        "Add two more keys, right before `prompt`:\n"
+        "same: <=40 words: this thing exactly as the last page shows it: its shape, its "
         "material, its colors, how many there are, and what it is joined to.\n"
-        "view: <=15 words: how the new drawing looks at this thing. It is clearly another "
+        "view: <=15 words: how the new picture looks at this thing. It is clearly another "
         "view than the last page: a small part of it very close, from another side, cut open "
         "another way, or one moment in slow steps.\n"
-        f"In `{key}`, draw this thing with these features in this view."
+        "In `prompt`, describe this thing with these features in this view."
     )
 
 
@@ -422,6 +428,7 @@ def _build_plan_user_prompt(
     *,
     query: str,
     rmode: str,
+    explains: bool,
     web_search: bool,
     style_anchor: str | None,
     parent_title: str | None,
@@ -456,7 +463,8 @@ def _build_plan_user_prompt(
             )
     if trail:
         user_parts.append("\n".join(filter(None, (_already_read(trail), seen))))
-    user_parts.append(_PLAN_USER_CLOSERS.get(rmode, _DEFAULT_PLAN_USER_CLOSER))
+    if not explains:
+        user_parts.append(_PLAN_USER_CLOSERS.get(rmode, _DEFAULT_PLAN_USER_CLOSER))
     user = "\n\n".join(user_parts)
     if style_anchor:
         user += f"\n\nVisual style to preserve verbatim: {style_anchor}"
@@ -475,24 +483,8 @@ def _lesson_from(parsed: dict[str, Any], style_anchor: str | None) -> Lesson | N
         if 1 <= len(words) <= 3 and len(" ".join(words)) <= 32:
             labels.setdefault(" ".join(words).lower(), " ".join(words))
     style = style_anchor or " ".join(str(parsed.get("style") or "").split())[:300]
-    return Lesson(text, list(labels.values())[:MAX_LABELS], style, _drawing_from(parsed.get("drawing")))
-
-
-def _drawing_from(raw: Any) -> str:
-    lines = [" ".join(line.split()) for line in raw if isinstance(line, str)] if isinstance(raw, list) else []
-    return "\n".join(lines)[:MAX_DRAWING]
-
-
-_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
-
-
-def drawing_so_far(raw: str) -> str:
-    """The finished lines of a pencil plan in an answer that is still being written."""
-    lines = []
-    for string in _STRING.findall(raw.partition('"drawing"')[2].partition("[")[2]):
-        with contextlib.suppress(ValueError):
-            lines.append(json.loads(string))
-    return _drawing_from(lines)
+    scene = " ".join(str(parsed.get("prompt") or "").split())[:MAX_SCENE]
+    return Lesson(text, list(labels.values())[:MAX_LABELS], style, scene)
 
 
 def first_words(raw: str) -> dict[str, Any] | None:
@@ -510,58 +502,37 @@ def first_words(raw: str) -> dict[str, Any] | None:
 def _early_words(
     on_words: Callable[[PagePlan], None], style_anchor: str | None, *, last: bool
 ) -> Callable[[str], None]:
-    """Reads an answer while it is written. It tells the words of the page once, and after
-    them each new line of the drawing. `last` is false when a second answer from the web
-    follows for news."""
-    draw: Callable[[str], None] | None = None
+    """Reads an answer while it is written, and tells the words of the page once. `last` is
+    false when a second answer from the web follows for news."""
+    told = False
 
     def listen(raw: str) -> None:
-        nonlocal draw
-        if draw is None:
-            words = first_words(raw)
-            if not words or (words.get("news") is True and not last):
-                return
-            lesson = _lesson_from(words, style_anchor)
-            if lesson is None:
-                return
-            plan = PagePlan(str(words.get("page_title") or ""), "", [], [], lesson=lesson)
-            on_words(plan)
-            draw = _each_line(on_words, plan)
-        draw(raw)
+        nonlocal told
+        words = None if told else first_words(raw)
+        if not words or (words.get("news") is True and not last):
+            return
+        lesson = _lesson_from(words, style_anchor)
+        if lesson:
+            told = True
+            on_words(PagePlan(str(words.get("page_title") or ""), "", [], [], lesson=lesson))
 
     return listen
 
 
-def _each_line(tell: Callable[[PagePlan], None], plan: PagePlan) -> Callable[[str], None]:
-    """Reads an answer while it is written. It tells each new line of the drawing."""
-
-    def listen(raw: str) -> None:
-        nonlocal plan
-        assert plan.lesson is not None
-        drawing = drawing_so_far(raw)
-        if len(drawing) > len(plan.lesson.drawing):
-            plan = _with_drawing(plan, drawing)
-            tell(plan)
-
-    return listen
-
-
-def _with_drawing(plan: PagePlan, drawing: str) -> PagePlan:
-    assert plan.lesson is not None
-    return dataclasses.replace(plan, lesson=dataclasses.replace(plan.lesson, drawing=drawing))
+_BESIDE_THE_WORDS = ("page_title", "same", "view")
 
 
 def plan_wire(plan: PagePlan) -> dict[str, Any]:
     """A page that is written and not painted yet, for the browser. `plan_from` reads it again."""
     words = dataclasses.asdict(plan.lesson) if plan.lesson else {}
-    return words | {key: getattr(plan, key) for key in ("page_title", "prompt", "same", "view", "author")}
+    return words | {key: getattr(plan, key) for key in _BESIDE_THE_WORDS}
 
 
 def plan_from(written: dict[str, Any]) -> PagePlan:
     """The plan in the answer of `plan_wire`."""
     words = Lesson(**{field.name: written[field.name] for field in dataclasses.fields(Lesson)})
-    rest = {key: written[key] for key in ("page_title", "prompt", "same", "view", "author")}
-    return PagePlan(facts=[], sources=[], lesson=words, **rest)
+    rest = {key: written[key] for key in _BESIDE_THE_WORDS}
+    return PagePlan(prompt=words.scene, facts=[], sources=[], lesson=words, **rest)
 
 
 def lesson_wire(plan: PagePlan) -> dict[str, Any]:
@@ -570,54 +541,30 @@ def lesson_wire(plan: PagePlan) -> dict[str, Any]:
 
 
 def lesson_picture(plan: PagePlan) -> str:
-    """The order for the painter of a page that explains."""
+    """The order for the painter of a page that explains. The app writes the labels on the
+    painting, because a painter that writes them needs a plan with boxes and arrows, and
+    these shine through."""
     assert plan.lesson is not None
     style = f"Style: {plan.lesson.style}\n\n" if plan.lesson.style else ""
-    scene = f"{plan.prompt or f'The picture explains this: {plan.page_title}. {plan.lesson.text}'}\n\n"
-    if pencil.drawn(plan.lesson.drawing):
-        # The plan says it all. A harmless text can wake the safety filter of the painter:
-        # it refused "Anatomy of a Key" for its cuts, its blade and its grip.
-        scene = ""
-    if not plan.lesson.labels:
-        return f"{style}{scene}No words, letters or numbers in the picture."
+    scene = plan.lesson.scene or f"The picture explains this: {plan.page_title}. {plan.lesson.text}"
     return (
-        f"{style}{scene}These labels are the only words in the picture. Write each "
-        "one once, letter by letter as it is given here, large enough to read, beside the "
-        "thing that it names, with a thin line to it:\n- " + "\n- ".join(plan.lesson.labels)
+        f"An illustration for one page of a beautiful printed book.\n{style}{scene}\n\n"
+        "It is a painting of real things that fills the whole sheet, with true forms, depth, "
+        "material, light and fine detail. It is not a diagram: no words, letters or numbers, "
+        "no arrows, no pointing lines, no signs or icons, no frames and no empty boxes."
     )
 
 
-def lesson_reference(plan: PagePlan, *, drawn: bool = False, seen: bool = True) -> str:
-    """What the painter does with the pictures: with `drawn` the pencil plan is the first one,
-    and with `seen` the last page is the last one. Empty when there is nothing to say."""
-    if drawn:
-        assert plan.lesson is not None
-        things = "; ".join(pencil.things(plan.lesson.drawing))
-        named = f"The shapes of the plan, from back to front, are: {things}. These names are for you: do not write them.\n\n"
-        return pencil.PAINT_OVER + (named if things else "") + (_the_page_before(plan) if seen else "")
+def lesson_reference(plan: PagePlan) -> str:
+    """What the painter does with the last page. Empty when there is nothing to say."""
     if not plan.same:
         return ""
     return (
-        "Image 1 is the page that the reader comes from. The new picture shows one thing of "
-        f"it: {plan.same} It is the same thing: keep its shape, its material, its colors and "
-        "its parts, drawn by the same hand. But it is a new drawing with another view: "
-        f"{plan.view} Do not repeat the composition of image 1, and take none of its words.\n\n"
-    )
-
-
-def quiet_order(plan: PagePlan) -> str:
-    """The order for a painter whose safety filter refused the page. It names nothing of the
-    subject: the plan shows the things, and it has the words."""
-    style = f"Style: {plan.lesson.style}\n\n" if plan.lesson and plan.lesson.style else ""
-    return f"{style}Write the words of the plan, each one once and letter by letter, and no other words."
-
-
-def _the_page_before(plan: PagePlan) -> str:
-    return (
-        "Image 2 is the page that the reader comes from. You painted it too: the same hand, "
-        f"the same colors and the same paper. The new picture shows one thing of it: {plan.same} "
-        "It is the same thing, so it keeps its material, its colors and its parts. Take none of "
-        "the words of image 2 and nothing of its composition.\n\n"
+        "The attached picture is the page that the reader comes from. The new picture shows one "
+        f"thing of it: {plan.same} It is the same thing: keep its shape, its material, its colors "
+        "and its parts, drawn by the same hand. Where the words and the attached picture differ, "
+        f"the picture wins. But it is a new painting with another view: {plan.view} Do not repeat "
+        "the composition of the attached picture, and take none of its words.\n\n"
     )
 
 
@@ -642,7 +589,7 @@ async def _ask_planner(
     *,
     text_model: str,
     online: bool,
-    draws: bool = False,
+    max_tokens: int,
 ) -> tuple[dict[str, Any], list[Any]]:
     """One plan, and the raw answer with the pages of a web search."""
     from obs import span
@@ -658,74 +605,13 @@ async def _ask_planner(
             schema=schema,
             schema_name="page_plan",
             temperature=0.7,
-            # 900 was sized for gemini-3-flash-preview; 3.7-flash pretty-prints
-            # past it (live 2026-08-26: finish_reason=length -> salvage -> the
-            # page title fell back to the raw query). Headroom is ~$0.001/plan.
-            # A pencil plan has about 1500 tokens, and the longest one of 40 had 2700.
-            max_tokens=5000 if draws else 1400,
+            max_tokens=max_tokens,
             extra_body=_web_plugin_extra(text_model, online=online) | _reasoning_extra(effort) or None,
             span_ctx=ctx,
             response_sink=response_sink,
             on_text=on_text,
         )
     return parsed, response_sink
-
-
-class _Expert:
-    """Draws a page whose words another writer decides. It starts as soon as they are known,
-    so the reader has something to read while it thinks."""
-
-    def __init__(self, tell: Callable[[PagePlan], None] | None) -> None:
-        self.model, self.tell = _first_plan_model(), tell
-        self.work: asyncio.Task[str] | None = None
-
-    def hear(self, plan: PagePlan) -> None:
-        """The words of the page, from an answer that is still being written."""
-        if self.tell:
-            self.tell(plan)
-        self.work = self.work or asyncio.create_task(self._draw(plan))
-
-    async def draw_for(self, writer: Awaitable[PagePlan]) -> PagePlan:
-        """The page with its drawing. Without one, the painter still has the order in words."""
-        try:
-            plan = await writer
-            if plan.lesson is None:
-                return plan  # a place
-            self.work = self.work or asyncio.create_task(self._draw(plan))
-            return await self._finished(plan)
-        finally:
-            if self.work:
-                self.work.cancel()
-
-    async def _finished(self, plan: PagePlan) -> PagePlan:
-        assert self.work is not None
-        try:
-            drawing = await self.work
-        except Exception as exc:
-            log("warn", "planner.drawing_failed", model=self.model, error=f"{type(exc).__name__}: {exc}"[:300])
-            return plan
-        return dataclasses.replace(_with_drawing(plan, drawing), author=self.model)
-
-    async def _draw(self, plan: PagePlan) -> str:
-        assert plan.lesson is not None
-        words = {"page_title": plan.page_title, "text": plan.lesson.text, "labels": plan.lesson.labels}
-        parsed, _ = await _ask_planner(
-            _DRAW_THE_WORDS + pencil.DRAWING_AFTER_THOUGHT + _ONLY_JSON,
-            json.dumps(words, ensure_ascii=False),
-            None,
-            None,  # with a strict schema, this model gives all lines in one piece at the end
-            "low",
-            _each_line(self.tell, plan) if self.tell else None,
-            text_model=self.model,
-            online=False,
-            draws=True,
-        )
-        return _drawing_from(parsed.get("drawing"))
-
-
-def _writer_model(online: bool, draws: bool) -> str:
-    """The model that writes the page: the drawing writer also plans the picture."""
-    return _drawing_model(online) if draws else _text_model(online)
 
 
 async def plan_page(
@@ -744,8 +630,7 @@ async def plan_page(
     on_words: Callable[[PagePlan], None] | None = None,
     last_page: str | None = None,
     ring: bool = False,
-    draws: bool = False,
-    last_drawing: str = "",
+    last_scene: str = "",
 ) -> PagePlan:
     """Produce a page title, image-gen prompt, and factual snippets for the query.
 
@@ -764,26 +649,19 @@ async def plan_page(
 
     `trail` is what the reader has read on the way to this page, from the saved
     lessons of the pages before it. `on_words` gets the words of a page that
-    explains, before the rest of the plan is written. With `draws` the page also gets the
-    pencil plan of its picture, and `on_words` is called for each new line. The first page
-    of a book is drawn by a better model (`_Expert`): nothing before it shows how its
-    things look.
+    explains, before the description of its picture is written.
 
     `last_page` is the picture that the reader comes from. The new page then
     shows the same thing (`PagePlan.same`). With `ring`, a red ring in this
-    picture marks the tapped thing, and `query` does not name it. `last_drawing` is the
-    pencil plan of that page: with it a writer knows the thing without the picture.
+    picture marks the tapped thing, and `query` does not name it. `last_scene` is the
+    description of that picture: with it a writer knows the thing without the picture.
     """
     # World Mode reframes the page from a labelled explainer into a PLACE: a
     # scene the reader has stepped into, or a closer cartographic sub-map.
     # `explainer` (the default) is today's behaviour, untouched.
     rmode = (render_mode or "explainer").lower()
-    explains = rmode in ("explainer", "first_page") and not label_free
-    draws = draws and explains
-    seen = bool(last_page or last_drawing)
-    writer = functools.partial(_writer_model, draws=draws)
-    expert = _Expert(on_words) if draws and not (seen or trail) and _first_plan_model() else None
-    draws = draws and expert is None
+    explains = _explains(rmode, label_free)
+    seen = bool(last_page or last_scene)
     system = _build_plan_system_prompt(
         rmode=rmode,
         label_free=label_free,
@@ -794,55 +672,50 @@ async def plan_page(
         subject_context=subject_context,
         world_context=world_context,
         surroundings=surroundings,
-        draws=draws,
     )
     user = _build_plan_user_prompt(
         query=query,
         rmode=rmode,
+        explains=explains,
         web_search=web_search,
         style_anchor=style_anchor,
         parent_title=parent_title,
         parent_query=parent_query,
         subject_context=subject_context,
         trail=trail,
-        seen=_last_page_seen(query, ring, bool(last_page), last_drawing, draws) if seen else "",
+        seen=_last_page_seen(query, ring, bool(last_page), last_scene) if seen else "",
     )
-    schema = _lesson_schema(first=rmode == "first_page", seen=seen, draws=draws) if explains else PLAN_SCHEMA
-
-    tell = (expert.hear if expert else on_words) if explains else None
-    # The reader waits for the words, and short words need no long thoughts.
-    effort = "low" if explains else ""
+    tell = on_words if explains else None
 
     async def ask(*, online: bool) -> tuple[dict[str, Any], list[Any]]:
         return await _ask_planner(
             system,
             user,
             last_page,
-            schema,
-            effort,
+            LESSON_SCHEMA if explains else PLAN_SCHEMA,
+            # The reader waits for the words, and short words need no long thoughts.
+            "low" if explains else "",
             _early_words(tell, style_anchor, last=online or not web_search) if tell else None,
-            text_model=writer(online),
+            text_model=(_lesson_model if explains else _text_model)(online),
             online=online,
-            draws=draws,
+            # The longest page of 40 had 1100 tokens with its thoughts, and another writer may
+            # think longer. The other plans: 900 was too few for gemini-3.7-flash (2026-08-26).
+            max_tokens=4000 if explains else 1400,
         )
 
-    async def write() -> PagePlan:
-        # Most questions need no news. A web search costs ten seconds and more than the plan.
-        parsed, response_sink = await ask(online=web_search and not explains)
-        if web_search and explains and parsed.get("news") is True:
-            parsed, response_sink = await ask(online=True)
-        return _plan_from_reply(
-            parsed,
-            response_sink,
-            query=query,
-            rmode=rmode,
-            explains=explains,
-            style_anchor=style_anchor,
-            seen=seen,
-            author=writer(False) if draws else "",
-        )
-
-    return await (expert.draw_for(write()) if expert else write())
+    # Most questions need no news. A web search costs ten seconds and more than the plan.
+    parsed, response_sink = await ask(online=web_search and not explains)
+    if web_search and explains and parsed.get("news") is True:
+        parsed, response_sink = await ask(online=True)
+    return _plan_from_reply(
+        parsed,
+        response_sink,
+        query=query,
+        rmode=rmode,
+        explains=explains,
+        style_anchor=style_anchor,
+        seen=seen,
+    )
 
 
 def _facts_from(raw: Any) -> list[str]:
@@ -860,13 +733,12 @@ def _plan_from_reply(
     explains: bool,
     style_anchor: str | None,
     seen: bool,
-    author: str,
 ) -> PagePlan:
     """Read and clean the answer of the planner."""
     page_title = str(parsed.get("page_title", query)).strip() or query
     place = rmode == "first_page" and parsed.get("place") is True
     lesson = _lesson_from(parsed, style_anchor) if explains and not place else None
-    prompt = str(parsed.get("prompt") or ("" if lesson and lesson.drawing else query)).strip()
+    prompt = str(parsed.get("prompt") or query).strip()
     # A reply about the last page counts only when the writer saw one.
     about_last = parsed if seen else {}
     return PagePlan(
@@ -878,7 +750,6 @@ def _plan_from_reply(
         lesson=lesson,
         same=_sentence(about_last.get("same"), 400),
         view=_sentence(about_last.get("view"), 200),
-        author=author,
     )
 
 
@@ -1018,7 +889,8 @@ def _iter_raw_citations(choice: Any) -> Iterator[tuple[Any, Any]]:
     # Newer shape: message.annotations[].url_citation
     annotations = getattr(msg, "annotations", None) if msg else None
     if isinstance(annotations, list):
-        for ann in annotations:
+        for entry in annotations:
+            ann = entry.model_dump() if hasattr(entry, "model_dump") else entry
             if isinstance(ann, dict) and ann.get("type") == "url_citation":
                 cite = ann.get("url_citation") or {}
                 yield cite.get("url"), cite.get("title")
@@ -1039,7 +911,7 @@ def _extract_citations(response: Any, max_sources: int = 3) -> list[Citation]:
     the message, each shaped like:
         {"type": "url_citation",
          "url_citation": {"url": "...", "title": "...", "content": "..."}}
-    The SDK round-trips these as plain dicts on `.message.annotations`.
+    The SDK gives these as objects or as plain dicts on `.message.annotations`.
     Different routers occasionally use the legacy `citations` key on the
     choice itself; tolerate both. Returns top `max_sources` deduped by domain.
     """

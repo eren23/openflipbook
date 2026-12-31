@@ -24,14 +24,14 @@ export type SourceKind = "map" | "ground" | "interior";
 export interface Lesson {
   /** Two or three sentences. */
   text: string;
-  /** The only words in the picture. Each one opens the next page. */
+  /** The things that have a name in the picture. Each one opens the next page. */
   labels: string[];
   /** The look of the whole book. */
   style: string;
   /** The word of the last page that opened this one. */
   word?: string;
-  /** The pencil plan of the picture, one thing on each line. The painter works over it, and the next page starts from it. */
-  drawing?: string;
+  /** What the picture shows. The painter paints it, and the next page starts from it. */
+  scene?: string;
   /** Where the labels are in the picture. Only when somebody has looked. */
   spots?: LessonSpot[];
   /** The page moves: the stored clip that starts and ends with its picture. */
@@ -41,25 +41,25 @@ export interface Lesson {
 /** [left, top, right, bottom], from 0 to 1. */
 export type SpotBox = [number, number, number, number];
 
-/** A label in the picture: its printed word, and the thing that it names. */
+/** A label in the picture: the place of its name, and the thing that it names. */
 export interface LessonSpot {
   label: string;
   word: SpotBox;
   thing: SpotBox;
+  /** Where the thin line of the name ends, across first. The painting has no words then: the app writes the
+   *  name on it. A spot without a point is from an older page, and its picture has the name in the paint. */
+  point?: [number, number];
+  /** The letters are light, because the paint is dark here. */
+  light?: boolean;
 }
-
-/** A line or an area of the pencil plan, or the words of a label with their middle point. The sheet is 1600 x 900. */
-export type PencilStroke =
-  | { d: string; color: string; width: number; fill?: string; dash?: boolean }
-  | { words: string; x: number; y: number };
 
 /** A page that the reader has read on the way to a new one. */
 export interface TrailPage {
   title: string;
   text: string;
   labels: string[];
-  /** The pencil plan. Only the last page has it. */
-  drawing?: string;
+  /** What its picture shows. Only the last page has it. */
+  scene?: string;
 }
 
 /** A page that is written and not painted yet. The browser only keeps it until the tap. */
@@ -68,11 +68,10 @@ export interface PlannedPage {
   text: string;
   labels: string[];
   style: string;
-  drawing: string;
-  prompt?: string;
+  scene: string;
+  /** The thing that both pictures show, and the new view of it. */
   same?: string;
   view?: string;
-  author?: string;
 }
 
 export interface GenerateRequestBody {
@@ -294,8 +293,6 @@ export interface GenerateFinalEvent {
   layout_suppressed?: boolean;
   scene_view?: Partial<SceneView>;
   session_spend_estimate?: number;
-  /** Nobody could paint the page, and this is why. Its picture is the pencil plan. */
-  unpainted?: string;
   decisions?: DecisionReceipt[];
   trace_id?: string;
 }
@@ -314,7 +311,6 @@ export type GenerateStage =
   | "click_resolving"
   | "click_resolved"
   | "planning"
-  | "drawing" // the pencil plan of a page that explains: `strokes` are its new lines
   | "generating_image"
   | "planning_place" // a typed place: where everything stands, in meters
   | "painting_place" // the painter works over the drawing of this plan. The next progress frame is the map from above
@@ -327,8 +323,6 @@ export interface GenerateStatusEvent {
   page_title?: string;
   /** With "planning" and "generating_image": the reader gets the words before the picture. */
   lesson?: Lesson;
-  /** With "drawing". */
-  strokes?: PencilStroke[];
   subject?: string;
   groundable?: boolean;
   confidence?: number;

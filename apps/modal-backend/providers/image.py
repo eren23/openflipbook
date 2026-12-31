@@ -72,11 +72,11 @@ TIER_MODELS: dict[str, str] = {
     # fast fal model with FAL_IMAGE_MODEL_PRO=fal-ai/nano-banana-pro if you'd rather
     # trade detail for speed.
     "pro":      "openrouter:sourceful/riverflow-v2.5-pro",
-    # A page that explains (see painter_tier). Blind test of 2026-12-30, six
-    # questions, two markers: 53 of 53 labels right and on the right part, 9 s,
-    # $0.03. The balanced model on three of them: 24 and 21 of 26, 70 to 106 s,
-    # $0.0675. google/nano-banana-3 is as exact, 2 s slower, and $0.045.
-    "lesson":   "openai/gpt-image-2.6/flare/text-to-image",
+    # A page that explains (see painter_tier). It paints things as they are and has no words to
+    # write. Two blind markers, 24 pages (2026-12-31): 4.0 of 5 for beauty, against 2.9 for Flare,
+    # which had painted over a pencil plan. 12 to 16 s, $0.03. google/nano-banana-3 is as fine,
+    # costs $0.05, and takes over when the safety filter of this one stops a harmless page.
+    "lesson":   "openai/gpt-image-2.6/sunburst/text-to-image",
 }
 TIER_ENV_KEYS: dict[str, str] = {
     "fast":     "FAL_IMAGE_MODEL_FAST",
@@ -88,6 +88,7 @@ DEFAULT_TIER = "balanced"
 
 # The form of a painter that looks at pictures. Any other painter gets the words alone.
 LOOKING_FORMS: dict[str, str] = {
+    "openai/gpt-image-2.6/sunburst/text-to-image": "openai/gpt-image-2.6/sunburst/edit",
     "openai/gpt-image-2.6/flare/text-to-image": "openai/gpt-image-2.6/flare/edit",
     "google/nano-banana-3": "google/nano-banana-3/edit",
     "fal-ai/nano-banana-2": "fal-ai/nano-banana-2/edit",
@@ -103,8 +104,11 @@ SEEDREAM_SIZE_MAP: dict[str, str] = {
     "3:4":  "portrait_4_3",
 }
 
-# The Flare model takes exact sizes: multiples of 16, about 1.3 million pixels.
-FLARE_SIZE_MAP: dict[str, tuple[int, int]] = {
+# These painters are measured with the settings of `_args_for`, and answer without the queue.
+GPT_IMAGE, NANO_BANANA = "openai/gpt-image-2.6", "google/nano-banana-3"
+
+# GPT Image 2.6 takes exact sizes: multiples of 16, about 1.3 million pixels.
+EXACT_SIZE_MAP: dict[str, tuple[int, int]] = {
     "16:9": (1536, 864),
     "9:16": (864, 1536),
     "1:1":  (1152, 1152),
@@ -174,11 +178,6 @@ def refused(exc: BaseException) -> bool:
     return "content_policy" in said or "moderation" in said
 
 
-def paints_over(tier: str | None, model_override: str | None) -> bool:
-    """If the painter of a page that explains can look at a picture, so it can use a pencil plan."""
-    return _image_provider() == "fal" and _resolve_model(painter_tier(tier, explains=True), model_override) in LOOKING_FORMS
-
-
 def _resolve_model(tier: str | None, model_override: str | None) -> str:
     if model_override:
         return model_override
@@ -194,15 +193,23 @@ def _args_for(
     aspect_ratio: str,
     _reference_urls: list[str] | None = None,
 ) -> dict[str, Any]:
-    if "/flare" in model:
-        # The settings of the blind test. The defaults of the model (high
-        # quality, long planning) are slower and dearer.
-        width, height = FLARE_SIZE_MAP.get(aspect_ratio, FLARE_SIZE_MAP["16:9"])
+    if model.startswith(GPT_IMAGE):
+        # The settings of the blind tests. The defaults of the model (high
+        # quality, long planning) are slower and dearer, and no better.
+        width, height = EXACT_SIZE_MAP.get(aspect_ratio, EXACT_SIZE_MAP["16:9"])
         return {
             "prompt": prompt,
             "image_size": {"width": width, "height": height},
             "quality": "medium",
             "reasoning_effort": "low",
+            "output_format": "jpeg",
+        }
+    if model.startswith(NANO_BANANA):
+        return {
+            "prompt": prompt,
+            "aspect_ratio": aspect_ratio,
+            "resolution": "1K",
+            "thinking_level": "minimal",
             "output_format": "jpeg",
         }
     if "seedream" in model or "gpt-image" in model:
@@ -421,7 +428,7 @@ async def _generate_with_slug(
             args["image_urls"] = pictures
         # The reader waits for this one. A direct answer with the picture in it needs no
         # queue, no question if it is ready, and no download: about three seconds less.
-        direct = "/flare" in model and env_flag("FAL_DIRECT_PAINT", "true")
+        direct = model.startswith((GPT_IMAGE, NANO_BANANA)) and env_flag("FAL_DIRECT_PAINT", "true")
         if direct:
             args["sync_mode"] = True
         result = await _fal_subscribe(model, args, require_images=True, direct=direct)
@@ -471,8 +478,9 @@ async def generate_image(
     # a soft-refusal/empty response or a slow hiccup. ALWAYS guard them with the
     # fal failover chain, even when PROVIDER_FALLBACK is off, so a degraded fal
     # page beats a slow timeout / "network error" / error frame. fal slugs are
-    # reliable and stay gated behind the flag.
-    force_failover = model.startswith(OPENROUTER_IMAGE_PREFIX)
+    # reliable and stay gated behind the flag. A page of a book also has a second
+    # painter: the first one sometimes refuses a harmless page.
+    force_failover = tier == "lesson" or model.startswith(OPENROUTER_IMAGE_PREFIX)
     if not force_failover and not env_flag("PROVIDER_FALLBACK"):
         return await _generate_with_slug(model, prompt, aspect_ratio, reference_urls, reference_note)
 

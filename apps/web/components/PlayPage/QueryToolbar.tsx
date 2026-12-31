@@ -165,7 +165,7 @@ function Settings({
           type="button"
           onClick={() => setPlanAhead(!planAhead)}
           aria-pressed={planAhead}
-          title={`Plan ahead: with each page that explains, the pages of its first three words are written. Their tap shows the text and the drawing at once, and the painting comes after about 13 seconds. A page costs ${priceOf({ imageTier, knobs: loopKnobs, planAhead: true }, "page")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          title={`Plan ahead: with each page that explains, the pages of its first two words are written. Their tap shows the text at once, and the painting comes after about 20 seconds. A page costs ${priceOf({ imageTier, knobs: loopKnobs, planAhead: true }, "page")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
           className={
             "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
             (planAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")

@@ -10,8 +10,8 @@ test("deeplink ?q= renders the first page end-to-end", async ({ page }) => {
   const finalSrc = await waitForStableImage(page);
   expect(finalSrc).toMatch(/^(data:image|https?:|\/)/);
 
-  // The page title is baked INTO the image (text-as-pixels is the whole
-  // point), so the alt attribute is the only DOM-side title check.
+  // The painting has no words in it. The title stands above it, and its description says what is painted.
+  await expect(page.getByRole("heading", { level: 1 })).not.toBeEmpty();
   const img = page.locator('img[alt^="Generated illustration"]');
-  await expect(img).toHaveAttribute("alt", /Generated illustration for /);
+  await expect(img).toHaveAttribute("alt", /^Generated illustration: .*how does a steam engine work/);
 });

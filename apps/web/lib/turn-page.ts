@@ -48,9 +48,6 @@ export async function turnPage(turn: Turn, change: () => void, opens = false): P
   await movement.updateCallbackDone;
 }
 
-/** When the paper lies flat. */
-export const paperIsFlat = (): Promise<void> => moving?.end ?? Promise.resolve();
-
 /** A tapped word is at the foot of the page. The next page starts at its title.
  *  On a phone the buttons above a page fill half of the screen. A page that opens comes up over them. */
 function showTop(opens: boolean): void {

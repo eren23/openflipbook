@@ -50,6 +50,7 @@ import { POST as save } from "@/app/api/nodes/route";
 import { cleanLesson } from "@/lib/lesson";
 
 const lesson = { text: "Fire turns water into steam.", labels: ["Boiler", "Piston"], style: "Ink on cream paper" };
+const scene = "A boiler, cut open: fire below, water and steam above it.";
 const inside = { text: "Hot steam pushes a metal disk.", labels: ["Cylinder"], style: "Ink on cream paper" };
 const upstream = vi.fn();
 const post = (body: unknown) =>
@@ -67,7 +68,7 @@ beforeEach(() => {
   mocks.decodeDataUrl.mockReturnValue({ bytes: Buffer.from("a"), contentType: "image/jpeg" });
   mocks.uploadJpeg.mockResolvedValue({ key: "image.jpg", url: "https://images.test/image.jpg" });
   const saved: Record<string, object> = {
-    one: { id: "one", session_id: "s1", parent_id: null, page_title: "Steam Engines", lesson, image_key: "s1/one.jpg" },
+    one: { id: "one", session_id: "s1", parent_id: null, page_title: "Steam Engines", lesson: { ...lesson, scene }, image_key: "s1/one.jpg" },
     two: { id: "two", session_id: "s1", parent_id: "one", page_title: "Inside the Piston", lesson: inside, image_key: "s1/two.jpg" },
     town: { id: "town", session_id: "s1", parent_id: null, page_title: "Harbor Town" },
     alien: { id: "alien", session_id: "s2", parent_id: null, page_title: "Not yours", lesson },
@@ -87,10 +88,10 @@ describe("the words of a page", () => {
     expect(cleanLesson({ ...lesson, text: "a".repeat(5000) })?.text).toHaveLength(600);
   });
 
-  it("keep the pencil plan of the picture", () => {
-    expect(cleanLesson({ ...lesson, drawing: "circle 5 5 3\nline 1 1 9 9" })?.drawing).toBe("circle 5 5 3\nline 1 1 9 9");
-    expect(cleanLesson({ ...lesson, drawing: "a".repeat(50_000) })?.drawing).toHaveLength(12_000);
-    expect(cleanLesson({ ...lesson, drawing: ["circle 5 5 3"] })).not.toHaveProperty("drawing");
+  it("keep what the picture shows", () => {
+    expect(cleanLesson({ ...lesson, scene: ` ${scene} ` })?.scene).toBe(scene);
+    expect(cleanLesson({ ...lesson, scene: "a".repeat(50_000) })?.scene).toHaveLength(2400);
+    expect(cleanLesson({ ...lesson, scene: [scene] })).not.toHaveProperty("scene");
   });
 
   it.each([undefined, null, "text", {}, { text: "  " }, { text: 7, labels: [] }])("are no words: %j", async (value) => {
@@ -99,20 +100,20 @@ describe("the words of a page", () => {
   });
 });
 
-describe("the place of the words in the picture", () => {
-  const boiler = { label: "Boiler", word: [0.1, 0.05, 0.3, 0.1], thing: [0.1, 0.2, 0.6, 0.9] };
+describe("the place of the names on the picture", () => {
+  const boiler = { label: "Boiler", word: [0.1, 0.05, 0.3, 0.1], thing: [0.1, 0.2, 0.6, 0.9], point: [0.3, 0.5], light: true };
   const ask = (id: string) => findSpots(post({}), { params: Promise.resolve({ id }) });
   beforeEach(() => {
     mocks.inlineStoredKey.mockImplementation(async (key: string) => `data:image/jpeg;base64,${key}`);
     upstream.mockImplementation(async () => Response.json({
-      spots: [boiler, { label: "Moon", word: boiler.word, thing: boiler.thing }, { label: "Piston", word: [0.5, 0.5, 0.4, 0.9], thing: "no box" }],
+      spots: [boiler, { ...boiler, label: "Moon" }, { ...boiler, label: "Piston", word: [0.5, 0.5, 0.4, 0.9] }],
     }));
   });
 
   it("is looked up in the saved picture, cleaned, and saved with the page", async () => {
     expect(await (await ask("one")).json()).toEqual({ spots: [boiler] });
     expect(upstream.mock.lastCall![0]).toBe("https://modal.test/find-labels");
-    expect(JSON.parse(upstream.mock.lastCall![1].body)).toEqual({ image_data_url: "data:image/jpeg;base64,s1/one.jpg", labels: lesson.labels, session_id: "s1" });
+    expect(JSON.parse(upstream.mock.lastCall![1].body)).toEqual({ image_data_url: "data:image/jpeg;base64,s1/one.jpg", labels: lesson.labels, text: lesson.text, scene, session_id: "s1" });
     expect(mocks.setLessonSpots).toHaveBeenCalledWith("one", [boiler]);
   });
 
@@ -120,6 +121,12 @@ describe("the place of the words in the picture", () => {
     mocks.getNode.mockResolvedValue({ id: "one", session_id: "s1", image_key: "k", lesson: { ...lesson, spots: [boiler] } });
     expect(await (await ask("one")).json()).toEqual({ spots: [boiler] });
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("is not looked up in an older picture: the painter has written the names on it", async () => {
+    expect(await (await ask("two")).json()).toEqual({ spots: [] });
+    expect(upstream).not.toHaveBeenCalled();
+    expect(mocks.setLessonSpots).not.toHaveBeenCalled();
   });
 
   it("costs nothing on a page without words, and for a reader who does not own the book", async () => {
@@ -141,6 +148,9 @@ describe("the place of the words in the picture", () => {
     const kept = { ...lesson, word: "Fire box", spots: [boiler] };
     expect(cleanLesson(kept)).toEqual(kept);
     expect(cleanLesson({ ...lesson, word: 7, spots: "no" })).toEqual(lesson);
+    const { point: _point, light: _light, ...plain } = boiler; // the name of an older picture, or an end that is no point
+    expect(cleanLesson({ ...lesson, spots: [{ ...boiler, point: [0.3, 1.5] }] })?.spots).toEqual([plain]);
+    expect(cleanLesson({ ...lesson, spots: [{ ...boiler, light: "yes" }] })?.spots).toEqual([{ ...plain, point: boiler.point }]);
   });
 });
 
@@ -249,16 +259,12 @@ describe("the order for the next page", () => {
     expect((await order({ current_node_id: "two", session_style_anchor: "Pixel art" })).session_style_anchor).toBe("Pixel art");
   });
 
-  it("carries the pencil plan of the last page only: the next page shows the same things", async () => {
-    const saved = { id: "three", session_id: "s1", parent_id: "one", page_title: "The Valve", lesson: { ...inside, drawing: "circle 5 5 3" }, image_key: "s1/three.jpg" };
+  it("tells what the last picture shows, and only this one: the next page shows the same things", async () => {
+    const saved = { id: "three", session_id: "s1", parent_id: "one", page_title: "The Valve", lesson: { ...inside, scene: "A valve." }, image_key: "s1/three.jpg" };
     const known = mocks.getNode.getMockImplementation() as (id: string) => Promise<object | null>;
-    mocks.getNode.mockImplementation(async (id: string) => {
-      if (id === "three") return saved;
-      const page = (await known(id)) as { lesson?: object } | null;
-      return page?.lesson ? { ...page, lesson: { ...page.lesson, drawing: "rect 1 1 5 5" } } : page;
-    });
+    mocks.getNode.mockImplementation(async (id: string) => (id === "three" ? saved : known(id)));
     const { trail } = await order({ current_node_id: "three" });
-    expect(trail.map((page: { drawing?: string }) => page.drawing)).toEqual([undefined, "circle 5 5 3"]);
+    expect(trail.map((page: { scene?: string }) => page.scene)).toEqual([undefined, "A valve."]);
   });
 
   it("carries the picture of the last page, so that the next page shows the same thing", async () => {

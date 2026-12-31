@@ -87,8 +87,6 @@ it("says why a page was not made, tries again and can be closed", () => {
   rerender(<PageNotices {...p} phase="ready" error="The painter is busy" />);
   expect(screen.getByRole("alert").textContent).toContain("The painter is busy");
   expect(screen.queryByRole("button", { name: "↻ Try again" })).toBeNull();
-  rerender(<PageNotices {...p} phase="ready" error="No paint" page={{ ...page, unpainted: true }} />);
-  expect(button("↻ Try again")).toBeTruthy();
 });
 
 it("shows a picture that was not added to the world", () => {

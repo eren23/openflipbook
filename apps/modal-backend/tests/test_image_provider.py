@@ -477,14 +477,14 @@ def test_a_page_that_explains_has_its_own_painter(monkeypatch: pytest.MonkeyPatc
         "lesson", "lesson", "fast", "pro"
     ]
     assert [image.painter_tier(t, explains=False) for t in (None, "balanced")] == [None, "balanced"]
-    assert image._resolve_model("lesson", None) == "openai/gpt-image-2.6/flare/text-to-image"
+    assert image._resolve_model("lesson", None) == "openai/gpt-image-2.6/sunburst/text-to-image"
     monkeypatch.setenv("FAL_IMAGE_MODEL_LESSON", "google/nano-banana-3")
     assert image._resolve_model("lesson", None) == "google/nano-banana-3"
 
 
-def test_the_painter_of_words_gets_the_order_that_was_tested() -> None:
-    """Its own defaults are the high quality and long planning: slower and dearer than the blind test."""
-    args = image._args_for("openai/gpt-image-2.6/flare/text-to-image", "p", "16:9")
+def test_the_two_painters_of_a_book_get_the_orders_that_were_tested() -> None:
+    """Their own defaults are the high quality and long thoughts: slower and dearer, and not better."""
+    args = image._args_for("openai/gpt-image-2.6/sunburst/text-to-image", "p", "16:9")
     assert args == {
         "prompt": "p",
         "image_size": {"width": 1536, "height": 864},
@@ -492,17 +492,22 @@ def test_the_painter_of_words_gets_the_order_that_was_tested() -> None:
         "reasoning_effort": "low",
         "output_format": "jpeg",
     }
+    for edit in ("", "/edit"):
+        assert image._args_for(f"google/nano-banana-3{edit}", "p", "4:3") == {
+            "prompt": "p", "aspect_ratio": "4:3", "resolution": "1K", "thinking_level": "minimal", "output_format": "jpeg",
+        }
     for ratio in ("16:9", "9:16", "1:1", "4:3", "3:4", "weird"):
-        size = image._args_for("openai/gpt-image-2.6/flare/text-to-image", "p", ratio)["image_size"]
+        size = image._args_for("openai/gpt-image-2.6/sunburst/text-to-image", "p", ratio)["image_size"]
         assert size["width"] % 16 == size["height"] % 16 == 0, ratio
         assert 1_300_000 < size["width"] * size["height"] < 1_400_000, ratio
-    upright = image._args_for("openai/gpt-image-2.6/flare/text-to-image", "p", "9:16")["image_size"]
+    upright = image._args_for("openai/gpt-image-2.6/sunburst/text-to-image", "p", "9:16")["image_size"]
     assert upright == {"width": 864, "height": 1536}
 
 
 @pytest.mark.parametrize(
     ("model", "note", "slug"),
     [
+        ("openai/gpt-image-2.6/sunburst/text-to-image", "Image 1 is the last page. ", "openai/gpt-image-2.6/sunburst/edit"),
         ("openai/gpt-image-2.6/flare/text-to-image", "Image 1 is the last page. ", "openai/gpt-image-2.6/flare/edit"),
         ("google/nano-banana-3", "Image 1 is the last page. ", "google/nano-banana-3/edit"),
         # Without a note nobody says what the pictures are for: a place is painted from its words, as before.
@@ -669,6 +674,28 @@ async def test_openrouter_image_failure_falls_back_to_fal_by_default(
     assert seen[0].startswith(image.OPENROUTER_IMAGE_PREFIX)  # tried riverflow first
     assert result.model == "fal-ai/nano-banana-pro"  # …then fell over to fal
 
+
+async def test_a_page_that_the_first_painter_refuses_goes_to_the_second_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The safety filter of GPT Image refused a harmless page about a key and its lock (2026-12-31).
+    The second painter gets the same order and the same last page, also with PROVIDER_FALLBACK off."""
+    from providers import breaker
+
+    monkeypatch.delenv("PROVIDER_FALLBACK", raising=False)
+    monkeypatch.setattr(breaker, "available", lambda _slug: True)
+    asked: list[tuple[object, ...]] = []
+
+    async def fake_slug(*order: object) -> image.GeneratedImage:
+        asked.append(order)
+        if "sunburst" in str(order[0]):
+            raise RuntimeError("422: content_policy_violation")
+        return image.GeneratedImage(b"jpeg", "image/jpeg", str(order[0]), "r")
+
+    monkeypatch.setattr(image, "_generate_with_slug", fake_slug)
+    result = await image.generate_image("a key", "16:9", tier="lesson", reference_urls=["data:page"], reference_note="Before: ")
+
+    assert result.model == "google/nano-banana-3"
+    assert [order[0] for order in asked] == ["openai/gpt-image-2.6/sunburst/text-to-image", "google/nano-banana-3"]
+    assert asked[0][1:] == asked[1][1:]
 
 
 # ---------- stochastic no-media retries (RETRY_NO_MEDIA, default ON) ---------

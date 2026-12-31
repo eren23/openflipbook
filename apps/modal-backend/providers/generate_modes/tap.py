@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio as _asyncio
 import contextlib
 import dataclasses
-import functools
 import hashlib
 import ipaddress
 import os
@@ -27,7 +26,7 @@ from urllib.parse import urlsplit
 from _env import env_flag
 from city import HIGH, LAND
 from obs import log
-from providers import decisions, llm, model_router, pencil, spend
+from providers import decisions, llm, model_router, spend
 from providers import image as image_provider
 from providers import image_edit as image_edit_provider
 from providers.decisions.sites import click_incumbent, click_state
@@ -314,7 +313,7 @@ class _TapContext:
     last_page: str | None = None
     page_for_writer: str | None = None
     ring: bool = False
-    last_drawing: str = ""  # the pencil plan of the last page
+    last_scene: str = ""  # what the picture of the last page shows
     view_subject: str | None = None
     click_status_event: dict[str, Any] | None = None
     arrival_intent: str | None = None
@@ -364,7 +363,6 @@ class _RenderOutcome:
     strict_final_prompt: str | None = None
     error_event: dict[str, Any] | None = None
     plan: llm.PagePlan | None = None  # what the picture really shows, when it was planned in meters first
-    unpainted: str = ""  # why the page is still its pencil drawing
 
 
 def _validate_strict_tap(body: GenerateBody) -> tuple[bytes | None, dict[str, Any] | None]:
@@ -492,7 +490,7 @@ def _take_last_page(ctx: _TapContext, body: GenerateBody, hooks: _TapHooks) -> N
     ctx.last_page = _small_or_none(hooks.condition_url(body, "page"))
     ctx.page_for_writer = marked or ctx.last_page
     ctx.ring = marked is not None
-    ctx.last_drawing = body.trail[-1].drawing
+    ctx.last_scene = body.trail[-1].scene
 
 
 async def _resolve_tapped_thing(
@@ -698,13 +696,10 @@ async def _plan_and_compose(
             label_free=wordless,
             trail=[page.model_dump() for page in body.trail],
             on_words=on_words,
-            # A tapped word needs no look at the last page when its pencil plan is known.
-            last_page=ctx.page_for_writer if ctx.ring or not ctx.last_drawing else None,
+            # A tapped word needs no look at the last page when its description is known.
+            last_page=ctx.page_for_writer if ctx.ring or not ctx.last_scene else None,
             ring=ctx.ring,
-            draws=env_flag("BOOK_PENCIL_PLAN", "true")
-            and body.aspect_ratio == "16:9"
-            and image_provider.paints_over(body.image_tier, body.image_model),
-            last_drawing=ctx.last_drawing,
+            last_scene=ctx.last_scene,
         )
     own = _own_order(body, plan)
     if own is not None:
@@ -724,11 +719,9 @@ async def _plan_and_compose(
 async def _written_already(
     body: GenerateBody, _ctx: _TapContext, _hooks: _TapHooks, on_words: Callable[[llm.PagePlan], None]
 ) -> tuple[llm.PagePlan, str, bool]:
-    """The plan was written while the reader read the page before. Its words and its drawing show at once."""
+    """The plan was written while the reader read the page before. Its words show at once."""
     assert body.plan is not None
     plan = llm.plan_from(body.plan.model_dump())
-    assert plan.lesson is not None
-    on_words(dataclasses.replace(plan, lesson=dataclasses.replace(plan.lesson, drawing="")))
     on_words(plan)
     return plan, llm.lesson_picture(plan), False
 
@@ -738,26 +731,24 @@ async def _write_ahead(body: GenerateBody, word: str, hooks: _TapHooks) -> dict[
     one = body.model_copy(update={"prefetched_subject": word})
     ctx = await _resolve_tap_context(one, None, hooks)
     plan, _, _ = await _plan_and_compose(one, ctx, hooks, lambda _part: None)
-    spend.record(body.session_id, spend.PLAN_AHEAD)
+    spend.record(body.session_id, spend.LESSON_WORDS)
     return {"type": "planned", "word": word, "plan": llm.plan_wire(plan)}
 
 
 def _words_cost(body: GenerateBody, plan: llm.PagePlan) -> float:
     if plan.lesson is None:
         return spend.VLM_STACK_FLAT
-    if body.plan:
-        return 0.0  # `_write_ahead` counted them
-    return spend.PLAN_AHEAD + (spend.FIRST_PLAN if plan.author and plan.author == llm._first_plan_model() else 0.0)
+    return 0.0 if body.plan else spend.LESSON_WORDS  # `_write_ahead` counted the words of a saved plan
 
 
 def _next_pages(body: GenerateBody, plan: llm.PagePlan) -> GenerateBody | None:
     """The order for the pages behind the first words of this page, the same that the browser sends for a
-    saved page. None: nobody asked, or the next writer needs the picture, because the page has no pencil plan."""
+    saved page. None: nobody asked, or the next writer needs the picture, because nothing describes it."""
     lesson = plan.lesson
-    if not body.plan_next or not lesson or not pencil.drawn(lesson.drawing):
+    if not body.plan_next or not lesson or not lesson.scene:
         return None
-    read = [page.model_dump() | {"drawing": ""} for page in body.trail]
-    page = {"title": plan.page_title, "text": lesson.text, "labels": lesson.labels, "drawing": lesson.drawing}
+    read = [page.model_dump() | {"scene": ""} for page in body.trail]
+    page = {"title": plan.page_title, "text": lesson.text, "labels": lesson.labels, "scene": lesson.scene}
     kept = {"query", "session_id", "aspect_ratio", "web_search", "image_tier", "image_model", "output_locale"}
     return type(body).model_validate(body.model_dump(include=kept) | {
         "mode": "tap",
@@ -778,22 +769,15 @@ async def _stream_plan(
     hooks: _TapHooks,
     out: list[tuple[llm.PagePlan, str, bool]],
 ) -> AsyncIterator[bytes]:
-    """The plan of the page. The words of a page that explains go out before it is complete,
-    and then each line of its pencil plan, so the reader sees the drawing grow."""
+    """The plan of the page. The words of a page that explains go out before it is complete."""
     yield hooks.sse({"type": "status", "stage": "planning"}, trace_id)
     parts: _asyncio.Queue[llm.PagePlan] = _asyncio.Queue()
     writes = _written_already if body.plan else _plan_and_compose
     task = _asyncio.create_task(writes(body, ctx, hooks, parts.put_nowait))
-    shown: int | None = None
     try:
         while (part := await _race_preview(parts, task)) is not None:
-            strokes = pencil.wire(pencil.read(part.lesson.drawing if part.lesson else ""))
-            if shown is None:
-                words = {"type": "status", "stage": "planning", "page_title": part.page_title, **llm.lesson_wire(part)}
-                yield hooks.sse(words, trace_id)
-            elif len(strokes) > shown:
-                yield hooks.sse({"type": "status", "stage": "drawing", "strokes": strokes[shown:]}, trace_id)
-            shown = len(strokes)
+            words = {"type": "status", "stage": "planning", "page_title": part.page_title, **llm.lesson_wire(part)}
+            yield hooks.sse(words, trace_id)
         out.append(await task)
     finally:
         task.cancel()
@@ -1680,20 +1664,13 @@ async def _stream_enter_edit(
     )
 
 
-def _drawing(plan: llm.PagePlan) -> str:
-    """The pencil plan of a page. Empty when there is too little on it: then the painter works from the words."""
-    return plan.lesson.drawing if plan.lesson and pencil.drawn(plan.lesson.drawing) else ""
-
-
 def _painter_order(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> dict[str, Any]:
     """The words and the pictures for the painter of a new picture."""
     if rp.plan.lesson:
-        drawing = _drawing(rp.plan)
-        sheet = image_provider.encode_data_url(pencil.picture(pencil.read(drawing)), "image/png") if drawing else None
         return {
             "prompt": rp.composed_prompt,
-            "reference_urls": [picture for picture in (sheet, ctx.last_page) if picture] or None,
-            "reference_note": llm.lesson_reference(rp.plan, drawn=bool(drawing), seen=ctx.last_page is not None),
+            "reference_urls": [ctx.last_page] if ctx.last_page else None,
+            "reference_note": llm.lesson_reference(rp.plan) if ctx.last_page else "",
         }
     refs = body.condition_image_urls or None
     preamble = ""
@@ -1704,35 +1681,14 @@ def _painter_order(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> dic
 
 
 async def _paint_fresh(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, model: str | None) -> _RenderOutcome:
-    """The painting of a new page. With a pencil plan a page cannot fail: a painter that refuses
-    gets one more order, without a word about the subject, and at the end the plan is the picture."""
-    paint = functools.partial(
-        image_provider.generate_image,
+    """The painting of a new page."""
+    image = await image_provider.generate_image(
+        **_painter_order(body, ctx, rp),
         aspect_ratio=body.aspect_ratio,
         tier=image_provider.painter_tier(body.image_tier, explains=rp.plan.lesson is not None),
         model_override=model,
     )
-    order = _painter_order(body, ctx, rp)
-    if not (drawing := _drawing(rp.plan)):
-        return _RenderOutcome(image=await paint(**order))
-    from generate import _friendly_error
-
-    quiet = {
-        "prompt": llm.quiet_order(rp.plan),
-        "reference_urls": order["reference_urls"][:1],
-        "reference_note": pencil.PAINT_OVER,
-    }
-    why = ""
-    for words in (order, quiet):
-        try:
-            return _RenderOutcome(image=await paint(**words))
-        except Exception as exc:
-            why, detail = _friendly_error(exc)
-            log("warn", "tap.painter_failed", error=detail)
-            if not image_provider.refused(exc):
-                break
-    page = pencil.picture(pencil.read(drawing), (1536, 864))
-    return _RenderOutcome(image=image_provider.GeneratedImage(page, "image/png", "pencil", None), unpainted=why)
+    return _RenderOutcome(image=image)
 
 
 async def _stream_fresh_with_draft(
@@ -1747,7 +1703,6 @@ async def _stream_fresh_with_draft(
     wants_draft = (
         env_flag("PROGRESSIVE_DRAFT", "true")
         and not body.skip_draft
-        and not _drawing(rp.plan)  # the reader sees the plan itself
         and target_tier != "fast"
         and not body.image_model
         and image_provider.active_provider() == "fal"
@@ -1861,7 +1816,9 @@ async def _build_final_payload(
         "image_data_url": data_url,
         "page_title": rp.plan.page_title,
         "image_model": result.model,
-        "prompt_author_model": rp.plan.author or llm._text_model(online=hooks.effective_web_search),
+        "prompt_author_model": (
+            llm._lesson_model(online=False) if rp.plan.lesson else llm._text_model(online=hooks.effective_web_search)
+        ),
         "session_id": body.session_id,
         "final_prompt": _final_prompt_for(rp, outcome),
         "sources": [{"url": c.url, "title": c.title} for c in (rp.plan.sources or [])],
@@ -1888,7 +1845,6 @@ async def _build_final_payload(
         "sent_refs": outcome.refs,
         "rejected_attempts": outcome.rejected_attempts,
         "render_unjudged": outcome.render_unjudged,
-        "unpainted": outcome.unpainted,
         "layout_suppressed": rp.layout_suppressed,
     }
     payload.update(cast("GenerateFinalEvent", {key: value for key, value in said.items() if value}))

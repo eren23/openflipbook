@@ -15,59 +15,18 @@ export const EXAMPLES: readonly ExamplePage[] = [
     question: "How does a steam engine work?",
     title: "How a Steam Engine Works",
     lesson: {
-      text: "A fire boils water inside a closed boiler to create high-pressure steam. Expanding steam rushes into a cylinder and pushes a tight piston forward. A connecting rod turns that back-and-forth push into the spinning motion of a heavy wheel.",
-      labels: ["Boiler", "Piston", "Connecting rod", "Flywheel", "Firebox"],
-      style: "Technical pen and warm watercolor wash on thick cream paper, with clean cross-hatching, precise outlines, and subtle vintage engineering diagram textures.",
-      drawing: `# Cutaway view of a stationary steam engine showing boiler, cylinder, and flywheel mechanism
-# Firebox and boiler on the left
-rect 100 520 280 200 #d97443 r10
-# Coal fire beneath boiler
-shape #e65100 130 700 170 610 210 680 250 590 290 690 330 620 350 700
-shape #ffb300 160 700 190 640 230 690 270 630 310 700
-# Boiler vessel
-rect 80 260 320 260 #cfd8dc r30
-# Boiling water in lower half of boiler
-rect 90 380 300 130 #90caf9 r10
-# Steam space above water
-rect 90 270 300 100 #e1f5fe r10
-# Steam delivery pipe from boiler top to cylinder inlet valve
-curve #b0bec5 M 240 260 C 240 160 520 160 520 280
-line 240 260 240 240 #78909c w16
-line 240 240 520 240 #78909c w16
-line 520 240 520 320 #78909c w16
-# Steam cylinder
-rect 500 320 280 180 #b0bec5 r8
-# Expanding steam pushing inside cylinder
-rect 510 330 110 160 #e1f5fe
-# Piston inside cylinder
-rect 620 330 40 160 #546e7a r4
-# Piston rod extending through right cylinder wall
-rect 660 395 180 30 #78909c
-# Crosshead slider joint
-circle 840 410 24 #37474f
-# Connecting rod from crosshead to crank on flywheel
-line 840 410 1120 490 #455a64 w22
-# Flywheel hub and crank pin
-circle 1120 490 18 #263238
-# Large flywheel on right
-circle 1180 410 220 #cfd8dc
-circle 1180 410 170 #eceff1
-circle 1180 410 50 #78909c
-# Flywheel spokes
-line 1180 190 1180 630 #90a4ae w12
-line 960 410 1400 410 #90a4ae w12
-line 1025 255 1335 565 #90a4ae w12
-line 1025 565 1335 255 #90a4ae w12
-# Arrows showing movement and push
-arrow 540 410 610 410 #0288d1
-arrow 850 360 930 360 #37474f
-arrow 1260 210 1340 270 #263238
-# Labels positioned in open areas
-label 240 110 240 260 Boiler
-label 240 810 240 680 Firebox
-label 640 230 640 330 Piston
-label 980 320 980 450 Connecting rod
-label 1280 110 1280 200 Flywheel`,
+      text: "A fire boils water into steam, which builds up strong pressure. A slide valve lets the steam push a piston from one side, then the other. A rod and crank turn this back-and-forth motion into spinning.",
+      labels: ["Piston", "Slide valve", "Boiler", "Crank", "Flywheel", "Firebox"],
+      style: "Fine ink line with warm watercolor washes, brick red, brass, iron blue and soft grey, on cream textured paper.",
+      scene: "A wide side view of an old stationary steam engine, large and clear, the near walls cut away. Far left: the Firebox, a brick chamber with glowing orange coals, under and joined to the Boiler, a big riveted iron drum half full of blue water, bubbles rising, pale steam above, a chimney behind. One pipe carries steam from the boiler's top to a small iron chest sitting on a horizontal cylinder in the middle. Inside the chest, the brass Slide valve, an upside-down cup, sits shifted right, uncovering the left port; its hollow joins the right port to a middle exhaust port. The Piston, a thick steel disc, is near the cylinder's left end, dense steam behind it on the left, faint steam leaving from the right. Its rod exits rightward through the end cap to a sliding block, then a connecting rod to the Crank on an axle. The huge spoked iron Flywheel stands on that axle, far right. A thin rod links an off-center disc on the axle to the slide valve.",
+      spots: [
+        { label: "Piston", word: [0.5875, 0.4234, 0.6677, 0.4794], thing: [0.39, 0.484, 0.445, 0.684], point: [0.417, 0.584] },
+        { label: "Slide valve", word: [0.3884, 0.2095, 0.5233, 0.2655], thing: [0.46, 0.342, 0.547, 0.409], point: [0.503, 0.375] },
+        { label: "Boiler", word: [0.2517, 0.1706, 0.332, 0.2266], thing: [0.0, 0.065, 0.312, 0.622], point: [0.16, 0.39] },
+        { label: "Crank", word: [0.744, 0.4623, 0.8133, 0.5183], thing: [0.856, 0.454, 0.948, 0.619], point: [0.902, 0.537] },
+        { label: "Flywheel", word: [0.5735, 0.2873, 0.6755, 0.3433], thing: [0.674, 0.093, 1.0, 0.762], point: [0.853, 0.357] },
+        { label: "Firebox", word: [0.1029, 0.8707, 0.194, 0.9267], thing: [0.0, 0.516, 0.23, 0.948], point: [0.117, 0.733] },
+      ],
     },
   },
   {
@@ -75,19 +34,36 @@ label 1280 110 1280 200 Flywheel`,
     question: "How do bees choose a new home?",
     title: "How Bees Choose a Home",
     lesson: {
-      text: "Scout bees fly out to inspect hollow trees and open boxes. When a scout finds a good spot, she returns to the swarm and dances to show its direction and quality. More bees visit and vote until all agree on the best site.",
-      labels: ["Scout bee", "Waggle dance", "Swarm cluster", "Hollow tree"],
-      style: "Warm watercolor and fine ink linework on textured cream paper, with golden yellows, honey ambers, and soft leafy greens.",
+      text: "When a swarm needs a home, scout bees search for hollows. Each reports a find by doing a waggle dance, longer and livelier for better places. Once enough scouts gather at one site, the swarm prepares to move there.",
+      labels: ["Waggle dance", "Scout bees", "Swarm", "Roomy hollow", "Small hollow"],
+      style: "Fine ink line and soft watercolor, warm honey yellows, leaf greens and bark browns, on cream textured paper, like a hand-drawn natural history book.",
+      scene: "A wide spring woodland scene seen from the side, with three parts set apart by plain cream paper. In the middle, the swarm: a large, beard-shaped cluster of thousands of golden-brown honeybees hanging from a leafy branch. Above it, a separate large close view of the waggle dance: one bee on the backs of her sisters, abdomen blurred from shaking, with a soft golden trail shaped as a figure eight, straight through the middle and looping back on each side, while a few bees follow her closely. On the right, the roomy hollow: a thick brown oak trunk cut open to show a tall, dry, spacious cavity with a small entrance hole near its bottom; many scout bees crowd at the entrance and walk the inner walls. On the left, the small hollow: a thin broken stump cut open to show a cramped, damp cavity with a wide ragged opening, visited by only two bees. A few scout bees fly between the swarm and both hollows, more of them toward the right.",
+      spots: [
+        { label: "Waggle dance", word: [0.4334, 0.015, 0.5791, 0.071], thing: [0.207, 0.0, 0.748, 0.351], point: [0.475, 0.141] },
+        { label: "Scout bees", word: [0.4828, 0.7151, 0.6067, 0.7711], thing: [0.481, 0.518, 0.759, 0.774], point: [0.613, 0.596] },
+        { label: "Swarm", word: [0.2275, 0.5984, 0.2968, 0.6544], thing: [0.298, 0.387, 0.472, 0.814], point: [0.38, 0.566] },
+        { label: "Roomy hollow", word: [0.782, 0.5012, 0.9277, 0.5572], thing: [0.77, 0.08, 0.963, 0.755], point: [0.874, 0.431] },
+        { label: "Small hollow", word: [0.0972, 0.6762, 0.2429, 0.7322], thing: [0.048, 0.511, 0.137, 0.706], point: [0.093, 0.608] },
+      ],
     },
   },
   {
     id: "sleep",
     question: "What happens in the body when you fall asleep?",
-    title: "How the Body Falls Asleep",
+    title: "Falling Asleep",
     lesson: {
-      text: "As you drift off, your brain sends signals that relax your muscles and slow your breathing. Your heart beats more slowly, and your body temperature drops slightly. Electrical waves in your brain shift into slow, steady rhythms.",
-      labels: ["Brain waves", "Slow heart", "Calm lungs", "Relaxed muscles", "Cooling body"],
-      style: "Soft colored pencil and watercolor on creamy textured paper, with soothing deep blue, lavender, and warm amber tones and delicate outlines.",
+      text: "As you fall asleep, a small area deep in your brain quiets the parts that keep you awake. Your breathing and heartbeat slow, your muscles relax, and your body cools slightly, partly by releasing warmth through your hands and feet.",
+      labels: ["Sleep center", "Brain", "Heart", "Lungs", "Muscles", "Feet"],
+      style: "Soft gouache with fine brown ink lines, deep night blues, warm coral and cream, on textured ivory paper, like a fine hand-painted science book.",
+      scene: "A wide painting of an invented adult just fallen asleep, lying on their back across the whole sheet, seen from the side, head at left on a sunken pillow, eyes closed, in a dim blue bedroom. The head is cut cleanly down the middle: the folded pink-grey Brain fills the skull. Low in its middle, behind the eyes and above the brainstem, the Sleep center is one small almond-sized spot, glowing softly amber. The chest is cut open: spongy rose-colored Lungs inside the ribs, and the fist-sized red Heart nestled in front between them, joined by its large vessels. The near arm rests bare and slack on the blanket, fingers loosely curled, with a neat cut window in the upper arm showing smooth, soft red Muscles. At far right, both bare Feet stick out from the blanket, rosy, with a faint warm haze rising from them. Background pale and quiet: a window with a crescent moon.",
+      spots: [
+        { label: "Sleep center", word: [0.0225, 0.6373, 0.1682, 0.6933], thing: [0.121, 0.375, 0.148, 0.417], point: [0.134, 0.396] },
+        { label: "Brain", word: [0.0372, 0.5595, 0.1065, 0.6155], thing: [0.034, 0.255, 0.184, 0.547], point: [0.124, 0.314] },
+        { label: "Heart", word: [0.445, 0.8123, 0.5143, 0.8683], thing: [0.399, 0.454, 0.507, 0.742], point: [0.46, 0.617] },
+        { label: "Lungs", word: [0.2003, 0.5012, 0.2696, 0.5572], thing: [0.319, 0.494, 0.564, 0.747], point: [0.368, 0.638] },
+        { label: "Muscles", word: [0.1957, 0.6373, 0.2869, 0.6933], thing: [0.215, 0.697, 0.381, 0.882], point: [0.29, 0.791] },
+        { label: "Feet", word: [0.8491, 0.4428, 0.9075, 0.4988], thing: [0.866, 0.353, 0.986, 0.563], point: [0.946, 0.463] },
+      ],
     },
   },
   {
@@ -95,57 +71,36 @@ label 1280 110 1280 200 Flywheel`,
     question: "Why is the sky blue?",
     title: "Why the Sky Is Blue",
     lesson: {
-      text: "Sunlight looks white, but it holds every color of light mixed together. When light hits the air, tiny gas particles scatter blue light in every direction more than other colors. Our eyes see this scattered blue light filling the sky.",
-      labels: ["Scattered blue light", "Sunlight", "Air particles", "Straight red light"],
-      style: "Luminous watercolor and crisp ink linework on creamy, textured cotton paper, using soft gradients of azure, golden yellow, and warm vermilion.",
+      text: "Sunlight looks white but holds many colors. As it passes through the air, tiny molecules (bits of gas) scatter blue light much more than red. This scattered blue reaches your eyes from all across the sky.",
+      labels: ["Air molecules", "Blue sky", "Sunset", "Sunlight", "Sun"],
+      style: "Hand-painted gouache and watercolor with fine brown ink lines, deep blues and warm golds, on cream cotton paper.",
+      scene: "A wide painting seen from the side: the upper left part of the round Earth, cut cleanly, with green hills on brown rock and a clear shell of air above. The Sun, a white-gold disk, sits at the far left. Sunlight travels from it as two straight, level, pale golden beams. The lower beam enters the air on the Earth's left slope, crosses only a short stretch, and reaches a small standing child; around this child the air glows rich Blue sky, with soft blue light spreading from the beam down to the child's eyes. The upper beam skims a very long way through the air to the rounded top at right, gradually turning orange-red, shedding soft blue along its way, and reaching a second child under a warm Sunset. Apart, at upper right on plain cream paper, a large close view of Air molecules: a few widely spaced pairs of small grey-blue balls, golden light passing through, soft blue ripples spreading from them in all directions.",
+      spots: [
+        { label: "Air molecules", word: [0.5015, 0.2678, 0.6582, 0.3238], thing: [0.422, 0.0, 0.987, 0.342], point: [0.745, 0.183] },
+        { label: "Blue sky", word: [0.3507, 0.3067, 0.4528, 0.3627], thing: [0.0, 0.353, 1.0, 0.808], point: [0.335, 0.566] },
+        { label: "Sunset", word: [0.9098, 0.3261, 0.99, 0.3821], thing: [0.623, 0.398, 1.0, 0.584], point: [0.848, 0.489] },
+        { label: "Sunlight", word: [0.6783, 0.2678, 0.7803, 0.3238], thing: [0.041, 0.487, 0.896, 0.514], point: [0.393, 0.498] },
+        { label: "Sun", word: [0.0796, 0.365, 0.1271, 0.421], thing: [0.0, 0.265, 0.143, 0.724], point: [0.013, 0.504] },
+      ],
     },
   },
   {
     id: "lock",
     question: "How does a canal lock lift a boat?",
-    title: "Lifting Boats with Water",
+    title: "How a Canal Lock Lifts Boats",
     lesson: {
-      text: "A canal lock is a water chamber with gates at both ends. When a boat enters from below, the gates close behind it. Opening valves lets water pour in from the higher canal, lifting the boat like a cork.",
-      labels: ["Lock chamber", "Upper canal", "Lower canal", "Inflow valve", "Water gates"],
-      style: "Technical watercolor and ink cross-section with clean pen outlines, washes of slate, river blue, and weathered stone on warm ivory paper.",
-      drawing: `# Cutaway cross section of a canal lock lifting a barge with rising water
-# Ground and rock bed
-shape #d2c8ba 0 450 350 450 350 780 1250 780 1250 250 1600 250 1600 900 0 900
-# Canal bed walls in chamber
-rect 300 400 60 400 #a89f91
-rect 1240 200 60 600 #a89f91
-# Lower canal water
-rect 0 450 350 200 #82b5c7
-# Upper canal water
-rect 1250 250 350 400 #82b5c7
-# Rising water inside chamber
-rect 350 480 900 300 #9ec9d8
-# Inflow culvert pipe through upper gate wall
-rect 1180 620 180 70 #555555
-rect 1200 630 140 50 #82b5c7
-# Valve gate open
-rect 1260 560 20 60 #333333
-# Water jetting into chamber from inflow valve
-curve #82b5c7 M 1180 630 C 1100 630 1020 670 980 740 L 1180 740 Z
-arrow 1230 655 1050 670 #1c526b
-# Lower closed gate
-rect 330 350 30 430 #523c28
-# Upper closed gate
-rect 1230 150 30 470 #523c28
-# Boat floating inside chamber
-shape #b34a3b 500 440 1000 440 960 520 540 520
-# Cabin and mast on boat
-rect 600 380 250 60 #e6d8c3
-line 725 380 725 280 #333333
-# Rising motion arrows under boat
-arrow 650 640 650 540 #1c526b
-arrow 850 640 850 540 #1c526b
-# Labels
-label 750 840 750 650 Lock chamber
-label 1420 180 1420 300 Upper canal
-label 180 380 180 500 Lower canal
-label 1180 810 1200 660 Inflow valve
-label 340 280 340 370 Water gates`,
+      text: "The boat enters the low lock chamber, and the lower gates shut behind it. Raising a paddle, a small sliding shutter, lets water flow in from the higher canal. The boat floats up until the levels match and the upper gates can open.",
+      labels: ["Paddle", "Upper gates", "Lower gates", "Narrowboat", "Lock chamber", "Balance beam"],
+      style: "Fine ink line with soft watercolor; brick red, moss green, slate blue and oak brown on warm cream textured paper.",
+      scene: "A wide side view of a canal lock, the near wall cut away, showing a boat halfway through rising. Higher canal on the left, lower canal on the right. Lock chamber: a long, deep brick box in the middle, its water level halfway between the two canals. Narrowboat: long, low, painted green and red, floating level in the chamber, clear of both gates. Upper gates: shut dark oak doors at the left, shorter, standing on a high stone step, meeting in a shallow V that points toward the higher water. Lower gates: shut tall oak doors at the right, reaching the chamber floor, their V also pointing left. Paddle: inside the cut stone step, a short water tunnel runs from the higher canal's bed down into the chamber; its small iron shutter is raised, on a rod leading up to a toothed winding gear on the bank. Blue water swirls through the tunnel into the chamber. Balance beam: thick white-tipped timber arms reaching from each gate top over the grassy far bank. Soft pale countryside behind.",
+      spots: [
+        { label: "Paddle", word: [0.0369, 0.4623, 0.1171, 0.5183], thing: [0.088, 0.224, 0.163, 0.646], point: [0.134, 0.566] },
+        { label: "Upper gates", word: [0.3758, 0.2484, 0.5106, 0.3044], thing: [0.192, 0.221, 0.335, 0.428], point: [0.268, 0.345] },
+        { label: "Lower gates", word: [0.8552, 0.579, 0.99, 0.635], thing: [0.737, 0.227, 0.893, 0.81], point: [0.843, 0.521] },
+        { label: "Narrowboat", word: [0.4828, 0.4039, 0.6067, 0.4599], thing: [0.276, 0.426, 0.755, 0.617], point: [0.532, 0.542] },
+        { label: "Lock chamber", word: [0.4707, 0.8707, 0.6165, 0.9267], thing: [0.178, 0.353, 0.813, 0.929], point: [0.497, 0.672] },
+        { label: "Balance beam", word: [0.0225, 0.1122, 0.1682, 0.1682], thing: [0.049, 0.172, 0.252, 0.344], point: [0.137, 0.222] },
+      ],
     },
   },
   {
@@ -153,41 +108,18 @@ label 340 280 340 370 Water gates`,
     question: "How does a bank create money?",
     title: "How Banks Create Money",
     lesson: {
-      text: "Most money is created when a bank makes a loan. Instead of handing out saved cash, the bank types new numbers into the borrower's account. This new deposit becomes brand-new money that can be spent anywhere.",
-      labels: ["New loan", "Digital deposit", "Bank computer", "Borrower"],
-      style: "Linocut and watercolor on heavy textured paper. Crisp black linework with gentle washes of mint green, pale ochre, and warm slate gray.",
-      drawing: `# Left: a person applying for a loan, Middle: the bank's digital ledger creating money, Right: newly credited account balance
-# Bank building / vault structure in center
-rect 550 200 500 550 r20 #e2e8f0
-shape #cbd5e1 550 200 800 100 1050 200
-rect 630 320 340 380 r12 #f8fafc
-# Bank computer screen displaying the ledger entry
-rect 660 360 280 200 r8 #0f172a
-rect 680 390 150 20 #38bdf8
-rect 680 430 240 16 #22c55e
-rect 680 460 200 16 #22c55e
-rect 680 500 180 24 #4ade80
-# Borrower on the left holding an agreement document
-circle 250 320 60 #fed7aa
-shape #cbd5e1 180 480 320 480 340 700 160 700
-rect 290 440 140 180 r6 #fef08a
-line 310 480 400 480 #94a3b8 w4
-line 310 520 400 520 #94a3b8 w4
-line 310 560 380 560 #94a3b8 w4
-# Loan approval flow to the bank ledger
-arrow 440 500 620 500 #0284c7 w8
-# Newly created digital deposit heading to borrower's card/account on the right
-circle 1350 480 120 #dcfce7
-rect 1260 420 180 120 r12 #16a34a
-rect 1280 460 40 30 r4 #fef08a
-line 1260 500 1440 500 #15803d w10
-# Arrow showing money creation flowing out
-arrow 980 460 1220 460 #16a34a w10
-# Labels
-label 400 370 430 460 New loan
-label 800 780 800 700 Bank computer
-label 1350 670 1350 545 Digital deposit
-label 250 200 250 260 Borrower`,
+      text: "When a bank makes a loan, it types or writes the amount into the borrower's account. That new balance is money the borrower can spend, not taken from other savers. Repaying the loan makes that money disappear again.",
+      labels: ["Account book", "Loan agreement", "Borrower", "Vault", "Banker", "New house"],
+      style: "Fine brown ink line with soft watercolor, warm ochres, deep green and muted blue, on cream textured paper, like a hand-illustrated storybook.",
+      scene: "A wide watercolor painting of three moments, left to right, separated by plain cream paper. The bank is seen from the front, its front wall cut away. Left: the Borrower, a young woman in a blue coat, slides the Loan agreement, a cream sheet with a red wax seal and faint wavy pen strokes, across a wooden counter. Middle, largest: the Banker, an older man in a green waistcoat, dips a pen and draws one fresh stroke in the Account book, a huge open leather-bound ledger tilted toward the viewer, its pages ruled with faint unreadable squiggles. Only the new stroke glows soft gold. Behind him the Vault, a round iron door, is firmly shut, and no coins or banknotes move anywhere. Right: the New house, red brick with a slate roof and green door, where the same woman in her blue coat happily receives an iron key from a builder in a leather apron.",
+      spots: [
+        { label: "Account book", word: [0.5579, 0.7151, 0.7036, 0.7711], thing: [0.344, 0.647, 0.772, 0.968], point: [0.529, 0.791] },
+        { label: "Loan agreement", word: [0.2161, 0.5401, 0.3837, 0.5961], thing: [0.11, 0.556, 0.239, 0.703], point: [0.169, 0.629] },
+        { label: "Borrower", word: [0.01, 0.929, 0.1121, 0.985], thing: [0.0, 0.218, 0.155, 0.608], point: [0.072, 0.437] },
+        { label: "Vault", word: [0.2411, 0.015, 0.3104, 0.071], thing: [0.274, 0.012, 0.545, 0.461], point: [0.401, 0.242] },
+        { label: "Banker", word: [0.3592, 0.4623, 0.4394, 0.5183], thing: [0.303, 0.149, 0.693, 0.715], point: [0.524, 0.479] },
+        { label: "New house", word: [0.67, 0.015, 0.783, 0.071], thing: [0.686, 0.02, 0.999, 0.683], point: [0.831, 0.33] },
+      ],
     },
   },
 ];

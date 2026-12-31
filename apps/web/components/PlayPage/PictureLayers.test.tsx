@@ -86,6 +86,20 @@ it("lays the moving drawing over a page that has one, but not while the reader e
   expect(screen.queryByText("moving drawing of n1")).toBeNull();
 });
 
+it("writes the names over the picture and its clip, but not while the reader edits or the next page is made", () => {
+  const lesson = { ...loop, scene: "A boiler, cut open.", spots: [{ label: "Boiler", word: [0, 0, 0.2, 0.1], thing: [0.4, 0.4, 0.6, 0.6], point: [0.5, 0.5] }] } as Page["lesson"];
+  const p = props({ page: { ...page, lesson } as Page });
+  const { container, rerender } = render(<PictureLayers {...p} />);
+  const names = () => container.querySelector(".picture-words");
+  expect(screen.getByRole("img", { name: "Generated illustration: A boiler, cut open." })).toBeTruthy();
+  expect(names()?.textContent).toContain("Boiler");
+  expect(screen.getByText("moving drawing of n1").compareDocumentPosition(names()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  for (const other of [{ editMode: true }, { pending: {} as never }, { clipState: { status: "playing", url: "clip.mp4" } as const, clipStatus: "playing" as const }]) {
+    rerender(<PictureLayers {...p} {...other} />);
+    expect(names()).toBeNull();
+  }
+});
+
 it("says on the drawing that its clip is made, until the clip is there", () => {
   const p = props({ page: { ...page, lesson: { ...loop, loop: undefined } as never }, making: "Generating clip…" });
   const { rerender } = render(<PictureLayers {...p} />);

@@ -6,6 +6,7 @@ import { readServerEnv } from "@/lib/env";
 import ForkButton from "@/components/fork-button";
 import TourButton from "@/components/tour-button";
 import PermalinkImage from "@/components/permalink-image";
+import { WordKey } from "@/components/PlayPage/PictureWords";
 import { formatViewVerdict } from "@/lib/view-verdict";
 import { requireWorldRead } from "@/lib/world-access";
 
@@ -120,6 +121,7 @@ function Sheet({ node, next, children }: { node: NodeRow; next: NodeRow[]; child
       <h1 className="mb-4 text-balance text-center text-2xl font-semibold leading-tight sm:mb-6 sm:text-4xl">{node.page_title}</h1>
       {children}
       <p className={`mx-auto mt-5 max-w-2xl text-pretty text-lg leading-relaxed ${node.lesson?.loop ? "max-lg:mt-12" : ""}`}>{node.lesson?.text}</p>
+      <WordKey spots={node.lesson?.spots} />
       <nav aria-label="Pages" className="mt-3 flex flex-wrap justify-center gap-x-5">
         {node.parent_id && <a href={`/n/${node.parent_id}`} className="book-word">← back</a>}
         {next.map((page) => <a key={page.id} href={`/n/${page.id}`} className="book-word">{page.page_title}</a>)}
@@ -158,7 +160,7 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
 
   const imageUrl = publicImageUrl(node)!;
   const next = await nextPages(node);
-  const picture = <PermalinkImage nodeId={node.id} imageUrl={imageUrl} query={node.query} sessionId={node.session_id} plain={!!node.lesson} moves={!!node.lesson?.loop} />;
+  const picture = <PermalinkImage nodeId={node.id} imageUrl={imageUrl} query={node.query} sessionId={node.session_id} lesson={node.lesson} />;
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 py-6">
