@@ -68,6 +68,7 @@ import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { PlaceChoice } from "@/components/PlayPage/PlaceChoice";
 import { PageContextMenu } from "@/components/PlayPage/PageContextMenu";
 import { PermalinkRow } from "@/components/PlayPage/PermalinkRow";
 import { TopLinks } from "@/components/PlayPage/TopLinks";
@@ -1597,11 +1598,12 @@ export default function PlayPage() {
 
       <DebugHud />
       {inspectorOpen && <PlaceInspector sessionId={sessionId} places={geoMap.entities.filter(e => e.kind === "place" && !(e.scene_id && e.parent_id))} pages={history.items} selectedId={selectedPlaceId} onSelect={setSelectedPlaceId} onClose={closeInspector} onOpen={id => { if (closeInspector()) selectFromMap(id); }} onEnter={(place, fresh) => { void enterInspectedPlace(place, fresh); }} onSaved={async () => { await geoRefetch(); await refreshWorldState(); await refreshOutdated(); }} busy={phase === "generating"} notesEnabled={creatorOwned} onNoteDirtyChange={setNoteDirty} />}
-      {placeChoice && <div role="dialog" aria-label="Choose a place" className="fixed bottom-4 left-1/2 z-[65] w-[min(340px,92vw)] -translate-x-1/2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 shadow-xl">
-        <h2 className="mb-2 text-sm font-medium">Choose a place</h2>
-        {placeChoice.places.map(p => <button key={p.id} className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-emerald-600/15" onClick={() => { placeIntentRef.current = { id: p.id, newView: false }; const point = placeChoice.click; setPlaceChoice(null); dispatchTapAt(point.x_pct, point.y_pct); }}>{p.label}</button>)}
-        <button className="mt-2 text-sm" onClick={() => setPlaceChoice(null)}>Cancel</button>
-      </div>}
+      <PlaceChoice
+        placeChoice={placeChoice}
+        setPlaceChoice={setPlaceChoice}
+        placeIntentRef={placeIntentRef}
+        dispatchTapAt={dispatchTapAt}
+      />
 
       {/* Both navigation overlays occupy the bottom edge; keep the active
           scrubber unobstructed, including its close button on narrow screens. */}
