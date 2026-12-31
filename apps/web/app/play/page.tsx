@@ -69,6 +69,7 @@ import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { PermalinkRow } from "@/components/PlayPage/PermalinkRow";
 import { TopLinks } from "@/components/PlayPage/TopLinks";
 import { PageNotices } from "@/components/PlayPage/PageNotices";
 import { HistoryBar } from "@/components/PlayPage/HistoryBar";
@@ -1498,30 +1499,11 @@ export default function PlayPage() {
         <StreetWalkPlayer key={page.nodeId} nodeId={page.nodeId} imageUrl={page.imageDataUrl} title={page.title} disabled={phase === "generating" || spatialPending || isFailedCheckPage(page)}/>
       )}
 
-      {page?.nodeId && (
-        <div className="flex flex-col items-center gap-1 text-xs">
-          <div className="flex max-w-full flex-wrap items-center justify-center gap-2 opacity-60">
-            <span className="min-w-0 break-all">
-              Permalink: <code>/n/{page.nodeId}</code>
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (page?.nodeId) void copyPermalink(page.nodeId);
-              }}
-              title="Copy a link anyone can open to explore this world"
-              className="rounded-full border border-[var(--color-ink)]/30 px-2.5 py-0.5 font-medium opacity-100 transition hover:bg-[var(--color-ink)]/10"
-            >
-              🔗 Share
-            </button>
-          </div>
-          {shareNote && (
-            <span role="status" className="text-[var(--color-ink)]/80">
-              {shareNote}
-            </span>
-          )}
-        </div>
-      )}
+      <PermalinkRow
+        page={page}
+        copyPermalink={copyPermalink}
+        shareNote={shareNote}
+      />
 
       {quickbarOpen && (
         <Quickbar
