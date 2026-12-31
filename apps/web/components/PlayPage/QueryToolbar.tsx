@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { Autonomy, ImageTier } from "@openflipbook/config";
 
 import { SUPPORTED_LOCALES, type SupportedLocale, type LocaleStrings } from "@/lib/i18n";
@@ -77,8 +77,14 @@ function Settings({
   domLabels,
   setDomLabels,
 }: Props): ReactNode {
+  /** What the pressed switch does. The title of a switch needs a mouse, and a phone has none. */
+  const [help, setHelp] = useState("");
   return (
-    <div id="play-settings" className="flex basis-full flex-wrap items-center gap-2 border-t border-[var(--color-edge)] pb-1 pt-3">
+    <div
+      id="play-settings"
+      onClickCapture={(e) => setHelp((e.target as Element).closest("[title]")?.getAttribute("title") ?? "")}
+      className="touch-tools flex basis-full flex-wrap items-center gap-2 border-t border-[var(--color-edge)] pb-1 pt-3"
+    >
         <select
           value={outputLocale}
           onChange={(e) => setOutputLocale(e.target.value as SupportedLocale)}
@@ -89,7 +95,7 @@ function Settings({
         >
           {SUPPORTED_LOCALES.map((loc) => (
             <option key={loc} value={loc}>
-              {loc === "auto" ? t.langAuto : loc}
+              {loc === "auto" ? `${t.langLabel}: ${t.langAuto}` : loc}
             </option>
           ))}
         </select>
@@ -171,7 +177,7 @@ function Settings({
           type="button"
           onClick={() => setPaintAhead(!paintAhead)}
           aria-pressed={paintAhead}
-          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. A page costs ${priceOf({ imageTier, knobs: loopKnobs, planAhead }, "ahead")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. Each of these pages costs about ${priceOf({ imageTier, knobs: loopKnobs }, "page")}, also when nobody opens it.`}
           className={
             "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
             (paintAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")
@@ -185,6 +191,7 @@ function Settings({
           className="flex items-center overflow-hidden rounded-full border border-[var(--color-edge)] text-xs"
           title="World Mode — tap to ENTER places (immersive scenes / closer sub-maps) instead of explaining a topic; entered places persist and reopen."
         >
+          <span className="px-2 py-1 opacity-60">places</span>
           <button
             type="button"
             onClick={() => setWorldMode(!worldMode)}
@@ -237,6 +244,7 @@ function Settings({
             </button>
           )}
         </div>
+        <p id="settings-help" aria-live="polite" className="basis-full px-1 text-xs opacity-70 empty:hidden">{help}</p>
     </div>
   );
 }
@@ -246,12 +254,20 @@ const QUIET_BUTTON = "rounded-full border border-[var(--color-edge)] px-3 py-1 t
 export function QueryToolbar(props: Props) {
   const { t, input, onInputChange, onSubmit, fileInputRef, onFileInputChange, busy, imageTier, loopKnobs, next, planAhead, big = false, settingsOpen, setSettingsOpen, sessionSpend } = props;
   const [sent, setSent] = useState(input); // the page below shows this text
+  const settingsButton = useRef<HTMLButtonElement>(null);
   return (
     <>
       <form
         onSubmit={(e) => {
           setSent(input);
           onSubmit(e);
+          // The keyboard of a phone lies over the page that comes now.
+          if (window.matchMedia("(pointer: coarse)").matches) (document.activeElement as HTMLElement | null)?.blur();
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !settingsOpen) return;
+          setSettingsOpen(false);
+          if ((e.target as Element).closest("#play-settings")) settingsButton.current?.focus();
         }}
         className={big
           ? "ask-sheet paper"
@@ -266,7 +282,7 @@ export function QueryToolbar(props: Props) {
           onChange={(e) => onInputChange(e.target.value.replace(/\s*\n\s*/g, " "))}
           tall={big || (input.length > 60 && input !== sent)}
         />
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="touch-tools ml-auto flex flex-wrap items-center justify-end gap-2">
           <span className="price text-xs"><CostChip imageTier={imageTier} knobs={loopKnobs} planAhead={planAhead} next={next} sessionSpend={sessionSpend} /></span>
           <button
             type="button"
@@ -278,6 +294,7 @@ export function QueryToolbar(props: Props) {
             {t.upload}
           </button>
           <button
+            ref={settingsButton}
             type="button"
             onClick={() => setSettingsOpen(!settingsOpen)}
             aria-expanded={settingsOpen}

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { clickAtImageFraction, holdThePainter, waitForStableImage, writeAtTheTap } from "./helpers";
 
@@ -52,6 +52,11 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await page.reload();
   await expect(words.first()).toHaveText("Part 1.1");
   await expect(title).toHaveText(first!);
+  // The way of the reader is still there: forward and back go on.
+  await page.getByRole("button", { name: "forward →" }).click();
+  await expect(words.first()).toHaveText("Part 2.1");
+  await page.getByRole("button", { name: "← back" }).click();
+  await expect(words.first()).toHaveText("Part 1.1");
   expect(asked).toHaveLength(3);
 
   // A shared link reads like the book: the next page is one link away.
@@ -59,6 +64,23 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(title).toHaveText(first!);
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link").first().click();
   await expect(page.getByText("Mock text of page 2.")).toBeVisible();
+});
+
+const titleIsAt = async (page: Page) => (await page.getByRole("heading", { level: 1 }).boundingBox())!.y;
+
+test("on a phone a new page comes up to its title", async ({ browser, baseURL }) => {
+  const phone = await browser.newContext({ ...(baseURL ? { baseURL } : {}), viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  await waitForStableImage(page);
+  await expect(page.getByRole("button", { name: "← back" })).toBeVisible();
+  expect(await titleIsAt(page)).toBeLessThan(80);
+  await page.evaluate(() => scrollTo(0, 0)); // to the buttons, which fill half of the screen
+  expect(await titleIsAt(page)).toBeGreaterThan(300);
+  await page.getByRole("button", { name: "Part 1.1" }).tap();
+  await expect(page.getByRole("button", { name: "Part 2.1" })).toBeVisible();
+  await expect.poll(() => titleIsAt(page)).toBeLessThan(80);
+  await phone.close();
 });
 
 test("the page draws itself in pencil while the painter works, and the painting takes its place", async ({ page }) => {
@@ -69,12 +91,16 @@ test("the page draws itself in pencil while the painter works, and the painting 
   await expect(pencil.locator("text").first()).toHaveText("Part 1.1");
   await expect(page.getByText("Mock text of page 1.")).toBeVisible();
   await expect(page.locator('img[alt^="Generated illustration"]')).toHaveCount(0);
+  const place = await titleIsAt(page);
   await waitForStableImage(page);
   await expect(pencil).toHaveCount(0);
+  // The row with "back" comes in above the page. The page stays where somebody reads it.
+  await expect(page.getByRole("button", { name: "← back" })).toBeVisible();
+  expect(Math.abs(await titleIsAt(page) - place)).toBeLessThan(2);
 });
 
-test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {
-  // The browser itself says which way the paper went.
+/** The browser itself says which way the paper goes. */
+async function turnsOf(page: Page): Promise<string[]> {
   const turns: string[] = [];
   await page.exposeFunction("turned", (way: string) => turns.push(way));
   await page.addInitScript(() => {
@@ -83,6 +109,27 @@ test("the sheet turns, the way back is open while the next page is made, and a f
       if (way) (window as unknown as { turned: (way: string) => void }).turned(way);
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-turn"] });
   });
+  return turns;
+}
+
+test("the next question opens the next page of the book", async ({ page }) => {
+  await holdThePainter(page);
+  const turns = await turnsOf(page);
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  await waitForStableImage(page);
+  await expect(page.getByText("step 1 of 1")).toBeVisible();
+  turns.length = 0;
+  await page.getByPlaceholder("Ask anything, or describe a place…").fill("how does a key open a lock");
+  await page.getByPlaceholder("Ask anything, or describe a place…").press("Enter");
+  await expect(page.locator(".pencil-plan path").first()).toBeVisible();
+  await expect(page.getByText("step 2 of 2")).toBeVisible(); // it is not painted yet
+  await waitForStableImage(page);
+  await expect(page.getByText("step 2 of 2")).toBeVisible();
+  expect([...new Set(turns)]).toEqual(["next", "ink"]);
+});
+
+test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {
+  const turns = await turnsOf(page);
   const title = page.getByRole("heading", { level: 1 });
   const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
   const painting = page.getByText("The picture is being painted");

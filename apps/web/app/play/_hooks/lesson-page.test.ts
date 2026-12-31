@@ -62,7 +62,7 @@ function reader(page: Page | null, plansAhead = false) {
   const options = {
     abortRef: { current: null }, lastGenerateRef: { current: null }, erroredWhileHiddenRef: { current: false }, pageRef: ref,
     bindTrace: nothing, spatialCancel: nothing, setFailedCandidate: nothing, setEditVerdictChip: nothing, setStatusMsg: nothing,
-    setProgressiveDraft: nothing, setSessionSpend: nothing, setMorphFx: nothing, setLocalizeStatus: nothing,
+    setProgressiveDraft: nothing, setSessionSpend: (sum: number) => log.push(`spent ${sum}`), setMorphFx: nothing, setLocalizeStatus: nothing,
     spatialNavigate: async (_from: unknown, _to: unknown, commit: () => void) => { commit(); return true; },
     setPhase: (phase: string) => log.push(phase),
     setError: (error: string | null) => { if (error) log.push(`error: ${error}`); },
@@ -113,6 +113,40 @@ it("shows the words of a page that is written already from the first moment", as
   expect(r.log.filter((entry) => entry.startsWith("sheet"))).toEqual(["sheet: Inside the Piston with words", "sheet gone"]);
 });
 
+it("brings the page of a typed question and of a tap up to its title, one time each", async () => {
+  const sheet = document.body.appendChild(document.createElement("article"));
+  sheet.className = "book-sheet";
+  sheet.scrollIntoView = vi.fn();
+  const low = vi.spyOn(sheet, "getBoundingClientRect").mockReturnValue({ top: innerHeight / 2 } as DOMRect);
+  const r = reader(null);
+  await r.ask({ query: "How does a steam engine work?", session_id: "s", mode: "query" } as ClientGenerateBody);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(1);
+  await r.ask(tap);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(2);
+  low.mockRestore();
+  sheet.remove();
+});
+
+it("opens the next page of the book for the next question too, as a tap does", async () => {
+  const turns: (string | undefined)[] = [];
+  const done = Promise.resolve();
+  Object.assign(document, { startViewTransition: (show: () => void) => {
+    turns.push(document.documentElement.dataset.turn);
+    show();
+    return { ready: done, finished: done, updateCallbackDone: done };
+  } });
+  const question = { query: "How is money made?", session_id: "s", mode: "query" } as ClientGenerateBody;
+  await reader(null).ask(question);
+  expect(turns).toEqual(["ink", "ink"]); // the words and the picture, on a blank sheet
+  turns.length = 0;
+  await reader(old).ask(question);
+  expect(turns).toEqual(["next", "ink"]);
+  turns.length = 0;
+  await reader(old).ask(tap);
+  expect(turns).toEqual(["next", "ink", "ink"]);
+  delete (document as { startViewTransition?: unknown }).startViewTransition;
+});
+
 it("is ready when its picture is there, and the next pages come after it", async () => {
   const drawn = { ...final, lesson: { ...lesson, labels: ["Cylinder", "Rod", "Ring", "Seal"], drawing: plan.drawing } };
   Object.assign(world, { open: true, frames: [...words, drawn] });
@@ -129,9 +163,10 @@ it("is ready when its picture is there, and the next pages come after it", async
   r.go({ ...tap, current_node_id: "new", prefetched_subject: "Seal" });
   await soon();
   expect(world.signals[0]!.aborted).toBe(false);
-  first.enqueue(line({ type: "planned", word: "Cylinder", plan }));
+  first.enqueue(line({ type: "planned", word: "Cylinder", plan, session_spend_estimate: 0.09 }));
   await soon();
   expect(r.plans().of("new", "Cylinder")).toEqual({ plan });
+  expect(r.log).toContain("spent 0.09");
   first.close();
   await soon();
   expect(r.log.some((entry) => entry.startsWith("error"))).toBe(false);

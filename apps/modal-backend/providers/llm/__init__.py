@@ -52,6 +52,7 @@ from .client import (
     _coerce_scale,
     _complete_json,
     _create_with_retry,
+    _first_plan_model,
     _llm_provider,
     _log_cache_usage,
     _maybe_response_format,

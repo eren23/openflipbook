@@ -25,3 +25,11 @@ it("shows nothing for a page that is not saved", () => {
   const { container } = render(<PermalinkRow page={{ ...page, nodeId: null }} copyPermalink={vi.fn()} shareNote="x" />);
   expect(container.innerHTML).toBe("");
 });
+
+it("calls a page that explains a book, and a place a world", () => {
+  const share = () => screen.getByRole("button", { name: "🔗 Share" }).title;
+  const { rerender } = render(<PermalinkRow page={page} copyPermalink={vi.fn()} shareNote={null} />);
+  expect(share()).toContain("explore this world");
+  rerender(<PermalinkRow page={{ ...page, lesson: { text: "Fire.", labels: [], style: "Ink" } }} copyPermalink={vi.fn()} shareNote={null} />);
+  expect(share()).toContain("read this book");
+});

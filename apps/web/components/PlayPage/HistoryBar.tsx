@@ -17,6 +17,8 @@ type World = ReturnType<typeof usePlayWorldActions>;
 interface Props {
   page: Page;
   history: { items: Page[]; trail: string[]; trailIdx: number };
+  /** Pages on the screen that are not in the history yet: one that is made now, or one that is not saved. */
+  coming: number;
   selectFromMap: (nodeId: string) => void;
   worldEnabled: boolean;
   ascendPending: World["ascendPending"];
@@ -123,14 +125,15 @@ function TrailButtons({ page, sessionId, goBack, goForward, canGoBack, canGoForw
   );
 }
 
-function StepCount({ history, shared }: Pick<Props, "history" | "shared">) {
+function StepCount({ history, coming, shared }: Pick<Props, "history" | "coming" | "shared">) {
+  const step = history.trailIdx + 1 + coming;
+  const steps = coming ? step : history.trail.length; // a new page is the last one of its way
+  const more = history.items.length + coming - steps;
   return (
     <>
       <span className="whitespace-nowrap opacity-60">
-        step {history.trailIdx + 1} of {history.trail.length}
-        {history.items.length > history.trail.length
-          ? ` · ${history.items.length} pages in all`
-          : ""}
+        step {step} of {steps}
+        {more > 0 ? ` · ${more} more in this book` : ""}
         {shared.viewers !== null && shared.viewers > 1 && (
           <span title="people viewing this session right now">
             {" "}
@@ -189,7 +192,7 @@ export function HistoryBar(props: Props) {
         <AscendControls {...props} />
         <PlaceWalk {...props} />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs opacity-80">
+        <div className="touch-tools flex flex-wrap items-center justify-between gap-3 text-xs opacity-80">
         <TrailButtons {...props} />
         <StepCount {...props} />
         <IncomingPage {...props} />

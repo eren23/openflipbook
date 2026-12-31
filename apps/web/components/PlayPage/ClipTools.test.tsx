@@ -127,3 +127,9 @@ it("turns bring to life on and off", () => {
   fireEvent.click(screen.getByRole("button", { name: "Tap what should move…" }));
   expect(p.setLife).toHaveBeenLastCalledWith(false);
 });
+
+it("has no camera travel on a page that explains", () => {
+  render(<ClipTools {...props({ page: { ...page, lesson }, descentParentImage: "data:image/png;base64,AA" })} />);
+  expect(screen.queryByRole("button", { name: "Replay arrival" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /travel clip|descend/i })).toBeNull();
+});

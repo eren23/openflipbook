@@ -51,6 +51,20 @@ def test_battlements_are_teeth_on_the_edge_of_a_flat_top(form):
     assert len(built("a grey tower", part(form, [10, 10, 20])).q) < len(q)
 
 
+def test_a_disk_that_the_words_call_a_water_wheel_has_spokes():
+    """Plans from before December 29, 2026 have no form for a wheel."""
+    disk, wheel = part("disk", [6, 1, 6], color="#5e3f26"), part("wheel", [6, 1, 6])
+
+    def forms_of(look: str, *parts: dict) -> list[str]:
+        return [p["form"] for p in crafts.grown({"look": look, "parts": list(parts)})]
+
+    assert forms_of("Domed lodge of brown sticks, little water wheel", disk) == ["wheel"]
+    assert forms_of("a mill with a mossy mill-wheel", disk) == ["wheel"]
+    assert forms_of("timber hall with a round window", disk) == ["disk"]
+    # this plan has its own wheel, so its disk is something else
+    assert forms_of("a mill with a water wheel and a clock", wheel, disk) == ["wheel", "disk"]
+
+
 def test_no_battlements_stand_below_a_roof():
     tower = part("box", [10, 10, 20])
     q = built("battlements and a red roof", tower, part("pyramid", [11, 11, 8], up=20)).q

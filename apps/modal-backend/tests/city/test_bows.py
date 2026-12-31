@@ -82,7 +82,7 @@ def dressed_with(mark: dict, rise: float) -> tuple:
     b = kit.walled(forms.whole(mark), mark["parts"])
     big = larger(camera(FAR), K)
     ground = Ground((-60, -60), 60.0, np.zeros((3, 3)), np.zeros((120, 120, 3), np.uint8), 1.0)
-    drawing, face = draw(big, ground, b.q, b.colors), dressed.shows(big, ground, b.q, b.colors)
+    drawing, face = draw(big, ground, b.q, b.colors), dressed.shows(big, ground, b.q, b.colors).face
     x, y, z = np.moveaxis(drawing.at, -1, 0)
     front = (drawing.face >= 0) & (np.abs(z - 5) < 0.6) & (y < 11.9)
     w, _, h = mark["parts"][1]["size"]

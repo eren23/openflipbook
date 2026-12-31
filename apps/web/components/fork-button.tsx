@@ -10,9 +10,11 @@ import { useRef, useState } from "react";
 interface ForkButtonProps {
   sessionId: string;
   nodeId: string;
+  /** The page explains something. Its session is a book, not a world. */
+  book?: boolean;
 }
 
-export default function ForkButton({ sessionId, nodeId }: ForkButtonProps) {
+export default function ForkButton({ sessionId, nodeId, book = false }: ForkButtonProps) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef<{ source: string; body: { node_id: string; request_id: string } } | null>(null);
@@ -52,9 +54,9 @@ export default function ForkButton({ sessionId, nodeId }: ForkButtonProps) {
       onClick={fork}
       disabled={busy}
       className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 text-xs hover:bg-[var(--color-ink)]/5 disabled:opacity-50"
-      title="Copy this whole world into a fresh session of your own — the original stays untouched"
+      title={`Copy this whole ${book ? "book" : "world"} into a fresh session of your own — the original stays untouched`}
     >
-      {busy ? "forking…" : failed ? "fork failed — retry" : "Fork this world"}
+      {busy ? "forking…" : failed ? "fork failed — retry" : book ? "Copy this book" : "Fork this world"}
     </button>
   );
 }

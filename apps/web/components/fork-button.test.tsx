@@ -72,3 +72,8 @@ describe("ForkButton", () => {
     expect(loc.href).toBe("");
   });
 });
+
+it("calls a page that explains a book", () => {
+  render(<ForkButton sessionId="s" nodeId="n" book />);
+  expect(screen.getByRole("button", { name: "Copy this book" })).toBeTruthy();
+});

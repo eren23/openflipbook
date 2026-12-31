@@ -162,7 +162,7 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
             sessionId={node.session_id}
             continueUrl={`/play?continue=${encodeURIComponent(node.session_id)}`}
           />
-          <ForkButton sessionId={node.session_id} nodeId={node.id} />
+          <ForkButton sessionId={node.session_id} nodeId={node.id} book={!!node.lesson} />
           <a
             href={`/play?continue=${encodeURIComponent(node.session_id)}`}
             className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 text-xs"

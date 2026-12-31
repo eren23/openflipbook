@@ -101,7 +101,11 @@ A place keeps the files of the builder that made it. Each new version of the bui
 from before December 29, 2026 have no halls behind the doors of their special buildings.
 
 If the builder has changed since it made a place, Play shows **Build again (free)** next to **Walk in this place**. The
-builder then does its last step again with the saved answers. This takes about a minute. No order can leave the computer.
+builder then works with the saved answers. This takes about a minute. No order can leave the computer.
+
+- A place that was planned from words gets all of it again, also the forms and the paint of its special buildings.
+- A place from a picture gets only the last step again: the ground, the houses, the doors and the halls. The models of its
+  special buildings stay.
 
 You cannot walk in the place while the builder works. If the build fails or you stop it, the old place opens again.
 Painted views stay.

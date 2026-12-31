@@ -10,6 +10,8 @@ from __future__ import annotations
 import sys
 from unittest.mock import MagicMock
 
+import httpx
+import openai
 import pytest
 
 sys.modules.setdefault("modal", MagicMock())
@@ -65,6 +67,23 @@ def test_an_empty_account_of_the_writer_says_so() -> None:
         assert "402" in detail
 
 
+@pytest.mark.parametrize(
+    ("address", "name"),
+    [
+        ("https://openrouter.ai/api/v1", "openrouter.ai"),
+        ("https://fal.run/openrouter/router/openai/v1", "fal.ai"),
+    ],
+)
+def test_an_empty_account_names_its_service(address: str, name: str) -> None:
+    # Two accounts pay for one page. One of them had money, and the message did not say which one was empty.
+    request = httpx.Request("POST", address + "/chat/completions")
+    error = openai.APIStatusError(
+        "Error code: 402 - Insufficient credits", response=httpx.Response(402, request=request), body=None
+    )
+    msg, _ = _friendly_error(error)
+    assert msg == f"The service that writes the text ({name}) is out of credit — top up its account, then retry."
+
+
 def test_exhausted_balance_says_top_up_not_retry() -> None:
     # Live 2026-09-23: fal locked the account and the page said "hit retry",
     # which cannot work until someone tops the balance up.
@@ -72,7 +91,7 @@ def test_exhausted_balance_says_top_up_not_retry() -> None:
         "User is locked. Reason: Exhausted balance. Top up your balance at "
         "fal.ai/dashboard/billing.", status_code=403,
     ))
-    assert "out of credit" in msg
+    assert "(fal.ai) is out of credit" in msg
     assert "retry" not in msg.split("—")[0]
 
 

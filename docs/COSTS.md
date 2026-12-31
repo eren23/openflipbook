@@ -138,7 +138,9 @@ eval-edit-region ~$1, mask-smoke ~$0.5).
 
 The backend now keeps a running **estimate** of spend using the prices above:
 each generation records its image calls by model slug + a flat ~$0.02 for the
-VLM stack. The session total rides every `final` frame
+VLM stack. A page that explains counts its writer: $0.0075, $0.02 more for the
+plan of a first page, and nothing when the page was written ahead. The session
+total rides every `final` and `planned` frame
 (`session_spend_estimate`) and shows next to the toolbar's cost chip;
 `MAX_DAILY_SPEND` (dollars) turns the daily total into a hard gate — streams
 refuse with a clear error once today's estimate crosses it.

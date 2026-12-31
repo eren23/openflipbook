@@ -20,7 +20,7 @@ function props(change: Partial<ComponentProps<typeof HistoryBar>> = {}): Compone
     page: child, history: { items: [root, child], trail: ["n1", "n2"], trailIdx: 1 }, selectFromMap: vi.fn(), worldEnabled: false,
     ascendPending: false, ascendError: null, canAscend: true, handleAscend: vi.fn(async () => {}), sessionId: "s 1",
     setBuiltPlace: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), canGoBack: true, canGoForward: true,
-    viewMode: "page", setViewMode: vi.fn(), creatorOwned: false, shared: { viewers: null, incoming: null, clearIncoming: vi.fn() }, ...change,
+    coming: 0, viewMode: "page", setViewMode: vi.fn(), creatorOwned: false, shared: { viewers: null, incoming: null, clearIncoming: vi.fn() }, ...change,
   };
 }
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
@@ -39,7 +39,15 @@ it("goes back and on, and says which step this is", () => {
   rerender(<HistoryBar {...p} canGoBack={false} canGoForward={false} history={{ items: [root, child], trail: ["n2"], trailIdx: 0 }} />);
   expect(button("← back").disabled).toBe(true);
   expect(button("forward →").disabled).toBe(true);
-  expect(screen.getByText("step 1 of 1 · 2 pages in all")).toBeTruthy();
+  expect(screen.getByText("step 1 of 1 · 1 more in this book")).toBeTruthy();
+});
+
+it("counts the page that is made now", () => {
+  const { rerender } = render(<HistoryBar {...props({ coming: 1 })} />);
+  expect(screen.getByText("step 3 of 3")).toBeTruthy();
+  // From the first page of two to a new one: the old second page stays in the book.
+  rerender(<HistoryBar {...props({ coming: 1, page: root, history: { items: [root, child], trail: ["n1", "n2"], trailIdx: 0 } })} />);
+  expect(screen.getByText("step 2 of 2 · 1 more in this book")).toBeTruthy();
 });
 
 it("jumps to an ancestor from the trail", () => {

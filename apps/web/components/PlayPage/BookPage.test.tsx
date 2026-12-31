@@ -82,3 +82,13 @@ it("draws the plan of the page while the picture is painted: lines, areas and th
   expect([area!, line!, container.querySelector("text")!].map((el) => (el as SVGElement).style.animationDelay)).toEqual(["", "90ms", "180ms"]);
   expect(screen.getByRole("status").textContent).toContain("The picture is being painted");
 });
+
+it("goes on from the new page for a reader with a keyboard", () => {
+  render(<BookPage title="Steam Engines" lesson={lesson} number={1} onWord={vi.fn()}><i /></BookPage>);
+  const word = screen.getByRole("button", { name: "Piston" }), title = screen.getByRole("heading", { name: "Steam Engines" });
+  word.focus();
+  fireEvent.click(word, { detail: 1 }); // a mouse or a finger
+  expect(document.activeElement).toBe(word);
+  fireEvent.click(word, { detail: 0 }); // Enter
+  expect(document.activeElement).toBe(title);
+});

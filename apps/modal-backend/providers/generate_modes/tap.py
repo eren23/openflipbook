@@ -742,6 +742,14 @@ async def _write_ahead(body: GenerateBody, word: str, hooks: _TapHooks) -> dict[
     return {"type": "planned", "word": word, "plan": llm.plan_wire(plan)}
 
 
+def _words_cost(body: GenerateBody, plan: llm.PagePlan) -> float:
+    if plan.lesson is None:
+        return spend.VLM_STACK_FLAT
+    if body.plan:
+        return 0.0  # `_write_ahead` counted them
+    return spend.PLAN_AHEAD + (spend.FIRST_PLAN if plan.author and plan.author == llm._first_plan_model() else 0.0)
+
+
 def _next_pages(body: GenerateBody, plan: llm.PagePlan) -> GenerateBody | None:
     """The order for the pages behind the first words of this page, the same that the browser sends for a
     saved page. None: nobody asked, or the next writer needs the picture, because the page has no pencil plan."""
@@ -1860,7 +1868,9 @@ async def _build_final_payload(
         "session_spend_estimate": (
             spend.session_total(body.session_id)
             if body.strict_world
-            else spend.record_generation(body.session_id, result.model, images=outcome.billed_images)
+            else spend.record_generation(
+                body.session_id, result.model, images=outcome.billed_images, words=_words_cost(body, rp.plan)
+            )
         ),
     }
     payload.update(cast("GenerateFinalEvent", llm.lesson_wire(rp.plan)))
@@ -2007,7 +2017,10 @@ async def _stream_pages(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> 
                 yield frame
         for ready in _asyncio.as_completed(ahead):
             try:
-                yield hooks.sse(await ready, trace_id)
+                written = await ready
+                # The sum of now: this plan can be older than the page that went out before it.
+                written["session_spend_estimate"] = spend.session_total(body.session_id)
+                yield hooks.sse(written, trace_id)
             except Exception as exc:
                 log("warn", "tap.plan_ahead_failed", error=f"{type(exc).__name__}: {exc}"[:300])
     finally:

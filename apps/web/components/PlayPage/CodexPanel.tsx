@@ -198,6 +198,7 @@ export function CodexPanel({
       aria-modal="false"
       aria-labelledby="codex-panel-title"
       aria-hidden={!open}
+      inert={!open}
       className={`${panelClasses} fixed right-0 top-0 z-[55] h-full w-full max-w-sm transform transition-transform duration-200`}
     >
       <div className="flex h-full flex-col border-l border-[var(--color-edge)] bg-[var(--color-canvas)] shadow-xl">

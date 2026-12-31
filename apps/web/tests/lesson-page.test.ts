@@ -152,11 +152,11 @@ describe("a page that moves", () => {
     mocks.inlineStoredKey.mockImplementation(async (key: string) => `data:image/jpeg;base64,${key}`);
     mocks.downloadDescentVideo.mockResolvedValue(Buffer.from("clip"));
     mocks.claimIdempotencyKey.mockResolvedValue("fresh");
-    upstream.mockImplementation(async () => Response.json({ video_url: "https://v3b.fal.media/loop.mp4" }));
+    upstream.mockImplementation(async () => Response.json({ video_url: "https://v3b.fal.media/loop.mp4", session_spend_estimate: 0.29 }));
   });
 
   it("shows what its text explains, and the clip is kept with the page", async () => {
-    expect(await (await move("one")).json()).toEqual({ loop: clip });
+    expect(await (await move("one")).json()).toEqual({ loop: clip, session_spend_estimate: 0.29 });
     expect(upstream.mock.lastCall![0]).toBe("https://modal.test/animate");
     expect(JSON.parse(upstream.mock.lastCall![1].body)).toEqual({ image_data_url: "data:image/jpeg;base64,s1/one.jpg", prompt: lesson.text, loop: true, session_id: "s1" });
     expect(mocks.downloadDescentVideo).toHaveBeenCalledWith("https://v3b.fal.media/loop.mp4");

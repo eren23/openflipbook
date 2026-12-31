@@ -925,9 +925,12 @@ def _note_duplicate_generate(body: GenerateBody) -> bool:
 
 def _friendly_error(exc: BaseException) -> tuple[str, str]:
     """(short human message, detail ≤300 chars) for the SSE error frame."""
+    from city.orders import site
     from providers.image import refused
 
     s = str(exc).lower()
+    request = vars(exc).get("request")  # only an error of the writer has it
+    writer = f" ({site(request)})" if request else ""
     name = type(exc).__name__
     detail = f"{name}: {exc}"[:300]
     rules: tuple[tuple[bool, str], ...] = (
@@ -940,11 +943,11 @@ def _friendly_error(exc: BaseException) -> tuple[str, str]:
         ),
         (
             "exhausted balance" in s or "top up your balance" in s,
-            "The image service is out of credit — top up the provider balance, then retry.",
+            "The image service (fal.ai) is out of credit — top up its account, then retry.",
         ),
         (
             getattr(exc, "status_code", None) == 402 or "insufficient credits" in s,
-            "The service that writes the text is out of credit — top up its account, then retry.",
+            f"The service that writes the text{writer} is out of credit — top up its account, then retry.",
         ),
         (
             isinstance(exc, TimeoutError) or "timed out" in s or "timeout" in name.lower(),
@@ -1405,7 +1408,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
     # Reserve BEFORE submitting, as /walk does: the caps apply, and a timeout
     # cannot prove that fal did not bill.
     try:
-        spend.reserve(body.session_id or "_anon", estimate)
+        session_total = spend.reserve(body.session_id or "_anon", estimate)
     except RuntimeError as exc:
         return JSONResponse(
             {"error": str(exc), "trace_id": trace_id},
@@ -1449,6 +1452,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
             "content_type": clip.content_type,
             "model": clip.model,
             "duration_seconds": clip.duration_seconds,
+            "session_spend_estimate": session_total,
             "trace_id": trace_id,
             **({"provider_request_id": clip.provider_request_id}
                if body.street_walk is not None and clip.provider_request_id else {}),

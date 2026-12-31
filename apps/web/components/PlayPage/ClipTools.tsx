@@ -218,8 +218,8 @@ export function ClipTools(props: Props) {
       ) : (
         <AnimateButton {...props} />
       )}
-      <ReplayArrival {...props} />
-      <DescendClip {...props} />
+      {!props.page?.lesson && <ReplayArrival {...props} />}
+      {!props.page?.lesson && <DescendClip {...props} />}
       <LifeToggle {...props} />
     </>
   );
