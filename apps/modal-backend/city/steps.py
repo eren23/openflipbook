@@ -141,8 +141,10 @@ def run(folder: Path, steps: Sequence[Step] = STEPS, http: Any = httpx) -> int:
     place = Place(folder, orders, job)
     progress = Progress(folder, orders)
     _stop_on_signal(progress)
-    fresh, text = False, ""
-    works = PLANNED if drafted.planned(folder) else {s.id: s.work for s in steps}
+    planned, text = drafted.planned(folder), ""
+    works = PLANNED if planned else {s.id: s.work for s in steps}
+    # A free run makes a finished place again. The landmarks of a planned place get their forms and their paint in its first step, and this step needs no new order.
+    fresh = planned and http is None
     try:
         for step in steps:
             progress.step, text = step.id, step.text
