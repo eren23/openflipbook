@@ -113,6 +113,20 @@ it("shows the words of a page that is written already from the first moment", as
   expect(r.log.filter((entry) => entry.startsWith("sheet"))).toEqual(["sheet: Inside the Piston with words", "sheet gone"]);
 });
 
+it("brings the page of a typed question and of a tap up to its title, one time each", async () => {
+  const sheet = document.body.appendChild(document.createElement("article"));
+  sheet.className = "book-sheet";
+  sheet.scrollIntoView = vi.fn();
+  const low = vi.spyOn(sheet, "getBoundingClientRect").mockReturnValue({ top: innerHeight / 2 } as DOMRect);
+  const r = reader(null);
+  await r.ask({ query: "How does a steam engine work?", session_id: "s", mode: "query" } as ClientGenerateBody);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(1);
+  await r.ask(tap);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(2);
+  low.mockRestore();
+  sheet.remove();
+});
+
 it("is ready when its picture is there, and the next pages come after it", async () => {
   const drawn = { ...final, lesson: { ...lesson, labels: ["Cylinder", "Rod", "Ring", "Seal"], drawing: plan.drawing } };
   Object.assign(world, { open: true, frames: [...words, drawn] });

@@ -261,6 +261,8 @@ export function QueryToolbar(props: Props) {
         onSubmit={(e) => {
           setSent(input);
           onSubmit(e);
+          // The keyboard of a phone lies over the page that comes now.
+          if (window.matchMedia("(pointer: coarse)").matches) (document.activeElement as HTMLElement | null)?.blur();
         }}
         onKeyDown={(e) => {
           if (e.key !== "Escape" || !settingsOpen) return;

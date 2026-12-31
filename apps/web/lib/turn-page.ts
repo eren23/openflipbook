@@ -9,11 +9,12 @@ let moving: { turn: Turn; end: Promise<void> } | null = null;
 /** Change the open page of the book the way paper does. The browser makes the movement (data-turn in
  *  globals.css). An older browser, or a reader who wants no motion, gets the plain change.
  *  A new turn takes over from the one that runs. Ink waits until the paper lies flat.
+ *  `opens`: the reader asked for this page, and now it is there for the first time.
  *  The promise resolves when the new page is there. The movement can still run. */
-export async function turnPage(turn: Turn, change: () => void): Promise<void> {
+export async function turnPage(turn: Turn, change: () => void, opens = false): Promise<void> {
   const show = () => {
     flushSync(change);
-    if (turn !== "ink") showTop();
+    if (turn !== "ink" || opens) showTop(opens);
   };
   if (typeof document.startViewTransition !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     show();
@@ -39,8 +40,11 @@ export async function turnPage(turn: Turn, change: () => void): Promise<void> {
 /** When the paper lies flat. */
 export const paperIsFlat = (): Promise<void> => moving?.end ?? Promise.resolve();
 
-/** A tapped word is at the foot of the page. The next page starts at its title. */
-function showTop(): void {
+/** A tapped word is at the foot of the page. The next page starts at its title.
+ *  On a phone the buttons above a page fill half of the screen. A page that opens comes up over them. */
+function showTop(opens: boolean): void {
   const sheet = document.querySelector(".book-sheet");
-  if (sheet && sheet.getBoundingClientRect().top < 0) sheet.scrollIntoView();
+  if (!sheet) return;
+  const { top } = sheet.getBoundingClientRect();
+  if (top < 0 || (opens && top > innerHeight / 3)) sheet.scrollIntoView();
 }

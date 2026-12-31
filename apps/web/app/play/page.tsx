@@ -61,7 +61,7 @@ import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavi
 import { turnPage } from "@/lib/turn-page";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
-import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
+import { loadCreatorSession, loadOutdatedIds, saveTrail } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
 import { StartScreen } from "@/components/PlayPage/StartScreen";
 import { SessionCornerMap, SessionWorldMap } from "@/components/PlayPage/SessionMaps";
@@ -184,6 +184,7 @@ export default function PlayPage() {
     trail: [],
     trailIdx: -1,
   });
+  useEffect(() => { saveTrail(sessionId, history); }, [sessionId, history]);
   const [viewMode, setViewMode] = useState<"page" | "map">("page");
   // Expand-outward bloom: the neighbours streaming into the tray (null = no
   // bloom). Independent of the main `phase` so the focal page stays put.

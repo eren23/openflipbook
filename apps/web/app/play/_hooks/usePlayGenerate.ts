@@ -458,6 +458,7 @@ interface StreamRunState {
   planned: boolean;
   /** What the sheet shows, and the last turn of the paper. A line of the plan waits until the paper has turned. */
   sheet: PendingSheet;
+  shown: boolean;
   turned: Promise<void>;
   saved: Made["saved"];
   /** So many next pages are written with this one. They come after it. */
@@ -620,11 +621,13 @@ function turnToSheet(body: ClientGenerateBody, source: Page | null, state: Strea
   const { plan } = body;
   state.sheet.title = plan?.page_title ?? body.prefetched_subject ?? null;
   if (plan) state.sheet.lesson = { text: plan.text, labels: plan.labels, style: plan.style };
-  state.turned = turnPage("next", () => showSheet(state, signal, opts)).then(paperIsFlat);
+  state.turned = turnPage("next", () => showSheet(state, signal, opts), true).then(paperIsFlat);
 }
 
 function showSheet(state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
-  if (!signal.aborted) opts.setPending({ ...state.sheet });
+  if (signal.aborted) return;
+  state.shown = true;
+  opts.setPending({ ...state.sheet });
 }
 
 /** The words come twice: while the plan is written, and again with the order for the picture. */
@@ -633,7 +636,7 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   const old = state.sheet;
   if (!lesson || (title === old.title && lesson.text === old.lesson?.text && lesson.labels.join() === old.lesson.labels.join())) return;
   state.sheet = { ...old, title, lesson };
-  state.turned = turnPage("ink", () => showSheet(state, signal, opts));
+  state.turned = turnPage("ink", () => showSheet(state, signal, opts), !state.shown);
 }
 
 /** A plan that is ready comes in one piece. It draws itself in about four seconds, line by line. */
@@ -668,6 +671,7 @@ function newRun(asked: ClientGenerateBody, made: Partial<Made>, opts: GenerateOp
     lastTitle: asked.query,
     planned: false,
     sheet: { title: null, lesson: null, strokes: [] },
+    shown: false,
     turned: Promise.resolve(),
     saved: made.saved,
     next: made.events ? 0 : opts.plans.count,

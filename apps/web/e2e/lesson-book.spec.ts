@@ -52,6 +52,11 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await page.reload();
   await expect(words.first()).toHaveText("Part 1.1");
   await expect(title).toHaveText(first!);
+  // The way of the reader is still there: forward and back go on.
+  await page.getByRole("button", { name: "forward →" }).click();
+  await expect(words.first()).toHaveText("Part 2.1");
+  await page.getByRole("button", { name: "← back" }).click();
+  await expect(words.first()).toHaveText("Part 1.1");
   expect(asked).toHaveLength(3);
 
   // A shared link reads like the book: the next page is one link away.
@@ -59,6 +64,21 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(title).toHaveText(first!);
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link").first().click();
   await expect(page.getByText("Mock text of page 2.")).toBeVisible();
+});
+
+test("on a phone a new page comes up to its title", async ({ browser, baseURL }) => {
+  const phone = await browser.newContext({ ...(baseURL ? { baseURL } : {}), viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  const titleIsAt = async () => (await page.getByRole("heading", { level: 1 }).boundingBox())!.y;
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  await waitForStableImage(page);
+  await expect.poll(titleIsAt).toBeLessThan(80);
+  await page.evaluate(() => scrollTo(0, 0)); // to the buttons, which fill half of the screen
+  expect(await titleIsAt()).toBeGreaterThan(300);
+  await page.getByRole("button", { name: "Part 1.1" }).tap();
+  await expect(page.getByRole("button", { name: "Part 2.1" })).toBeVisible();
+  await expect.poll(titleIsAt).toBeLessThan(80);
+  await phone.close();
 });
 
 test("the page draws itself in pencil while the painter works, and the painting takes its place", async ({ page }) => {

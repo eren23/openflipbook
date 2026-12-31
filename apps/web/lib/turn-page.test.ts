@@ -101,3 +101,19 @@ it("shows the top of the new page when the reader was at its foot, and stays whe
   void turnPage("back", vi.fn());
   expect(sheet.scrollIntoView).toHaveBeenCalledTimes(1);
 });
+
+it("brings a page that opens up to its title when buttons fill the screen above it", () => {
+  const sheet = document.createElement("article");
+  sheet.className = "book-sheet";
+  document.body.append(sheet);
+  sheet.scrollIntoView = vi.fn();
+  const top = vi.spyOn(sheet, "getBoundingClientRect").mockReturnValue({ top: innerHeight * 0.45 } as DOMRect);
+  void turnPage("back", vi.fn()); // the reader uses these buttons
+  expect(sheet.scrollIntoView).not.toHaveBeenCalled();
+  void turnPage("next", vi.fn(), true);
+  void turnPage("ink", vi.fn(), true);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(2);
+  top.mockReturnValue({ top: innerHeight * 0.2 } as DOMRect); // a large window
+  void turnPage("next", vi.fn(), true);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(2);
+});
