@@ -85,6 +85,8 @@ test("two pages are there before the tap, and nothing is ordered twice", async (
   await clickAtImageFraction(page, 0.5, 0.5);
   await expect(words(page).first()).toHaveText("Part 2.1");
   expect(asked).toHaveLength(3);
+  // Settings is open, and the book has two pages. No small map lies over the drawing.
+  await expect(page.getByTitle("Open the full map (M)")).toHaveCount(0);
   expect((await opened(page)).lesson.word).toBe("Part 1.2");
   await expect(ready(page)).toHaveText(["Part 2.1", "Part 2.2"]);
   expect(asked).toHaveLength(5);
@@ -125,6 +127,7 @@ test("a tap joins the painting that runs, and the spending limit switches it off
   });
   const asked = await read(page);
   await expect.poll(() => held.length).toBe(2);
+  await expect(page.getByTitle("This page is being painted")).toHaveText(["Part 1.1", "Part 1.2"]);
   await words(page).first().click();
   await expect(painting).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Part 1.1");

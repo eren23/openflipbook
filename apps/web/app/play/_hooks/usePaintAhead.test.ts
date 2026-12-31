@@ -7,10 +7,13 @@ import type { ClientGenerateBody } from "@/app/play/_lib/play-helpers";
 // "Paint ahead" also paints the first two.
 
 const sent = vi.hoisted(() => [] as { prefetched_subject?: string; plan_words?: string[]; plan?: object }[]);
+/** The painter does not answer until this is done. */
+const painter = vi.hoisted(() => ({ answers: Promise.resolve() }));
 vi.mock("../_lib/generate-stream", async (original) => ({
   ...(await original<object>()),
   fetchGenerateStream: async (body: (typeof sent)[number]) => {
     sent.push(body);
+    if (!body.plan_words) await painter.answers;
     const events = (body.plan_words ?? []).filter((word) => word !== "Valve").map((word) => ({ type: "planned", word, plan: { page_title: `About ${word}` } }));
     return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")).body;
   },
@@ -71,4 +74,16 @@ it("writes only the pages that nobody paints", async () => {
   read({ on: true, plans: true });
   await reading();
   expect(sent.map((body) => body.prefetched_subject ?? body.plan_words)).toEqual(["Boiler", "Piston", ["Valve"]]);
+});
+
+it("says which pages are painted now", async () => {
+  let done = () => {};
+  painter.answers = new Promise((resolve) => { done = resolve; });
+  const { result } = read({ on: true, plans: false });
+  const now = () => ["Boiler", "Piston", "Valve"].filter((word) => result.current.ahead.isPainting("one", word));
+  expect(now()).toEqual([]);
+  await reading();
+  expect(now()).toEqual(["Boiler", "Piston"]);
+  await act(async () => { done(); await vi.advanceTimersByTimeAsync(10); });
+  expect(now()).toEqual([]);
 });

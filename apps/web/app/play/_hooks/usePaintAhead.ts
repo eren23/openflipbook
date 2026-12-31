@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { GenerateFinalEvent, LessonSpot } from "@openflipbook/config";
 
 import { buildPersistPayload, eventsOf, fetchGenerateStream, type OrderError } from "@/app/play/_lib/generate-stream";
@@ -63,6 +63,7 @@ export function usePaintAhead(args: Args) {
   /** Null: the page came, or it failed. Nobody orders it ahead again. */
   const orders = useRef(new Map<string, Ahead | null>());
   const looked = useRef(new Set<string>());
+  const [painting, setPainting] = useState<readonly string[]>([]);
 
   /** One order for all words, because a browser has few lines to the server and the next tap needs one. */
   const write = useCallback((nodeId: string, words: string[], order: ClientGenerateBody) => {
@@ -82,6 +83,7 @@ export function usePaintAhead(args: Args) {
     const ahead: Ahead = { answer: both.then(([, later]) => later), saved: kept.then(({ saved }) => saved, () => null) };
     ahead.answer.catch(() => {});
     orders.current.set(key, ahead);
+    setPainting((keys) => [...keys, key]);
     kept.then(({ evt, saved }) => {
       if (typeof evt.session_spend_estimate === "number") now.current.onSpend(evt.session_spend_estimate);
       if (!saved) return; // A tap still shows it from here.
@@ -90,7 +92,7 @@ export function usePaintAhead(args: Args) {
     }).catch((error: OrderError) => {
       orders.current.set(key, null);
       if (error.status === 429) now.current.onLimit(error.message);
-    });
+    }).finally(() => setPainting((keys) => keys.filter((other) => other !== key)));
   }, []);
 
   const nodeId = args.page?.lesson ? args.page.nodeId : null, writes = args.plans.count;
@@ -126,5 +128,6 @@ export function usePaintAhead(args: Args) {
   }, []);
   /** The page of this word is written, or somebody paints it now. */
   const isMade = useCallback((from: string | null, word: string) => Boolean(orders.current.get(keyOf(from, word)) || now.current.plans.of(from, word).plan), []);
-  return { take, isMade };
+  const isPainting = (from: string | null, word: string) => painting.includes(keyOf(from, word));
+  return { take, isMade, isPainting };
 }

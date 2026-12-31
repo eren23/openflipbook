@@ -5,6 +5,7 @@ import type { ClipPlaybackState } from "@openflipbook/config";
 
 import type { PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
 import type { Phase } from "@/app/play/_lib/play-helpers";
+import { AtWork } from "@/components/PlayPage/BookPage";
 import { MorphImagePair } from "@/components/PlayPage/MorphImagePair";
 import { MovingPicture } from "@/components/PlayPage/MovingPicture";
 import { RegionSelectOverlay } from "@/components/PlayPage/RegionSelectOverlay";
@@ -32,6 +33,8 @@ interface Props {
   editDragRect: { left: number; top: number; width: number; height: number } | null;
   editRegionDisplayRect: { left: number; top: number; width: number; height: number } | null;
   imageDataUrl: string;
+  /** What the reader reads while the clip of this page is made. */
+  making: string | null;
 }
 
 function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDraft, phase, clipStatus, editMode, setMorphFx, imageDataUrl }: Pick<Props, "page" | "clipState" | "imgRef" | "morphFx" | "setImgFailed" | "progressiveDraft" | "phase" | "clipStatus" | "editMode" | "setMorphFx" | "imageDataUrl">) {
@@ -90,9 +93,10 @@ function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDr
   );
 }
 
-function LoopingPicture({ page, clipStatus, editMode, pending }: Pick<Props, "page" | "clipStatus" | "editMode" | "pending">) {
+function LoopingPicture({ page, clipStatus, editMode, pending, making }: Pick<Props, "page" | "clipStatus" | "editMode" | "pending" | "making">) {
   return (
     <>
+      {making && !pending && <AtWork>{making}</AtWork>}
       {page.nodeId && page.lesson?.loop && !pending && !editMode && clipStatus === "off" && (
         <MovingPicture key={page.lesson.loop} nodeId={page.nodeId} />
       )}

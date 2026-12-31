@@ -1299,6 +1299,7 @@ export default function PlayPage() {
           busy={phase === "generating"}
           hint={t.tapHint}
           isReady={(word) => !pending && isReady(word)}
+          isPainting={(word) => !pending && ahead.isPainting(page.nodeId, word)}
           onWord={openWord}
           onBack={goBack}
           onForward={goForward}
@@ -1353,6 +1354,7 @@ export default function PlayPage() {
                 editDragRect={editDragRect}
                 editRegionDisplayRect={editRegionDisplayRect}
                 imageDataUrl={page.imageDataUrl}
+                making={moving.isMaking(page.nodeId) ? t.generatingClip : null}
               />
               <EditVerdicts
                 editVerdictChip={editVerdictChip}
@@ -1569,8 +1571,9 @@ export default function PlayPage() {
       />
 
       {/* Both navigation overlays occupy the bottom edge; keep the active
-          scrubber unobstructed, including its close button on narrow screens. */}
-      {!quiet && viewMode !== "map" && !scrubberOpen && history.items.length >= 2 && (
+          scrubber unobstructed, including its close button on narrow screens.
+          A book has no small map: it hides the drawing, and the path stands above the page. */}
+      {!quiet && !onSheet && viewMode !== "map" && !scrubberOpen && history.items.length >= 2 && (
         <SessionCornerMap
           history={history}
           page={page}

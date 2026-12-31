@@ -19,7 +19,7 @@ function props(change: Partial<ComponentProps<typeof PictureLayers>> = {}): Comp
     page, clipState: { status: "off", cachedUrl: null }, imgRef: { current: null }, morphFx: null, setImgFailed: vi.fn(),
     progressiveDraft: false, phase: "ready", clipStatus: "off", editMode: false, setMorphFx: vi.fn(), pending: null,
     spatialMotion: null, strokeState: null, editDragRect: null, editRegionDisplayRect: null,
-    imageDataUrl: page.imageDataUrl!, ...change,
+    imageDataUrl: page.imageDataUrl!, making: null, ...change,
   };
 }
 const picture = () => screen.getByRole<HTMLImageElement>("img", { name: "Generated illustration for steam engine" });
@@ -74,6 +74,14 @@ it("lays the moving drawing over a page that has one, but not while the reader e
   expect(screen.queryByText("moving drawing of n1")).toBeNull();
   rerender(<PictureLayers {...p} pending={{} as never} />);
   expect(screen.queryByText("moving drawing of n1")).toBeNull();
+});
+
+it("says on the drawing that its clip is made, until the clip is there", () => {
+  const p = props({ page: { ...page, lesson: { ...loop, loop: undefined } as never }, making: "Generating clip…" });
+  const { rerender } = render(<PictureLayers {...p} />);
+  expect(screen.getByRole("status").textContent).toBe("Generating clip…");
+  rerender(<PictureLayers {...p} making={null} />);
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 it("shows the travel, the scribble of the reader and the area that an edit changes", () => {
