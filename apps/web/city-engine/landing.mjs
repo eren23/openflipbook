@@ -185,6 +185,8 @@ const ahead = ({ x, y, z, yaw, pitch }, metres) => {
   const flat = Math.cos(pitch) * metres;
   return [x + Math.sin(yaw) * flat, y + Math.sin(pitch) * metres, z - Math.cos(yaw) * flat];
 };
+// The smaller of two values. Where they meet, the corner is round over the size s, so that the lens does not change its speed from one picture to the next
+const less = (a, b, s) => (a + b - Math.hypot(a - b, s)) / 2;
 // The flight from the painter's place (k = 0) to a place in the street (k = 1): along the painter's look, then down from right above. A flat end would go through the houses behind you.
 // On the way you look at what you will stand before
 export function flight(k, from, to) {
@@ -198,13 +200,14 @@ export function flight(k, from, to) {
     [p, h, s] = ahead(to, 50),
     half = (fov) => Math.tan((fov * Math.PI) / 360),
     away = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z),
-    most = (away * half(from.fov) * (1 - 0.7 * e)) / Math.hypot(to.x - x, to.y - y, to.z - z); // a wider lens must not make the place smaller again: a painter can stand kilometres away
+    most = (away * half(from.fov) * (1 - 0.7 * e)) / Math.hypot(to.x - x, to.y - y, to.z - z), // a wider lens must not make the place smaller again: a painter can stand kilometres away
+    wide = mix(from.fov, to.fov, ease(0.05, 0.8, e));
   return {
     x,
     y,
     z,
     yaw: from.yaw + turn * ease(0.25, 0.95, e),
     pitch: mix(from.pitch, Math.atan2(h - y, Math.hypot(p - x, s - z)), ease(0.35, 0.9, e)),
-    fov: Math.min(mix(from.fov, to.fov, ease(0.05, 0.8, e)), (Math.atan(most) * 360) / Math.PI),
+    fov: less(wide, (Math.atan(most) * 360) / Math.PI, 1.4 * wide * e * q), // no rounding at both ends: they stay exact
   };
 }
