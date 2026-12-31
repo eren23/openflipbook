@@ -171,15 +171,15 @@ function GeometryLayer({ page, worldState, geoMap, imgRef, geoOverlayOn, localiz
 /** The place that the reader is in. Null on a map. */
 function focusOf(page: Page) {
   return page?.sceneView && page.sceneView.level !== "map"
-      ? page.sceneView.focus_id ?? null
-      : null;
+    ? page.sceneView.focus_id ?? null
+    : null;
 }
 
 function MiniMapOfPage({ page, sessionId }: Pick<Props, "page" | "sessionId">) {
   return (
     <WorldMiniMap
       sessionId={sessionId}
-          focusId={focusOf(page)}
+      focusId={focusOf(page)}
       crop={
         page?.sceneView?.level === "map"
           ? page.sceneView.map_crop ?? null

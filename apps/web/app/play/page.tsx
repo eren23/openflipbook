@@ -13,9 +13,8 @@ import {
   type NormalizedClick,
 } from "@/lib/image-click";
 import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
-import { exploreUrl, playNodeUrl } from "@/lib/play-url";
+import { playNodeUrl } from "@/lib/play-url";
 import { createStudioEnabled } from "@/lib/create-studio-enabled";
-import { cityExplorerEnabled } from "@/lib/starters";
 import { coachPreDefault } from "@/lib/coach";
 import WorldMap from "@/components/world-map";
 import DebugHud from "@/components/debug-hud";
@@ -50,11 +49,8 @@ import { Quickbar } from "@/components/PlayPage/Quickbar";
 import { HelpOverlay } from "@/components/PlayPage/HelpOverlay";
 import { CodexPanel } from "@/components/PlayPage/CodexPanel";
 import { type ClickDetailResult } from "@/components/PlayPage/ClickDetailPopover";
-import Breadcrumb from "@/components/PlayPage/Breadcrumb";
-import SpatialPath from "@/components/PlayPage/SpatialPath";
-import { buildBreadcrumb } from "@/lib/breadcrumb";
 import StreetWalkPlayer, { STREET_WALK_ENABLED } from "@/components/PlayPage/StreetWalkPlayer";
-import { WalkablePlace, type BuiltPlace } from "@/components/PlayPage/WalkablePlace";
+import { type BuiltPlace } from "@/components/PlayPage/WalkablePlace";
 import { ContextMenu, type ContextMenuItem } from "@/components/PlayPage/ContextMenu";
 import { rasterToPngBlob } from "@/lib/image-export";
 import { regionToDisplayRect, type EditRegionBox } from "@/lib/edit-mask";
@@ -77,6 +73,7 @@ import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import CreatorNotebook from "@/components/creator-notebook";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { HistoryBar } from "@/components/PlayPage/HistoryBar";
 import { FigureBadges } from "@/components/PlayPage/FigureBadges";
 import { PictureLayers } from "@/components/PlayPage/PictureLayers";
 import { EditVerdicts } from "@/components/PlayPage/EditVerdicts";
@@ -842,13 +839,6 @@ export default function PlayPage() {
   // While the next page is made, the way back leads to the page that was tapped.
   const canGoBack = pending ? page !== null : history.trailIdx > 0;
   const canGoForward = history.trailIdx < history.trail.length - 1;
-  // Where-am-I trail (root … current) — clicking an ancestor jumps straight
-  // back to it (the leftmost crumb is the map you started from).
-  const breadcrumb = useMemo(
-    () => buildBreadcrumb(page?.nodeId ?? null, history.items),
-    [page?.nodeId, history.items],
-  );
-
   // Navigation is an event-side effect. Running this inside setHistory's
   // updater can update Next's Router while React is rendering PlayPage.
   const showHistoryPage = useCallback((target: Page, commitTrail: () => void) => {
@@ -1324,109 +1314,26 @@ export default function PlayPage() {
       </section>}
 
       {page?.imageDataUrl && history.items.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <Breadcrumb crumbs={breadcrumb} onJump={selectFromMap} />
-          {worldEnabled && (
-            <SpatialPath crumbs={breadcrumb} onNavigate={selectFromMap} />
-          )}
-          <div className="flex flex-wrap items-center gap-2 text-xs empty:hidden">
-          {worldEnabled && (page?.parentId == null || ascendPending) && (
-            <>
-              <button
-                type="button"
-                onClick={handleAscend}
-                disabled={!canAscend}
-                className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5 disabled:opacity-40"
-                title="Zoom out to the place that contains this one (OUTWARD)"
-              >
-                {ascendPending ? "⤡ zooming out…" : "⤡ zoom out / step back"}
-              </button>
-              {ascendError && (
-                <span className="text-red-700/80" title={ascendError}>
-                  couldn’t zoom out
-                </span>
-              )}
-            </>
-          )}
-          {page.nodeId && !page.lesson && !isFailedCheckPage(page) && (!page.sceneView || page.sceneView.level === "map") && (
-            <WalkablePlace key={page.nodeId} sessionId={page.sessionId ?? sessionId} nodeId={page.nodeId} onBuilt={setBuiltPlace} />
-          )}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 text-xs opacity-80">
-          <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
-            <button
-              type="button"
-              onClick={goBack}
-              disabled={!canGoBack}
-              className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5 disabled:opacity-30"
-              title="Go back (←)"
-            >
-              ← back
-            </button>
-            <button
-              type="button"
-              onClick={goForward}
-              disabled={!canGoForward}
-              className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5 disabled:opacity-30"
-              title="Go forward (→)"
-            >
-              forward →
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode((m) => (m === "map" ? "page" : "map"))}
-              className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5"
-              title="Toggle world map (M)"
-            >
-              {viewMode === "map" ? "📄 page" : "🗺 map"}
-            </button>
-            <a
-              href={`/atlas/${encodeURIComponent(sessionId)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5"
-              title="Open this session's atlas in a new tab"
-            >
-              ↗ atlas
-            </a>
-            {cityExplorerEnabled() && creatorOwned && page?.nodeId && !page.lesson && (
-              <a
-                href={exploreUrl(sessionId, page.nodeId)}
-                className="rounded-full border border-[var(--color-ink)]/40 px-3 py-1 hover:bg-[var(--color-ink)]/5"
-                title="Open this world in the city explorer"
-              >
-                Explore
-              </a>
-            )}
-          </div>
-          <span className="whitespace-nowrap opacity-60">
-            step {history.trailIdx + 1} of {history.trail.length}
-            {history.items.length > history.trail.length
-              ? ` · ${history.items.length} pages in all`
-              : ""}
-            {shared.viewers !== null && shared.viewers > 1 && (
-              <span title="people viewing this session right now">
-                {" "}
-                · 👁 {shared.viewers}
-              </span>
-            )}
-          </span>
-          {shared.incoming && (
-            <button
-              type="button"
-              onClick={() => {
-                const id = shared.incoming?.id;
-                shared.clearIncoming();
-                if (id) selectFromMap(id);
-              }}
-              className="max-w-full truncate rounded-full border border-emerald-600/40 bg-emerald-50 px-3 py-1 text-xs text-emerald-900 hover:bg-emerald-100"
-              title="A co-viewer added this page — click to open it"
-            >
-              ✦ new: {shared.incoming.title.slice(0, 32)} →
-            </button>
-          )}
-          </div>
-        </div>
+        <HistoryBar
+          page={page}
+          history={history}
+          selectFromMap={selectFromMap}
+          worldEnabled={worldEnabled}
+          ascendPending={ascendPending}
+          ascendError={ascendError}
+          canAscend={canAscend}
+          handleAscend={handleAscend}
+          sessionId={sessionId}
+          setBuiltPlace={setBuiltPlace}
+          goBack={goBack}
+          goForward={goForward}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          viewMode={viewMode}
+          setViewMode={setViewMode}
+          creatorOwned={creatorOwned}
+          shared={shared}
+        />
       )}
 
       {page?.imageDataUrl && !quiet && <WaterfallHUD />}
