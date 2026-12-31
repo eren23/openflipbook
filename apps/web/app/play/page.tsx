@@ -55,7 +55,6 @@ import { ContextMenu, type ContextMenuItem } from "@/components/PlayPage/Context
 import { rasterToPngBlob } from "@/lib/image-export";
 import { regionToDisplayRect, type EditRegionBox } from "@/lib/edit-mask";
 import { useContainRect } from "@/hooks/useContainRect";
-import { DragDropOverlay } from "@/components/PlayPage/DragDropOverlay";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useWorldState } from "@/hooks/useWorldState";
 import { useWorldMap } from "@/hooks/useWorldMap";
@@ -65,14 +64,14 @@ import { type GeoTapOverride } from "@/lib/geo-tap";
 import { wordAt, wordPage } from "@/lib/lesson-words";
 import { branchIds, isFailedCheckPage, withOutdated, withoutPages, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
-import { Aperture, X, RotateCcw, BookOpen, Library, Upload, Pencil } from "lucide-react";
+import { Aperture, BookOpen, Library, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { turnPage } from "@/lib/turn-page";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
-import CreatorNotebook from "@/components/creator-notebook";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { PageNotices } from "@/components/PlayPage/PageNotices";
 import { HistoryBar } from "@/components/PlayPage/HistoryBar";
 import { FigureBadges } from "@/components/PlayPage/FigureBadges";
 import { PictureLayers } from "@/components/PlayPage/PictureLayers";
@@ -1271,47 +1270,34 @@ export default function PlayPage() {
         )}
       </div>
 
-      {isDraggingFile && <DragDropOverlay />}
-      {resuming && <p role="status" className="py-3 text-sm">Opening saved world...</p>}
-      {resumeError && <div role="alert" className="flex items-center gap-3 py-3 text-sm text-red-700">{resumeError}<button className="rounded border px-3 py-2" onClick={() => setResumeAttempt(v => v + 1)}>Retry saved world</button></div>}
-      {!page && uploadRequested && <div className="flex justify-center border-y border-[var(--color-edge)] py-8"><button disabled={resuming || !!resumeError} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-4 py-3" onClick={() => fileInputRef.current?.click()}><Upload size={18} />Choose map image</button></div>}
-      {notebookOpen && <CreatorNotebook sessionId={sessionId} title={page?.title || "World notes"} onClose={() => setNotebookOpen(false)} />}
-
-      {spatialError && <div role="alert" className="flex items-center gap-3 border-b border-red-400 py-2 text-sm">
-        <span>{spatialError}</span>
-        <button type="button" title="Retry image" aria-label="Retry transition image" className="p-2" onClick={() => void spatialRetry()}><RotateCcw size={18} /></button>
-        <button type="button" title="Dismiss" aria-label="Dismiss transition error" className="p-2" onClick={spatialCancel}><X size={18} /></button>
-      </div>}
-
-      {(phase === "error" || error) && (
-        <div role="alert" className="sticky top-2 z-50 flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-900">
-          <span className="min-w-0 break-words">
-            {(error ?? "Generation failed.").slice(0, 220)}
-          </span>
-          {(phase === "error" || page?.unpainted) && lastGenerateRef.current && (
-            <button
-              type="button"
-              onClick={retryLast}
-              className="shrink-0 rounded-full border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-900 hover:bg-red-100"
-            >
-              ↻ Try again
-            </button>
-          )}
-          <button aria-label="Dismiss generation error" title="Dismiss" onClick={() => { setFailedCandidate(null); setError(null); setPhase("ready"); }} className="shrink-0 p-2"><X size={18} /></button>
-        </div>
-      )}
-      {failedCandidate && <section aria-label="Unpublished candidate" className="flex flex-wrap items-center gap-3 border-b border-[var(--color-edge)] py-3">
-        {/* eslint-disable-next-line @next/next/no-img-element -- rejected render, never installed on the canvas */}
-        <img src={failedCandidate} alt="Unpublished candidate" className="h-24 w-40 rounded object-contain" />
-        <span className="text-sm">Not added to your world</span>
-      </section>}
-      {ascendCandidate && <section aria-label="Unpublished wider view" className="flex flex-wrap items-center gap-3 border-b border-[var(--color-edge)] py-3">
-        {/* eslint-disable-next-line @next/next/no-img-element -- rejected candidate */}
-        <img src={ascendCandidate} alt="Unpublished wider view" className="h-24 w-40 rounded object-contain" />
-        <span className="min-w-0 flex-1 text-sm">{ascendError}</span>
-        <button onClick={handleAscend} disabled={ascendPending} className="rounded border px-3 py-2 text-sm">Retry</button>
-        <button aria-label="Dismiss wider view" title="Dismiss" onClick={dismissAscend} className="p-2"><X size={18} /></button>
-      </section>}
+      <PageNotices
+        isDraggingFile={isDraggingFile}
+        resuming={resuming}
+        resumeError={resumeError}
+        setResumeAttempt={setResumeAttempt}
+        page={page}
+        uploadRequested={uploadRequested}
+        fileInputRef={fileInputRef}
+        notebookOpen={notebookOpen}
+        sessionId={sessionId}
+        setNotebookOpen={setNotebookOpen}
+        spatialError={spatialError}
+        spatialRetry={spatialRetry}
+        spatialCancel={spatialCancel}
+        phase={phase}
+        error={error}
+        lastGenerateRef={lastGenerateRef}
+        retryLast={retryLast}
+        setFailedCandidate={setFailedCandidate}
+        setError={setError}
+        setPhase={setPhase}
+        failedCandidate={failedCandidate}
+        ascendCandidate={ascendCandidate}
+        ascendError={ascendError}
+        handleAscend={handleAscend}
+        ascendPending={ascendPending}
+        dismissAscend={dismissAscend}
+      />
 
       {page?.imageDataUrl && history.items.length > 0 && (
         <HistoryBar
