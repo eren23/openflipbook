@@ -21,8 +21,7 @@ from PIL import Image
 sys.modules.setdefault("modal", MagicMock())
 
 from generate import GenerateBody, _event_stream  # noqa: E402
-from providers import llm, mock, pencil, spend  # noqa: E402
-from providers.llm.client import DEFAULT_FIRST_PLAN_MODEL  # noqa: E402
+from providers import llm, mock, spend  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -275,7 +274,7 @@ def test_classifier_multiline_title_and_no_template() -> None:
 async def test_a_question_gets_words_and_a_place_gets_none() -> None:
     """The free stack has both kinds of pages, so the browser tests can read a book."""
     page = await llm.plan_page("How does a steam engine work?", web_search=False, render_mode="first_page")
-    assert page.lesson and page.lesson.labels == ["Part 1.1", "Part 1.2", "Part 1.3"]
+    assert page.lesson and page.lesson.labels == ["Part 1.1", "Part 1.2", "Part 1.3"] and page.lesson.scene
     trail = [{"title": page.page_title, "text": page.lesson.text, "labels": page.lesson.labels}]
     deeper = await llm.plan_page("Part 1.2", web_search=False, trail=trail, last_page="data:image/jpeg;base64,YQ==")
     assert "Part 1.2" in llm.lesson_reference(deeper) and not llm.lesson_reference(page)
@@ -283,17 +282,6 @@ async def test_a_question_gets_words_and_a_place_gets_none() -> None:
     assert deeper.lesson.text != page.lesson.text
     for wish in ("a quiet harbour at dawn", "an old stone tower"):
         assert (await llm.plan_page(wish, web_search=False, render_mode="first_page")).lesson is None
-
-
-async def test_the_first_page_is_drawn_by_the_second_hand() -> None:
-    told: list[Any] = []
-    plan = await llm.plan_page(
-        "How does a steam engine work?", web_search=False, render_mode="first_page", draws=True, on_words=told.append
-    )
-    assert plan.lesson is not None and pencil.drawn(plan.lesson.drawing)
-    assert all(label in plan.lesson.drawing for label in plan.lesson.labels)
-    assert told[0].lesson.text == plan.lesson.text and not told[0].lesson.drawing, "the words come first"
-    assert plan.author == DEFAULT_FIRST_PLAN_MODEL
 
 
 async def test_mock_error_lever_raises() -> None:

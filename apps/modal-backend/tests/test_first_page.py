@@ -71,11 +71,12 @@ async def test_the_planner_says_if_it_is_a_place(monkeypatch: pytest.MonkeyPatch
     )
     monkeypatch.setattr(llm_mod, "_complete_json", ask)
     plan = await llm_mod.plan_page("a small harbor", web_search=False, render_mode="first_page")
-    assert plan.place is True
+    assert plan.place is True and plan.lesson is None
     assert ask.await_args is not None
-    assert "place" in ask.await_args.kwargs["schema"]["required"]
     system = str(ask.await_args.kwargs["messages"][0])
+    assert "Add the key `place`" in system
     assert "book that explains things" in system and "from high above" in system
-    ask.return_value = {"page_title": "Boilers", "prompt": "a cutaway", "facts": []}
+    # Deeper in a book nobody asks for it, and such an answer does not count.
+    ask.return_value = {"place": True, "page_title": "Boilers", "prompt": "a cutaway", "facts": []}
     assert (await llm_mod.plan_page("boilers", web_search=False)).place is False
-    assert "place" not in ask.await_args.kwargs["schema"]["properties"]
+    assert "Add the key `place`" not in str(ask.await_args.kwargs["messages"][0])

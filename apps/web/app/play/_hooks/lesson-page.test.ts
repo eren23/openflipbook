@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { GenerateFinalEvent } from "@openflipbook/config";
+import type { GenerateFinalEvent, SpotBox } from "@openflipbook/config";
 import type { Page } from "@/lib/session-pages";
 import type { ClientGenerateBody } from "@/app/play/_lib/play-helpers";
 
@@ -34,7 +34,7 @@ vi.mock("@/app/play/_lib/play-helpers", async (original) => ({
   triggerExtraction: async () => { world.extract++; return null; },
 }));
 
-import { usePlayGenerate, type Made, type UsePlayGenerateOptions } from "./usePlayGenerate";
+import { usePlayGenerate, type Made, type PendingSheet, type UsePlayGenerateOptions } from "./usePlayGenerate";
 import { usePlans } from "./usePlans";
 
 const lesson = { text: "Hot steam pushes a metal disk.", labels: ["Cylinder"], style: "Ink" };
@@ -55,7 +55,7 @@ const soon = () => act(() => new Promise<void>((done) => { setTimeout(done, 20);
 
 /** One reader with one page on the screen. Everything that was shown is in `log`, in its order. */
 function reader(page: Page | null, plansAhead = false) {
-  const log: string[] = [], ref = { current: page };
+  const log: string[] = [], ref = { current: page }, near: PendingSheet["near"][] = [];
   let history = { items: page ? [page] : [], trail: page?.nodeId ? [page.nodeId] : [], trailIdx: 0 };
   const nothing = vi.fn();
   const next = <T,>(value: T | ((prev: T) => T), prev: T) => (typeof value === "function" ? (value as (prev: T) => T)(prev) : value);
@@ -68,16 +68,17 @@ function reader(page: Page | null, plansAhead = false) {
     setError: (error: string | null) => { if (error) log.push(`error: ${error}`); },
     setHistory: (value: never) => { history = next(value, history as never); log.push(`history: ${history.trail.join(" ")}`); },
     setPage: (value: Page | null | ((prev: Page | null) => Page | null)) => { ref.current = next(value, ref.current); log.push(`page: ${ref.current?.title} ${ref.current?.nodeId}`); },
-    setPending: (value: { title: string | null; lesson: object | null; strokes: object[] } | null) =>
-      log.push(value ? `sheet: ${value.title} ${value.lesson ? "with words" : "empty"}${value.strokes.length ? `, ${value.strokes.length} strokes` : ""}` : "sheet gone"),
+    setPending: (value: PendingSheet | null) => {
+      log.push(value ? `sheet: ${value.title} ${value.lesson ? "with words" : "empty"}` : "sheet gone");
+      if (value) near.push(value.near);
+    },
   } as unknown as UsePlayGenerateOptions;
   const { result } = renderHook(() => { const plans = usePlans(plansAhead); return { plans, ...usePlayGenerate({ ...options, plans }) }; });
   const stop = () => (options.abortRef.current as AbortController | null)?.abort();
   const ask = (body: ClientGenerateBody, made?: Made) => act(() => result.current.generate(body, made));
   /** Send the order and do not wait for its end. */
   const go = (body: ClientGenerateBody) => act(() => { void result.current.generate(body); });
-  const again = () => act(async () => { result.current.retryLast(); await new Promise((done) => setTimeout(done, 20)); });
-  return { log, ref, stop, history: () => history, ask, go, again, plans: () => result.current.plans };
+  return { log, ref, near, stop, history: () => history, ask, go, plans: () => result.current.plans };
 }
 
 beforeEach(() => {
@@ -105,7 +106,7 @@ it("turns to an empty sheet at once, then come the words, then the picture, and 
   expect(world.extract).toBe(0);
 });
 
-const plan = { page_title: "Inside the Piston", text: lesson.text, labels: lesson.labels, style: lesson.style, drawing: "line 1 1 9 9" };
+const plan = { page_title: "Inside the Piston", text: lesson.text, labels: lesson.labels, style: lesson.style, scene: "A piston, cut open." };
 
 it("shows the words of a page that is written already from the first moment", async () => {
   const r = reader(old);
@@ -148,14 +149,14 @@ it("opens the next page of the book for the next question too, as a tap does", a
 });
 
 it("is ready when its picture is there, and the next pages come after it", async () => {
-  const drawn = { ...final, lesson: { ...lesson, labels: ["Cylinder", "Rod", "Ring", "Seal"], drawing: plan.drawing } };
-  Object.assign(world, { open: true, frames: [...words, drawn] });
+  const described = { ...final, lesson: { ...lesson, labels: ["Cylinder", "Rod", "Ring", "Seal"], scene: plan.scene } };
+  Object.assign(world, { open: true, frames: [...words, described] });
   const r = reader(old, true);
   r.go(tap);
   await soon();
-  expect(world.sent[0]).toMatchObject({ prefetched_subject: "Piston", plan_next: 3 });
+  expect(world.sent[0]).toMatchObject({ prefetched_subject: "Piston", plan_next: 2 });
   expect(r.log).toContain("ready");
-  expect(["Cylinder", "Ring", "Seal"].map((word) => r.plans().isKnown("new", word))).toEqual([true, true, false]);
+  expect(["Cylinder", "Rod", "Ring"].map((word) => r.plans().isKnown("new", word))).toEqual([true, true, false]);
   expect(r.plans().of("new", "Cylinder")).toEqual({});
 
   // The reader goes on. The plans of the page before still arrive, and they stay with that page.
@@ -177,41 +178,18 @@ it("asks for no next pages when nobody wants them", async () => {
   expect(world.sent[0]).not.toHaveProperty("plan_next");
 });
 
-it("draws the plan of the page line by line, and the words stay as they are", async () => {
-  const line = { d: "M1 1L9 9", color: "#222222", width: 4 };
-  const drawing = "line 1 1 9 9";
-  world.frames = [
-    words[0]!, words[1]!,
-    { type: "status", stage: "drawing", strokes: [line] },
-    { type: "status", stage: "drawing", strokes: [line, { words: "Cylinder", x: 5, y: 5 }] },
-    { type: "status", stage: "generating_image", page_title: "Inside the Piston", lesson: { ...lesson, drawing } },
-    { ...final, lesson: { ...lesson, drawing } },
-  ];
-  const r = reader(old);
-  await r.ask(tap);
-  expect(r.log.filter((entry) => entry.startsWith("sheet"))).toEqual([
-    "sheet: Piston empty",
-    "sheet: Inside the Piston with words",
-    "sheet: Inside the Piston with words, 1 strokes",
-    "sheet: Inside the Piston with words, 3 strokes",
-    "sheet gone",
-  ]);
-  expect(r.ref.current?.lesson).toMatchObject({ drawing });
-});
-
-it("keeps the pencil drawing as the page when nobody could paint it, and says why", async () => {
-  world.frames = [...words, { ...final, image_model: "pencil", unpainted: "The image service is out of credit." }];
-  const r = reader(old);
-  await r.ask(tap);
-  expect(r.ref.current?.nodeId).toBe("new");
-  expect(r.log).toContain("error: This page is still a pencil drawing. The image service is out of credit.");
-  expect(r.ref.current?.unpainted).toBe(true);
-  // "Try again" sends the plan along, so nobody writes the page again. The painting takes the place of the drawing.
-  Object.assign(world, { frames: [...words, final], save: async () => ({ id: "painted", image_key: "k" }) });
-  await r.again();
-  expect(world.sent.at(-1)).toMatchObject({ mode: "tap", current_node_id: "old", plan: { page_title: "Inside the Piston", text: lesson.text } });
-  expect(r.history().trail).toEqual(["old", "painted"]);
-  expect(r.ref.current?.unpainted).toBeUndefined();
+it("comes closer to the thing that was tapped while its picture is painted", async () => {
+  const thing: SpotBox = [0.2, 0.4, 0.4, 0.8];
+  const word = reader({ ...old, lesson: { ...old.lesson!, spots: [{ label: "Piston", word: [0, 0, 0.1, 0.1], thing }] } });
+  await word.ask(tap);
+  expect(word.near).toEqual([{ image: "old.jpg", box: thing }, { image: "old.jpg", box: thing }]); // empty, then with its words
+  const ring = reader(old);
+  const { prefetched_subject: _word, ...finger } = tap;
+  await ring.ask({ ...finger, click: { x_pct: 0.5, y_pct: 0.75 } });
+  expect(ring.near[0]).toEqual({ image: "old.jpg", box: [0.375, 0.625, 0.625, 0.875] });
+  const unknown = reader(old); // nobody knows where the word is
+  await unknown.ask(tap);
+  expect(unknown.near[0]).toBeNull();
 });
 
 it("turns back to the old page when the picture fails", async () => {

@@ -7,13 +7,16 @@ that monkeypatch `providers.llm._client` / `_complete_json` still intercept.
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from providers import llm as _llm
 from providers.coordinate_scale import coerce_unit as _coerce_scaled_unit
+from providers.label_places import Spot, place
 
 from .client import _coerce_scale, _reasoning_extra, _system_message, _vlm_model
 
@@ -692,30 +695,46 @@ def _validate_candidates(items: Any, max_candidates: int) -> list[ClickCandidate
 
 
 # Gemini learned boxes in this form: [ymin, xmin, ymax, xmax], 0 to 1000.
-_BOX: dict[str, Any] = {"type": "array", "items": {"type": "integer"}}
+_NUMBERS: dict[str, Any] = {"type": ["array", "null"], "items": {"type": "integer"}}
 SPOTS_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "labels": {
+        "things": {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"label": {"type": "string"}, "word": _BOX, "thing": _BOX},
-                "required": ["label", "word", "thing"],
+                "properties": {"label": {"type": "string"}, "box": _NUMBERS, "point": _NUMBERS},
+                "required": ["label", "box", "point"],
             },
         }
     },
-    "required": ["labels"],
+    "required": ["things"],
 }
+_FIND_THINGS = (
+    "The picture is a painting for a page of a book that explains things. It has no words in it. "
+    "The book prints labels beside the painting, each with a thin line to its thing. For each "
+    "thing in the list, look for it in the painting and give:\n"
+    "box: the whole thing as it is painted, [ymin, xmin, ymax, xmax], each number from 0 to 1000.\n"
+    "point: the best place for the end of the line, [y, x] from 0 to 1000: on the thing itself, "
+    "where nobody can take it for another thing. For a hollow room, a point inside it. For a case, "
+    "a shell or a wall with other things inside, a point on its own cut edge or outer side, and not "
+    "on a thing inside it. For a tube or a wire, a point on its middle. For a thing that is there "
+    "more than once, on one of them that stands free.\n"
+    "Look closely: trust the painting and not the words that the painter got. If a thing is not in "
+    "the painting, or you cannot tell which one it is, give null for both.\n"
+    'Return only compact JSON: {"things":[{"label":"...","box":[0,0,0,0],"point":[0,0]}]}'
+)
 
 
 class LabelSpot(TypedDict):
-    """A label in the picture of a page: its printed word, and the thing that it names.
-    A box is [left, top, right, bottom], 0 to 1."""
+    """A thing in the painting of a page, and the place where the app writes its name. A box is
+    [left, top, right, bottom] and a point is [across, down]. All numbers go from 0 to 1."""
 
     label: str
-    word: list[float]
+    word: list[float]  # the box of the name
     thing: list[float]
+    point: list[float]  # where the thin line of the name ends
+    light: NotRequired[bool]  # the letters are light, because the paint is dark here
 
 
 def _spot_box(raw: Any) -> list[float] | None:
@@ -725,49 +744,63 @@ def _spot_box(raw: Any) -> list[float] | None:
     return [left, top, right, bottom] if left < right and top < bottom else None
 
 
-def _spot(raw: Any, wanted: dict[str, str]) -> LabelSpot | None:
+def _spot_point(raw: Any) -> list[float] | None:
+    if not isinstance(raw, list) or len(raw) != 2 or not all(isinstance(v, (int, float)) for v in raw):
+        return None
+    down, across = (min(1.0, max(0.0, v / 1000)) for v in raw)
+    return [across, down]
+
+
+def _spot(raw: Any, wanted: dict[str, str]) -> Spot | None:
     if not isinstance(raw, dict):
         return None
     label = wanted.get(str(raw.get("label", "")).strip().casefold())
-    word, thing = _spot_box(raw.get("word")), _spot_box(raw.get("thing"))
-    return {"label": label, "word": word, "thing": thing} if label and word and thing else None
+    thing, point = _spot_box(raw.get("box")), _spot_point(raw.get("point"))
+    return {"label": label, "thing": thing, "point": point} if label and thing and point else None
 
 
-async def find_labels(image_data_url: str, labels: list[str]) -> list[LabelSpot]:
-    """Where the words of a page are in its picture. One look finds all of them (about 6 s, $0.002).
-    A word that is not found is left out. Measured on six pages: all words and things were found, and
-    17 of 20 taps led to the right word, or rightly to none."""
+def _with_names(image_data_url: str, spots: list[Spot]) -> list[LabelSpot]:
+    """The spots with the places of their names."""
+    names = place(base64.b64decode(image_data_url.partition(",")[2]), spots)
+    found: list[LabelSpot] = []
+    for spot, (word, light) in zip(spots, names, strict=True):
+        found.append({**spot, "word": word, "light": True} if light else {**spot, "word": word})
+    return found
+
+
+async def find_labels(
+    image_data_url: str, labels: list[str], *, text: str = "", scene: str = ""
+) -> list[LabelSpot]:
+    """Where the things of a page are in its painting, and where the app writes their names. One
+    look finds all of them (6 to 10 s, $0.002). A thing that is not in the painting is left out,
+    so the picture never points at something else. `text` and `scene` are the words of the page
+    and the order for the painter."""
     from obs import span
     from providers.image import small_picture
 
-    system = (
-        "The picture is a page of an illustrated book. Printed labels name things in it, each with a line "
-        "to its thing. For each label in the list give two boxes. word: the printed label itself, all its "
-        "lines together. thing: the whole thing in the drawing that the label names, at the other end of "
-        "the line, without the label. A box is [ymin, xmin, ymax, xmax], each number from 0 to 1000. Leave "
-        "out a label that is not in the picture. Return only compact JSON: "
-        '{"labels":[{"label":"...","word":[0,0,0,0],"thing":[0,0,0,0]}]}'
-    )
+    ask = f"The text of the page: {text}\nWhat the painter was told: {scene}\nThings: {json.dumps(labels, ensure_ascii=False)}"
     async with span("vlm.find_labels", model=_vlm_model()) as ctx:
         parsed = await _llm._complete_json(
             model=_vlm_model(),
             messages=[
-                _system_message(system),
+                _system_message(_FIND_THINGS),
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": "Labels: " + json.dumps(labels, ensure_ascii=False)},
+                        {"type": "text", "text": ask},
                         {"type": "image_url", "image_url": {"url": small_picture(image_data_url, 1024)}},
                     ],
                 },
             ],
             schema=SPOTS_SCHEMA,
-            schema_name="labels",
+            schema_name="things",
             temperature=0.0,
-            max_tokens=2000,
+            max_tokens=3000,
             extra_body=_reasoning_extra("low") or None,
             span_ctx=ctx,
         )
     wanted = {label.casefold(): label for label in labels}
-    found = [_spot(raw, wanted) for raw in parsed.get("labels") or []]
-    return [spot for spot in found if spot]
+    found = {spot["label"]: spot for raw in parsed.get("things") or [] if (spot := _spot(raw, wanted))}
+    # In the order of the words, because a small window numbers them.
+    spots = [found[label] for label in wanted.values() if label in found]
+    return await asyncio.to_thread(_with_names, image_data_url, spots)

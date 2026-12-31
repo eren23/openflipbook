@@ -52,7 +52,7 @@ from .client import (
     _coerce_scale,
     _complete_json,
     _create_with_retry,
-    _first_plan_model,
+    _lesson_model,
     _llm_provider,
     _log_cache_usage,
     _maybe_response_format,
@@ -112,7 +112,6 @@ from .planner import (
     plan_wire,
     polish_edit_instruction,
     polish_fill_description,
-    quiet_order,
     rewrite_motion_prompt,
 )
 from .world import (

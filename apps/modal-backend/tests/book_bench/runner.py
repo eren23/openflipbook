@@ -1,9 +1,9 @@
 """Make the pages of the book bench with the real models, the way the app orders them.
 
     uv run python -m tests.book_bench.runner out/ --depth 3 --text-only
-    uv run python -m tests.book_bench.runner out/ --model openai/gpt-image-2.6/flare/text-to-image
+    uv run python -m tests.book_bench.runner out/ --model google/nano-banana-3
 
-It needs OPENROUTER_API_KEY, and FAL_KEY for pictures. One page costs less than one cent
+It needs OPENROUTER_API_KEY, and FAL_KEY for pictures. One page costs about two cents
 as text, and the price of one picture more. A page that exists is not ordered again.
 """
 from __future__ import annotations
@@ -65,7 +65,8 @@ async def make_book(out: Path, question: dict[str, str], depth: int, model: str 
         print(name, page["times"], page.get("page_title"), "|", (lesson or {}).get("text"), "|", (lesson or {}).get("labels"))
         if not lesson:
             return
-        trail.append({"title": page["page_title"], "text": lesson["text"], "labels": lesson["labels"]})
+        read = [page | {"scene": ""} for page in trail[-5:]]
+        trail = [*read, {"title": page["page_title"], **{key: lesson[key] for key in ("text", "labels", "scene")}}]
         word = next((x for x in lesson["labels"] if x.lower() not in seen), None)
         if word is None:
             return
@@ -76,7 +77,7 @@ async def make_book(out: Path, question: dict[str, str], depth: int, model: str 
             "condition_roles": ["page"],
         }
         body = shown | {
-            "query": page["ask"], "mode": "tap", "prefetched_subject": word, "trail": trail[-6:],
+            "query": page["ask"], "mode": "tap", "prefetched_subject": word, "trail": trail,
             "parent_title": page["page_title"], "parent_query": page["ask"], "session_style_anchor": lesson["style"],
         }
 

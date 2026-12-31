@@ -8,11 +8,13 @@ import type { Phase } from "@/app/play/_lib/play-helpers";
 import { AtWork } from "@/components/PlayPage/BookPage";
 import { MorphImagePair } from "@/components/PlayPage/MorphImagePair";
 import { MovingPicture } from "@/components/PlayPage/MovingPicture";
+import { PictureWords } from "@/components/PlayPage/PictureWords";
 import { RegionSelectOverlay } from "@/components/PlayPage/RegionSelectOverlay";
 import { StrokeOverlay } from "@/components/PlayPage/StrokeOverlay";
 import { SpatialTransitionLayer } from "@/components/SpatialTransitionLayer";
 import type { MorphFx } from "@/hooks/useImageMorph";
 import type { SpatialMotion } from "@/hooks/useSpatialNavigation";
+import { altText } from "@/lib/lesson-words";
 import type { Page } from "@/lib/session-pages";
 import { emit as hudEmit, nowMs } from "@/lib/trace";
 
@@ -54,7 +56,7 @@ function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDr
         <MorphImagePair
           imgRef={imgRef}
           imageDataUrl={imageDataUrl}
-          alt={`Generated illustration for ${page.query}`}
+          alt={altText(page.query, page.lesson)}
           morphFx={morphFx}
           onError={() => setImgFailed(true)}
           newImageClassName={
@@ -93,13 +95,12 @@ function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDr
   );
 }
 
-function LoopingPicture({ page, clipStatus, editMode, pending, making }: Pick<Props, "page" | "clipStatus" | "editMode" | "pending" | "making">) {
+/** What lies on the picture of a page that explains: its clip, and above it the names of the things. */
+function LessonPicture({ page }: Pick<Props, "page">) {
   return (
     <>
-      {making && !pending && <AtWork>{making}</AtWork>}
-      {page.nodeId && page.lesson?.loop && !pending && !editMode && clipStatus === "off" && (
-        <MovingPicture key={page.lesson.loop} nodeId={page.nodeId} />
-      )}
+      {page.nodeId && page.lesson?.loop && <MovingPicture key={page.lesson.loop} nodeId={page.nodeId} />}
+      <PictureWords spots={page.lesson?.spots} />
     </>
   );
 }
@@ -137,7 +138,8 @@ export function PictureLayers(props: Props) {
   return (
     <>
       <Picture {...props} />
-      <LoopingPicture {...props} />
+      {!props.pending && !props.editMode && props.clipStatus === "off" && <LessonPicture page={props.page} />}
+      {!props.pending && props.making && <AtWork>{props.making}</AtWork>}
       <Transition {...props} />
       <Stroke {...props} />
       <SelectedRegion {...props} />

@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import type { Lesson } from "@openflipbook/config";
 
 import { BookPage, EmptyPicture } from "./BookPage";
 
-const lesson = { text: "Fire turns water into steam.", labels: ["Boiler", "Piston"], style: "Ink" };
+const lesson: Lesson = { text: "Fire turns water into steam.", labels: ["Boiler", "Piston"], style: "Ink" };
 
 it("shows title, text and page number, and each word opens the next page", () => {
   const onWord = vi.fn();
@@ -66,21 +67,26 @@ it("leaves the picture alone when the page is a place", () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-it("draws the plan of the page while the picture is painted: lines, areas and the words of the labels", () => {
-  const { container, rerender } = render(<EmptyPicture strokes={[]} />);
-  expect(container.querySelector("svg")).toBeNull();
-  rerender(<EmptyPicture strokes={[
-    { d: "M0 0L9 0L9 9Z", color: "#222222", width: 4, fill: "#ffcc00" },
-    { d: "M0 0L9 9", color: "#cc3300", width: 6, dash: true, after: 90 },
-    { words: "Boiler <b>", x: 300, y: 200, after: 180 },
-  ]} />);
-  const [area, line] = container.querySelectorAll("path");
-  expect([area!.getAttribute("fill"), area!.getAttribute("stroke")]).toEqual(["#ffcc00", "#222222"]);
-  expect(line!.getAttribute("fill")).toBe("none");
-  expect(container.querySelector("text")!.textContent).toBe("Boiler <b>");
-  // Lines that come together are drawn one after the other.
-  expect([area!, line!, container.querySelector("text")!].map((el) => (el as SVGElement).style.animationDelay)).toEqual(["", "90ms", "180ms"]);
+it("comes closer to the tapped thing while the picture is painted", () => {
+  const { container, rerender } = render(<EmptyPicture near={null} />);
+  const last = () => container.querySelector("img");
+  expect(last()).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("The picture is being painted");
+  const move = (box: [number, number, number, number]) => {
+    rerender(<EmptyPicture near={{ image: "last.jpg", box }} />);
+    return last()!.style.getPropertyValue("--near");
+  };
+  expect(move([0.4, 0.3, 0.6, 0.7])).toBe("translate(-37.5%, -37.5%) scale(1.75)"); // the middle of the thing is the middle of the sheet
+  expect(last()!.getAttribute("src")).toBe("last.jpg");
+  expect(last()!.alt).toBe(""); // the words below say what comes
+  expect(move([0, 0.9, 0.1, 1])).toBe("translate(0%, -250%) scale(3.5)"); // a corner: the sheet stays full
+  expect(move([0, 0, 1, 1])).toBe("translate(-25%, -25%) scale(1.5)");
+});
+
+it("gives each name on the picture its number, for a small window", () => {
+  const spots: Lesson["spots"] = [{ label: "Piston", word: [0, 0, 0.2, 0.1], thing: [0.4, 0.4, 0.6, 0.6], point: [0.5, 0.5] }];
+  render(<BookPage title="Steam Engines" lesson={{ ...lesson, spots }} number={1} onWord={vi.fn()}><i /></BookPage>);
+  expect(screen.getAllByRole("button").map((word) => [word.querySelector("i")?.dataset.n, word.textContent])).toEqual([[undefined, "Boiler"], ["1", "Piston"]]);
 });
 
 it("goes on from the new page for a reader with a keyboard", () => {

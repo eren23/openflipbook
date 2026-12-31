@@ -1,3 +1,4 @@
+import type { Lesson } from "@openflipbook/config";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
@@ -35,6 +36,7 @@ export default async function EmbedPage({ params, searchParams }: EmbedPageProps
   const resolved = await resolveEmbedStart(rawSessionId, nodeParam);
   if (!resolved) notFound();
   const { sessionId, published, start } = resolved;
+  const { text, loop, spots }: Partial<Lesson> = start.lesson ?? {};
 
   const base = env.R2_PUBLIC_BASE_URL!.replace(/\/$/, "");
   return (
@@ -50,8 +52,9 @@ export default async function EmbedPage({ params, searchParams }: EmbedPageProps
         context: start.transition_context,
         click: start.click_in_parent,
         relation: start.relation,
-        text: start.lesson?.text,
-        moves: !!start.lesson?.loop,
+        text,
+        moves: !!loop,
+        spots,
       }}
       continueUrl={`/play?continue=${encodeURIComponent(sessionId)}`}
       initialReceipt={

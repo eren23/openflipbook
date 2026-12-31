@@ -38,11 +38,10 @@ const IMAGE_PRICE: Record<ImageTier, number> = {
 };
 // A typed text paints a new picture: a map or scene, or a page that explains.
 const FRESH_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.0675 }; // seedream v5 pro
-const PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.04 }; // gpt-image-2.6 flare, over the pencil plan
-/** The writer of a page and its pencil plan: gemini-3.8-flash, about 2000 tokens. */
-export const WRITER = 0.0075;
-/** A better model draws the plan of a first page: claude-sonnet-5.6, $0.02 more (18 real plans). */
-const FIRST_PLAN: Record<ImageTier, number> = { fast: 0, balanced: 0.02, pro: 0 };
+const FIRST_PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.03 }; // gpt-image-2.6 sunburst
+const NEXT_PAGE_PRICE: Record<ImageTier, number> = { ...IMAGE_PRICE, balanced: 0.035 }; // it also gets the last picture
+/** The words of a page and the description of its picture: claude-sonnet-5.6, about 1000 tokens. */
+export const WRITER = 0.018;
 // flux-pro/v1/fill $0.05/MP ≈ $0.10 per mask edit at 16:9.
 const INPAINT_PRICE = 0.1;
 // One Gemini Flash round-trip (judge / VLM / planner) — pennies that stack
@@ -65,7 +64,7 @@ const QUERY_VLM = 4; // plan + extract + detect + view
 /** A typed text is never looped. Its range goes from a page that explains to a planned place. */
 function freshCost(tier: ImageTier, plans: number): CostRange {
   const place = tier === "fast" ? 0 : PLANNED_PLACE_PRICE;
-  const low = PAGE_PRICE[tier] + WRITER + FIRST_PLAN[tier] + plans;
+  const low = FIRST_PAGE_PRICE[tier] + WRITER + VLM_CALL + plans;
   return { low, high: Math.max(low, Math.max(FRESH_PRICE[tier], place) + QUERY_VLM * VLM_CALL) };
 }
 
@@ -79,16 +78,16 @@ function judgedCost(bundle: CostBundle, price: number, first: number, retry: num
 /** Projected dollar range for one action under the bundle. */
 export function projectCost(bundle: CostBundle, action: CostAction): CostRange {
   const image = IMAGE_PRICE[bundle.tier];
-  const nextPage = PAGE_PRICE[bundle.tier] + WRITER;
-  const plansOf = (words: number) => (bundle.planAhead ? words * WRITER : 0);
+  const nextPage = NEXT_PAGE_PRICE[bundle.tier] + WRITER + VLM_CALL; // one look finds the places of the names
+  const plans = bundle.planAhead ? PLANS_AHEAD * WRITER : 0;
   switch (action) {
     case "page":
-      return point(nextPage + plansOf(PLANS_AHEAD));
+      return point(nextPage + plans);
     case "ahead":
-      // Pages ahead, and one look for the words in the picture. The page itself can be there already.
-      return { low: WORDS_AHEAD * nextPage + VLM_CALL, high: (WORDS_AHEAD + 1) * nextPage + plansOf(PLANS_AHEAD - WORDS_AHEAD) + VLM_CALL };
+      // The painter needs all pages that are written ahead. The page itself can be there already.
+      return { low: WORDS_AHEAD * nextPage, high: (WORDS_AHEAD + 1) * nextPage };
     case "query":
-      return freshCost(bundle.tier, plansOf(PLANS_AHEAD));
+      return freshCost(bundle.tier, plans);
     case "tap":
       return judgedCost(bundle, image, TAP_VLM_FIRST, TAP_VLM_RETRY, TAP_VLM_UNJUDGED);
     case "edit":

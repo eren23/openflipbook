@@ -139,13 +139,12 @@ def test_select_enter_retry_model_is_opt_in(
     )
 
 
-def test_the_painter_of_words_has_a_price_and_two_reserves() -> None:
-    slug = "openai/gpt-image-2.6/flare/text-to-image"
+def test_the_painter_of_a_book_has_a_price_and_a_reserve() -> None:
+    slug = "openai/gpt-image-2.6/sunburst/text-to-image"
     caps = next(r for r in model_router.registry() if r["slug"] == slug)
     assert caps["est_cost"] == spend.estimate_image(slug) == 0.03
     assert spend.estimate_image("openai/gpt-image-2") == 0.17
-    # Both reserves write words well. The base nano-banana does not.
-    assert model_router.fallback_chain(slug) == ("google/nano-banana-3", "fal-ai/nano-banana-2")
+    assert model_router.fallback_chain(slug) == ("google/nano-banana-3",)
 
 
 def test_nano_text_to_image_does_not_support_refs() -> None:

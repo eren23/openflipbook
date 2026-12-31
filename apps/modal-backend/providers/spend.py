@@ -35,14 +35,15 @@ _IMAGE_PRICES: tuple[tuple[str, float], ...] = (
     ("fal-ai/bria", 0.04),
     ("openrouter:sourceful/riverflow", 0.24),
     ("openai/gpt-image", 0.17),
-    # Billed by token, 1536 x 864, medium quality (2026-12-30).
+    # Billed by token, 1536 x 864, medium quality (2026-12-31). The edit form also looks at the last page.
     ("openai/gpt-image-2.6/flare", 0.03),
-    ("openai/gpt-image-2.6/flare/edit", 0.04),  # with the pencil plan and the last page
+    ("openai/gpt-image-2.6/flare/edit", 0.04),
+    ("openai/gpt-image-2.6/sunburst", 0.03),
+    ("openai/gpt-image-2.6/sunburst/edit", 0.035),
     # The edit model a walk paints its keyframes with -- research 34's one
     # camera-holding pick. Unpriced it fell to the 0.15 default, which is more
     # than four times what fal bills and trips a session cap four times early.
     ("fal-ai/qwen-image-edit", 0.035),
-    ("pencil", 0.0),  # our own drawing of a page that nobody painted
 )
 _DEFAULT_IMAGE_PRICE = 0.15  # unknown slug: assume the balanced default
 
@@ -67,8 +68,7 @@ _VIDEO_PRICES: tuple[tuple[str, float, bool], ...] = (
     ("fal-ai/ltx-video", 0.02, False),
     ("fal-ai/wan-i2v", 0.05, False),
 )
-PLAN_AHEAD = 0.0075  # the words and the pencil plan of one page
-FIRST_PLAN = 0.02  # a better model draws the plan of a first page
+LESSON_WORDS = 0.018  # the words of a page that explains, and the description of its picture
 VLM_STACK_FLAT = 0.02  # planner + judges + extraction, per generation
 
 VLM_CALL_FLAT = 0.005  # one standalone VLM/text-LLM call (extract/edit/plan/precompute)

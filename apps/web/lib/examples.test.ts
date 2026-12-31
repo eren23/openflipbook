@@ -14,8 +14,9 @@ it("has six finished pages with words and small files", () => {
     expect(page.lesson.text.length, page.id).toBeGreaterThan(80);
     expect(page.lesson.style.length, page.id).toBeGreaterThan(20);
     expect(page.lesson.labels.length, page.id).toBeGreaterThanOrEqual(3);
-    // The next page is drawn from this plan, so the plan has the words of the page.
-    for (const label of page.lesson.drawing ? page.lesson.labels : []) expect(page.lesson.drawing, page.id).toContain(label);
+    // The app writes the names on the picture, and the writer of the next page reads what it shows.
+    expect(page.lesson.scene!.length, page.id).toBeGreaterThan(200);
+    expect(page.lesson.spots!.filter((spot) => spot.point).map((spot) => spot.label), page.id).toEqual(page.lesson.labels);
     expect(statSync(file(examplePicture(page))).size, page.id).toBeLessThan(400_000);
     expect(statSync(file(exampleTile(page))).size, page.id).toBeLessThan(60_000);
   }

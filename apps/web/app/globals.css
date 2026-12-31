@@ -179,28 +179,68 @@ h3,
 .book-word:hover { border-bottom-style: solid; }
 .book-word[data-ready] { border-bottom: 2px solid currentcolor; }
 
-/* The pencil plan of a page. A new line runs from its start to its end, then its area gets its color. */
-.pencil-plan path {
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 1;
-  animation: pencil-line 700ms ease-out both;
+/* The names on a painting (components/PlayPage/PictureWords.tsx). The backend keeps room for letters of this
+ * size: LETTER in providers/label_places.py. The paint is always the same, so the colors have no dark theme. */
+.picture-words {
+  --ink: #2b2116;
+  --paper: #fffaee;
+  position: absolute;
+  inset: 0;
+  container-type: inline-size;
+  pointer-events: none;
 }
-.pencil-plan path[data-dash] { stroke-dasharray: 14 12; animation-name: pencil-ink; }
-.pencil-plan text {
-  font: 700 42px var(--font-display);
-  text-anchor: middle;
-  dominant-baseline: central;
-  fill: #222;
-  stroke: #fffdf8;
-  stroke-width: 10px;
-  stroke-linejoin: round;
-  paint-order: stroke;
-  animation: pencil-ink 500ms ease-out both;
+.picture-words > * { animation: ink-in 600ms ease-out both; }
+.picture-words svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.picture-words line { stroke: var(--ink); stroke-width: 2.2; }
+.picture-words .halo { stroke: var(--paper); stroke-width: 7; stroke-linecap: round; opacity: 0.75; }
+.picture-words circle { fill: var(--ink); stroke: var(--paper); stroke-width: 3; }
+.picture-words b {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font: italic 600 2.1cqw/1.15 var(--font-body);
+  color: var(--ink);
+  background: radial-gradient(closest-side, rgb(255 250 238 / 0.95) 55%, transparent);
+  text-shadow: 0 0 0.35em var(--paper), 0 0 0.2em var(--paper);
 }
-@keyframes pencil-line { from { stroke-dashoffset: 1; fill-opacity: 0; } 60% { fill-opacity: 0; } to { stroke-dashoffset: 0; fill-opacity: 1; } }
-@keyframes pencil-ink { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .pencil-plan * { animation: none !important; } }
+.picture-words [data-light] { --ink: #fff8e8; --paper: rgb(0 0 0 / 0.4); }
+.picture-words b[data-light] { background: none; text-shadow: 0 0 0.3em rgb(0 0 0 / 0.6), 0 0 0.7em rgb(0 0 0 / 0.6); }
+@keyframes ink-in { from { opacity: 0; } }
+
+/* In a small window these letters are too small. There each thing has a number, and the words below have it too. */
+.picture-number,
+.word-key { display: none; }
+@media (max-width: 40rem), (orientation: landscape) and (max-height: 30rem) {
+  .picture-words :is(b, svg) { display: none; }
+  .picture-number {
+    display: inline-grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-inline-end: 0.375rem;
+    border: 1.5px solid #fffaee;
+    border-radius: 50%;
+    background: #2b2116;
+    color: #fffaee;
+    font: 600 0.8125rem/1 var(--font-body);
+  }
+  .picture-number::before { content: attr(data-n); }
+  .picture-words .picture-number { position: absolute; margin: 0; translate: -50% -50%; }
+  .word-key { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 1.25rem; margin-top: 0.75rem; }
+}
+
+/* While the next picture is painted, the reader comes closer to the thing that was tapped. */
+.come-closer { transform-origin: 0 0; animation: come-closer 16s cubic-bezier(0.1, 0.7, 0.3, 1) both; }
+@keyframes come-closer {
+  from { transform: none; filter: none; }
+  to { transform: var(--near); filter: blur(6px) saturate(0.85); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .picture-words > * { animation: none; }
+  .come-closer { animation: none; transform: var(--near); filter: blur(6px) saturate(0.85); }
+}
 
 /* When the title gets a second line, the picture goes down. The browser would keep the picture in its
  * place and push the title out at the top. */
