@@ -2,6 +2,9 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 const run = promisify(execFile);
@@ -93,18 +96,22 @@ async function inTemp<T>(files: Record<string, Buffer>, work: (path: (name: stri
     return await work(path);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
-// The pictures of a walk, one JPEG after the other, become the guide of a film.
+// The pictures of a walk, one JPEG after the other, become the guide of a film, and some of them (stills) also stay pictures.
+// A large place has 100 MB of them. So they run into ffmpeg as they come, and this server never holds them.
 // The film is paid by its length, so each picture must be there.
-export async function joinPictures(jpegs: Buffer, want: { pictures: number; width: number; height: number }) {
-  return inTemp({ "walk.mjpeg": jpegs }, async path => {
-    // A JPEG uses the full range of numbers for its colors, and a film does not.
-    await run("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-f", "mjpeg", "-framerate", String(LEG_FPS), "-i", path("walk.mjpeg"),
-      "-map", "0:v:0", "-vf", "scale=out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "18", "-movflags", "+faststart", "-f", "mp4", path("walk.mp4")], limits);
+export async function joinPictures(jpegs: ReadableStream<Uint8Array>, want: { pictures: number; width: number; height: number; stills: readonly number[] }) {
+  return inTemp({}, async path => {
+    const chosen = want.stills.map(n => `eq(n,${n})`).join("+");
+    // A JPEG uses the full range of numbers for its colors, and a film does not. The usual preset with all threads needs 800 MB, this one 300 MB.
+    const work = run("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-threads", "2", "-f", "mjpeg", "-framerate", String(LEG_FPS), "-i", "pipe:0",
+      "-map", "0:v:0", "-vf", "scale=out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "18", "-movflags", "+faststart", "-f", "mp4", path("walk.mp4"),
+      "-map", "0:v:0", "-vf", `select='${chosen}'`, "-fps_mode", "vfr", "-q:v", "2", path("still-%d.jpg")], { ...limits, timeout: 170_000 });
+    await Promise.all([work, pipeline(Readable.fromWeb(jpegs as NodeStream<Uint8Array>), work.child.stdin!)]);
     const { stdout } = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets", "-of", "json", path("walk.mp4")], limits);
     const got = JSON.parse(stdout).streams[0] as { width: number; height: number; nb_read_packets: string };
     if (got.width !== want.width || got.height !== want.height || Number(got.nb_read_packets) !== want.pictures)
       throw new Error(`The walk has ${got.nb_read_packets} pictures of ${got.width} x ${got.height} points`);
-    return readFile(path("walk.mp4"));
+    return { guide: await readFile(path("walk.mp4")), stills: await Promise.all(want.stills.map((_, i) => readFile(path(`still-${i + 1}.jpg`)))) };
   });
 }
 const frames = (raw: Buffer) => Array.from({ length: Math.floor(raw.length / 2304) }, (_, i) => new Uint8Array(raw.subarray(i * 2304, (i + 1) * 2304)));

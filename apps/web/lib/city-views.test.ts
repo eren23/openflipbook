@@ -47,10 +47,10 @@ vi.mock("./r2", () => ({
   uploadJpeg: async (key: string, bytes: Buffer) => { memory.uploads.push(key); memory.files.set(key, bytes); return { key, url: key }; },
 }));
 vi.mock("./motion-video", () => ({
-  joinPictures: async (jpegs: Buffer, want: object) => {
-    memory.joined.push(`${jpegs} ${Object.values(want)}`);
+  joinPictures: async (jpegs: ReadableStream, want: object) => {
+    memory.joined.push(`${await new Response(jpegs).text()} ${JSON.stringify(want)}`);
     if (!memory.whole) throw new Error("The walk has 153 pictures of 1920 x 1080 points");
-    return Buffer.from("guide");
+    return { guide: Buffer.from("guide"), stills: ["1", "2", "3"].map(n => Buffer.from(n)) };
   },
 }));
 
@@ -398,13 +398,9 @@ it("needs a finished place", async () => {
 
 const films = "http://localhost/api/sessions/world/city/films?node=node1";
 const walk = { from: "Old Well", to: "Harbor Gate", hour: "noon, rain", seen: [["Harbor Gate", "Castle Hill"], [], ["Harbor Gate"]] };
-const jpeg = (words: string) => new Blob([words], { type: "image/jpeg" });
-const pictures = (extra: Document = {}) => ({ about: JSON.stringify(walk), film: jpeg("all pictures"), first: jpeg("1"), middle: jpeg("2"), last: jpeg("3"), ...extra });
-const shootRequest = (fields: Document, headers: Record<string, string> = {}) => {
-  const form = new FormData();
-  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.set(name, value);
-  return new Request(films, { method: "POST", body: form, headers: { "content-length": "9000", ...headers } });
-};
+const pictures = (extra: Document = {}) => ({ about: JSON.stringify(walk), film: "all pictures", ...extra });
+const shootRequest = ({ film, ...told }: Document, headers: Record<string, string> = {}) =>
+  new Request(`${films}&${new URLSearchParams(told)}`, { method: "POST", ...(film && { body: film }), headers: { ...(film && { "Content-Type": "video/x-motion-jpeg", "content-length": "9000" }), ...headers } });
 const shoot = async (fields: Document = pictures(), id = "film-1", max_usd = "1.70") => answer(await SHOOT(shootRequest({ id, max_usd, ...fields }), params));
 const watch = async () => answer(await FILMS(new Request(films), params));
 const onlyId = {}; // a film that goes on. The builder has its pictures
@@ -419,7 +415,7 @@ it("orders a film with all that the walk knows, and a later read finds it", asyn
   builder.answer = working();
   const { status, body } = await shoot();
   expect([status, body]).toEqual([200, { films: [{ id: "film-1", state: "painting", message: "", again: false, node_id: null }] }]);
-  expect(memory.joined).toEqual(["all pictures 154,1920,1080"]);
+  expect(memory.joined).toEqual([`all pictures ${JSON.stringify({ pictures: 154, width: 1920, height: 1080, stills: [0, 77, 153] })}`]);
   const data = (type: string, words: string) => `data:${type};base64,${Buffer.from(words).toString("base64")}`;
   expect(orders()).toEqual([{ method: "PUT", path: `/city/builds/${CITY}/films/film-1`, body: {
     max_usd: "1.70", guide: data("video/mp4", "guide"), first: data("image/jpeg", "1"), middle: data("image/jpeg", "2"), last: data("image/jpeg", "3"),
@@ -470,7 +466,7 @@ it("pictures that did not arrive whole cost nothing", async () => {
   const bad = await shoot();
   expect([bad.status, bad.body.error]).toEqual([400, "The pictures of this walk did not arrive whole. Make the film again."]);
   memory.whole = true;
-  for (const extra of [{ film: undefined }, { last: "no picture" }, { about: "no words" }, { about: JSON.stringify({ ...walk, seen: [[]] }) }])
+  for (const extra of [{ film: undefined }, { about: "no words" }, { about: JSON.stringify({ ...walk, seen: [[]] }) }])
     expect((await shoot(pictures(extra))).status).toBe(400);
   for (const id of ["view-1", "film-A", `film-${"a".repeat(36)}`, ""]) expect((await shoot(pictures(), id)).status).toBe(400);
   expect([orders().length, spent(), takes()]).toEqual([0, 0, undefined]);
@@ -516,13 +512,10 @@ it("never orders a film without the right price, or from a builder that makes no
 });
 
 it("takes pictures only from the owner, from this site, and not too many", async () => {
-  const send = async (headers: Record<string, string>, body?: string) =>
-    (await SHOOT(body === undefined ? shootRequest({ id: "film-1", max_usd: "1.70", ...pictures() }, headers) : new Request(films, { method: "POST", headers, body }), params)).status;
+  const send = async (headers: Record<string, string>) => (await SHOOT(shootRequest({ id: "film-1", max_usd: "1.70", ...pictures() }, headers), params)).status;
   expect(await send({ origin: "https://other.example" })).toBe(403);
-  expect(await send({ "content-length": "120000001" })).toBe(413);
-  expect(await send({ "content-length": "" })).toBe(413);
-  expect(await send({ "Content-Type": "application/json", "content-length": "2" }, "{}")).toBe(415);
-  expect(await send({ "Content-Type": "multipart/form-data", "content-length": "2" }, "{}")).toBe(400);
+  expect(await send({ "content-length": "300000001" })).toBe(413);
+  expect(await send({ "Content-Type": "application/json" })).toBe(415);
   memory.cookie = "stranger";
   expect((await shoot()).status).toBe(403);
   store("creator_worlds").set("world", { _id: "world", visibility: "private" });

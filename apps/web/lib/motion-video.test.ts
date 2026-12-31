@@ -51,13 +51,22 @@ describe("motion video", { timeout: 20_000 }, () => {
   it.skipIf(!available)("joins the pictures of a walk, and only when each one is there in the right size", async () => {
     const path = join(directory, "walk.mjpeg");
     await run("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24", "-frames:v", "7", "-c:v", "mjpeg", "-f", "mjpeg", path]);
-    const pictures = await readFile(path), film = join(directory, "walk.mp4");
-    await writeFile(film, await joinPictures(pictures, { pictures: 7, width: 128, height: 96 }));
+    const bytes = await readFile(path), film = join(directory, "walk.mp4"), size = { width: 128, height: 96, stills: [0, 3, 6] };
+    const pictures = (of = bytes) => new Blob([new Uint8Array(of)]).stream();
+    const { guide, stills } = await joinPictures(pictures(), { ...size, pictures: 7 });
+    await writeFile(film, guide);
     const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,pix_fmt,r_frame_rate,nb_frames", "-of", "csv=p=0", film]);
     expect(stdout.trim()).toBe("h264,yuv420p,24/1,7");
-    await expect(joinPictures(pictures, { pictures: 8, width: 128, height: 96 })).rejects.toThrow("7 pictures of 128 x 96");
-    await expect(joinPictures(pictures, { pictures: 7, width: 192, height: 96 })).rejects.toThrow("7 pictures of 128 x 96");
-    await expect(joinPictures(Buffer.from("no pictures"), { pictures: 7, width: 128, height: 96 })).rejects.toThrow();
+    // The first, the middle and the last picture also come back as pictures.
+    const one = async (n: number) => (await run("ffmpeg", ["-nostdin", "-v", "error", "-i", path, "-vf", `select='eq(n,${n})',scale=64:36,format=gray`, "-frames:v", "1", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+    for (const [i, n] of size.stills.entries()) {
+      const want = await one(n), got = await grayFrame(stills[i]!);
+      expect(want.reduce((sum, v, j) => sum + Math.abs(v - got[j]!), 0) / want.length).toBeLessThan(2);
+    }
+    expect(stills).toHaveLength(3);
+    await expect(joinPictures(pictures(), { ...size, pictures: 8 })).rejects.toThrow("7 pictures of 128 x 96");
+    await expect(joinPictures(pictures(), { ...size, pictures: 7, width: 192 })).rejects.toThrow("7 pictures of 128 x 96");
+    await expect(joinPictures(pictures(Buffer.from("no pictures")), { ...size, pictures: 7 })).rejects.toThrow();
   });
   it("ends motion at the last sustained run and ignores blips and encoder spikes after it", () => {
     // Shape of a real H3 leg: an ease-out, then isolated blips and a periodic spike.

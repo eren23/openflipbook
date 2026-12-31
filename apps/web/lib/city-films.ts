@@ -14,7 +14,7 @@ const FILMS: Kind = {
   damaged: "The film did not arrive whole. Press Go on to fetch it again.",
 };
 const ID = /^film-[a-z0-9-]{1,35}$/;
-const STILLS = ["first", "middle", "last"];
+const WALK = { pictures: PICTURES, width: 1920, height: 1080, stills: [0, PICTURES >> 1, PICTURES - 1] };
 const NAME = 160; // letters
 
 export const filmPrice = () => priceOf(FILMS);
@@ -28,23 +28,23 @@ const list = async (place: CityDoc) => ({ films: filmsOf((await findBuild(place.
 function aboutOf(value: unknown, place: string) {
   const { from, to, hour, seen } = record(JSON.parse(String(value)));
   const names = (seen as unknown[][]).map(list => list.slice(0, 20).map(name => text(name, NAME)));
-  if (names.length !== STILLS.length) throw new Error("A walk tells the landmarks of three pictures");
+  if (names.length !== WALK.stills.length) throw new Error("A walk tells the landmarks of three pictures");
   return { place: place.slice(0, NAME), start: text(from, NAME), goal: text(to, NAME), hour: text(hour, NAME), seen: names };
 }
 
 /** The title of its page in Play. A point in the streets has no name. */
 const titleOf = (start: string, goal: string) => ["A walk", start && `from ${start}`, goal && `to ${goal}`].filter(Boolean).join(" ");
 
-const bytesOf = async (file: FormDataEntryValue | null) => Buffer.from(await (file as Blob).arrayBuffer());
 const address = (type: string, bytes: Buffer) => `data:${type};base64,${bytes.toString("base64")}`;
 
 /** The pictures of a walk, ready for the builder. This is before any money is reserved, so a mistake costs nothing. */
-async function walkOf(form: FormData, place: string) {
+async function walkOf(told: URLSearchParams, pictures: ReadableStream<Uint8Array> | null, place: string) {
   try {
-    const about = aboutOf(form.get("about"), place);
-    const stills = await Promise.all(STILLS.map(async name => [name, address("image/jpeg", await bytesOf(form.get(name)))]));
-    const guide = await joinPictures(await bytesOf(form.get("film")), { pictures: PICTURES, width: 1920, height: 1080 });
-    return { title: titleOf(about.start, about.goal), body: { about, guide: address("video/mp4", guide), ...Object.fromEntries(stills) } };
+    const about = aboutOf(told.get("about"), place);
+    if (!pictures) throw new Error("A new film needs the pictures of its walk");
+    const { guide, stills } = await joinPictures(pictures, WALK);
+    const [first, middle, last] = stills.map(still => address("image/jpeg", still));
+    return { title: titleOf(about.start, about.goal), body: { about, guide: address("video/mp4", guide), first, middle, last } };
   } catch (error) {
     console.error("[city-films] a walk was not accepted", error);
     throw new CreatorError("The pictures of this walk did not arrive whole. Make the film again.", 400);
@@ -57,14 +57,14 @@ export async function readFilms(sessionId: string, nodeId: unknown) {
   return list(place);
 }
 
-/** Orders one film. The price in the form is the yes of the person. A film that goes on needs only its id: the builder has its pictures, and its title stays. */
-export async function startFilm(sessionId: string, nodeId: unknown, form: FormData) {
-  const id = text(form.get("id"));
+/** Orders one film. The price in the address is the yes of the person. A film that goes on needs only its id: the builder has its pictures, and its title stays. */
+export async function startFilm(sessionId: string, told: URLSearchParams, pictures: ReadableStream<Uint8Array> | null) {
+  const id = text(told.get("id"));
   if (!ID.test(id)) throw new CreatorError("This film has no right id.", 400);
-  const place = await placeOf(sessionId, nodeId), max_usd = await agreed(FILMS, form.get("max_usd"));
+  const place = await placeOf(sessionId, told.get("node")), max_usd = await agreed(FILMS, told.get("max_usd"));
   const old = place.films?.find(film => film.id === id);
   if (old && !old.again) return list(place);
-  const { title, body } = old ? { title: "", body: {} } : await walkOf(form, place.name);
+  const { title, body } = old ? { title: "", body: {} } : await walkOf(told, pictures, place.name);
   await order(FILMS, place, { id, title }, max_usd, body);
   return list(place);
 }

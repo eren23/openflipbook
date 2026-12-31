@@ -103,7 +103,9 @@ let told: { what: string; id?: string; plate?: object }[];
 /** What the route answers: a list of views or films, an error text, or nothing at all. */
 let answer: CityPaint[] | CityFilm[] | string | null;
 const asked: { method: string; url: string; body?: Record<string, unknown> }[] = [];
-const read = (body: unknown) => body instanceof FormData ? Object.fromEntries(body) : JSON.parse(String(body));
+const read = (body: unknown) => body instanceof Blob ? { film: body } : JSON.parse(String(body));
+/** What the address of an order says beside the place. */
+const wordsIn = (url: string) => Object.fromEntries(new URL(url.replace(FILMS, "http://x/?")).searchParams);
 
 const tick = (ms = 100) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const frame = () => screen.getByTitle("Crescent Bay") as HTMLIFrameElement;
@@ -117,7 +119,7 @@ async function walk(views?: CityPaint[], films?: CityFilm[]) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     asked.push({ method: init.method ?? "GET", url, ...(init.body ? { body: read(init.body) } : {}) });
     if (answer === null) throw new TypeError("fetch failed");
-    return new Response(JSON.stringify(typeof answer === "string" ? { error: answer } : { [url === FILMS ? "films" : "views"]: answer }), { status: typeof answer === "string" ? 409 : 200 });
+    return new Response(JSON.stringify(typeof answer === "string" ? { error: answer } : { [url.startsWith(FILMS) ? "films" : "views"]: answer }), { status: typeof answer === "string" ? 409 : 200 });
   }));
   await open();
   // The frame loads no page here. This is the window of the 3D page.
@@ -284,9 +286,8 @@ it("says when the paint could not be taken off", async () => {
 const film = (extra: Partial<CityFilm> = {}): CityFilm => ({ id: "film-1", state: "painted", message: "", again: false, node_id: "page-1", ...extra });
 const FILM = "Make it a film · about $1.40", SHOW = "Show the film", DRAW = "Draw a line to make a film", MAKING = "Making the film. This takes a few minutes. You can go on walking.";
 const way = { type: "city", what: "way", from: "Old Gate", to: "Mill", metres: 62 };
-const shot = (text: string) => new Blob([text], { type: "image/jpeg" });
 const about = { from: "Old Gate", to: "Mill", hour: "evening", seen: [["Old Gate"], [], ["Mill"]] };
-const shots = { about, film: shot("all pictures"), first: shot("1"), middle: shot("2"), last: shot("3") };
+const shots = { about, film: new Blob(["all pictures"]) };
 const filmLine = () => [...document.querySelectorAll("[aria-live=polite]")].at(-1)!.textContent;
 const player = () => screen.queryByRole("dialog", { name: "The film of the walk" });
 const video = () => player()?.querySelector("video")?.getAttribute("src");
@@ -333,10 +334,9 @@ it("films the way, sends the pictures with the shown price, and shows the film o
   expect(filmLine()).toBe("Filming the walk… 40%");
   answer = [film({ id: id!, state: "painting", node_id: null })];
   await say({ type: "city", what: "filmed", id, ...shots });
-  const { film: pictures, first, middle, last, ...rest } = asked[0]!.body as Record<string, Blob>;
-  expect(asked[0]).toMatchObject({ method: "POST", url: FILMS });
-  expect({ ...rest, about: JSON.parse(String(rest.about)) }).toEqual({ id, max_usd: "1.70", about });
-  expect(await Promise.all([pictures, first, middle, last].map(b => b!.text()))).toEqual(["all pictures", "1", "2", "3"]);
+  const { about: words, ...rest } = wordsIn(asked[0]!.url);
+  expect([asked[0]!.method, rest, JSON.parse(words!)]).toEqual(["POST", { id, max_usd: "1.70" }, about]);
+  expect(await (asked[0]!.body!.film as Blob).text()).toBe("all pictures");
   expect(filmLine()).toBe(MAKING);
   expect(screen.queryByRole("button", { name: FILM })).toBeNull();
   expect(screen.getByRole<HTMLButtonElement>("button", { name: BUTTON }).disabled).toBe(false);
@@ -378,7 +378,7 @@ it("goes on with a film that needs more time, without new pictures", async () =>
   expect(filmLine()).toBe("The film needs more time.");
   answer = [film()];
   await press("Go on with the film");
-  expect([told, asked]).toEqual([[], [{ method: "POST", url: FILMS, body: { id: "film-1", max_usd: "1.70" } }]]);
+  expect([told, asked]).toEqual([[], [{ method: "POST", url: `${FILMS}&id=film-1&max_usd=1.70` }]]);
   expect(video()).toBe("/api/nodes/page-1/loop");
 });
 

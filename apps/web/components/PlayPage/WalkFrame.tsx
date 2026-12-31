@@ -7,7 +7,7 @@ import { newTraceId } from "@/lib/trace";
 
 type Frame = RefObject<HTMLIFrameElement | null>;
 /** The pictures of a walk, as the 3D page took them. */
-interface Shots { about: object; film: Blob; first: Blob; middle: Blob; last: Blob }
+interface Shots { about: object; film: Blob }
 interface EngineMessage extends Partial<Shots> { type?: string; what?: string; why?: string; name?: string; id?: string; view?: object; metres?: number; done?: number }
 
 interface Price { expected_usd: string; max_usd: string }
@@ -70,9 +70,9 @@ function useOrders<T extends CityPaint | CityFilm>(frame: Frame, url: string, fi
     // The 3D page draws in this same thread. The browser must first show that it looks.
     requestAnimationFrame(() => setTimeout(() => tell(frame, { what, id })));
   };
-  const send = async (id: string, order: RequestInit) => {
+  const send = async (id: string, order: RequestInit, more = "") => {
     setWork({ id, step: "sending" });
-    const got = await ask<T>(url, { method: "POST", ...order });
+    const got = await ask<T>(url + more, { method: "POST", ...order });
     if (got?.error) return end(got.error);
     // Without an answer nobody knows if the order arrived. The next read finds out.
     if (got?.list) setOrders(got.list);
@@ -152,14 +152,8 @@ function useFilm(frame: Frame, { url, price, films: first }: FilmOffer) {
   const press = () => { setPart(0); look("film", newId("film")); };
   /** Without pictures it goes on with an order that has them already. */
   const order = (id: string, shots?: Shots) => {
-    const body = new FormData();
-    body.set("id", id);
-    body.set("max_usd", price!.max_usd);
-    if (shots) {
-      body.set("about", JSON.stringify(shots.about));
-      for (const name of ["film", "first", "middle", "last"] as const) body.set(name, shots[name]);
-    }
-    void send(id, { body });
+    const told = new URLSearchParams({ id, max_usd: price!.max_usd, ...(shots && { about: JSON.stringify(shots.about) }) });
+    void send(id, shots ? { headers: { "Content-Type": "video/x-motion-jpeg" }, body: shots.film } : {}, `&${told}`);
   };
   useEngine(frame, message => {
     const { what, id } = message;
