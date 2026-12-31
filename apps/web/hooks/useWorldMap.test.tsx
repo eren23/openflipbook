@@ -67,15 +67,15 @@ describe("useWorldMap", () => {
   });
 
   it("serves the empty-map fallback (not null) while the route says no", async () => {
-    stubFetch({}, false);
+    const fn = stubFetch({}, false);
     const { result } = renderHook(() => useWorldMap("s1"));
-    await tick();
+    expect(fn).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.snapshot).toMatchObject({
       session_id: "s1",
       entities: [],
       bounds: { x: 0, y: 0, w: 0, h: 0 },
     });
-    expect(result.current.loading).toBe(false);
   });
 
   it("a network error keeps the prior snapshot (best-effort refetch)", async () => {
