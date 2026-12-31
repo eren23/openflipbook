@@ -353,6 +353,18 @@ it("films the way, sends the pictures with the shown price, and shows the film o
   expect([asked.length, told.length]).toEqual([2, 1]);
 });
 
+it("asks for an open page until the app has the pictures", async () => {
+  await stroll(); await ready();
+  let arrive = () => {};
+  const send = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementationOnce(async (...order) => { await new Promise<void>(done => { arrive = done; }); return send(...order); });
+  answer = [film({ state: "painting", node_id: null })];
+  await shoot();
+  expect(filmLine()).toBe("Sending the pictures. Keep this page open for a moment.");
+  arrive(); await tick();
+  expect(filmLine()).toBe(MAKING);
+});
+
 it("says why there are no pictures, and orders nothing", async () => {
   await stroll(); await ready(); await say(way);
   await press(FILM);

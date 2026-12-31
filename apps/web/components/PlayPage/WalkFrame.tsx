@@ -180,7 +180,9 @@ function useFilm(frame: Frame, { url, price, films: first }: FilmOffer) {
 function FilmLine({ step, part, said }: { step: Work["step"] | undefined; part: number; said: string }) {
   // A screen reader says the sentence once, and not each step of the number.
   if (step === "looking") return <p className={PILL}>Filming the walk…<span aria-hidden> {Math.floor(part * 100)}%</span></p>;
-  const line = step ? "Making the film. This takes a few minutes. You can go on walking." : said;
+  const line = step === "sending" ? "Sending the pictures. Keep this page open for a moment."
+    : step ? "Making the film. This takes a few minutes. You can go on walking."
+    : said;
   return line && <p className={`${PILL} max-w-sm`}>{line}</p>;
 }
 

@@ -121,9 +121,13 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await expect.poll(() => inPage("window.city.trip.go || window.city.trip.k")).toBeLessThanOrEqual(0);
   await inPage("window.city.travel(9)");
   expect(await inPage("window.city.trip.k")).toBe(0);
-  // In the picture it shows where the page tells you how.
+  // In the picture it shows where the page tells you how. This movement can end before a slow test looks, so the test notes its start.
+  await inPage(`(() => {
+    const hint = document.getElementById("hint"), animate = hint.animate;
+    hint.animate = (...how) => ((window.moved = Boolean(how[0].scale)), animate.apply(hint, how));
+  })()`);
   await draw.click();
-  await expect.poll(() => inPage(`document.getElementById("hint").getAnimations().some((a) => a.effect.getKeyframes().some((k) => k.scale))`)).toBe(true);
+  await expect.poll(() => inPage("window.moved")).toBe(true);
   // A line between two places in the picture is a walk along the streets, from the first place to the second.
   const walked = (await inPage(`(() => {
     const { ascend, travel, spots, step, me } = window.city, view = document.getElementById("view");
