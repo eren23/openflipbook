@@ -84,6 +84,16 @@ ref), and no closure over orchestrator data.
 - `ContextMenu` — right-click page menu (copy permalink / toggle beacons / prune branch).
 - `FirstRunCoach` — bottom-of-page hint chip surfaced once per browser.
 
+These parts make the screen of `page.tsx`. A few own a small state or a request that nobody else needs, for example `EditVerdicts` and `PageContextMenu`.
+
+- `TopLinks` — the links of the page: my worlds, the studio, sketch, the notebook and the gallery.
+- `PageNotices` — the messages above the page: saved worlds, uploads, errors, and pictures that were not added.
+- `HistoryBar` — where the reader is, and the ways from here: the trail, back and forward, the map.
+- `WorldTools`, `ClipTools` — the buttons below or on the picture.
+- `FigureBadges`, `PictureLayers`, `EditVerdicts`, `PointerMarks`, `WorldLayers`, `FigureFooter` — the picture, from the corners to the lower edge.
+- `PageContextMenu`, `PlaceChoice` — the right-click menu, and the question when one tap can mean two places.
+- `SessionMaps`, `PermalinkRow`, `StartScreen` — the maps of the session, the address of the page, and what shows before the first page.
+
 ### `apps/web/lib/`
 
 Pure helpers, easy to unit-test.
@@ -105,14 +115,17 @@ Pure helpers, easy to unit-test.
 
 ### `apps/web/app/play/page.tsx`
 
-The orchestrator. Grown to **~4,829 lines** as World Mode, Sketch links, and image-led walking landed across PRs #200–#326. Still owns:
+The orchestrator, about 1,600 lines. It holds the state that more than one hook or part needs, calls the hooks, and names the parts of the screen. Of the markup, only the frame of the picture and the Edit button are still here.
 
-1. Top-level state that crosses hook boundaries: `page`, `phase`, `history`, `error`, `quickbarOpen`, `helpOpen`, `contextMenu`, `editMode`, `streamStatus`, `clickRipple`, `hoverPos`, `imgFailed`, `progressiveDraft`, `beaconsHidden`, `viewMode`.
-2. The `generate()` callback (~200 lines, SSE reader + dispatch).
-3. The pointer handler effect (~170 lines, click + Shift-drag stroke + hover-prefetch tied together).
-4. Stream connect/disconnect for the LTX video path.
-5. Session hydration on `?continue=`.
-6. Top-level JSX: composes the toolbar + the `<figure>` + map view + scrubber + HUDs + overlays.
+| Work | Home |
+| --- | --- |
+| Order a page and read the answer | `_hooks/usePlayGenerate.ts`, `_lib/generate-stream.ts` |
+| Tap, stroke, hover | `_hooks/usePlayImageInteractions.ts` |
+| Question box, upload, area edit | `_hooks/usePlayUploadsAndEdits.ts` |
+| Around, outward, localize | `_hooks/usePlayWorldActions.ts` |
+| Clips and arrivals | `_hooks/usePlayClipAndDescent.ts`, `_hooks/useMovingPages.ts` |
+| Next pages that are written or painted early | `_hooks/usePlans.ts`, `_hooks/usePaintAhead.ts`, `_hooks/usePlayPrecompute.ts` |
+| The trail (back, forward, jump), `?continue=`, the open or closed panels | `page.tsx` |
 
 A page that explains is planned first and painted second. The writer (`plan_page` with `draws=True`) answers with the words and with a plan of the drawing in a small line language: `rect`, `circle`, `shape`, `curve`, `arrow`, `label`, on a sheet of 1600 × 900 (`providers/pencil.py`). The backend sends each finished line to the browser as a `drawing` event, and `PencilPlan` draws it. Then the painter gets the plan as a picture and paints over it. The first page of a book has two writers. The fast one gives the words after about 4 seconds, and at this moment a better one starts to draw the plan for exactly these words (`_Expert` in `providers/llm/planner.py`, `LLM_FIRST_PLAN_MODEL`). In a blind test with 12 hard questions, two markers found no serious fault in all 12 of its plans. With one writer it was 5 of 12. If it fails, the painter works from an order in words. On a later page one writer does both, because it knows the plan of the page before. The plan is saved in `lesson.drawing`, so the writer of the next page knows the tapped thing without a look at the picture. When the painter refuses an order, a second order shows only the plan and names nothing. When nobody can paint a page, its pencil plan stays, and "Try again" orders only the painting.
 
@@ -122,7 +135,7 @@ A page that explains is planned first and painted second. The writer (`plan_page
 
 "Make it move" is one address and one component. `POST /api/nodes/<id>/loop` orders the clip once, stores it and writes its key into `lesson.loop`. A client cannot set this key. `GET` serves the clip, whole or in parts. `MovingPicture` puts it over the still picture in Play, on the shared page and in the embed. The still picture stays below it, so a tap works as before.
 
-**Why these still live here:** they read or write 4+ pieces of cross-hook state and aren't separable without first introducing a `PlayContext` reducer. That extraction (`useGenerationStream` + `PlayContext` for `{page, phase, history, error}`) is the next planned slice — it's the one big lift that's intentionally bundled with a green E2E pass for visual-diff verification.
+**What can move next:** the trail and `?continue=`. Both read and write `page`, `history` and `phase`, so they need a hook that owns these three. Do it with a green end-to-end run.
 
 ## Share surfaces (2026-08)
 
@@ -225,7 +238,7 @@ ruff check --fix on staged Python.
 ## When you add a new feature
 
 1. Decide which layer it belongs in using the table above.
-2. If it needs cross-hook state, add it to `page.tsx` for now and flag the eventual home in a comment — one of the deferred extractions (ImageCanvas, useGenerationStream, PlayContext) probably owns it long-term.
+2. If it needs cross-hook state, add it to `page.tsx` for now and flag the eventual home in a comment — one of the deferred extractions (ImageCanvas, PlayContext) probably owns it long-term.
 3. Write a unit test in the same folder if the layer permits (hooks/lib/tests). Skip the unit test for pure visual components if there's nothing branching to assert.
 4. Run `pnpm lint && pnpm typecheck && pnpm test` locally.
 5. If it touches the backend, also run `pytest` and `ruff check` from `apps/modal-backend/` against a local venv.
@@ -236,7 +249,7 @@ These are intentionally not done — extracting them needs a green
 Playwright run for visual / behavioural diff and they're tightly
 coupled enough to pull in each other.
 
-- **ImageCanvas** — the `<figure>` wrapper that today bundles the morph image pair, stroke overlay, hover crosshair, click ripple, edit form, video fallback, and the click+stroke handler effect. Probably becomes one component plus a `useAnnotationStroke` hook.
-- **useGenerationStream + PlayContext** — wraps the 200-line `generate()` callback into a hook backed by `useReducer({page, phase, history, error}, action)`. This is what unblocks the rest of `page.tsx`.
+- **ImageCanvas** — one component for the `<figure>`. Its layers are parts already. The pointer handlers are in `usePlayImageInteractions`, so a `useAnnotationStroke` hook is what is left.
+- **PlayContext** — one owner for `{page, phase, history, error}`, with `useReducer`. The parts then need fewer props.
 - **SVG crosshair** — replace the `annotateClickPoint` canvas re-encode with an absolutely-positioned SVG overlay. Saves ~100-200ms/click but changes what the VLM sees, so needs a quality regression check.
 - **Mobile gestures** — pinch to focus, two-finger tap = back. Ride along with ImageCanvas since gestures attach to the same surface.
