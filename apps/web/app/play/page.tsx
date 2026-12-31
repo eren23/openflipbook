@@ -14,7 +14,6 @@ import {
 } from "@/lib/image-click";
 import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
 import { playNodeUrl } from "@/lib/play-url";
-import { createStudioEnabled } from "@/lib/create-studio-enabled";
 import { coachPreDefault } from "@/lib/coach";
 import WorldMap from "@/components/world-map";
 import DebugHud from "@/components/debug-hud";
@@ -64,13 +63,13 @@ import { type GeoTapOverride } from "@/lib/geo-tap";
 import { wordAt, wordPage } from "@/lib/lesson-words";
 import { branchIds, isFailedCheckPage, withOutdated, withoutPages, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
-import { Aperture, BookOpen, Library, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { turnPage } from "@/lib/turn-page";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { TopLinks } from "@/components/PlayPage/TopLinks";
 import { PageNotices } from "@/components/PlayPage/PageNotices";
 import { HistoryBar } from "@/components/PlayPage/HistoryBar";
 import { FigureBadges } from "@/components/PlayPage/FigureBadges";
@@ -1237,38 +1236,17 @@ export default function PlayPage() {
         setDomLabels={setWorldDomLabels}
       />
 
-      <div className={`-mt-2 flex gap-2 overflow-x-auto sm:flex-wrap sm:justify-end [&>*]:shrink-0 ${beforeFirstPage ? "order-first" : ""}`}>
-        <a href="/" className="mr-auto flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Library size={15} />My Worlds</a>
-        {createStudioEnabled() && page?.nodeId && <a href={`/create?node=${encodeURIComponent(page.nodeId)}`} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Aperture size={15} />Create &amp; film</a>}
-        {(process.env.NEXT_PUBLIC_SKETCH_ENABLED === "1" || (process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_SKETCH_ENABLED !== "0")) && <a href={page?.nodeId ? `/sketch?source=${encodeURIComponent(page.nodeId)}` : "/sketch"} className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs"><Pencil size={15} />{page?.nodeId ? "Draw to Edit" : "Sketch"}</a>}
-        {page?.sceneOutdated && <span className="text-xs text-amber-700">Saved illustration: world geometry has changed</span>}
-        {creatorOwned && <button className="flex items-center gap-2 rounded border border-[var(--color-edge)] px-3 py-1 text-xs" onClick={() => { if (closeInspector()) setNotebookOpen(true); }}><BookOpen size={15} />Notebook</button>}
-        {/* Always-on gallery entrance: the published-worlds feed at /gallery
-            was only reachable AFTER you publish (window.open on success), so a
-            first-time visitor could never discover other people's worlds — the
-            reach loop (explore others → make your own → share) had no front
-            door. Opens in a new tab so an in-progress session isn't lost. */}
-        <a
-          href="/gallery"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Browse worlds other people have published"
-          className="rounded-full border border-[var(--color-ink)]/25 bg-[var(--color-paper)]/70 px-3 py-1 text-xs font-medium text-[var(--color-ink)]/80 transition hover:bg-[var(--color-ink)]/10"
-        >
-          🖼️ Gallery
-        </a>
-        {worldEnabled && (
-          <button
-            type="button"
-            onClick={() => void planWorld()}
-            disabled={!input.trim() || phase === "generating"}
-            title="Turn the text above into a logical object layout (asks if it's contradictory)"
-            className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-40"
-          >
-            ✍ Describe a place
-          </button>
-        )}
-      </div>
+      <TopLinks
+        page={page}
+        creatorOwned={creatorOwned}
+        closeInspector={closeInspector}
+        setNotebookOpen={setNotebookOpen}
+        worldEnabled={worldEnabled}
+        planWorld={planWorld}
+        input={input}
+        phase={phase}
+        beforeFirstPage={beforeFirstPage}
+      />
 
       <PageNotices
         isDraggingFile={isDraggingFile}
