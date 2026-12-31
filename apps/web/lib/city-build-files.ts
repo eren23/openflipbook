@@ -12,17 +12,23 @@ export class DamagedFile extends Error {}
 
 const matches = (bytes: Buffer, file: CityFile) => bytes.length === file.bytes && createHash("sha256").update(bytes).digest("hex") === file.sha256;
 
-// A file that is already stored stays. Thus a copy that stopped goes on.
-// Two readers can copy at the same time. Both write the same bytes.
-async function copyFile(sessionId: string, cityId: string, file: CityFile) {
-  const key = cityFileKey(sessionId, cityId, file.name);
-  const stored = await getStoredBytes(key);
-  if (stored && matches(stored.bytes, file)) return;
+/** One file of the builder, with all its bytes. */
+export async function fetchCityFile(cityId: string, file: CityFile) {
   const response = await cityBackend(`builds/${cityId}/files/${file.name}`, {}, 60_000);
   if (!response.ok) throw new Error("File not available");
   const bytes = Buffer.from(await response.arrayBuffer());
   if (!matches(bytes, file)) throw new DamagedFile(file.name);
-  await uploadJpeg(key, bytes, cityFileType(file.name));
+  return bytes;
+}
+
+export const saveCityFile = (sessionId: string, cityId: string, name: string, bytes: Buffer) => uploadJpeg(cityFileKey(sessionId, cityId, name), bytes, cityFileType(name));
+
+// A file that is already stored stays. Thus a copy that stopped goes on.
+// Two readers can copy at the same time. Both write the same bytes.
+async function copyFile(sessionId: string, cityId: string, file: CityFile) {
+  const stored = await getStoredBytes(cityFileKey(sessionId, cityId, file.name));
+  if (stored && matches(stored.bytes, file)) return;
+  await saveCityFile(sessionId, cityId, file.name, await fetchCityFile(cityId, file));
 }
 
 export async function copyCityFiles(sessionId: string, cityId: string, files: CityFile[]) {

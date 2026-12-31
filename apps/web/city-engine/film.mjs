@@ -3,7 +3,8 @@ import { clamp, mix } from "./rules.mjs";
 import { straight } from "./way.mjs";
 
 export const PER = 60, // pictures in a second
-  PICTURES = 385; // the film has 6.4 seconds. The builder takes no more pictures than this
+  HALF = 193, // pictures in each half of the film. Both halves have the one in the middle
+  PICTURES = 2 * HALF - 1; // the film has 6.4 seconds
 const LAST = (PICTURES - 1) / PER,
   LONG = 45, // metres. Of a longer way you see only the end, so that the goal grows in the picture
   PACE = 2.9, // metres in a second at least, as fast as the walk
@@ -111,6 +112,9 @@ export function film(line, [x, z, yaw, pitch], { can, eye }) {
   const [yaws, pitches] = ["yaw", "pitch"].map((k) => head(list.map((p) => p[k])));
   return list.map((p, n) => ({ ...p, yaw: yaws[n], pitch: pitches[n] }));
 }
+
+/** The pictures in the order for the video model. It holds only the look of the picture that it starts from. So it makes two halves that both start in the middle: one goes back to the start, the other on to the end. */
+export const halves = (list) => [...list.slice(0, HALF).reverse(), ...list.slice(HALF - 1)];
 
 /** The picture on a canvas as a JPEG file, at once. toBlob waits until the page has nothing to do, and that can take 1 to 7 seconds for each picture. */
 export function develop(canvas, quality) {

@@ -55,7 +55,8 @@ FILM_SIZE = (1920, 1080)
 
 BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
 ViewId = Annotated[str, InPath(pattern=r"^view-[a-z0-9-]{1,35}$")]  # a file name too, and no other file begins like this
-FilmId = Annotated[str, InPath(pattern=r"^film-[a-z0-9-]{1,35}$")]
+FilmId = Annotated[str, InPath(pattern=r"^film-[a-z0-9-]{1,33}$")]
+FILM_FILE = re.compile(r"(film-[a-z0-9-]{1,33})(-[12]\.mp4|\.jpg)")  # both halves of a film, and its first picture
 Share = Annotated[float, Field(ge=0, le=1)]
 _starting = threading.Lock()
 # A changed builder has another sign. It can make a finished place again from the saved answers.
@@ -136,9 +137,8 @@ def _alive(folder: Path) -> bool:
 
 
 def _files(out: Path, only: str = "") -> list[dict[str, Any]]:
-    """The files of a build, or only those of one painted view or one film."""
-    names = f"{only}.*" if only else "*"
-    found = [p for p in sorted(out.glob(names)) if FILE.fullmatch(p.name) and (only or not p.stem.startswith("view-"))]
+    """The files of a build. only: the pattern for the files of one painted view or one film."""
+    found = [p for p in sorted(out.glob(only or "*")) if FILE.fullmatch(p.name) and (only or not p.stem.startswith("view-"))]
     return [
         {
             "name": p.name,
@@ -344,8 +344,8 @@ def read(build_id: BuildId) -> dict[str, Any]:
 def file(build_id: BuildId, name: str) -> FileResponse:
     place = _known(build_id)
     path = place / "out" / name
-    if name.startswith("film-"):  # each film has its own folder
-        path = place / "films" / path.stem / f"film{path.suffix}"
+    if film := FILM_FILE.fullmatch(name):  # each film has its own folder
+        path = place / "films" / film[1] / f"film{film[2]}"
     if not FILE.fullmatch(name) or not path.is_file():
         raise HTTPException(404, "This file is not known.")
     return FileResponse(path, media_type=TYPES[path.suffix[1:]])
@@ -438,7 +438,7 @@ def _view(folder: Path) -> dict[str, Any]:
         "numbers": None,
         **got,
         "plate": {"id": folder.name, **camera} if painted else None,
-        "files": _files(folder.parent.parent / "out", folder.name) if painted else [],
+        "files": _files(folder.parent.parent / "out", f"{folder.name}.*") if painted else [],
     }
 
 
@@ -493,11 +493,12 @@ class About(BaseModel):
 
 
 class Film(BaseModel):
-    """The pictures of a walk, joined to one film (guide), and the limit in dollars. A film that goes on needs only the limit."""
+    """The pictures of a walk, joined to two films from the middle picture to the start (back) and to the end (on), and the limit in dollars. A film that goes on needs only the limit."""
 
     max_usd: Decimal = Field(gt=0, le=FILM_MAX_USD, allow_inf_nan=False)
     about: About | None = None
-    guide: str = Field(default="", max_length=90_000_000)
+    back: str = Field(default="", max_length=45_000_000)
+    on: str = Field(default="", max_length=45_000_000)
     first: str = Field(default="", max_length=4_000_000)
     middle: str = Field(default="", max_length=4_000_000)
     last: str = Field(default="", max_length=4_000_000)
@@ -517,12 +518,13 @@ def _mp4(value: str) -> bytes:
 def _write_film(folder: Path, body: Film) -> None:
     if not body.about:
         raise HTTPException(409, "The pictures of this film are gone. Make the film again.")
-    guide = _mp4(body.guide)
+    guides = [_mp4(body.back), _mp4(body.on)]
     pictures = {name: _picture(getattr(body, name))[0] for name in ("first", "middle", "last")}
     if any(image.size != FILM_SIZE for image in pictures.values()):
         raise HTTPException(400, f"The pictures of a film have {FILM_SIZE[0]} x {FILM_SIZE[1]} points.")
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "guide.mp4").write_bytes(guide)
+    for n, guide in enumerate(guides, 1):
+        (folder / f"guide-{n}.mp4").write_bytes(guide)
     for name, image in pictures.items():
         image.save(folder / f"{name}.jpg", quality=95)
     take = {"about": body.about.model_dump(), "max_usd": f"{body.max_usd:.2f}"}
@@ -531,7 +533,7 @@ def _write_film(folder: Path, body: Film) -> None:
 
 def _film(folder: Path) -> dict[str, Any]:
     got = _answer(folder, "The film stopped. Press Go on.")
-    files = _files(folder, "film") if got["state"] == "filmed" else []
+    files = _files(folder, "film*") if got["state"] == "filmed" else []
     return {**got, "files": [{**f, "name": f["name"].replace("film", folder.name)} for f in files]}
 
 

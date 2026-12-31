@@ -75,16 +75,19 @@ picture. **Show the film** opens the last film again.
 The film has 6.4 seconds with 60 pictures per second. It shows the whole way, or the last 45 meters of a longer way. It goes at an even speed and ends
 with a look at the goal. A way of less than 8 meters gets no film.
 
-The app makes the film in four steps:
+The app makes the film in five steps:
 
-1. It joins the pictures of the walk to a silent guide film. The guide is gray and shows only shapes and movement, because
-   the video model copies each color and surface that it sees there.
+1. It joins the pictures of the walk to two silent guide films. Both start at the middle picture. One guide goes back to
+   the start of the walk, and the other guide goes on to the end. The guides are gray and show only shapes and movement,
+   because the video model copies each color and surface that it sees there.
 2. A language model looks at the first, the middle and the last picture. It writes what is there.
 3. An image model paints these three pictures like photos. Each later photo gets the look of the earlier ones. The
    language model compares each photo with the 3D place. If something is gone, new or moved, the app orders one more photo
    and takes the better one.
-4. A video model makes the film. It takes the look from the three photos, and the camera and the buildings from the guide.
-   The model chooses the colors of a thing that no photo shows.
+4. A video model makes both halves at the same time. It takes the look from the photos, and the camera and the buildings
+   from the guides. The model holds only the look of the photo that it starts from. For this reason, both halves start in
+   the middle, where no part of the walk is far away. The model chooses the colors of a thing that no photo shows.
+5. The app turns the first half around and joins both halves to one film.
 
 If a step needs too much time, the page shows **Go on with the film**. The app then fetches what is ready and does not pay
 for it again. Only the browser that owns the world can make a film, one at a time for each place.

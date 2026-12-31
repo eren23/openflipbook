@@ -2301,7 +2301,7 @@ function inTheWay(list) {
   };
   return new Set(folk.life.people.filter((p) => list.some((q, n) => n % 10 === 0 && close(p, q, n))));
 }
-const KEY = [0, FILM.PICTURES >> 1, FILM.PICTURES - 1]; // the first picture, the middle one and the last one
+const KEY = [0, FILM.HALF - 1, FILM.PICTURES - 1]; // the first picture, the middle one and the last one
 async function roll(id, list) {
   const pictures = [],
     seen = [],
@@ -2348,7 +2348,7 @@ async function shoot({ id }) {
     folk.clearing(0, inTheWay(list));
     window.city.people();
     const { pictures, seen } = await roll(id, list);
-    tell("filmed", { id, about: { ...lately.ends, hour: told, seen }, film: new Blob(pictures) });
+    tell("filmed", { id, about: { ...lately.ends, hour: told, seen }, film: new Blob(FILM.halves(pictures)) });
   } finally {
     for (const n of HELD) removeEventListener(n, hold, true);
     document.body.classList.remove("filming");

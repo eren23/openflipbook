@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -98,22 +98,42 @@ async function inTemp<T>(files: Record<string, Buffer>, work: (path: (name: stri
 }
 // The video model copies all colors and fine surfaces that it sees in its guide. So the guide looks like a model of gray clay: only shapes and movement.
 const CLAY = "hue=s=0,bilateral=sigmaS=8:sigmaR=0.1,eq=contrast=0.75:brightness=0.02";
-// The pictures of a walk, one JPEG after the other, become the guide of a film, and some of them (stills) also stay pictures.
-// A large place has 100 MB of them. So they run into ffmpeg as they come, and this server never holds them.
+// The pictures of a walk, one JPEG after the other, become the two guides of a film: from the middle picture back to the first, and from the middle on to the last.
+// These three also stay pictures. A large place has 100 MB of pictures, so they run into ffmpeg as they come, and this server never holds them.
 // The film is paid by its length, so each picture must be there.
-export async function joinPictures(jpegs: ReadableStream<Uint8Array>, want: { pictures: number; rate: number; width: number; height: number; stills: readonly number[] }) {
+export async function joinPictures(jpegs: ReadableStream<Uint8Array>, { half, ...want }: { half: number; rate: number; width: number; height: number }) {
   return inTemp({}, async path => {
-    const chosen = want.stills.map(n => `eq(n,${n})`).join("+");
+    const chosen = [0, half - 1, 2 * half - 1].map(n => `eq(n,${n})`).join("+");
     // A JPEG uses the full range of numbers for its colors, and a film does not. The usual preset with all threads needs 800 MB, this one 300 MB.
+    // Without -bf 0 the first guide would start two pictures late.
     const work = run("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-threads", "2", "-f", "mjpeg", "-framerate", String(want.rate), "-i", "pipe:0",
-      "-map", "0:v:0", "-vf", `${CLAY},scale=out_range=tv,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "18", "-movflags", "+faststart", "-f", "mp4", path("walk.mp4"),
+      "-map", "0:v:0", "-vf", `${CLAY},scale=out_range=tv,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-threads", "2", "-crf", "18", "-force_key_frames", `expr:eq(n,${half})`,
+      "-f", "segment", "-segment_frames", String(half), "-segment_start_number", "1", "-reset_timestamps", "1", "-segment_format", "mp4", "-segment_format_options", "movflags=+faststart", path("guide-%d.mp4"),
       "-map", "0:v:0", "-vf", `select='${chosen}'`, "-fps_mode", "vfr", "-q:v", "2", path("still-%d.jpg")], { ...limits, timeout: 170_000 });
     await Promise.all([work, pipeline(Readable.fromWeb(jpegs as NodeStream<Uint8Array>), work.child.stdin!)]);
-    const { stdout } = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets", "-of", "json", path("walk.mp4")], limits);
-    const got = JSON.parse(stdout).streams[0] as { width: number; height: number; nb_read_packets: string };
-    if (got.width !== want.width || got.height !== want.height || Number(got.nb_read_packets) !== want.pictures)
-      throw new Error(`The walk has ${got.nb_read_packets} pictures of ${got.width} x ${got.height} points`);
-    return { guide: await readFile(path("walk.mp4")), stills: await Promise.all(want.stills.map((_, i) => readFile(path(`still-${i + 1}.jpg`)))) };
+    const guides = [path("guide-1.mp4"), path("guide-2.mp4")];
+    for (const guide of guides) {
+      const { stdout } = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets", "-of", "json", guide], limits);
+      const got = JSON.parse(stdout).streams[0] as { width: number; height: number; nb_read_packets: string };
+      if (got.width !== want.width || got.height !== want.height || Number(got.nb_read_packets) !== half)
+        throw new Error(`A half of the walk has ${got.nb_read_packets} pictures of ${got.width} x ${got.height} points`);
+    }
+    const [middle, first, last] = [1, 2, 3].map(n => path(`still-${n}.jpg`)) as [string, string, string];
+    return { guides: await Promise.all(guides.map(guide => readFile(guide))), stills: await Promise.all([first, middle, last].map(still => readFile(still))) };
+  });
+}
+// The two halves of a film that both start at its middle picture. The first one is turned around. Its pictures wait on the disk, because 193 of them need 600 MB of memory.
+export async function joinHalves(back: Buffer, on: Buffer, rate: number) {
+  return inTemp({ "back.mp4": back, "on.mp4": on }, async path => {
+    const open = ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-threads", "2"];
+    for (const half of ["back", "on"]) // one after the other: together they need 400 MB
+      await run("ffmpeg", [...open, "-f", "mov", "-i", path(`${half}.mp4`), "-map", "0:v:0", "-fps_mode", "passthrough", "-q:v", "1", "-qmin", "1", path(`${half}-%03d.jpg`)], limits);
+    const files = (await readdir(path("."))).sort(), of = (half: string) => files.filter(name => name.startsWith(half));
+    const order = [...of("back-").reverse(), ...of("on-").slice(1)];
+    const work = run("ffmpeg", [...open, "-f", "mjpeg", "-framerate", String(rate), "-i", "pipe:0", "-vf", "scale=out_range=tv,format=yuv420p",
+      "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "16", "-movflags", "+faststart", "-f", "mp4", path("film.mp4")], { ...limits, timeout: 170_000 });
+    await Promise.all([work, pipeline(async function* () { for (const name of order) yield await readFile(path(name)); }, work.child.stdin!)]);
+    return readFile(path("film.mp4"));
   });
 }
 const frames = (raw: Buffer) => Array.from({ length: Math.floor(raw.length / 2304) }, (_, i) => new Uint8Array(raw.subarray(i * 2304, (i + 1) * 2304)));
