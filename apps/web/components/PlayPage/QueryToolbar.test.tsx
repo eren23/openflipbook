@@ -51,6 +51,19 @@ function makeProps(over: Partial<Props> = {}): Props {
 }
 
 describe("QueryToolbar", () => {
+  it("closes the keyboard of a phone after the question, and keeps the cursor on a desktop", () => {
+    const pointer = vi.spyOn(window, "matchMedia");
+    render(<QueryToolbar {...makeProps({ input: "volcanoes" })} />);
+    const box = screen.getByPlaceholderText(t.placeholder);
+    for (const coarse of [false, true]) {
+      pointer.mockImplementation((query) => ({ matches: coarse && query === "(pointer: coarse)" }) as MediaQueryList);
+      box.focus();
+      fireEvent.submit(box.closest("form")!);
+      expect(document.activeElement).toBe(coarse ? document.body : box);
+    }
+    pointer.mockRestore();
+  });
+
   it("types into the query box and submits", () => {
     const props = makeProps({ input: "volcanoes" });
     render(<QueryToolbar {...props} />);
@@ -126,7 +139,7 @@ describe("QueryToolbar", () => {
     const { rerender } = render(<QueryToolbar {...props} />);
     const ahead = () => screen.getByRole("button", { name: "paint ahead" });
     expect(ahead().getAttribute("aria-pressed")).toBe("false");
-    expect(ahead().title).toContain("$0.10–0.14 and not $0.05");
+    expect(ahead().title).toContain("Each of these pages costs about $0.05, also when nobody opens it.");
     fireEvent.click(ahead());
     expect(props.setPaintAhead).toHaveBeenCalledWith(true);
     rerender(<QueryToolbar {...props} next="ahead" paintAhead />);

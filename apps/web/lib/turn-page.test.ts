@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { turnPage } from "./turn-page";
+import { holdPaper, turnPage } from "./turn-page";
 
 const root = document.documentElement;
 
@@ -23,6 +23,7 @@ afterEach(() => {
   delete (document as { startViewTransition?: unknown }).startViewTransition;
   delete root.dataset.turn;
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -100,4 +101,43 @@ it("shows the top of the new page when the reader was at its foot, and stays whe
   top.mockReturnValue({ top: 200 } as DOMRect);
   void turnPage("back", vi.fn());
   expect(sheet.scrollIntoView).toHaveBeenCalledTimes(1);
+});
+
+it("brings a page that opens up to its title when buttons fill the screen above it", () => {
+  const sheet = document.createElement("article");
+  sheet.className = "book-sheet";
+  document.body.append(sheet);
+  sheet.scrollIntoView = vi.fn();
+  const top = vi.spyOn(sheet, "getBoundingClientRect").mockReturnValue({ top: innerHeight * 0.45 } as DOMRect);
+  void turnPage("back", vi.fn()); // the reader uses these buttons
+  expect(sheet.scrollIntoView).not.toHaveBeenCalled();
+  void turnPage("next", vi.fn(), true);
+  void turnPage("ink", vi.fn(), true);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(2);
+  top.mockReturnValue({ top: innerHeight * 0.2 } as DOMRect); // a large window
+  void turnPage("next", vi.fn(), true);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(2);
+  vi.stubGlobal("innerWidth", 390); // on a phone each line counts
+  void turnPage("next", vi.fn(), true);
+  expect(sheet.scrollIntoView).toHaveBeenCalledTimes(3);
+});
+
+it("holds the paper in its place when a row of buttons comes in above it", () => {
+  const sheet = document.createElement("article");
+  sheet.className = "book-sheet";
+  const row = vi.spyOn(sheet, "getBoundingClientRect").mockReturnValue({ top: 124 } as DOMRect);
+  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  const saved = () => { row.mockReturnValue({ top: 166 } as DOMRect); };
+  holdPaper(saved); // no page is open yet
+  expect(scroll).not.toHaveBeenCalled();
+  document.body.append(sheet);
+  row.mockReturnValue({ top: 124 } as DOMRect);
+  holdPaper(saved);
+  expect(scroll).toHaveBeenLastCalledWith(0, 42);
+  row.mockReturnValue({ top: 124 } as DOMRect);
+  void turnPage("ink", saved); // the painting comes
+  expect(scroll).toHaveBeenCalledTimes(2);
+  row.mockReturnValue({ top: 124 } as DOMRect);
+  void turnPage("next", saved); // another sheet
+  expect(scroll).toHaveBeenCalledTimes(2);
 });

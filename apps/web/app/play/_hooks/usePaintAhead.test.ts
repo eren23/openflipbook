@@ -14,7 +14,7 @@ vi.mock("../_lib/generate-stream", async (original) => ({
   fetchGenerateStream: async (body: (typeof sent)[number]) => {
     sent.push(body);
     if (!body.plan_words) await painter.answers;
-    const events = (body.plan_words ?? []).filter((word) => word !== "Valve").map((word) => ({ type: "planned", word, plan: { page_title: `About ${word}` } }));
+    const events = (body.plan_words ?? []).filter((word) => word !== "Valve").map((word) => ({ type: "planned", word, plan: { page_title: `About ${word}` }, session_spend_estimate: 0.09 }));
     return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")).body;
   },
 }));
@@ -24,13 +24,14 @@ import { usePlans } from "./usePlans";
 
 const page = { nodeId: "one", parentId: null, sessionId: "s", query: "q", title: "Steam", imageDataUrl: "a.jpg", lesson: { text: "t", labels: ["Boiler", "Piston", "Valve", "Whistle", "Crank"], style: "Ink" } } as Page;
 const there = { nodeId: "two", parentId: "one", lesson: { text: "t", labels: [], style: "", word: "Crank" } } as unknown as Page;
+const spent = vi.fn();
 const read = (switches: { on: boolean; plans: boolean }) =>
   renderHook((now: { on: boolean; plans: boolean }) => {
     const plans = usePlans(now.plans);
     const ahead = usePaintAhead({
       on: now.on, plans, page, pages: [page, there],
       order: (from, word) => ({ query: from.query, mode: "tap", current_node_id: from.nodeId, prefetched_subject: word }) as ClientGenerateBody,
-      onPage: vi.fn(), onSpend: vi.fn(), onSpots: vi.fn(), onLimit: vi.fn(),
+      onPage: vi.fn(), onSpend: spent, onSpots: vi.fn(), onLimit: vi.fn(),
     });
     return { plans, ahead };
   }, { initialProps: switches });
@@ -50,6 +51,7 @@ it("writes the missing pages of the first three words with one order, and a tap 
   expect(result.current.plans.of("one", "Valve")).toEqual({}); // that one failed: the tap writes it
   expect(result.current.plans.of("two", "Piston")).toEqual({});
   expect(["Piston", "Valve"].map((word) => result.current.ahead.isMade("one", word))).toEqual([true, false]);
+  expect(spent).toHaveBeenLastCalledWith(0.09);
 
   // "Paint ahead" goes on later: the two first pages are painted from their plans, and nothing is written twice.
   rerender({ on: true, plans: true });

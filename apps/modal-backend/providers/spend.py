@@ -68,6 +68,7 @@ _VIDEO_PRICES: tuple[tuple[str, float, bool], ...] = (
     ("fal-ai/wan-i2v", 0.05, False),
 )
 PLAN_AHEAD = 0.0075  # the words and the pencil plan of one page
+FIRST_PLAN = 0.02  # a better model draws the plan of a first page
 VLM_STACK_FLAT = 0.02  # planner + judges + extraction, per generation
 
 VLM_CALL_FLAT = 0.005  # one standalone VLM/text-LLM call (extract/edit/plan/precompute)
@@ -133,11 +134,11 @@ def record(session_id: str, amount: float) -> float:
         return total
 
 
-def record_generation(session_id: str, model: str | None, images: int = 1) -> float:
-    """One generation: `images` calls on `model` + the flat VLM stack."""
-    return record(
-        session_id, estimate_image(model) * max(1, images) + VLM_STACK_FLAT
-    )
+def record_generation(
+    session_id: str, model: str | None, images: int = 1, words: float = VLM_STACK_FLAT
+) -> float:
+    """One generation: `images` calls on `model`, and the calls that wrote its words."""
+    return record(session_id, estimate_image(model) * max(1, images) + words)
 
 
 def reserve(session_id: str, amount: float) -> float:

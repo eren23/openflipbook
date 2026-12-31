@@ -177,7 +177,7 @@ function Settings({
           type="button"
           onClick={() => setPaintAhead(!paintAhead)}
           aria-pressed={paintAhead}
-          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. A page costs ${priceOf({ imageTier, knobs: loopKnobs, planAhead }, "ahead")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. Each of these pages costs about ${priceOf({ imageTier, knobs: loopKnobs }, "page")}, also when nobody opens it.`}
           className={
             "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
             (paintAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")
@@ -261,6 +261,8 @@ export function QueryToolbar(props: Props) {
         onSubmit={(e) => {
           setSent(input);
           onSubmit(e);
+          // The keyboard of a phone lies over the page that comes now.
+          if (window.matchMedia("(pointer: coarse)").matches) (document.activeElement as HTMLElement | null)?.blur();
         }}
         onKeyDown={(e) => {
           if (e.key !== "Escape" || !settingsOpen) return;

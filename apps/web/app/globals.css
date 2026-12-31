@@ -206,6 +206,9 @@ h3,
  * place and push the title out at the top. */
 .book-sheet > :not(h1) { overflow-anchor: none; }
 
+/* On a phone a page is as high as the screen. So its title can always come up to the top. */
+@media (max-width: 40rem) { article.book-sheet { min-height: 100svh; } }
+
 /* A phone on its side: the drawing and its text fit into the window together. */
 @media (orientation: landscape) and (max-height: 30rem) { .book-sheet figure { max-width: calc(62svh * 16 / 9); margin-inline: auto; } }
 

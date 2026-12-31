@@ -20,7 +20,7 @@ import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, eventsOf, fetchGenerateStream, newLesson } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
-import { paperIsFlat, turnPage } from "@/lib/turn-page";
+import { holdPaper, paperIsFlat, turnPage, type Turn } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
   persistNode,
@@ -325,8 +325,10 @@ async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody,
       opts.setHistory((prev) => ({ ...prev, items: withItem(prev.items, page) }));
       return saved.id;
     }
-    opts.setPage(page);
-    opts.setHistory((prev) => withPage(prev, page, saved.id));
+    holdPaper(() => { // the row with "back" comes in above the first page
+      opts.setPage(page);
+      opts.setHistory((prev) => withPage(prev, page, saved.id));
+    });
     window.history.replaceState({}, "", playNodeUrl(evt.session_id, saved.id));
     return saved.id;
   });
@@ -458,6 +460,9 @@ interface StreamRunState {
   planned: boolean;
   /** What the sheet shows, and the last turn of the paper. A line of the plan waits until the paper has turned. */
   sheet: PendingSheet;
+  shown: boolean;
+  /** How the next words come: on a new sheet of the open book, or on the sheet that lies there. */
+  turn: Turn;
   turned: Promise<void>;
   saved: Made["saved"];
   /** So many next pages are written with this one. They come after it. */
@@ -620,11 +625,13 @@ function turnToSheet(body: ClientGenerateBody, source: Page | null, state: Strea
   const { plan } = body;
   state.sheet.title = plan?.page_title ?? body.prefetched_subject ?? null;
   if (plan) state.sheet.lesson = { text: plan.text, labels: plan.labels, style: plan.style };
-  state.turned = turnPage("next", () => showSheet(state, signal, opts)).then(paperIsFlat);
+  state.turned = turnPage("next", () => showSheet(state, signal, opts), true).then(paperIsFlat);
 }
 
 function showSheet(state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
-  if (!signal.aborted) opts.setPending({ ...state.sheet });
+  if (signal.aborted) return;
+  state.shown = true;
+  opts.setPending({ ...state.sheet });
 }
 
 /** The words come twice: while the plan is written, and again with the order for the picture. */
@@ -633,7 +640,10 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   const old = state.sheet;
   if (!lesson || (title === old.title && lesson.text === old.lesson?.text && lesson.labels.join() === old.lesson.labels.join())) return;
   state.sheet = { ...old, title, lesson };
-  state.turned = turnPage("ink", () => showSheet(state, signal, opts));
+  const { turn } = state;
+  state.turn = "ink";
+  const turned = turnPage(turn, () => showSheet(state, signal, opts), !state.shown);
+  state.turned = turn === "ink" ? turned : turned.then(paperIsFlat);
 }
 
 /** A plan that is ready comes in one piece. It draws itself in about four seconds, line by line. */
@@ -658,6 +668,7 @@ function endLessonPage({ labels, drawing }: Lesson, state: StreamRunState, opts:
 }
 
 function keepPlan(evt: GeneratePlannedEvent, state: StreamRunState, opts: GenerateOptions): void {
+  if (evt.session_spend_estimate) opts.setSessionSpend(evt.session_spend_estimate);
   void state.id.then((id) => { if (id) opts.plans.keep(id, evt); });
 }
 
@@ -668,6 +679,9 @@ function newRun(asked: ClientGenerateBody, made: Partial<Made>, opts: GenerateOp
     lastTitle: asked.query,
     planned: false,
     sheet: { title: null, lesson: null, strokes: [] },
+    shown: false,
+    // A typed question can also be about a place. Its sheet turns when the first words come.
+    turn: opts.pageRef.current?.lesson && asked.mode === "query" ? "next" : "ink",
     turned: Promise.resolve(),
     saved: made.saved,
     next: made.events ? 0 : opts.plans.count,

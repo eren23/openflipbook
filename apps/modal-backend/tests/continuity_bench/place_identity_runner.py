@@ -70,7 +70,7 @@ async def main() -> None:
 
     spend.reserve = reserve
     # Actual submission reservations, not a second post-hoc image estimate.
-    spend.record_generation = lambda session_id, model, images=1: spend.session_total(session_id)
+    spend.record_generation = lambda session_id, *_args, **_more: spend.session_total(session_id)
     raw_llm = llm._create_with_retry
 
     async def bounded_llm(client, **kwargs):

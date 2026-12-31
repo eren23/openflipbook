@@ -72,7 +72,11 @@ export function usePaintAhead(args: Args) {
     const { prefetched_subject: _each, ...body } = order;
     const answer = fetchGenerateStream({ ...body, plan_words: words }, newTraceId(), new AbortController().signal);
     void (async () => {
-      for await (const evt of eventsOf(answer)) if (evt.type === "planned") plans.keep(nodeId, evt);
+      for await (const evt of eventsOf(answer)) {
+        if (evt.type !== "planned") continue;
+        plans.keep(nodeId, evt);
+        if (evt.session_spend_estimate) now.current.onSpend(evt.session_spend_estimate);
+      }
     })().catch(() => {}); // The tap itself says what is wrong, for example a spending limit.
   }, []);
 
