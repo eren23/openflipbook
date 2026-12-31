@@ -62,6 +62,6 @@ def test_no_match_and_empty_subject_return_none() -> None:
 
 
 def test_first_of_equal_matches_wins_and_an_exact_name_beats_it() -> None:
-    ankh, gate, exact = _entity("The River Ankh"), _entity("River Gate"), _entity("River")
-    assert (hit := _match_world_entity([ankh, gate], "river")) and hit["id"] == ankh.id
-    assert (hit := _match_world_entity([ankh, gate, exact], "river")) and hit["id"] == exact.id
+    vell, gate, exact = _entity("The River Vell"), _entity("River Gate"), _entity("River")
+    assert (hit := _match_world_entity([vell, gate], "river")) and hit["id"] == vell.id
+    assert (hit := _match_world_entity([vell, gate, exact], "river")) and hit["id"] == exact.id

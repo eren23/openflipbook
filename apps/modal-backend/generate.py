@@ -599,7 +599,7 @@ def _name_score(subj_norm: str, subj_set: set[str], name: str) -> int:
     if name_norm == subj_norm:
         return 2
     # Either direction: a subject "patrician's palace and its gardens" contains
-    # the label; a clipped subject "the river" is contained by "The River Ankh".
+    # the label; a clipped subject "the river" is contained by "The River Vell".
     return 1 if name_set <= subj_set or subj_set <= name_set else 0
 
 

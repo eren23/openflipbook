@@ -2325,18 +2325,15 @@ export default function PlayPage() {
             setContextMenu(null);
             if (!page?.nodeId) return;
             const targetId = page.nodeId;
-            setHistory((prev) => {
-              const subtree = branchIds(prev.items, targetId);
-              if (
-                subtree.size > 1 &&
-                !window.confirm(
-                  `Remove this branch and ${subtree.size - 1} child page(s) from history? Persisted pages stay on disk.`
-                )
-              ) {
-                return prev;
-              }
-              return withoutPages(prev, subtree);
-            });
+            const children = branchIds(history.items, targetId).size - 1;
+            if (
+              children > 0 &&
+              !window.confirm(
+                `Remove this branch and ${children} child page(s) from history? Persisted pages stay on disk.`
+              )
+            )
+              return;
+            setHistory((prev) => withoutPages(prev, branchIds(prev.items, targetId)));
           }}
           onToggleBeacons={() => {
             setBeaconsHidden((h) => !h);

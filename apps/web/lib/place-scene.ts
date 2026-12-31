@@ -68,7 +68,7 @@ const hasNewIds = (o: PlaceSceneObject, ids: Set<string>, entityIds: Set<string>
   safeId(o.id) && safeId(o.entity_id) && !ids.has(o.id) && !entityIds.has(o.entity_id);
 
 const hasComponentLook = (o: PlaceSceneObject): boolean =>
-  (COMPONENTS.includes(o.kind) || o.kind === "mesh") && isLabel(o.label, 100) && /^#[0-9a-fA-F]{6}$/.test(o.color) && (o.drawing_element_id === undefined || safeId(o.drawing_element_id));
+  (COMPONENTS.includes(o.kind) || o.kind === "mesh") && isLabel(o.label, 100) && typeof o.color === "string" && /^#[0-9a-fA-F]{6}$/.test(o.color) && (o.drawing_element_id === undefined || safeId(o.drawing_element_id));
 
 /** A placed object has positions relative to its floor, so they can be negative. */
 const hasPlaceSizes = (o: PlaceSceneObject, d: PlaceSceneDefinition): boolean =>

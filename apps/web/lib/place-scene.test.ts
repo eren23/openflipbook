@@ -53,6 +53,7 @@ describe("local scene contract", () => {
   it("rejects duplicate identities, unsafe colors and unbound ids", () => {
     const d = gardenScene(); d.objects.push(d.objects[0]!); expect(() => parsePlaceScene(d)).toThrow();
     d.objects.pop(); d.objects[0]!.color = "url(secret)"; expect(() => parsePlaceScene(d)).toThrow();
+    d.objects[0]!.color = ["#445566"] as unknown as string; expect(() => parsePlaceScene(d)).toThrow();
     d.objects[0]!.color = "#445566"; d.objects[0]!.id = "../x"; expect(() => parsePlaceScene(d)).toThrow();
   });
   it("checks rotated footprints and blocked entrances", () => {
