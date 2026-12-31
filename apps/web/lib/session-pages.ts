@@ -41,6 +41,8 @@ export interface Page {
   descentVideoUrl?: string | null;
   /** A walk painted on this page, kept because it was paid for. */
   walk?: StoredWalk | null;
+  /** This page is a film of a walk. Its picture is the first one of the film. */
+  film?: true;
   // How this page hangs off its parent ("expand" = bloomed neighbour,
   // "edit" = revision, "ascend" = OUTWARD container). Absent = descend (a
   // tap-in / fresh page) — same default the server applies on the wire, so
@@ -93,6 +95,7 @@ export interface SessionNodeWire {
   descent_video_url?: string | null;
   /** A walk painted on this page, kept because it was paid for. */
   walk?: StoredWalk | null;
+  film?: boolean;
   // Optional for back-compat with servers that predate the field; the node
   // rows always carry it in Mongo (defaulted "descend" by toRow).
   relation?: NodeRelation;
@@ -160,6 +163,7 @@ export function nodeToPage(n: SessionNodeWire): Page {
     geoExtracted: n.geo_extracted ?? false,
     ...(n.descent_video_url ? { descentVideoUrl: n.descent_video_url } : {}),
     ...(n.walk ? { walk: n.walk } : {}),
+    ...(n.film ? { film: true } : {}),
     // Explicit "descend" rides through too (not collapsed to absent) — the
     // atlas gets the same concrete value off NodeRow, and world-layout keys
     // its zoom-in nesting shrink on the explicit form.

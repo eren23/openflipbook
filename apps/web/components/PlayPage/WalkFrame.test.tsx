@@ -1,12 +1,13 @@
 // The walk page and its frame.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CityPaint } from "@/lib/city-build-types";
+import type { CityFilm, CityPaint } from "@/lib/city-build-types";
 import { CreatorError } from "@/lib/creator-error";
 
-const { viewCity, owner, paintPrice } = vi.hoisted(() => ({ viewCity: vi.fn(), owner: vi.fn(), paintPrice: vi.fn() }));
+const { viewCity, owner, paintPrice, filmPrice } = vi.hoisted(() => ({ viewCity: vi.fn(), owner: vi.fn(), paintPrice: vi.fn(), filmPrice: vi.fn() }));
 vi.mock("@/lib/city-build", () => ({ viewCity }));
 vi.mock("@/lib/city-views", () => ({ paintPrice, paintsOf: (place: { views?: CityPaint[] }) => place.views ?? [] }));
+vi.mock("@/lib/city-films", () => ({ filmPrice, filmsOf: (place: { films?: CityFilm[] }) => place.films ?? [] }));
 vi.mock("@/lib/session-owner", () => ({ verifyOwnerReadonly: owner }));
 import WalkPage, { generateMetadata } from "@/app/walk/[id]/page";
 
@@ -15,6 +16,7 @@ beforeEach(() => {
   viewCity.mockReset().mockResolvedValue(doc);
   owner.mockReset().mockResolvedValue({ ok: true });
   paintPrice.mockReset().mockResolvedValue(null);
+  filmPrice.mockReset().mockResolvedValue(null);
 });
 // The test does not load the engine page into the frame.
 const dom = (window as unknown as { happyDOM: { settings: object } }).happyDOM;
@@ -93,28 +95,29 @@ it("says when the place belongs to someone else", async () => {
 const plate = { id: "view-1", at: [1, 2, 3], yaw: 0, pitch: 0, fov: 60, w: 1344, h: 768 };
 const paint = (extra: Partial<CityPaint> = {}): CityPaint => ({ id: "view-1", state: "painted", message: "", again: false, off: false, plate, ...extra });
 const seen = { ...plate, id: undefined, shows: [], full: "f", bare: "b", depth: "d" };
-const VIEWS = "/api/sessions/world/city/views?node=node1";
+const VIEWS = "/api/sessions/world/city/views?node=node1", FILMS = "/api/sessions/world/city/films?node=node1";
 const price = { expected_usd: "0.08", max_usd: "0.20", planned: false };
 const BUTTON = "Paint this view · about $0.08", OFF = "Take the last paint off";
 /** What the app sent to the 3D page. */
 let told: { what: string; id?: string; plate?: object }[];
-/** What the route answers: a list of views, an error text, or nothing at all. */
-let answer: CityPaint[] | string | null;
-const asked: { method: string; url: string; body?: { max_usd: string; view: { id: string } } }[] = [];
+/** What the route answers: a list of views or films, an error text, or nothing at all. */
+let answer: CityPaint[] | CityFilm[] | string | null;
+const asked: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+const read = (body: unknown) => body instanceof FormData ? Object.fromEntries(body) : JSON.parse(String(body));
 
 const tick = (ms = 100) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const frame = () => screen.getByTitle("Crescent Bay") as HTMLIFrameElement;
 const press = async (name: string) => { fireEvent.click(screen.getByRole("button", { name })); await tick(); };
 const line = () => document.querySelector("[aria-live=polite]")!.textContent;
-async function walk(views?: CityPaint[]) {
+async function walk(views?: CityPaint[], films?: CityFilm[]) {
   vi.useFakeTimers();
   paintPrice.mockResolvedValue(price);
-  viewCity.mockResolvedValue({ ...doc, views });
+  viewCity.mockResolvedValue({ ...doc, views, films });
   told = []; asked.length = 0; answer = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
-    asked.push({ method: init.method ?? "GET", url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    asked.push({ method: init.method ?? "GET", url, ...(init.body ? { body: read(init.body) } : {}) });
     if (answer === null) throw new TypeError("fetch failed");
-    return new Response(JSON.stringify(typeof answer === "string" ? { error: answer } : { views: answer }), { status: typeof answer === "string" ? 409 : 200 });
+    return new Response(JSON.stringify(typeof answer === "string" ? { error: answer } : { [url === FILMS ? "films" : "views"]: answer }), { status: typeof answer === "string" ? 409 : 200 });
   }));
   await open();
   // The frame loads no page here. This is the window of the 3D page.
@@ -274,4 +277,123 @@ it("says when the paint could not be taken off", async () => {
   answer = null;
   await press(OFF);
   expect(line()).toBe("The app did not answer. Try again.");
+});
+
+// --- Make it a film ---
+
+const film = (extra: Partial<CityFilm> = {}): CityFilm => ({ id: "film-1", state: "painted", message: "", again: false, node_id: "page-1", ...extra });
+const FILM = "Make it a film · about $1.40", SHOW = "Show the film", MAKING = "Making the film. This takes a few minutes. You can go on walking.";
+const way = { type: "city", what: "way", from: "Old Gate", to: "Mill", metres: 62 };
+const shot = (text: string) => new Blob([text], { type: "image/jpeg" });
+const about = { from: "Old Gate", to: "Mill", hour: "evening", seen: [["Old Gate"], [], ["Mill"]] };
+const shots = { about, film: shot("all pictures"), first: shot("1"), middle: shot("2"), last: shot("3") };
+const filmLine = () => [...document.querySelectorAll("[aria-live=polite]")].at(-1)!.textContent;
+const player = () => screen.queryByRole("dialog", { name: "The film of the walk" });
+const video = () => player()?.querySelector("video")?.getAttribute("src");
+async function stroll(films?: CityFilm[]) {
+  filmPrice.mockResolvedValue({ expected_usd: "1.40", max_usd: "1.70", planned: false });
+  await walk([], films);
+}
+/** Draw a line, press the button, and the 3D page takes the pictures. The result is the id of the film. */
+async function shoot() {
+  await say(way);
+  await press(FILM);
+  const { id } = told.at(-1)!;
+  await say({ type: "city", what: "filmed", id, ...shots });
+  return id!;
+}
+
+it("offers a film only after a line with some way to go", async () => {
+  await stroll(); await ready();
+  expect(screen.queryByRole("button", { name: FILM })).toBeNull();
+  await say({ ...way, metres: 5 });
+  expect(screen.queryByRole("button", { name: FILM })).toBeNull();
+  await say(way);
+  expect(screen.getByRole("button", { name: FILM }).title).toBe("At most $1.70, if its first picture needs a second try.");
+});
+
+it("films the way, sends the pictures with the shown price, and shows the film over the walk", async () => {
+  await stroll(); await ready(); await say(way);
+  fireEvent.click(screen.getByRole("button", { name: FILM }));
+  // The 3D page draws in the same thread. So the person must read this first.
+  expect([filmLine(), told]).toEqual(["Filming the walk… 0%", []]);
+  await tick();
+  const { id } = told[0]!;
+  expect(told).toEqual([{ type: "app", what: "film", id }]);
+  expect(id).toMatch(/^film-[a-z0-9]{1,35}$/);
+  await say({ type: "city", what: "filming", id, done: 0.404 });
+  expect(filmLine()).toBe("Filming the walk… 40%");
+  answer = [film({ id: id!, state: "painting", node_id: null })];
+  await say({ type: "city", what: "filmed", id, ...shots });
+  const { film: pictures, first, middle, last, ...rest } = asked[0]!.body as Record<string, Blob>;
+  expect(asked[0]).toMatchObject({ method: "POST", url: FILMS });
+  expect({ ...rest, about: JSON.parse(String(rest.about)) }).toEqual({ id, max_usd: "1.70", about });
+  expect(await Promise.all([pictures, first, middle, last].map(b => b!.text()))).toEqual(["all pictures", "1", "2", "3"]);
+  expect(filmLine()).toBe(MAKING);
+  expect(screen.queryByRole("button", { name: FILM })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: BUTTON }).disabled).toBe(false);
+  answer = [film({ id: id! })];
+  await tick(4000);
+  expect([filmLine(), video()]).toEqual(["", "/api/nodes/page-1/loop"]);
+  expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe("/api/nodes/page-1/loop");
+  expect(screen.getByRole("link", { name: "Open its page" }).getAttribute("href")).toBe("/play?continue=world&node=page-1");
+  await press("Close");
+  expect(player()).toBeNull();
+  await press(SHOW);
+  expect(video()).toBe("/api/nodes/page-1/loop");
+  await tick(20_000);
+  expect([asked.length, told.length]).toEqual([2, 1]);
+});
+
+it("says why there are no pictures, and orders nothing", async () => {
+  await stroll(); await ready(); await say(way);
+  await press(FILM);
+  await say({ type: "city", what: "cannot", id: told[0]!.id, why: "The film stopped because you left this tab. Please try again." });
+  expect([filmLine(), asked]).toEqual(["The film stopped because you left this tab. Please try again.", []]);
+  await press(FILM);
+  // The paint was taken off in the meantime. The new 3D page knows no line.
+  await ready();
+  expect([filmLine(), asked]).toEqual(["The film stopped because the place opened again. Draw the line once more.", []]);
+  expect(screen.queryByRole("button", { name: FILM })).toBeNull();
+});
+
+it("goes on after a reload during the work", async () => {
+  await stroll([film(), film({ id: "film-2", state: "painting", node_id: null })]);
+  expect([filmLine(), player()]).toEqual([MAKING, null]);
+  answer = [film(), film({ id: "film-2", node_id: "page-2" })];
+  await tick(4000);
+  expect(video()).toBe("/api/nodes/page-2/loop");
+});
+
+it("goes on with a film that needs more time, without new pictures", async () => {
+  await stroll([film({ state: "failed", again: true, node_id: null, message: "The film needs more time." })]);
+  expect(filmLine()).toBe("The film needs more time.");
+  answer = [film()];
+  await press("Go on with the film");
+  expect([told, asked]).toEqual([[], [{ method: "POST", url: FILMS, body: { id: "film-1", max_usd: "1.70" } }]]);
+  expect(video()).toBe("/api/nodes/page-1/loop");
+});
+
+it("shows the refusal of the app and why a film failed. The next press is a new film", async () => {
+  await stroll([film()]); await ready();
+  answer = "The daily limit is reached.";
+  const first = await shoot();
+  expect(filmLine()).toBe("The daily limit is reached.");
+  answer = [film(), film({ id: "film-2", state: "failed", node_id: null, message: "The service did not finish the film." })];
+  vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ films: [film(), film({ id: told[1]!.id!, state: "failed", node_id: null, message: "The service did not finish the film." })] })));
+  expect(await shoot()).not.toBe(first);
+  expect([filmLine(), player()]).toEqual(["The service did not finish the film.", null]);
+  // The film before this one is still there.
+  await press(SHOW);
+  expect(video()).toBe("/api/nodes/page-1/loop");
+});
+
+it("shows a visitor the finished film and nothing else", async () => {
+  owner.mockResolvedValue({ ok: false });
+  await stroll([film(), film({ id: "film-2", state: "painting", node_id: null })]);
+  await ready(); await say(way);
+  expect(screen.getAllByRole("button").map(b => b.textContent)).toEqual([SHOW]);
+  expect([filmLine(), filmPrice.mock.calls.length, paintPrice.mock.calls.length]).toEqual(["", 0, 0]);
+  await press(SHOW);
+  expect(video()).toBe("/api/nodes/page-1/loop");
 });

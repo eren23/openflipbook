@@ -128,6 +128,13 @@ function Sheet({ node, next, children }: { node: NodeRow; next: NodeRow[]; child
   );
 }
 
+/** A picture, a page of the book, or a film of a walk with the controls of the browser. */
+function Content({ node, next, children }: { node: NodeRow; next: NodeRow[]; children: ReactNode }) {
+  if (node.lesson) return <Sheet node={node} next={next}>{children}</Sheet>;
+  if (!node.film) return children;
+  return <video src={`/api/nodes/${encodeURIComponent(node.id)}/loop`} poster={publicImageUrl(node)!} controls loop playsInline aria-label={node.page_title} className="block h-auto w-full" />;
+}
+
 export default async function PermalinkPage({ params }: PermalinkPageProps) {
   const { id } = await params;
   const env = readServerEnv();
@@ -187,7 +194,7 @@ export default async function PermalinkPage({ params }: PermalinkPageProps) {
         </p>
       )}
       <Receipt verdict={node.view_verdict} />
-      {node.lesson ? <Sheet node={node} next={next}>{picture}</Sheet> : picture}
+      <Content node={node} next={next}>{picture}</Content>
       <footer className="text-center text-xs opacity-60">
         Query: <code>{node.query}</code> · Image: {node.image_model} · Prompt:{" "}
         {node.prompt_author_model}
