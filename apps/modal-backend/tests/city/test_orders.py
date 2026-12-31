@@ -47,6 +47,31 @@ def test_the_real_cost_counts_and_a_name_is_sent_once(tmp_path):
     assert orders.ask("a", "m", "q", reserve_usd="0.5") == "yes" and service.calls == 1
 
 
+@pytest.mark.parametrize(
+    ("provider", "address", "host"),
+    [
+        ("", "", "openrouter.ai"),
+        ("", "https://fal.run/openrouter/router/openai/v1/", "fal.run"),
+        ("custom", "http://localhost:11434/v1", "openrouter.ai"),
+    ],
+)
+def test_the_questions_go_to_the_service_of_the_settings(
+    tmp_path, monkeypatch, provider, address, host
+):
+    """A server on this computer has no model that can read a map, so that setting does not count here."""
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv("LLM_BASE_URL", address)
+    service, urls = Service(), []
+
+    def listen(request):
+        urls.append(request.url)
+        return service(request)
+
+    make(tmp_path, listen).ask("a", "m", "q")
+    assert urls[0].host == host and urls[0].path.endswith("/v1/chat/completions")
+    assert "//" not in urls[0].path
+
+
 def test_an_order_past_the_limit_is_not_sent(tmp_path):
     service = Service(cost="0.6")
     orders = make(tmp_path, service)
