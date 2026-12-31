@@ -19,6 +19,9 @@ test("each act, job and thing names only movements and things that exist", () =>
     for (const [, , act] of j.day) assert.ok(ACTS[act], k + " " + act);
   }
 });
+test("hands at work have something before them: furniture, or a block on the ground", () => {
+  for (const [k, a] of Object.entries(ACTS)) if (a.say === "is at work" && a.right !== "rest") assert.ok(a.inside || a.gear, k);
+});
 // Any built place can be tested: CITY=<folder> node --test life.test.mjs
 // The usual one costs nothing: cd apps/modal-backend && python -m city.mock .city-builds/small
 const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));

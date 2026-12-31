@@ -84,14 +84,15 @@ export const MOVES = {
   sit: { body: [-0.44, -0.06], ...both((s) => ({ ["thigh" + s]: [1.5], ["shin" + s]: [-1.45] })), lap: [1.32], hem: [-1.3] },
   lie: { body: [0.12, 0.85, 0, PI / 2] }, // on the back
   kneel: {
-    body: [-0.42],
-    ...both((s) => ({ ["thigh" + s]: [s === "L" ? 1.4 : 0.1], ["shin" + s]: [s === "L" ? -1.4 : -1.5] })),
-    lap: [0.5],
+    body: [-0.365, -1.03, 0, -0.35], // leans over a block, which stays at the spot of the person
+    ...both((s) => ({ ["thigh" + s]: [s === "L" ? 1.75 : 0.45], ["shin" + s]: [s === "L" ? -1.4 : -1.5] })),
+    lap: [0.85],
     hem: [-0.5],
   },
   rest: both((s) => ({ ["arm" + s]: [0.5], ["fore" + s]: [0.8] })), // hands on the knees
   talk: { armR: [0.42, 0, 0, 0.2], foreR: [1.1, 0, 0, 0.35], armL: [0.12, 0, 0, 0.06], foreL: [0.35], head: [0, 0, 0, 0.07] },
   work: { ...both((s) => ({ ["arm" + s]: [0.72, 0, 0, 0.16], ["fore" + s]: [0.75, 0, 0, 0.22] })), head: [-0.32, 0, 0, 0.04] },
+  low: both((s) => ({ ["arm" + s]: [1.15, 0, 0, 0.1], ["fore" + s]: [0.08, 0, 0, 0.16] })), // on the block before the knees
   peck: { neck: [-1.3, 0, 0, 0.3] },
   drink: { armR: [0.75, 0, 0, 0.25], foreR: [1.45, 0, 0, 0.55], armL: [0.5], foreL: [0.8] },
   both: both((s) => ({ ["arm" + s]: [0.42], ["fore" + s]: [1] })), // a load in both hands

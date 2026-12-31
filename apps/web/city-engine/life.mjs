@@ -48,11 +48,11 @@ export const ACTS = {
   drive: { say: "is at work", legs: "sit", right: "rest", left: "rest" },
   sail: { legs: "drift" },
   sit: { say: "takes a rest", legs: "sit", right: "rest", left: "rest", gear: ["stool"] },
-  work: { say: "is at work", right: "work", left: "work", head: "work" },
+  work: { say: "is at work", legs: "kneel", right: "low", left: "low", head: "work", gear: ["stool"] },
   sell: { say: "is selling", right: "talk", left: "rest", head: "talk" },
   buy: { say: "is shopping", right: "out", head: "work" },
   browse: { say: "is shopping", inside: "counter|table|shelf|desk pew|bench|chair", right: "out", head: "work" }, // the same in a hall
-  dig: { say: "is at work", legs: "kneel", right: "work", left: "work", head: "work" },
+  dig: { say: "is at work", legs: "kneel", right: "low", left: "low", head: "work", gear: ["stool"] },
   sweep: { say: "is sweeping", gear: ["broom"], roam: [2.2, 0.22] },
   play: { say: "is playing", roam: [4, 2.1] },
   pace: { say: "keeps watch", roam: [5, 0.7] },
