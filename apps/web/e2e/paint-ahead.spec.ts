@@ -63,7 +63,7 @@ test("the next pages are written with the page, and a tap brings only the painte
   await waitForStableImage(page);
   expect(asked).toHaveLength(2);
   expect(asked[1]).toMatchObject({ prefetched_subject: "Part 1.2", plan: { labels: ["Part 2.1", "Part 2.2", "Part 2.3"] } });
-  expect(asked[1]?.plan?.scene).toContain("Part 2.3");
+  expect(asked[1]?.plan?.scene).toContain("Query: Part 1.2");
   expect((await opened(page)).lesson.word).toBe("Part 1.2");
 
   // Back on the first page nothing is written again. After a reload the browser has no plans, and gets them with one order.
@@ -110,7 +110,7 @@ test("two pages are there before the tap, and nothing is ordered twice", async (
   expect(asked).toHaveLength(7);
 
   // Nobody painted the third one: the ring on the drawing goes to the writer.
-  await clickAtImageFraction(page, 0.75, 0.8);
+  await clickAtImageFraction(page, 0.72, 0.35);
   await expect(words(page).first()).toHaveText("Part 2.1");
   await waitForStableImage(page);
   expect(asked[7]!.click).toBeTruthy();
