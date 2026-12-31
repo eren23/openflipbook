@@ -63,6 +63,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
+        {/* The book has its own dark theme. This extension makes the paper gray and the names hard to read. */}
+        <meta name="darkreader-lock" />
         <link
           href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&display=swap"
           rel="stylesheet"

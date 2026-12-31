@@ -19,6 +19,9 @@ test("each act, job and thing names only movements and things that exist", () =>
     for (const [, , act] of j.day) assert.ok(ACTS[act], k + " " + act);
   }
 });
+test("hands at work have something before them: furniture, or a block on the ground", () => {
+  for (const [k, a] of Object.entries(ACTS)) if (a.say === "is at work" && a.right !== "rest") assert.ok(a.inside || a.gear, k);
+});
 // Any built place can be tested: CITY=<folder> node --test life.test.mjs
 // The usual one costs nothing: cd apps/modal-backend && python -m city.mock .city-builds/small
 const FOLDER = process.env.CITY ?? fileURLToPath(new URL("../../modal-backend/.city-builds/small/out", import.meta.url));
@@ -124,6 +127,13 @@ test("people go into the hall of a 3D model", () => {
   const { A, hall, place } = withHall("temple");
   assert.deepEqual(place.tags, ["temple"]);
   assert.ok(A.guests.get(hall)?.size > 3);
+});
+test("a play has players and an audience, in the afternoon and in the evening", () => {
+  const { A, place } = withHall("theater");
+  for (const T of [15, 20]) {
+    const acts = A.people.map((p) => ({ ...A.state(p, T) })).filter((s) => !s.on && s.e.q === place).map((s) => s.act);
+    assert.ok(acts.includes("perform") && acts.filter((a) => a === "watch").length > 4, T + ": " + acts);
+  }
 });
 test("people buy and sell inside a market hall, not in a row before its door", () => {
   const { A, place } = withHall("market hall"),

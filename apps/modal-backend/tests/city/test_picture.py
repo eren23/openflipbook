@@ -1,6 +1,7 @@
 """The rules of the steps that read the painting: masks, outlines, pieces, camera, the choice of models."""
 
 import math
+import tracemalloc
 from types import SimpleNamespace
 
 import numpy as np
@@ -392,6 +393,17 @@ def test_the_edge_between_a_lawn_and_wild_land_is_no_forest(tmp_path):
     forest, green = AREAS["woods"][0], AREAS["green"][0]
     assert (got[:, :38] == forest).all() and not (got[:, 45:] == forest).any()
     assert (got[:, 103:] == green).all() and (got[:, 45:97] == 0).all()
+
+
+def test_the_map_of_areas_needs_little_memory(tmp_path):
+    """The map of a large painting has 17 million pixels. Each byte for one pixel counts."""
+    rng, size = np.random.default_rng(3), (800, 600)
+    Image.fromarray(rng.integers(0, 256, (300, 400, 3), np.uint8)).save(tmp_path / "areas.png")
+    tracemalloc.start()
+    classes(tmp_path / "areas.png", size)
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 40 * size[0] * size[1], f"{most / size[0] / size[1]:.0f} bytes for each pixel"
 
 
 def test_what_is_printed_on_a_map_shows_no_place():

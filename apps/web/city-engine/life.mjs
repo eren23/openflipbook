@@ -48,11 +48,11 @@ export const ACTS = {
   drive: { say: "is at work", legs: "sit", right: "rest", left: "rest" },
   sail: { legs: "drift" },
   sit: { say: "takes a rest", legs: "sit", right: "rest", left: "rest", gear: ["stool"] },
-  work: { say: "is at work", right: "work", left: "work", head: "work" },
+  work: { say: "is at work", legs: "kneel", right: "low", left: "low", head: "work", gear: ["stool"] },
   sell: { say: "is selling", right: "talk", left: "rest", head: "talk" },
   buy: { say: "is shopping", right: "out", head: "work" },
   browse: { say: "is shopping", inside: "counter|table|shelf|desk pew|bench|chair", right: "out", head: "work" }, // the same in a hall
-  dig: { say: "is at work", legs: "kneel", right: "work", left: "work", head: "work" },
+  dig: { say: "is at work", legs: "kneel", right: "low", left: "low", head: "work", gear: ["stool"] },
   sweep: { say: "is sweeping", gear: ["broom"], roam: [2.2, 0.22] },
   play: { say: "is playing", roam: [4, 2.1] },
   pace: { say: "keeps watch", roam: [5, 0.7] },
@@ -126,7 +126,7 @@ export const JOBS = {
     day: [
       [7, "home", "craft"],
       [11.6, "market|shop", "buy"],
-      [13.2, "home", "craft"],
+      [13.2, "theater|home", "craft"],
       [17.6, "temple|door|square", "visit"],
       [19.2, "theater|home", "visit"],
       [22.6, "home", "sleep"],
@@ -185,8 +185,8 @@ export const JOBS = {
     hair: 3,
     day: [
       [10.5, "theater", "perform"],
-      [13.4, "square|tavern", "visit"],
-      [15.2, "theater", "perform"],
+      [12.2, "square|tavern", "visit"],
+      [13.8, "theater", "perform"],
       [17.2, "tavern", "tavern"],
       [18.8, "theater", "perform"],
       [22.2, "tavern", "tavern"],
@@ -309,7 +309,7 @@ const GUESTS = {
   market: "buy",
 };
 const LABOR = new Set(["inside", "serve", "work", "build", "perform", "sell", "pray", "dig"]);
-const INDOORS = { work: "build", sit: "stroll", dig: "stroll", talk: "stroll", sell: "serve", buy: "browse" }; // what these become at a place that has a hall
+const INDOORS = { craft: "watch", work: "build", sit: "stroll", dig: "stroll", talk: "stroll", sell: "serve", buy: "browse" }; // what these become at a place that has a hall
 export const NAMES = {
   // of nobody in particular
   first:

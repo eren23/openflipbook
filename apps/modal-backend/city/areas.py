@@ -80,10 +80,14 @@ def order_areas(folder: Path, orders: Orders, plan: dict) -> Path:
 
 def classes(picture: Path, size: tuple[int, int]) -> np.ndarray:
     """The nearest pure color at each pixel."""
-    a = np.asarray(Image.open(picture).convert("RGB").resize(size, Image.Resampling.BOX), int)
-    codes = np.array([[int(c[i : i + 2], 16) for i in (1, 3, 5)] for _, c, _, _ in AREAS.values()])
-    numbers = np.array([n for n, *_ in AREAS.values()])
-    got = numbers[np.abs(a[:, :, None] - codes).sum(-1).argmin(-1)].astype(np.uint8)
+    a = np.asarray(Image.open(picture).convert("RGB").resize(size, Image.Resampling.BOX), np.int16)
+    got, best = np.zeros(a.shape[:2], np.uint8), np.full(a.shape[:2], 999, np.int16)
+    # one color at a time: a large map has 17 million pixels
+    for number, code, *_ in AREAS.values():
+        pure = np.array([int(code[i : i + 2], 16) for i in (1, 3, 5)], np.int16)
+        far = np.abs(a - pure).sum(-1, dtype=np.int16)
+        got[far < best] = number
+        np.minimum(best, far, out=best)
     woods = got == AREAS["woods"][0]
     thin = woods & ~nd.binary_opening(woods, iterations=4)
     if thin.any():  # the soft edge between a lawn and wild land has the color of the forest
