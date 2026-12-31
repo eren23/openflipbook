@@ -83,7 +83,8 @@ def _away(p: Array, a: Array, b: Array) -> Array:
     """How far p is from the lines a-b."""
     line = b - a
     at = np.clip(((p - a) * line).sum(-1) / np.maximum((line**2).sum(-1), 1e-9), 0, 1)
-    return np.sqrt(((a + at[..., None] * line - p) ** 2).sum(-1))
+    far: Array = np.sqrt(((a + at[..., None] * line - p) ** 2).sum(-1))
+    return far
 
 
 def _through(a: Array, b: Array, middle: Array, half: Array) -> YesNo:
