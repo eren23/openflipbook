@@ -86,7 +86,7 @@ it("comes closer to the tapped thing while the picture is painted", () => {
 it("gives each name on the picture its number, for a small window", () => {
   const spots: Lesson["spots"] = [{ label: "Piston", word: [0, 0, 0.2, 0.1], thing: [0.4, 0.4, 0.6, 0.6], point: [0.5, 0.5] }];
   render(<BookPage title="Steam Engines" lesson={{ ...lesson, spots }} number={1} onWord={vi.fn()}><i /></BookPage>);
-  expect(screen.getAllByRole("button").map((word) => word.textContent)).toEqual(["Boiler", "1Piston"]);
+  expect(screen.getAllByRole("button").map((word) => [word.querySelector("i")?.dataset.n, word.textContent])).toEqual([[undefined, "Boiler"], ["1", "Piston"]]);
 });
 
 it("goes on from the new page for a reader with a keyboard", () => {

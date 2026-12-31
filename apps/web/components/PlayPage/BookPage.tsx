@@ -73,7 +73,7 @@ function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick
               {...signOf(isReady?.(word), isPainting?.(word))}
               className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50 data-painting:animate-pulse motion-reduce:animate-none"
             >
-              {named.includes(word) && <i aria-hidden className="picture-number">{named.indexOf(word) + 1}</i>}
+              {named.includes(word) && <i aria-hidden className="picture-number" data-n={named.indexOf(word) + 1} />}
               {word}
             </button>
           </li>

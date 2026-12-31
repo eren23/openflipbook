@@ -25,8 +25,8 @@ it("writes the names on the painting, each with a line from its nearest edge to 
 it("has a number for each thing, and says what it means", () => {
   const { container } = render(<><PictureWords spots={spots} /><WordKey spots={spots} /></>);
   const [first, second] = container.querySelectorAll<HTMLElement>(".picture-words .picture-number");
-  expect([first!.textContent, first!.style.left, second!.textContent, second!.style.top]).toEqual(["1", "25%", "2", "60%"]);
-  expect([...container.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["1Boiler", "2Night <sky>"]);
+  expect([first!.dataset.n, first!.style.left, second!.dataset.n, second!.style.top]).toEqual(["1", "25%", "2", "60%"]);
+  expect([...container.querySelectorAll("li")].map((row) => [row.querySelector("i")!.dataset.n, row.textContent])).toEqual([["1", "Boiler"], ["2", "Night <sky>"]]);
 });
 
 it("leaves an older picture alone: the painter has written the names on it", () => {

@@ -140,7 +140,7 @@ describe("EmbedViewer", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Enter The Tower" })); });
     act(() => { fireEvent.load(screen.getByRole("img")); });
     expect(container.querySelector(".picture-words b")?.textContent).toBe("Disk");
-    expect(container.querySelector(".word-key")?.textContent).toBe("1Disk");
+    expect(container.querySelector(".word-key")?.textContent).toBe("Disk");
   });
 
   it("lists a page that a word has opened, because the picture has no point for it", async () => {

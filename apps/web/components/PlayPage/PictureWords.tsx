@@ -31,7 +31,7 @@ export function PictureWords({ spots }: { spots: LessonSpot[] | undefined }) {
         </b>
       ))}
       {named.map(({ label, point: [x, y] }, i) => (
-        <i key={label} className="picture-number" style={{ left: `${100 * x}%`, top: `${100 * y}%` }}>{i + 1}</i>
+        <i key={label} className="picture-number" data-n={i + 1} style={{ left: `${100 * x}%`, top: `${100 * y}%` }} />
       ))}
     </div>
   );
@@ -43,7 +43,7 @@ export function WordKey({ spots }: { spots: LessonSpot[] | undefined }) {
   if (!named.length) return null;
   return (
     <ol className="word-key">
-      {named.map(({ label }, i) => <li key={label}><i className="picture-number">{i + 1}</i>{label}</li>)}
+      {named.map(({ label }, i) => <li key={label}><i className="picture-number" data-n={i + 1} />{label}</li>)}
     </ol>
   );
 }

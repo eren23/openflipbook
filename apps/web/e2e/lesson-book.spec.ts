@@ -93,9 +93,9 @@ test("the app writes the names on the painting: in the book, after a reload and 
   // In a small window the letters are too small: each thing has a number, and the list below says what it means.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(names(page).first()).toBeHidden();
-  await expect(numbers(page)).toHaveText(["1", "2", "3"]);
+  expect(await numbers(page).evaluateAll((all) => all.map((number) => getComputedStyle(number, "::before").content))).toEqual(['"1"', '"2"', '"3"']);
   await expect(numbers(page).first()).toBeVisible();
-  await expect(page.locator(".word-key li")).toHaveText(["1Part 2.1", "2Part 2.2", "3Part 2.3"]);
+  await expect(page.locator(".word-key li")).toHaveText(["Part 2.1", "Part 2.2", "Part 2.3"]);
 });
 
 const titleIsAt = async (page: Page) => (await page.getByRole("heading", { level: 1 }).boundingBox())!.y;
