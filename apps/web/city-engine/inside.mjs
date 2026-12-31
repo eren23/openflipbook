@@ -348,14 +348,38 @@ const hit = (a, b, e = 0) => a[0] < b[1] + e && a[1] > b[0] - e && a[2] < b[3] +
 
 export function rooms(h, shut) {
   const r = dice(h.x, h.z, 12),
-    { f, d, levels } = h,
     door = h.holes.find((q) => q.kind === "door"),
-    use = h.use ?? h.trade ?? (h.look.stores && r.is(h.look.stores) ? "store" : h.wall === "planks" && h.look.stable ? "stable" : "home");
-  const MOST = h.most ?? 15.2,
+    use = h.use ?? h.trade ?? (h.look.stores && r.is(h.look.stores) ? "store" : h.wall === "planks" && h.look.stable ? "stable" : "home"),
+    { U0, U1, V0 } = inner(h, door),
+    floors = storeys(h, shut, use, r, U0, U1, V0),
+    stair = floors.length > 1 ? flightIn(door, floors[0].v1, U0, U1, V0) : null,
+    strip =
+      stair &&
+      (stair.along === "v"
+        ? [stair.b0, stair.b1, stair.a1, stair.a0]
+        : [Math.min(stair.a0, stair.a1), Math.max(stair.a0, stair.a1), stair.b0, stair.b1]),
+    gap = gapIn(stair, r, U0, U1),
+    // what every step of the plan needs
+    plan = { h, r, use, door, stair, strip, gap, U0, U1, V0 };
+  for (const [k, F] of floors.entries()) planStorey(plan, F, k, floors.length);
+  const { floor, level } = heights(stair, floors);
+  return { h, use, floors, stair, strip, gap, door, U0, U1, V0, floor, level };
+}
+
+// the inside of the outer walls. A very large house has rooms only near its door
+function inner({ f, d, most }, door) {
+  const MOST = most ?? 15.2;
+  return {
+    U0: (f > MOST && door.m > 0 ? f / 2 - MOST : -f / 2) + T,
+    U1: (f > MOST && door.m <= 0 ? MOST - f / 2 : f / 2) - T,
+    V0: Math.max(-d / 2, d / 2 - MOST) + T,
+  };
+}
+
+// the storeys with the openings in their walls, and a cellar under some houses
+function storeys(h, shut, use, r, U0, U1, V0) {
+  const { f, d, levels } = h,
     thick = h.thick ?? T,
-    U0 = (f > MOST && door.m > 0 ? f / 2 - MOST : -f / 2) + T,
-    U1 = (f > MOST && door.m <= 0 ? MOST - f / 2 : f / 2) - T,
-    V0 = Math.max(-d / 2, d / 2 - MOST) + T,
     end = (i) => d / 2 + levels[Math.max(0, i)].out - thick,
     side = h.sides ?? sides(h, shut),
     base = levels[0].y0;
@@ -373,367 +397,488 @@ export function rooms(h, shut) {
   }));
   if (use === "tavern" || (use !== "stable" && use !== "hall" && r.is(0.3)))
     floors.unshift({ i: -1, y: base - 2.4, top: base - 0.17, v1: end(0), holes: [[], [], [], []] });
-  // stairs: one straight flight on the side away from the door, or along the back wall of a wide house. a0 is the lowest step, a1 the highest
-  let stair = null;
-  if (floors.length > 1) {
-    const deep = end(0) - V0,
-      wide = U1 - U0,
-      s = door.m > 0 ? -1 : 1,
-      along = deep >= 4.6 || deep >= wide ? "v" : "u",
-      l = clamp((along === "v" ? deep : wide) - 2 * E, 1.6, 3.4);
-    stair =
-      along === "v"
-        ? { along, a0: V0 + E + l, a1: V0 + E, b0: s < 0 ? U0 : U1 - W, b1: s < 0 ? U0 + W : U1, open: s < 0 ? U0 + W : U1 - W }
-        : { along, a0: s < 0 ? U1 - E : U0 + E, a1: s < 0 ? U1 - E - l : U0 + E + l, b0: V0, b1: V0 + W, open: V0 + W };
-  }
-  const strip =
-      stair &&
-      (stair.along === "v"
-        ? [stair.b0, stair.b1, stair.a1, stair.a0]
-        : [Math.min(stair.a0, stair.a1), Math.max(stair.a0, stair.a1), stair.b0, stair.b1]),
-    big = use === "tavern" || use === "store" || use === "stable";
-  const gap = !stair
+  return floors;
+}
+
+// stairs: one straight flight on the side away from the door, or along the back wall of a wide house. a0 is the lowest step, a1 the highest. front: the front wall of the ground floor (a cellar has the same)
+function flightIn(door, front, U0, U1, V0) {
+  const deep = front - V0,
+    wide = U1 - U0,
+    s = door.m > 0 ? -1 : 1,
+    along = deep >= 4.6 || deep >= wide ? "v" : "u",
+    l = clamp((along === "v" ? deep : wide) - 2 * E, 1.6, 3.4);
+  return along === "v"
+    ? { along, a0: V0 + E + l, a1: V0 + E, b0: s < 0 ? U0 : U1 - W, b1: s < 0 ? U0 + W : U1, open: s < 0 ? U0 + W : U1 - W }
+    : { along, a0: s < 0 ? U1 - E : U0 + E, a1: s < 0 ? U1 - E - l : U0 + E + l, b0: V0, b1: V0 + W, open: V0 + W };
+}
+
+// where the opening in the inner walls is
+function gapIn(stair, r, U0, U1) {
+  return !stair
     ? r.in(U0 + 0.9, U1 - 0.9)
     : stair.along === "v"
       ? clamp((stair.b0 + stair.b1) / 2, U0 + GAP / 2 + 0.04, U1 - GAP / 2 - 0.04)
       : clamp(stair.a0, U0 + GAP / 2 + 0.04, U1 - GAP / 2 - 0.04);
-  for (const [k, F] of floors.entries()) {
-    const c = !stair ? V0 + (F.v1 - V0) * 0.42 : stair.along === "v" ? stair.a0 + E + 0.08 : stair.b1 + E;
-    F.cut =
-      F.i < 0 || use === "hall" || (big && F.i === 0 && F.v1 - V0 < 11) || F.v1 - c < 2.4 || c - V0 < 1.7 || (!stair && F.v1 - V0 < 6)
-        ? null
-        : c;
-    F.up = k < floors.length - 1;
-    F.down = k > 0;
-    const walls = [
-        [U0 - T, U0, V0 - T, F.v1 + T],
-        [U1, U1 + T, V0 - T, F.v1 + T],
-        [U0 - T, U1 + T, V0 - T, V0],
-      ],
-      hard = [],
-      soft = [];
-    F.i
-      ? walls.push([-f / 2, f / 2, F.v1, F.v1 + T])
-      : walls.push([-f / 2, door.m - door.w / 2, F.v1, F.v1 + thick], [door.m + door.w / 2, f / 2, F.v1, F.v1 + thick]);
-    F.posts = [];
-    F.wheels = [];
-    if (F.cut !== null) {
-      walls.push([U0, gap - GAP / 2, F.cut - 0.06, F.cut + 0.06], [gap + GAP / 2, U1, F.cut - 0.06, F.cut + 0.06]);
-      soft.push([gap - GAP / 2, gap + GAP / 2, F.cut - 0.95, F.cut + 0.95]);
-    }
-    if (stair) {
-      const o = stair.open,
-        [lo, hi] = [Math.min(stair.a0, stair.a1), Math.max(stair.a0, stair.a1)],
-        s = Math.sign(stair.a0 - stair.a1),
-        cap = (a) => (stair.along === "v" ? [stair.b0, stair.b1, a - 0.03, a + 0.03] : [a - 0.03, a + 0.03, stair.b0, stair.b1]);
-      walls.push(stair.along === "v" ? [o - 0.03, o + 0.03, lo, hi] : [lo, hi, o - 0.03, o + 0.03]);
-      if (!F.down) walls.push(cap(stair.a1));
-      if (!F.up) walls.push(cap(stair.a0));
-      hard.push(strip);
-      for (const a of [stair.a0 + (s * E) / 2, stair.a1 - (s * E) / 2])
-        soft.push(
-          stair.along === "v"
-            ? [stair.b0 - (o < 0 ? 0 : 0.5), stair.b1 + (o < 0 ? 0.5 : 0), a - E / 2, a + E / 2]
-            : [a - E / 2, a + E / 2, stair.b0, stair.b1 + 0.5],
-        );
-    }
-    if (!F.i) soft.push([door.m - 0.8, door.m + 0.8, F.v1 - 1.7, F.v1]);
-    F.items = [];
-    F.lights = [];
-    F.walls = walls;
-    const single = levels.length === 1 && use === "home",
-      list =
-        F.i < 0
-          ? [[WISH.cellar, [U0, U1, V0, F.v1]]]
-          : F.cut === null
-            ? [
-                [
-                  F.i
-                    ? WISH[use === "tavern" ? "guest" : use === "store" ? "store" : "bed"]
-                    : single
-                      ? ["fire", "wide", "round", "shelf:pots", "chest", "bed", "rug"]
-                      : WISH[h.wish ?? use],
-                  [U0, U1, V0, F.v1],
-                ],
-              ]
-            : [
-                [F.i ? WISH[use === "tavern" ? "guest" : "bed"] : WISH[h.wish ?? use], [U0, U1, F.cut + 0.06, F.v1]],
-                [F.i ? WISH.guest : WISH.kitchen, [U0, U1, V0, F.cut - 0.06]],
-              ];
-    if (use === "hall") arrange(F, hard);
-    else
-      for (const [wish, R] of list) {
-        const a = R[1] - R[0],
-          b = R[3] - R[2],
-          area = a * b,
-          most = Math.max(3, Math.round(area / (use === "tavern" && !F.i ? 4.6 : area > 60 ? 4.4 : 3.1)));
-        if (area > 45) {
-          const n = Math.max(1, Math.round(a / 4.4)),
-            m = Math.max(1, Math.round(b / 4.6));
-          for (let x = 1; x < n; x++)
-            for (let z = 1; z < m; z++) {
-              const u = mix(R[0], R[1], x / n),
-                v = mix(R[2], R[3], z / m),
-                box = [u - 0.12, u + 0.12, v - 0.12, v + 0.12];
-              if (hard.some((q) => hit(box, q, 0.5))) continue;
-              F.posts.push(box);
-              walls.push(box);
-              hard.push(box);
-              soft.push([u - 0.5, u + 0.5, v - 0.5, v + 0.5]);
-            }
-          for (let x = 0; x < n; x++)
-            for (let z = 0; z < m; z++) F.wheels.push([mix(R[0], R[1], (x + 0.5) / n), mix(R[2], R[3], (z + 0.5) / m)]);
-        } else if (area > 20 && F.i >= 0 && (use === "tavern" || r.is(0.25))) F.wheels.push([(R[0] + R[1]) / 2, (R[2] + R[3]) / 2]);
-        const all = wish.slice(0, most);
-        while (all.length < most && area > 45) all.push(r.pick(wish.slice(2)));
-        for (const w of all) furnish(F, R, w, hard, soft); // then one or two candles on the walls
-        for (let n = 0, made = 0; n < 40 && made < (area > 60 ? 6 : area > 24 ? 3 : area > 13 ? 2 : 1); n++) {
-          const s = r.int(0, 3),
-            lo = s % 2 ? R[2] : R[0],
-            hi = s % 2 ? R[3] : R[1],
-            m = r.in(lo + 0.3, hi - 0.3);
-          if (
-            over(F, R, s, m, 0.3) ||
-            F.items.some((q) => q.s === s && q.high > 1.5 && Math.abs(q.m - m) < q.w / 2 + 0.25) ||
-            F.lights.some((q) => Math.abs(q.m - m) < 2 && q.s === s) ||
-            (stair && F.up && hit(spot(R, s, m, 0.3, 0.4), strip, 0.1))
-          )
-            continue;
-          const [u, v] = put(R, s, m, 0.16);
-          F.lights.push({ s, m, u, v, y: 1.74 });
-          made++;
-        }
-      }
-    const must = [
-      ...(F.i ? [] : [[door.m, F.v1 - 0.3]]),
-      ...(F.far ? [F.far] : []),
-      ...(F.cut === null
-        ? []
-        : [
-            [gap, F.cut - 0.5],
-            [gap, F.cut + 0.5],
-          ]),
-      ...(stair && F.up ? [at(stair, 1)] : []),
-      ...(stair && F.down ? [at(stair, -1)] : []),
-    ];
-    F.solids = () => [...walls, ...F.items.filter((q) => q.high).map((q) => q.box)];
-    while (!joined({ solids: strip ? [...F.solids(), strip] : F.solids() }, must, [U0, U1, V0, F.v1])) {
-      const n = F.items.findLastIndex((q) => q.high);
-      if (n < 0) break;
-      F.items.splice(n, 1);
-    }
-    F.must = must;
-    F.solids = F.solids();
+}
+
+// where an inner wall parts a storey into a front room and a back room. null: one room
+function cutOf({ use, stair, V0 }, F) {
+  const big = use === "tavern" || use === "store" || use === "stable",
+    c = !stair ? V0 + (F.v1 - V0) * 0.42 : stair.along === "v" ? stair.a0 + E + 0.08 : stair.b1 + E;
+  return F.i < 0 || use === "hall" || (big && F.i === 0 && F.v1 - V0 < 11) || F.v1 - c < 2.4 || c - V0 < 1.7 || (!stair && F.v1 - V0 < 6)
+    ? null
+    : c;
+}
+
+// one storey: its walls, its furniture and lamps, and the way through it
+function planStorey(plan, F, k, count) {
+  F.cut = cutOf(plan, F);
+  F.up = k < count - 1;
+  F.down = k > 0;
+  F.posts = [];
+  F.wheels = [];
+  // hard: where nothing else can stand. soft: where nothing that stands free or at a wall can stand
+  const { walls, hard, soft } = wallsOf(plan, F);
+  F.items = [];
+  F.lights = [];
+  F.walls = walls;
+  if (plan.use === "hall") arrange(plan, F, hard);
+  else for (const [wish, R] of wishesOf(plan, F)) furnishRoom(plan, F, R, wish, hard, soft);
+  keepWayFree(plan, F, walls);
+}
+
+function wallsOf(plan, F) {
+  const { h, door, gap, U0, U1, V0 } = plan,
+    { f } = h,
+    thick = h.thick ?? T,
+    walls = [
+      [U0 - T, U0, V0 - T, F.v1 + T],
+      [U1, U1 + T, V0 - T, F.v1 + T],
+      [U0 - T, U1 + T, V0 - T, V0],
+    ],
+    hard = [],
+    soft = [];
+  F.i
+    ? walls.push([-f / 2, f / 2, F.v1, F.v1 + T])
+    : walls.push([-f / 2, door.m - door.w / 2, F.v1, F.v1 + thick], [door.m + door.w / 2, f / 2, F.v1, F.v1 + thick]);
+  if (F.cut !== null) {
+    walls.push([U0, gap - GAP / 2, F.cut - 0.06, F.cut + 0.06], [gap + GAP / 2, U1, F.cut - 0.06, F.cut + 0.06]);
+    soft.push([gap - GAP / 2, gap + GAP / 2, F.cut - 0.95, F.cut + 0.95]);
   }
-  function arrange(F, hard) {
-    // a hall stands in order: columns, one thing at the far end, one in the middle, things along the walls, then rows on both sides of the aisle. See HALLS
-    const P = HALLS[h.hall === "hall" ? "" : h.hall] ?? craft(h) ?? HALLS.hall,
-      c = (U0 + U1) / 2,
-      X = (U1 - U0) / 2,
-      D = F.v1 - V0,
-      m = h.bays,
-      at = (i) => mix(V0, F.v1, i / m),
-      sill = F.holes[1][0]?.y0 ?? 9,
-      line = X * 0.54,
-      two = X > 5.6 && !(P.whole && !P.mid && line - 1.45 < THINGS[P.rows[0]]?.[0]);
-    F.plan = P;
-    const lit = Math.min(P.sky, 0.6 * (U1 - U0), 0.6 * (F.v1 - V0)) / 2; // a small room keeps its ceiling
-    F.sky = P.sky && (P.sky === true ? [U0, U1, V0, F.v1] : [c - lit, c + lit, (V0 + F.v1) / 2 - lit, (V0 + F.v1) / 2 + lit]);
-    const put = (wish, u, v, turn, wide = 0, deep = 0) => {
-      const [kind, what] = wish.split(":"),
-        [w0, o0, high0] = THINGS[kind],
-        w = wide || w0,
-        o = deep || o0,
-        [a, b] = turn % 2 ? [o, w] : [w, o],
-        high = turn % 2 || turn === 0 ? Math.min(high0, turn % 2 && high0 < 9 ? Math.max(1, sill - 0.12) : 9) : high0,
-        box = [u - a / 2, u + a / 2, v - b / 2, v + b / 2];
-      if (box[0] < U0 || box[1] > U1 || box[2] < V0 || box[3] > F.v1 || (high && hard.some((q) => hit(box, q, 0.02)))) return null;
-      if (high) hard.push(box);
-      const e = { kind, what, w, o, high, u, v, box, seed: r.int(0, 1e6), s: -1, turn };
-      F.items.push(e);
-      return e;
-    };
-    const way = [door.m - door.w / 2 - 0.5, door.m + door.w / 2 + 0.5, F.v1 - 2.6, F.v1];
-    hard.push(way);
-    const end = P.end ? put(P.end, c, V0 + THINGS[P.end.split(":")[0]][1] / 2 + 0.04, 2, P.wide ? Math.min(P.wide, 2 * X - 1.4) : 0) : null,
-      back = V0 + (end ? end.o : 0);
-    F.far = [c, back + 0.7];
-    if (two)
-      for (let i = 1; i < m; i++)
-        for (const s of [-1, 1]) {
-          const u = c + s * line,
-            v = at(i),
-            b = [u - 0.34, u + 0.34, v - 0.34, v + 0.34];
-          if (hard.some((q) => hit(b, q, 0.1))) continue;
-          F.posts.push(b);
-          F.walls.push(b);
-          hard.push(b);
-        }
-    const room_ = [back + 1.5, F.v1 - 3],
-      long = room_[1] - room_[0],
-      mid =
-        P.mid && long > 1
-          ? put(
-              P.mid,
-              c,
-              (room_[0] + room_[1]) / 2,
-              P.along ? 1 : 0,
-              P.along ? Math.min(P.along, long - 0.6) : Math.min(THINGS[P.mid.split(":")[0]][0], 2 * X - 3),
-              P.deep ? Math.min(P.deep, long - 0.4) : 0,
-            )
-          : null,
-      aisle = Math.max(0.95, mid ? (mid.box[1] - mid.box[0]) / 2 + 1 : 0);
-    hard.push([c - 0.5, c + 0.5, back + 0.2, back + 1.3]);
-    let depth = 0;
-    if (P.wall)
-      for (let i = 0; i < m; i++)
-        for (const s of [-1, 1]) {
-          const w = P.wall[(i + (s > 0 ? 1 : 0)) % P.wall.length],
-            [wide, o] = THINGS[w.split(":")[0]],
-            e = put(w, c + s * (X - o / 2 - 0.03), (at(i) + at(i + 1)) / 2, s > 0 ? 1 : 3, Math.min(wide, D / m - 0.5));
-          if (e) depth = Math.max(depth, o);
-        }
-    if (P.corner && X > 3)
-      for (const s of [-1, 1])
-        for (const [v, t] of [
-          [F.v1, 0],
-          [V0, 2],
-        ]) {
-          const [w, o] = THINGS[P.corner.split(":")[0]];
-          put(P.corner, c + s * (X - w / 2 - depth - 0.3), v + (t ? 1 : -1) * (o / 2 + 0.04), t);
-        }
-    if (P.rows) {
-      const [wish_, step] = P.rows,
-        kinds = [wish_].flat(),
-        [w0, o] = THINGS[kinds[0].split(":")[0]],
-        parts =
-          two && line - 0.45 - aisle > 1.3
-            ? [
-                [aisle, line - 0.5],
-                [line + 0.5, X - depth - 0.85],
-              ]
-            : [[aisle, X - depth - 0.85]],
-        n = Math.floor((room_[1] - room_[0] - o) / step + 1);
-      for (let i = 0; i < n; i++)
-        for (const [a, b] of parts)
-          for (const s of [-1, 1]) {
-            const v = room_[0] + o / 2 + i * step,
-              k = P.whole ? Math.max(1, Math.floor((b - a + 0.4) / (w0 + 0.4))) : 1,
-              w = P.whole ? w0 : Math.min(b - a, 5);
-            if (b - a < (P.whole ? w0 : 1.2)) continue;
-            for (let j = 0; j < k; j++) {
-              const t = kinds[(i * 2 + j + (s > 0 ? 1 : 0) + (a > line ? 1 : 0)) % kinds.length];
-              put(t, c + s * mix(a, b, (j + 0.5) / k), v, 0, P.whole ? 0 : kinds.length > 1 ? Math.min(w, THINGS[t.split(":")[0]][0]) : w);
-            }
-          }
+  if (plan.stair) stairWalls(plan, F, walls, hard, soft);
+  if (!F.i) soft.push([door.m - 0.8, door.m + 0.8, F.v1 - 1.7, F.v1]);
+  return { walls, hard, soft };
+}
+
+// the sides of the flight, and the free floor at its two ends
+function stairWalls({ stair, strip }, F, walls, hard, soft) {
+  const o = stair.open,
+    [lo, hi] = [Math.min(stair.a0, stair.a1), Math.max(stair.a0, stair.a1)],
+    s = Math.sign(stair.a0 - stair.a1),
+    cap = (a) => (stair.along === "v" ? [stair.b0, stair.b1, a - 0.03, a + 0.03] : [a - 0.03, a + 0.03, stair.b0, stair.b1]);
+  walls.push(stair.along === "v" ? [o - 0.03, o + 0.03, lo, hi] : [lo, hi, o - 0.03, o + 0.03]);
+  if (!F.down) walls.push(cap(stair.a1));
+  if (!F.up) walls.push(cap(stair.a0));
+  hard.push(strip);
+  for (const a of [stair.a0 + (s * E) / 2, stair.a1 - (s * E) / 2])
+    soft.push(
+      stair.along === "v"
+        ? [stair.b0 - (o < 0 ? 0 : 0.5), stair.b1 + (o < 0 ? 0.5 : 0), a - E / 2, a + E / 2]
+        : [a - E / 2, a + E / 2, stair.b0, stair.b1 + 0.5],
+    );
+}
+
+// the rooms of a storey, each with the wish list of the things in it
+function wishesOf({ h, use, U0, U1, V0 }, F) {
+  const single = h.levels.length === 1 && use === "home";
+  return F.i < 0
+    ? [[WISH.cellar, [U0, U1, V0, F.v1]]]
+    : F.cut === null
+      ? [
+          [
+            F.i
+              ? WISH[use === "tavern" ? "guest" : use === "store" ? "store" : "bed"]
+              : single
+                ? ["fire", "wide", "round", "shelf:pots", "chest", "bed", "rug"]
+                : WISH[h.wish ?? use],
+            [U0, U1, V0, F.v1],
+          ],
+        ]
+      : [
+          [F.i ? WISH[use === "tavern" ? "guest" : "bed"] : WISH[h.wish ?? use], [U0, U1, F.cut + 0.06, F.v1]],
+          [F.i ? WISH.guest : WISH.kitchen, [U0, U1, V0, F.cut - 0.06]],
+        ];
+}
+
+// one room R: posts and wheel lamps if it is large, then the things of the wish list, then candles on the walls
+function furnishRoom(plan, F, R, wish, hard, soft) {
+  const { r, use } = plan,
+    a = R[1] - R[0],
+    b = R[3] - R[2],
+    area = a * b,
+    most = Math.max(3, Math.round(area / (use === "tavern" && !F.i ? 4.6 : area > 60 ? 4.4 : 3.1)));
+  if (area > 45) postGrid(F, R, a, b, hard, soft);
+  else if (area > 20 && F.i >= 0 && (use === "tavern" || r.is(0.25))) F.wheels.push([(R[0] + R[1]) / 2, (R[2] + R[3]) / 2]);
+  const all = wish.slice(0, most);
+  while (all.length < most && area > 45) all.push(r.pick(wish.slice(2)));
+  for (const w of all) furnish(plan, F, R, w, hard, soft);
+  wallLights(plan, F, R, area);
+}
+
+function postGrid(F, R, a, b, hard, soft) {
+  const n = Math.max(1, Math.round(a / 4.4)),
+    m = Math.max(1, Math.round(b / 4.6));
+  for (let x = 1; x < n; x++)
+    for (let z = 1; z < m; z++) {
+      const u = mix(R[0], R[1], x / n),
+        v = mix(R[2], R[3], z / m),
+        box = [u - 0.12, u + 0.12, v - 0.12, v + 0.12];
+      if (hard.some((q) => hit(box, q, 0.5))) continue;
+      F.posts.push(box);
+      F.walls.push(box);
+      hard.push(box);
+      soft.push([u - 0.5, u + 0.5, v - 0.5, v + 0.5]);
     }
-    if (P.carpet)
-      F.items.push({
-        kind: "carpet",
-        what: null,
-        w: Math.min(2.2, door.w),
-        o: D - (end ? end.o : 0) - 0.1,
-        high: 0,
-        u: c,
-        v: (back + F.v1) / 2,
-        box: [c - 1, c + 1, back, F.v1],
-        seed: P.carpet,
-        s: -1,
-        turn: 0,
-      });
-    for (let i = 0; i < m; i++) {
-      F.wheels.push([c, (at(i) + at(i + 1)) / 2]);
-      if (X > 8 && i % 2) F.wheels.push([c - X * 0.78, (at(i) + at(i + 1)) / 2], [c + X * 0.78, (at(i) + at(i + 1)) / 2]);
+  for (let x = 0; x < n; x++)
+    for (let z = 0; z < m; z++) F.wheels.push([mix(R[0], R[1], (x + 0.5) / n), mix(R[2], R[3], (z + 0.5) / m)]);
+}
+
+// one or two candles on the walls, more in a large room
+function wallLights(plan, F, R, area) {
+  const { r, stair, strip } = plan;
+  for (let n = 0, made = 0; n < 40 && made < (area > 60 ? 6 : area > 24 ? 3 : area > 13 ? 2 : 1); n++) {
+    const s = r.int(0, 3),
+      lo = s % 2 ? R[2] : R[0],
+      hi = s % 2 ? R[3] : R[1],
+      m = r.in(lo + 0.3, hi - 0.3);
+    if (
+      over(plan, F, R, s, m, 0.3) ||
+      F.items.some((q) => q.s === s && q.high > 1.5 && Math.abs(q.m - m) < q.w / 2 + 0.25) ||
+      F.lights.some((q) => Math.abs(q.m - m) < 2 && q.s === s) ||
+      (stair && F.up && hit(spot(R, s, m, 0.3, 0.4), strip, 0.1))
+    )
+      continue;
+    const [u, v] = beside(R, s, m, 0.16);
+    F.lights.push({ s, m, u, v, y: 1.74 });
+    made++;
+  }
+}
+
+// takes things away, the last one first, until you can walk to all places of the storey
+function keepWayFree({ door, gap, stair, strip, U0, U1, V0 }, F, walls) {
+  const must = [
+    ...(F.i ? [] : [[door.m, F.v1 - 0.3]]),
+    ...(F.far ? [F.far] : []),
+    ...(F.cut === null
+      ? []
+      : [
+          [gap, F.cut - 0.5],
+          [gap, F.cut + 0.5],
+        ]),
+    ...(stair && F.up ? [stairEnd(stair, 1)] : []),
+    ...(stair && F.down ? [stairEnd(stair, -1)] : []),
+  ];
+  F.solids = () => [...walls, ...F.items.filter((q) => q.high).map((q) => q.box)];
+  while (!joined({ solids: strip ? [...F.solids(), strip] : F.solids() }, must, [U0, U1, V0, F.v1])) {
+    const n = F.items.findLastIndex((q) => q.high);
+    if (n < 0) break;
+    F.items.splice(n, 1);
+  }
+  F.must = must;
+  F.solids = F.solids();
+}
+
+// a hall stands in order: columns, one thing at the far end, one in the middle, things along the walls, then rows on both sides of the aisle. See HALLS
+function arrange(plan, F, hard) {
+  const hall = hallOf(plan, F, hard),
+    { P, c, X } = hall,
+    { door } = plan;
+  F.plan = P;
+  skylight(hall);
+  hard.push([door.m - door.w / 2 - 0.5, door.m + door.w / 2 + 0.5, F.v1 - 2.6, F.v1]); // the way in
+  const end = farEnd(hall),
+    back = plan.V0 + (end ? end.o : 0);
+  F.far = [c, back + 0.7];
+  if (hall.two) columns(hall);
+  const span = [back + 1.5, F.v1 - 3],
+    mid = middle(hall, span),
+    aisle = Math.max(0.95, mid ? (mid.box[1] - mid.box[0]) / 2 + 1 : 0);
+  hard.push([c - 0.5, c + 0.5, back + 0.2, back + 1.3]);
+  const depth = P.wall ? alongWalls(hall) : 0;
+  if (P.corner && X > 3) corners(hall, depth);
+  if (P.rows) sideRows(hall, span, aisle, depth);
+  if (P.carpet) carpet(hall, end, back);
+  hallLights(hall);
+}
+
+// the hall as a whole. c: its middle line, X: half its width, D: its length, m: its bays, two: two aisles
+function hallOf(plan, F, hard) {
+  const { h, U0, U1, V0 } = plan,
+    P = HALLS[h.hall === "hall" ? "" : h.hall] ?? craft(h) ?? HALLS.hall,
+    X = (U1 - U0) / 2,
+    m = h.bays,
+    line = X * 0.54;
+  return {
+    plan,
+    F,
+    hard,
+    P,
+    c: (U0 + U1) / 2,
+    X,
+    D: F.v1 - V0,
+    m,
+    bay: (i) => mix(V0, F.v1, i / m),
+    sill: F.holes[1][0]?.y0 ?? 9,
+    line,
+    two: X > 5.6 && !(P.whole && !P.mid && line - 1.45 < THINGS[P.rows[0]]?.[0]),
+  };
+}
+
+function skylight({ plan: { U0, U1, V0 }, F, P, c }) {
+  const lit = Math.min(P.sky, 0.6 * (U1 - U0), 0.6 * (F.v1 - V0)) / 2; // a small room keeps its ceiling
+  F.sky = P.sky && (P.sky === true ? [U0, U1, V0, F.v1] : [c - lit, c + lit, (V0 + F.v1) / 2 - lit, (V0 + F.v1) / 2 + lit]);
+}
+
+// one thing of a hall at (u, v), if there is room for it
+function putInHall({ plan: { r, U0, U1, V0 }, F, hard, sill }, wish, u, v, turn, wide = 0, deep = 0) {
+  const [kind, what] = wish.split(":"),
+    [w0, o0, high0] = THINGS[kind],
+    w = wide || w0,
+    o = deep || o0,
+    [a, b] = turn % 2 ? [o, w] : [w, o],
+    high = turn % 2 || turn === 0 ? Math.min(high0, turn % 2 && high0 < 9 ? Math.max(1, sill - 0.12) : 9) : high0,
+    box = [u - a / 2, u + a / 2, v - b / 2, v + b / 2];
+  if (box[0] < U0 || box[1] > U1 || box[2] < V0 || box[3] > F.v1 || (high && hard.some((q) => hit(box, q, 0.02)))) return null;
+  if (high) hard.push(box);
+  const e = { kind, what, w, o, high, u, v, box, seed: r.int(0, 1e6), s: -1, turn };
+  F.items.push(e);
+  return e;
+}
+
+function farEnd(hall) {
+  const { P, c, X, plan } = hall;
+  return P.end
+    ? putInHall(hall, P.end, c, plan.V0 + THINGS[P.end.split(":")[0]][1] / 2 + 0.04, 2, P.wide ? Math.min(P.wide, 2 * X - 1.4) : 0)
+    : null;
+}
+
+function columns({ F, hard, c, line, m, bay }) {
+  for (let i = 1; i < m; i++)
+    for (const s of [-1, 1]) {
+      const u = c + s * line,
+        v = bay(i),
+        b = [u - 0.34, u + 0.34, v - 0.34, v + 0.34];
+      if (hard.some((q) => hit(b, q, 0.1))) continue;
+      F.posts.push(b);
+      F.walls.push(b);
+      hard.push(b);
     }
-    for (let i = 1; i < m; i++)
-      for (const s of [1, 3]) {
-        const u = s === 1 ? U1 : U0;
-        if (P.hang && i % 2)
-          F.items.push({
-            kind: "banner",
-            what: null,
-            w: 1.2,
-            o: 0.1,
-            high: 0,
-            u: u + (s === 1 ? -0.06 : 0.06),
-            v: at(i),
-            box: [u, u, at(i), at(i)],
-            seed: i * 2 + s,
-            s: -1,
-            turn: s,
-          });
-        else F.lights.push({ s, m: at(i), u: u + (s === 1 ? -0.16 : 0.16), v: at(i), y: 2.2 });
-      }
-  }
-  function at(q, e) {
-    const s = Math.sign(q.a0 - q.a1),
-      a = e > 0 ? q.a0 + s * 0.45 : q.a1 - s * 0.45,
-      b = (q.b0 + q.b1) / 2;
-    return q.along === "v" ? [b, a] : [a, b];
-  }
-  function put(R, s, m, o) {
-    return s === 0 ? [m, R[3] - o] : s === 1 ? [R[1] - o, m] : s === 2 ? [m, R[2] + o] : [R[0] + o, m];
-  } // a point beside wall s: 0 front, 1 right, 2 back, 3 left
-  function spot(R, s, m, w, o, from = 0) {
-    return s === 0
-      ? [m - w / 2, m + w / 2, R[3] - from - o, R[3] - from]
-      : s === 1
-        ? [R[1] - from - o, R[1] - from, m - w / 2, m + w / 2]
-        : s === 2
-          ? [m - w / 2, m + w / 2, R[2] + from, R[2] + from + o]
-          : [R[0] + from, R[0] + from + o, m - w / 2, m + w / 2];
-  }
-  function over(F, R, s, m, w) {
-    const outer = s === 0 ? R[3] === F.v1 : s === 2 ? R[2] === V0 : true;
-    return outer && F.holes[s].some((q) => Math.abs((s === 1 || s === 2 ? -q.m : q.m) - m) < (q.w + w) / 2 + 0.06);
-  } // in front of an opening?
-  function furnish(F, R, wish, hard, soft) {
-    const [kind, what] = wish.split(":"),
-      [w, o, high, how] = THINGS[kind],
-      add = (box, more) => {
-        F.items.push({ kind, what, w, o, high, box, u: (box[0] + box[1]) / 2, v: (box[2] + box[3]) / 2, seed: r.int(0, 1e6), ...more });
-      };
-    for (let n = 0; n < 60; n++) {
-      if (how === "wall") {
-        const s = r.int(0, 3),
-          lo = s % 2 ? R[2] : R[0],
-          hi = s % 2 ? R[3] : R[1];
-        if (hi - lo < w + 0.1) continue;
-        let m = r.in(lo + w / 2 + 0.05, hi - w / 2 - 0.05);
-        if (r.is(0.5)) m = r.is(0.5) ? lo + w / 2 + 0.05 : hi - w / 2 - 0.05;
-        const box = spot(R, s, m, w, o, 0.03),
-          zone = spot(R, s, m, w, 0.62, o + 0.03);
-        if ((s % 2 ? R[1] - R[0] : R[3] - R[2]) < o + 0.7) continue;
-        if (high > 1 ? over(F, R, s, m, w) : !F.i && s === 0 && Math.abs(m - door.m) < (w + door.w) / 2 + 0.1) continue;
-        if (kind === "fire" && s === 0) continue;
-        if ([...hard, ...soft].some((q) => hit(box, q, 0.02)) || hard.some((q) => hit(zone, q))) continue;
-        hard.push(box);
-        soft.push(zone);
-        return add(box, { s, m, turn: s });
-      }
-      const q = r.int(0, 1),
-        a = q ? o : w,
-        b = q ? w : o,
-        e = how === "mid" ? 0.62 : 0.05;
-      if (R[1] - R[0] < a + 2 * e || R[3] - R[2] < b + 2 * e) continue;
-      const c =
-          kind === "island"
-            ? [...F.wheels].sort(
-                (p, q) => Math.hypot(p[0] - (R[0] + R[1]) / 2, p[1] - R[3] + 4) - Math.hypot(q[0] - (R[0] + R[1]) / 2, q[1] - R[3] + 4),
-              )[n]
-            : null,
-        u = c?.[0] ?? r.in(R[0] + a / 2 + e, R[1] - a / 2 - e),
-        v = c?.[1] ?? r.in(R[2] + b / 2 + e, R[3] - b / 2 - e),
-        box = [u - a / 2, u + a / 2, v - b / 2, v + b / 2];
-      if (hard.some((q) => hit(box, q, e)) || (how === "mid" && soft.some((q) => hit(box, q)))) continue;
-      if (c) F.wheels.splice(F.wheels.indexOf(c), 1);
-      if (how === "mid") {
-        hard.push(box);
-        soft.push([box[0] - e, box[1] + e, box[2] - e, box[3] + e]);
-      }
-      return add(box, { s: -1, turn: q ? 1 : r.is(0.5) ? 0 : 2 });
+}
+
+// the thing in the middle. span: the part of the length that is free for it
+function middle(hall, span) {
+  const { P, c, X } = hall,
+    long = span[1] - span[0];
+  return P.mid && long > 1
+    ? putInHall(
+        hall,
+        P.mid,
+        c,
+        (span[0] + span[1]) / 2,
+        P.along ? 1 : 0,
+        P.along ? Math.min(P.along, long - 0.6) : Math.min(THINGS[P.mid.split(":")[0]][0], 2 * X - 3),
+        P.deep ? Math.min(P.deep, long - 0.4) : 0,
+      )
+    : null;
+}
+
+// one thing in each bay at each side wall. Gives back how far they stand out
+function alongWalls(hall) {
+  const { P, c, X, D, m, bay } = hall;
+  let depth = 0;
+  for (let i = 0; i < m; i++)
+    for (const s of [-1, 1]) {
+      const w = P.wall[(i + (s > 0 ? 1 : 0)) % P.wall.length],
+        [wide, o] = THINGS[w.split(":")[0]],
+        e = putInHall(hall, w, c + s * (X - o / 2 - 0.03), (bay(i) + bay(i + 1)) / 2, s > 0 ? 1 : 3, Math.min(wide, D / m - 0.5));
+      if (e) depth = Math.max(depth, o);
     }
+  return depth;
+}
+
+function corners(hall, depth) {
+  const { P, c, X, F, plan } = hall;
+  for (const s of [-1, 1])
+    for (const [v, t] of [
+      [F.v1, 0],
+      [plan.V0, 2],
+    ]) {
+      const [w, o] = THINGS[P.corner.split(":")[0]];
+      putInHall(hall, P.corner, c + s * (X - w / 2 - depth - 0.3), v + (t ? 1 : -1) * (o / 2 + 0.04), t);
+    }
+}
+
+// the rows on both sides of the aisle
+function sideRows(hall, span, aisle, depth) {
+  const { P, X, line, two } = hall,
+    [wish, step] = P.rows,
+    kinds = [wish].flat(),
+    [w0, o] = THINGS[kinds[0].split(":")[0]],
+    parts =
+      two && line - 0.45 - aisle > 1.3
+        ? [
+            [aisle, line - 0.5],
+            [line + 0.5, X - depth - 0.85],
+          ]
+        : [[aisle, X - depth - 0.85]],
+    n = Math.floor((span[1] - span[0] - o) / step + 1);
+  for (let i = 0; i < n; i++)
+    for (const [a, b] of parts) for (const s of [-1, 1]) rowPart(hall, kinds, w0, a, b, s, span[0] + o / 2 + i * step, i);
+}
+
+// one piece of row i, from a to b beside the middle line, on side s
+function rowPart(hall, kinds, w0, a, b, s, v, i) {
+  const { P, c, line } = hall,
+    k = P.whole ? Math.max(1, Math.floor((b - a + 0.4) / (w0 + 0.4))) : 1,
+    w = P.whole ? w0 : Math.min(b - a, 5);
+  if (b - a < (P.whole ? w0 : 1.2)) return;
+  for (let j = 0; j < k; j++) {
+    const t = kinds[(i * 2 + j + (s > 0 ? 1 : 0) + (a > line ? 1 : 0)) % kinds.length];
+    putInHall(hall, t, c + s * mix(a, b, (j + 0.5) / k), v, 0, P.whole ? 0 : kinds.length > 1 ? Math.min(w, THINGS[t.split(":")[0]][0]) : w);
   }
+}
+
+function carpet({ plan: { door }, F, P, c, D }, end, back) {
+  F.items.push({
+    kind: "carpet",
+    what: null,
+    w: Math.min(2.2, door.w),
+    o: D - (end ? end.o : 0) - 0.1,
+    high: 0,
+    u: c,
+    v: (back + F.v1) / 2,
+    box: [c - 1, c + 1, back, F.v1],
+    seed: P.carpet,
+    s: -1,
+    turn: 0,
+  });
+}
+
+// wheel lamps down the middle, then banners or wall lamps between the bays
+function hallLights({ plan: { U0, U1 }, F, P, c, X, m, bay }) {
+  for (let i = 0; i < m; i++) {
+    F.wheels.push([c, (bay(i) + bay(i + 1)) / 2]);
+    if (X > 8 && i % 2) F.wheels.push([c - X * 0.78, (bay(i) + bay(i + 1)) / 2], [c + X * 0.78, (bay(i) + bay(i + 1)) / 2]);
+  }
+  for (let i = 1; i < m; i++)
+    for (const s of [1, 3]) {
+      const u = s === 1 ? U1 : U0;
+      if (P.hang && i % 2)
+        F.items.push({
+          kind: "banner",
+          what: null,
+          w: 1.2,
+          o: 0.1,
+          high: 0,
+          u: u + (s === 1 ? -0.06 : 0.06),
+          v: bay(i),
+          box: [u, u, bay(i), bay(i)],
+          seed: i * 2 + s,
+          s: -1,
+          turn: s,
+        });
+      else F.lights.push({ s, m: bay(i), u: u + (s === 1 ? -0.16 : 0.16), v: bay(i), y: 2.2 });
+    }
+}
+
+// the floor just before the flight (e > 0: its lowest step) or just after it
+function stairEnd(q, e) {
+  const s = Math.sign(q.a0 - q.a1),
+    a = e > 0 ? q.a0 + s * 0.45 : q.a1 - s * 0.45,
+    b = (q.b0 + q.b1) / 2;
+  return q.along === "v" ? [b, a] : [a, b];
+}
+// a point beside wall s of room R: 0 front, 1 right, 2 back, 3 left
+function beside(R, s, m, o) {
+  return s === 0 ? [m, R[3] - o] : s === 1 ? [R[1] - o, m] : s === 2 ? [m, R[2] + o] : [R[0] + o, m];
+}
+// a box at wall s, w along it and o out of it
+function spot(R, s, m, w, o, from = 0) {
+  return s === 0
+    ? [m - w / 2, m + w / 2, R[3] - from - o, R[3] - from]
+    : s === 1
+      ? [R[1] - from - o, R[1] - from, m - w / 2, m + w / 2]
+      : s === 2
+        ? [m - w / 2, m + w / 2, R[2] + from, R[2] + from + o]
+        : [R[0] + from, R[0] + from + o, m - w / 2, m + w / 2];
+}
+// in front of an opening?
+function over({ V0 }, F, R, s, m, w) {
+  const outer = s === 0 ? R[3] === F.v1 : s === 2 ? R[2] === V0 : true;
+  return outer && F.holes[s].some((q) => Math.abs((s === 1 || s === 2 ? -q.m : q.m) - m) < (q.w + w) / 2 + 0.06);
+}
+
+// finds a free place in room R for one thing of the wish list
+function furnish(plan, F, R, wish, hard, soft) {
+  const [kind, what] = wish.split(":"),
+    [w, o, high, how] = THINGS[kind],
+    add = (box, more) => {
+      F.items.push({ kind, what, w, o, high, box, u: (box[0] + box[1]) / 2, v: (box[2] + box[3]) / 2, seed: plan.r.int(0, 1e6), ...more });
+    },
+    thing = { kind, w, o, high, how, add };
+  for (let n = 0; n < 60; n++) if (how === "wall" ? tryAtWall(plan, F, R, thing, hard, soft) : tryFree(plan, F, R, thing, n, hard, soft)) return;
+}
+
+// one try at a wall. true: it stands there now
+function tryAtWall(plan, F, R, { kind, w, o, high, add }, hard, soft) {
+  const { r, door } = plan,
+    s = r.int(0, 3),
+    lo = s % 2 ? R[2] : R[0],
+    hi = s % 2 ? R[3] : R[1];
+  if (hi - lo < w + 0.1) return false;
+  let m = r.in(lo + w / 2 + 0.05, hi - w / 2 - 0.05);
+  if (r.is(0.5)) m = r.is(0.5) ? lo + w / 2 + 0.05 : hi - w / 2 - 0.05;
+  const box = spot(R, s, m, w, o, 0.03),
+    zone = spot(R, s, m, w, 0.62, o + 0.03);
+  if ((s % 2 ? R[1] - R[0] : R[3] - R[2]) < o + 0.7) return false;
+  if (high > 1 ? over(plan, F, R, s, m, w) : !F.i && s === 0 && Math.abs(m - door.m) < (w + door.w) / 2 + 0.1) return false;
+  if (kind === "fire" && s === 0) return false;
+  if ([...hard, ...soft].some((q) => hit(box, q, 0.02)) || hard.some((q) => hit(zone, q))) return false;
+  hard.push(box);
+  soft.push(zone);
+  add(box, { s, m, turn: s });
+  return true;
+}
+
+// try n in the room, away from the walls (or flat on the floor). true: it stands there now
+function tryFree({ r }, F, R, { kind, w, o, how, add }, n, hard, soft) {
+  const q = r.int(0, 1),
+    a = q ? o : w,
+    b = q ? w : o,
+    e = how === "mid" ? 0.62 : 0.05;
+  if (R[1] - R[0] < a + 2 * e || R[3] - R[2] < b + 2 * e) return false;
+  const c =
+      kind === "island"
+        ? [...F.wheels].sort(
+            (p, q) => Math.hypot(p[0] - (R[0] + R[1]) / 2, p[1] - R[3] + 4) - Math.hypot(q[0] - (R[0] + R[1]) / 2, q[1] - R[3] + 4),
+          )[n]
+        : null,
+    u = c?.[0] ?? r.in(R[0] + a / 2 + e, R[1] - a / 2 - e),
+    v = c?.[1] ?? r.in(R[2] + b / 2 + e, R[3] - b / 2 - e),
+    box = [u - a / 2, u + a / 2, v - b / 2, v + b / 2];
+  if (hard.some((q) => hit(box, q, e)) || (how === "mid" && soft.some((q) => hit(box, q)))) return false;
+  if (c) F.wheels.splice(F.wheels.indexOf(c), 1);
+  if (how === "mid") {
+    hard.push(box);
+    soft.push([box[0] - e, box[1] + e, box[2] - e, box[3] + e]);
+  }
+  add(box, { s: -1, turn: q ? 1 : r.is(0.5) ? 0 : 2 });
+  return true;
+}
+
+// the floor and the storey under your feet
+function heights(stair, floors) {
+  const level = (foot) => floors.reduce((a, b) => (Math.abs(b.y - foot) < Math.abs(a.y - foot) ? b : a));
   function floor(u, v, foot) {
     // height of the floor under you. On the stairs the flight that is nearest to your feet
     if (stair) {
@@ -750,8 +895,7 @@ export function rooms(h, shut) {
     }
     return level(foot).y;
   }
-  const level = (foot) => floors.reduce((a, b) => (Math.abs(b.y - foot) < Math.abs(a.y - foot) ? b : a));
-  return { h, use, floors, stair, strip, gap, door, U0, U1, V0, floor, level };
+  return { floor, level };
 }
 export function joined(F, must, [U0, U1, V0, V1], from = must[0]) {
   // can you walk from the first point to all others?
