@@ -18,6 +18,7 @@ STALL = re.compile(r"\b(stalls?|booths?|market|bazaar)\b")
 FENCE = re.compile(r"\b(fences?|fenced|railings?|paddock|corral)\b")
 TEETH = re.compile(r"battlement|crenel|merlon")
 THATCH = re.compile(r"thatch|straw|reed")
+WHEEL = re.compile(r"\b(water|mill|paddle)[ -]?wheels?\b")
 LANTERN = re.compile(r"\b(lamps?|lanterns?)\b")
 METAL = re.compile(r"\b(brass|bronze|copper|gold|golden|gilded|gilt)\b")
 LOW = 2.8  # meters: under such a low roof nobody lives
@@ -377,6 +378,13 @@ def _lit(p: dict, _: list[dict], look: str) -> dict | None:
     return {"form": "lantern" if p["up"] > 0.3 or named else "fire"}
 
 
+def _spoked(p: dict, parts: list[dict], look: str) -> dict | None:
+    """Older plans have no form for a mill wheel. They say disk, and their words name the wheel."""
+    if p["form"] != "disk" or not WHEEL.search(look) or any(q["form"] == "wheel" for q in parts):
+        return None
+    return {"form": "wheel"}
+
+
 def _cast(p: dict, _: list[dict], look: str) -> dict | None:
     """A statue or a ball of metal. The words name the metal, and a stone lion beside a golden one is gray."""
     if p["form"] not in ("ball", "beast", "figure") or not METAL.search(look):
@@ -388,5 +396,5 @@ def _cast(p: dict, _: list[dict], look: str) -> dict | None:
 def grown(mark: dict) -> list[dict]:
     """The parts of a landmark as they are built. Each one keeps its number."""
     parts, look = mark["parts"], mark["look"].lower()
-    rules = _market, _railed, _armed, _roofed, _lit, _cast
+    rules = _market, _railed, _armed, _roofed, _lit, _spoked, _cast
     return [{**p, **next((q for r in rules if (q := r(p, parts, look))), {})} for p in parts]
