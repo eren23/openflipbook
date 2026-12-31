@@ -3,7 +3,7 @@
 import { chamber, dice, ease, global, house, inBox, mix, porch, WATER } from "./rules.mjs";
 import { OWN, barrel, crate, drawHouse, IRON, L, lamp, mat, mesher, PALE, plant, STONE, WOOD } from "./mesh.mjs";
 import { kindOf, landmark, paint, tint } from "./kinds.mjs";
-import { W, ASH, GREY as PLAIN, GOLD, BRONZE, GLASS, arch, teeth, keep, drum, turret, boat, KETTLE, GLOW, poly, tube } from "./shapes.mjs";
+import { W, ASH, GREY as PLAIN, GOLD, BRONZE, GLASS, arch, teeth, keep, drum, turret, boat, KETTLE, GLOW, leaf, poly, tube } from "./shapes.mjs";
 
 // how much brighter the page shows a color of a 3D model (MODEL_F in glsl.mjs): the open door of a hall looks as the closed one did
 const lifted = (color) =>
@@ -33,7 +33,15 @@ export function places(city, land, up = () => 0) {
     // behind the doors that the builder wrote (entrances.py)
     const words = `${m.name} ${m.words ?? ""}`.toLowerCase(),
       more = { name: m.name, hall: kindOf(words, [m.r, m.r, m.high]), clock: /clock|hour|time/.test(words) };
-    return (m.doors ?? []).map((d) => chamber({ ...d, leaf: paint("wood", d.color, lifted(d.color)) }, more, top)).filter(Boolean);
+    return (m.doors ?? [])
+      .map(({ bare, ...d }) => chamber({ ...d, leaf: paint("wood", d.color, lifted(d.color)) }, { ...more, bare }, top))
+      .filter(Boolean);
+  };
+  const shutDoor = (M, { w, y1: h }, wood) => {
+    // before the wall of a model that has no door there
+    for (const s of [-1, 1]) M.box(s < 0 ? -w / 2 - 0.3 : w / 2, s < 0 ? -w / 2 : w / 2 + 0.3, 0, h, -0.3, 0.2, STONE, "bd", "u");
+    M.box(-w / 2 - 0.3, w / 2 + 0.3, h, h + 0.3, -0.3, 0.2, STONE, "bd", "u");
+    leaf(M, (...at) => at, w, h, wood);
   };
   const unlock = (e, halls) => {
     for (const h of halls) {
@@ -48,11 +56,12 @@ export function places(city, land, up = () => 0) {
         { foot, long: l } = way,
         n = Math.max(0, Math.round((h.ground - foot) / 0.17));
       h.steps = { ...way, own: h.solid };
-      if (n) {
+      if (n || h.bare) {
         const draw = e.draw;
         e.draw = (M) => {
           draw(M);
           M.frame(...((p) => [p[0], h.ground, p[1]])(global(h, m, h.d / 2)), h.a);
+          if (h.bare) shutDoor(M, D, h.leaf.m);
           for (let i = 0; i < n; i++)
             M.box(
               -D.w / 2 - 0.75,
@@ -493,7 +502,7 @@ export function places(city, land, up = () => 0) {
       (M) => {
         M.frame(A[0], 0, A[1], a);
         const st = l / n,
-          m = old ? mat(L.stone, [0.84, 0.8, 0.74]) : b.color ? paint("stone", b.color, 0.8) : PIER,
+          m = old ? mat(L.stone, [0.84, 0.8, 0.74]) : b.color ? paint(b.metal ? "plaster" : "stone", b.color, b.metal ? 1 : 0.8) : PIER,
           S = Math.max(8, Math.round(st)),
           y = (v) => deck(v / l),
           e = wd + 0.3,

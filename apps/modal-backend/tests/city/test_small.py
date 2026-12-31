@@ -189,6 +189,8 @@ def test_a_mole_is_of_stone_and_a_wharf_needs_no_name(built):
 def test_people_and_streets_have_names_of_this_place(built):
     city, names = read(built, "out/city.json"), read(built, "plan.json")["names"]
     assert city["life"]["names"] == {"first": names["first"], "last": names["last"]}
+    assert city["life"]["trades"][0] == ["net mender", "tailor"]
+    assert city["life"]["talk"] == names["talk"]
     assert city["streets"][0]["name"] == names["streets"][0]
     assert all(len(s["line"]) > 1 and s["wide"] > 0 for s in city["streets"])
 

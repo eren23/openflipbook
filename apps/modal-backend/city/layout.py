@@ -6,7 +6,7 @@ x: meters to the east, y: meters to the north, [0, 0]: the middle of the place. 
 import math
 from typing import Any
 
-from city.reader import LIST, STYLES, TEXT_, one_of, words
+from city.reader import FOLK, NAMES, STYLES, TEXT_, one_of, words
 
 GROUNDS = {
     "grass": "#9db36a",
@@ -127,7 +127,7 @@ SCHEMA = words(
     bridges=many("name", "look", "color", ends=LINE, wide=NUMBER),
     piers=many(ends=LINE, wide=NUMBER),
     ships=many(at=AT, turn=NUMBER, long=NUMBER),
-    names=words(first=LIST, last=LIST, streets=LIST),
+    names=NAMES,
     style=one_of(STYLES),
     street_ground=one_of(["stone", "sand or earth", "grass"]),
     house_walls=TEXT_,
@@ -164,6 +164,7 @@ house_walls, house_roofs: material and color of the usual house, at most 8 words
 medium: how the picture is painted, at most 14 words. When the text above says it, it stays so.
 title: the name of the place, 1 to 3 words. intro: one sentence of at most 22 words that makes a visitor curious.
 names: for the people and streets of this place. first: 30 first names. last: 24 family names. streets: 20 more names of streets.
+{folk}
 When the text above names a thing, it keeps this name. A place that people know keeps its landmarks, their names and what makes them recognizable. All other names are your own. Each of these says what the thing is, for example "Heron Gate".
 
 The forms of the parts: {forms}."""
@@ -171,7 +172,7 @@ The forms of the parts: {forms}."""
 
 def question(text: str) -> str:
     return TEXT.format(
-        text=text, forms=". ".join(f"{k}: {v}" for k, v in {**FORMS, **WILD, **FLAT}.items())
+        text=text, folk=FOLK, forms=". ".join(f"{k}: {v}" for k, v in {**FORMS, **WILD, **FLAT}.items())
     )
 
 

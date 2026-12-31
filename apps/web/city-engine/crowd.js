@@ -356,6 +356,15 @@ export function crowd(life, { scene, lit, U, me, floor, ground, global }) {
     again() {
       for (const p of people) p.next = 0;
     },
+    around(x, z, T) {
+      // [x, z] of all who are outside and near
+      const out = [];
+      for (const p of people) {
+        const s = p.body === "bird" || p.body === "boat" ? null : life.state(p, T);
+        if (s && !s.inside && Math.hypot(s.x - x, s.z - z) < 9) out.push([s.x, s.z]);
+      }
+      return out;
+    },
     clearing(d) {
       gap = d;
     }, // you stand somewhere else

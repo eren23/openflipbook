@@ -7,6 +7,7 @@ World: x to the east, y up, z to the south (fit.Camera). The plan counts y to th
 
 import math
 import random
+import re
 from collections.abc import Callable, Sequence
 from itertools import pairwise
 from typing import Any
@@ -75,6 +76,18 @@ def unit(v: Any) -> np.ndarray:
 def dye(thing: dict, usual: tuple) -> tuple:
     """The color of a thing in the plan. An older plan has none."""
     return forms.rgb(thing["color"]) if thing.get("color") else usual
+
+
+def metal(look: str) -> bool:
+    """Is the bridge itself of metal? A stone bridge with brass lamps is not."""
+    of = rf"(?:{crafts.METAL.pattern}|\b(?:iron|steel)\b)"
+    span = r"(?:\w*bridge|span|arches|deck)"
+    return bool(
+        re.search(
+            rf"{of}(?: arch(?:ed)?)? {span}\b|\b{span} (?:made )?of (?:\w+ )?{of}|^(?:\w+ )?{of}$",
+            look.lower(),
+        )
+    )
 
 
 def lines(shape: Any) -> list:
@@ -434,7 +447,12 @@ class Planned:
     def spans(self) -> list:
         """One bridge for each place where a street crosses water. The plan gives its name."""
         planned = [
-            (LineString(self.xz(b["ends"])).centroid, b["name"], dye(b, small.STONE))
+            (
+                LineString(self.xz(b["ends"])).centroid,
+                b["name"],
+                dye(b, small.STONE),
+                metal(b.get("look") or ""),
+            )
             for b in self.plan["bridges"]
             if len(b["ends"]) > 1
         ]
@@ -447,8 +465,9 @@ class Planned:
                     middle.distance(LineString(o["line"])) < 6 for o in out
                 ):
                     continue
-                far, name, color = min(
-                    ((middle.distance(c), *own) for c, *own in planned), default=(99, "", None)
+                far, name, color, cast = min(
+                    ((middle.distance(c), *own) for c, *own in planned),
+                    default=(99, "", None, False),
                 )
                 own = f"{s['name']} Bridge" if s["name"] else "Bridge"
                 line = [(a - 2.5 * way).tolist(), (b + 2.5 * way).tolist()]
@@ -458,6 +477,7 @@ class Planned:
                         "color": color if far < 25 else small.STONE,
                         "line": line,
                         "wide": min(11.0, s["wide"] + 1),
+                        **({"metal": True} if cast and far < 25 else {}),
                     }
                 )
         return out

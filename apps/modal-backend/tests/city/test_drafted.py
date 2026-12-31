@@ -34,7 +34,8 @@ HORN = {  # so far away that the painting ends before it
 PLAN["hills"].append(HORN)
 TREE = next(m for m in PLAN["landmarks"] if m["name"] == "Old Linden")["parts"]
 TREE[1]["color"] = "#eab6c4"  # it blossoms
-PLAN["bridges"][0]["color"] = "#c9a23e"  # of brass
+PLAN["bridges"][0]["color"] = "#c9a23e"
+PLAN["bridges"][0]["look"] = "arched brass"
 STONE = (150, 60, 170)  # the painter gives the castle a color that nothing else has
 WIDER = 2.5  # and draws it this much wider than the plan
 SNOW = (225, 230, 235)  # and paints snow on some mountains and on a part of the meadow
@@ -249,6 +250,7 @@ def test_each_wall_has_its_gates(place):
 
 def test_each_bridge_has_its_painted_color(walk):
     brass, stone = (forms.rgb(b["color"]) for b in walk["bridges"])
+    assert [b.get("metal") for b in walk["bridges"]] == [True, None], "the page draws no masonry"
     assert brass[0] > brass[1] > 1.4 * brass[2]
     assert max(stone) < 1.2 * min(stone), "no plan has this bridge: a street needed it"
 
