@@ -51,7 +51,6 @@ import { type ClickDetailResult } from "@/components/PlayPage/ClickDetailPopover
 import StreetWalkPlayer, { STREET_WALK_ENABLED } from "@/components/PlayPage/StreetWalkPlayer";
 import { type BuiltPlace } from "@/components/PlayPage/WalkablePlace";
 import { ContextMenu, type ContextMenuItem } from "@/components/PlayPage/ContextMenu";
-import { rasterToPngBlob } from "@/lib/image-export";
 import { regionToDisplayRect, type EditRegionBox } from "@/lib/edit-mask";
 import { useContainRect } from "@/hooks/useContainRect";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -61,7 +60,7 @@ import { type GeoTapOverride } from "@/lib/geo-tap";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
 import { wordAt, wordPage } from "@/lib/lesson-words";
-import { branchIds, isFailedCheckPage, withOutdated, withoutPages, type Page } from "@/lib/session-pages";
+import { isFailedCheckPage, withOutdated, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { turnPage } from "@/lib/turn-page";
@@ -69,6 +68,7 @@ import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { PageContextMenu } from "@/components/PlayPage/PageContextMenu";
 import { PermalinkRow } from "@/components/PlayPage/PermalinkRow";
 import { TopLinks } from "@/components/PlayPage/TopLinks";
 import { PageNotices } from "@/components/PlayPage/PageNotices";
@@ -254,25 +254,6 @@ export default function PlayPage() {
       setShareNote(SHARE_COPIED_NOTE);
     } catch {
       setShareNote(SHARE_COPY_FAILED_NOTE);
-    }
-  };
-  // Copy the raw render to the clipboard. Same honest-note contract as
-  // copyPermalink: only claims success after the write resolves. Fetches the
-  // node's bytes same-origin (via /api/image) so the canvas→PNG re-encode the
-  // Clipboard API needs isn't blocked by a tainted cross-origin canvas.
-  const IMAGE_COPIED_NOTE = "Image copied to clipboard";
-  const IMAGE_COPY_FAILED_NOTE = "Couldn't copy the image — use Download instead";
-  const copyImage = async (nodeId: string) => {
-    try {
-      if (!navigator.clipboard || typeof ClipboardItem === "undefined")
-        throw new Error("clipboard unavailable");
-      const res = await fetch(`/api/image/${nodeId}`);
-      if (!res.ok) throw new Error(`image fetch ${res.status}`);
-      const png = await rasterToPngBlob(await res.blob());
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-      setShareNote(IMAGE_COPIED_NOTE);
-    } catch {
-      setShareNote(IMAGE_COPY_FAILED_NOTE);
     }
   };
   // The click handler closes over state at dispatch time; Wander's synthetic
@@ -1600,56 +1581,17 @@ export default function PlayPage() {
       )}
 
       {contextMenu && (
-        <ContextMenu
-          x={contextMenu.xPx}
-          y={contextMenu.yPx}
-          extraItems={contextExtraItems}
+        <PageContextMenu
+          contextMenu={contextMenu}
+          contextExtraItems={contextExtraItems}
           beaconsHidden={beaconsHidden}
-          canCopy={!!page?.nodeId}
-          canPrune={
-            !!page?.nodeId &&
-            history.items.some((p) => p.nodeId === page?.nodeId)
-          }
-          canSavePostcard={!!page?.nodeId}
-          onCopyPermalink={() => {
-            if (page?.nodeId) void copyPermalink(page.nodeId);
-            setContextMenu(null);
-          }}
-          onSavePostcard={() => {
-            if (page?.nodeId) {
-              window.open(`/api/postcard/${page.nodeId}?download=1`, "_blank");
-            }
-            setContextMenu(null);
-          }}
-          onDownloadImage={() => {
-            if (page?.nodeId) {
-              window.open(`/api/image/${page.nodeId}?download=1`, "_blank");
-            }
-            setContextMenu(null);
-          }}
-          onCopyImage={() => {
-            if (page?.nodeId) void copyImage(page.nodeId);
-            setContextMenu(null);
-          }}
-          onPrune={() => {
-            setContextMenu(null);
-            if (!page?.nodeId) return;
-            const targetId = page.nodeId;
-            const children = branchIds(history.items, targetId).size - 1;
-            if (
-              children > 0 &&
-              !window.confirm(
-                `Remove this branch and ${children} child page(s) from history? Persisted pages stay on disk.`
-              )
-            )
-              return;
-            setHistory((prev) => withoutPages(prev, branchIds(prev.items, targetId)));
-          }}
-          onToggleBeacons={() => {
-            setBeaconsHidden((h) => !h);
-            setContextMenu(null);
-          }}
-          onClose={() => setContextMenu(null)}
+          page={page}
+          history={history}
+          copyPermalink={copyPermalink}
+          setShareNote={setShareNote}
+          setContextMenu={setContextMenu}
+          setHistory={setHistory}
+          setBeaconsHidden={setBeaconsHidden}
         />
       )}
 
