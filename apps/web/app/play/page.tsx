@@ -5,9 +5,6 @@ import type { CSSProperties } from "react";
 import type {
   ClipPlaybackState,
   Lesson,
-  MapCrop,
-  ObserverPose,
-  ViewLevel,
   WorldEntityGeo,
 } from "@openflipbook/config";
 import {
@@ -25,9 +22,7 @@ import DebugHud from "@/components/debug-hud";
 import SessionMinimap from "@/components/session-minimap";
 import WaterfallHUD from "@/components/waterfall-hud";
 import NeighbourTray from "@/components/PlayPage/NeighbourTray";
-import CitationsChip from "@/components/citations-chip";
 import TimeScrubber from "@/components/time-scrubber";
-import { emit as hudEmit, nowMs } from "@/lib/trace";
 import { getStrings, resolveOutputLocale } from "@/lib/i18n";
 import { useImageTier, useVideoTier } from "@/hooks/usePersistedTier";
 import { useLoopKnobs, wireFields } from "@/hooks/useSpeedPreset";
@@ -44,53 +39,31 @@ import { QueryToolbar } from "@/components/PlayPage/QueryToolbar";
 import { ExamplePages } from "@/components/ExamplePages";
 import { StyleGallery } from "@/components/PlayPage/StyleGallery";
 import { FirstRunCoach } from "@/components/PlayPage/FirstRunCoach";
-import { TapHint } from "@/components/PlayPage/TapHint";
 import { BookPage, EmptyPicture } from "@/components/PlayPage/BookPage";
-import { MovingPicture } from "@/components/PlayPage/MovingPicture";
-import { MorphImagePair } from "@/components/PlayPage/MorphImagePair";
-import { StrokeOverlay } from "@/components/PlayPage/StrokeOverlay";
-import { ClickRipple } from "@/components/PlayPage/ClickRipple";
-import { BlankTapNudge } from "@/components/PlayPage/BlankTapNudge";
 import {
   useWander,
   WANDER_MAX_PAGES,
   type WanderStopReason,
 } from "@/hooks/useWander";
-import { BranchBeacons } from "@/components/PlayPage/BranchBeacons";
-import { GeneratingBanner } from "@/components/PlayPage/GeneratingBanner";
 import { WaitingTime } from "@/components/PlayPage/WaitingTime";
 import { Quickbar } from "@/components/PlayPage/Quickbar";
 import { HelpOverlay } from "@/components/PlayPage/HelpOverlay";
 import { CodexPanel } from "@/components/PlayPage/CodexPanel";
-import GeometryOverlay from "@/components/PlayPage/GeometryOverlay";
-import WorldMiniMap from "@/components/PlayPage/WorldMiniMap";
-import ClickDetailPopover, {
-  type ClickDetailResult,
-} from "@/components/PlayPage/ClickDetailPopover";
+import { type ClickDetailResult } from "@/components/PlayPage/ClickDetailPopover";
 import Breadcrumb from "@/components/PlayPage/Breadcrumb";
 import SpatialPath from "@/components/PlayPage/SpatialPath";
 import { buildBreadcrumb } from "@/lib/breadcrumb";
-import { EntityHoverOverlay } from "@/components/PlayPage/EntityHoverOverlay";
-import { EnterableMarkers } from "@/components/PlayPage/EnterableMarkers";
-import { RouteDrawLayer } from "@/components/PlayPage/RouteDrawLayer";
 import StreetWalkPlayer, { STREET_WALK_ENABLED } from "@/components/PlayPage/StreetWalkPlayer";
 import { WalkablePlace, type BuiltPlace } from "@/components/PlayPage/WalkablePlace";
-import { MapLabelOverlay } from "@/components/PlayPage/MapLabelOverlay";
 import { ContextMenu, type ContextMenuItem } from "@/components/PlayPage/ContextMenu";
 import { rasterToPngBlob } from "@/lib/image-export";
-import { HoverCrosshair } from "@/components/PlayPage/HoverCrosshair";
-import { HintPrompt } from "@/components/PlayPage/HintPrompt";
-import { EditForm } from "@/components/PlayPage/EditForm";
-import { RegionSelectOverlay } from "@/components/PlayPage/RegionSelectOverlay";
 import { regionToDisplayRect, type EditRegionBox } from "@/lib/edit-mask";
 import { useContainRect } from "@/hooks/useContainRect";
-import { ImageFailedOverlay } from "@/components/PlayPage/ImageFailedOverlay";
 import { DragDropOverlay } from "@/components/PlayPage/DragDropOverlay";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useWorldState } from "@/hooks/useWorldState";
 import { useWorldMap } from "@/hooks/useWorldMap";
-import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
-import { childrenOf, frameForView } from "@/lib/world-geometry";
+import { type GeoTapOverride } from "@/lib/geo-tap";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
 import { wordAt, wordPage } from "@/lib/lesson-words";
@@ -99,12 +72,17 @@ import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, X, RotateCcw, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { turnPage } from "@/lib/turn-page";
-import { SpatialTransitionLayer } from "@/components/SpatialTransitionLayer";
 import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import CreatorNotebook from "@/components/creator-notebook";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { FigureBadges } from "@/components/PlayPage/FigureBadges";
+import { PictureLayers } from "@/components/PlayPage/PictureLayers";
+import { EditVerdicts } from "@/components/PlayPage/EditVerdicts";
+import { WorldLayers } from "@/components/PlayPage/WorldLayers";
+import { FigureFooter } from "@/components/PlayPage/FigureFooter";
+import { PointerMarks, type ClickDetailRequest, type HintRequest } from "@/components/PlayPage/PointerMarks";
 import { ClipTools } from "@/components/PlayPage/ClipTools";
 import { WorldTools } from "@/components/PlayPage/WorldTools";
 
@@ -113,7 +91,6 @@ import {
   initialSessionId,
   ON_RAMP_COACH_ENABLED,
   persistNeighbour,
-  WORLD_ROUTE_DRAW_ENABLED,
   type ClientGenerateBody,
   type Phase,
 } from "@/app/play/_lib/play-helpers";
@@ -312,13 +289,7 @@ export default function PlayPage() {
   // ⌘/Ctrl-click hint capture via an inline floating input anchored at the
   // click point. The promise resolves to the typed hint (or null on
   // cancel/Esc) so the click handler can stay a single async function.
-  const [hintPrompt, setHintPrompt] = useState<{
-    xPx: number;
-    yPx: number;
-    resolve: (text: string | null) => void;
-    // World Mode semi-autonomy seeds this with the resolver's question(s).
-    question?: string;
-  } | null>(null);
+  const [hintPrompt, setHintPrompt] = useState<HintRequest | null>(null);
   // "Bring to life": the next tap picks the object that moves in an H3 clip
   // instead of entering a place. A ref too, so the click listener reads it
   // without re-binding.
@@ -343,20 +314,6 @@ export default function PlayPage() {
   // popover (mounts the observer/gaze editor). Mirrors promptForHint: the
   // promise resolves to the chosen view (or null on cancel) so the click
   // handler stays one async function.
-  type ClickDetailRequest = {
-    xPx: number;
-    yPx: number;
-    entities: WorldEntityGeo[];
-    crop: MapCrop;
-    initial: {
-      observer: ObserverPose;
-      level: ViewLevel;
-      focusLabel: string;
-      canSubmap: boolean;
-      mode: "scene" | "submap";
-    };
-    resolve: (r: ClickDetailResult | null) => void;
-  };
   const [clickDetail, setClickDetail] = useState<ClickDetailRequest | null>(null);
   const promptForClickDetail = useCallback(
     (
@@ -1145,33 +1102,6 @@ export default function PlayPage() {
     );
   }, [mounted, generate, sessionId, imageTier, loopWire, devModel, outputLocale, styleAnchor, worldSwitch, worldDomLabels]);
 
-  // The owner's way out of a failed check: lift the mark and save that on the page.
-  const waiveCheck = useCallback(() => {
-    const nodeId = page?.nodeId;
-    if (!nodeId) return;
-    setEditVerdictChip(null);
-    setPage((prev) => (prev?.nodeId === nodeId ? { ...prev, checkWaived: true } : prev));
-    setHistory((prev) => ({
-      ...prev,
-      items: prev.items.map((p) => (p.nodeId === nodeId ? { ...p, checkWaived: true } : p)),
-    }));
-    const notSaved = () => setError("Could not save that choice. It holds only until you reload.");
-    void fetch(`/api/nodes/${nodeId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ check_waived: true }),
-    }).then((res) => (res.ok ? undefined : notSaved()), notSaved);
-  }, [page?.nodeId]);
-  const waiveCheckButton = isFailedCheckPage(page) && page?.nodeId && (
-    <button
-      type="button"
-      className="rounded-full bg-white/15 px-2.5 py-0.5 font-medium hover:bg-white/25"
-      onClick={waiveCheck}
-    >
-      Use it anyway
-    </button>
-  );
-
   const {
     descentParentImage,
     disconnectStream,
@@ -1560,421 +1490,96 @@ export default function PlayPage() {
           }}
         >
           <div className="relative aspect-[16/9] w-full">
-          {page.sources && page.sources.length > 0 && (
-            <CitationsChip sources={page.sources} />
-          )}
-          {page.nodeId && !page.lesson && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                void togglePinStyle();
-              }}
-              disabled={styleAnchorPending}
-              aria-pressed={styleAnchor?.nodeId === page.nodeId}
-              title={
-                styleAnchor?.nodeId === page.nodeId
-                  ? "Style locked to this page — click to unlock"
-                  : styleAnchor
-                    ? "Pin this page's style for the rest of the session"
-                    : "Pin this page as the session's visual style"
-              }
-              className={
-                "pointer-events-auto absolute bottom-3 start-3 z-10 flex select-none items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium backdrop-blur transition " +
-                (styleAnchor?.nodeId === page.nodeId
-                  ? "border-amber-400/70 bg-amber-100/80 text-amber-900 hover:bg-amber-100"
-                  : "border-[var(--color-ink)]/30 bg-[var(--color-paper)]/80 text-[var(--color-ink)] hover:bg-[var(--color-paper)]") +
-                (styleAnchorPending ? " opacity-60" : "")
-              }
-            >
-              <span aria-hidden>📌</span>
-              <span>
-                {styleAnchorPending
-                  ? "Pinning…"
-                  : styleAnchor?.nodeId === page.nodeId
-                    ? "Style locked"
-                    : "Pin style"}
-              </span>
-            </button>
-          )}
-          {worldEnabled && (
-            <button
-              type="button"
-              onClick={() => setWorldEnabled(false)}
-              title="World Mode is ON — a tap ENTERS the tapped place (classic explore explains it instead). Click to switch back."
-              aria-label="World Mode is on — tap enters places. Switch back to classic explore."
-              // Icon-only below sm: at ≤390px the full-text pill (~187px) sat
-              // UNDER the top-right toolbar and its z-10 stole clicks from
-              // Around/⊞ geo (UI_AUDIT #13; #131 wrapped the toolbar but not
-              // this collision). Desktop keeps the label (sm:inline) → identical.
-              className="pointer-events-auto absolute start-3 top-3 z-10 flex select-none items-center gap-1 rounded-full border border-emerald-700/40 bg-emerald-50/85 px-2.5 py-1 text-xs font-medium text-emerald-900 backdrop-blur transition hover:bg-emerald-100"
-            >
-              <span aria-hidden>🌍</span>
-              <span className="hidden sm:inline">World — tap enters places</span>
-            </button>
-          )}
+          <FigureBadges
+            page={page}
+            togglePinStyle={togglePinStyle}
+            styleAnchorPending={styleAnchorPending}
+            styleAnchor={styleAnchor}
+            worldEnabled={worldEnabled}
+            setWorldEnabled={setWorldEnabled}
+          />
             <div className="relative h-full w-full">
-              {clipState.status === "playing" ? (
-                <video
-                  src={clipState.url}
-                  className="block h-full w-full object-contain"
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  controls
-                />
-              ) : (
-                <MorphImagePair
-                  imgRef={imgRef}
-                  imageDataUrl={page.imageDataUrl}
-                  alt={`Generated illustration for ${page.query}`}
-                  morphFx={morphFx}
-                  onError={() => setImgFailed(true)}
-                  newImageClassName={
-                    "absolute inset-0 block h-full w-full object-contain select-none " +
-                    (morphFx ? "ec-morph-new " : "") +
-                    (progressiveDraft && phase === "generating" ? "ec-draft " : "") +
-                    (clipStatus === "loading"
-                      ? "cursor-wait"
-                      : phase === "generating" || editMode
-                        ? "cursor-crosshair"
-                        : "cursor-none")
-                  }
-                  onMorphTransitionEnd={(e) => {
-                    // Ink-bloom transitions on `mask-size` / `-webkit-mask-size`;
-                    // the reduced-motion path falls back to opacity. Accept all
-                    // three so transition-end fires on every supported path.
-                    if (
-                      e.propertyName !== "mask-size" &&
-                      e.propertyName !== "-webkit-mask-size" &&
-                      e.propertyName !== "opacity"
-                    ) {
-                      return;
-                    }
-                    setMorphFx((prev) => {
-                      if (!prev || prev.phase !== "reveal") return prev;
-                      hudEmit("morph:end", {
-                        duration_ms: nowMs() - prev.startedAt,
-                        t: nowMs(),
-                      });
-                      return null;
-                    });
-                  }}
-                />
-              )}
-              {page.nodeId && page.lesson?.loop && !pending && !editMode && clipStatus === "off" && (
-                <MovingPicture key={page.lesson.loop} nodeId={page.nodeId} />
-              )}
-              <SpatialTransitionLayer motion={spatialMotion} />
-              {strokeState && <StrokeOverlay pxPoints={strokeState.pxPoints} />}
-
-              {editMode && (editDragRect ?? editRegionDisplayRect) && (
-                <RegionSelectOverlay
-                  rect={(editDragRect ?? editRegionDisplayRect)!}
-                />
-              )}
-
-              {editVerdictChip && (
-                // Toast corner (UI_AUDIT #12): the old top-centre nowrap pill
-                // overflowed narrow screens and overlapped the toolbar chips.
-                <div className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-full bg-black/70 px-3 py-1 text-xs text-white">
-                  <span>{editVerdictChip.text}</span>
-                  {waiveCheckButton}
-                  {editVerdictChip.revertTo && (
-                    <button
-                      type="button"
-                      className="rounded-full bg-white/15 px-2 py-0.5 hover:bg-white/25"
-                      title="Go back to the page as it was before this edit"
-                      onClick={() => {
-                        const id = editVerdictChip.revertTo;
-                        setEditVerdictChip(null);
-                        if (id) selectFromMap(id);
-                      }}
-                    >
-                      ↩ revert
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Dismiss edit verdict"
-                    className="opacity-60 hover:opacity-100"
-                    onClick={() => setEditVerdictChip(null)}
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-
-              {!editVerdictChip && isFailedCheckPage(page) && (
-                <div
-                  role="alert"
-                  className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-full border border-amber-400/60 bg-amber-950/85 px-3 py-1 text-xs text-amber-50"
-                >
-                  <span>Consistency check failed. This view does not match the map.</span>
-                  {page?.parentId && (
-                    <button
-                      type="button"
-                      className="rounded-full bg-white/15 px-2.5 py-0.5 font-medium hover:bg-white/25"
-                      onClick={() => {
-                        if (page.parentId) selectFromMap(page.parentId);
-                      }}
-                    >
-                      ↩ Retry from previous view
-                    </button>
-                  )}
-                  {waiveCheckButton}
-                </div>
-              )}
-
-              {imgFailed && <ImageFailedOverlay />}
-
-              {hoverPos &&
-                phase !== "generating" &&
-                !editMode &&
-                clipStatus === "off" && (
-                  <HoverCrosshair
-                    xPx={hoverPos.xPx}
-                    yPx={hoverPos.yPx}
-                    enterable={hoverPos.enterable ?? false}
-                  />
-                )}
-
-              {clickRipple && phase === "generating" && (
-                <ClickRipple
-                  rippleKey={clickRipple.key}
-                  xPx={clickRipple.xPx}
-                  yPx={clickRipple.yPx}
-                />
-              )}
-
-              {blankTap && (
-                <BlankTapNudge
-                  key={blankTap.key}
-                  nudgeKey={blankTap.key}
-                  xPx={blankTap.xPx}
-                  yPx={blankTap.yPx}
-                />
-              )}
-
-              {hintPrompt && (
-                <HintPrompt
-                  xPx={hintPrompt.xPx}
-                  yPx={hintPrompt.yPx}
-                  placeholder={hintPrompt.question ?? ""}
-                  onSubmit={(text) => {
-                    hintPrompt.resolve(text);
-                    setHintPrompt(null);
-                  }}
-                  onCancel={() => {
-                    hintPrompt.resolve(null);
-                    setHintPrompt(null);
-                  }}
-                />
-              )}
-              {clickDetail && (
-                <ClickDetailPopover
-                  xPx={clickDetail.xPx + (imgRef.current?.getBoundingClientRect().left ?? 0)}
-                  yPx={clickDetail.yPx + (imgRef.current?.getBoundingClientRect().top ?? 0)}
-                  entities={clickDetail.entities}
-                  crop={clickDetail.crop}
-                  initial={clickDetail.initial}
-                  onConfirm={(r) => {
-                    clickDetail.resolve(r);
-                    setClickDetail(null);
-                  }}
-                  onCancel={() => {
-                    clickDetail.resolve(null);
-                    setClickDetail(null);
-                  }}
-                />
-              )}
-              <EntityHoverOverlay
-                nodeId={page?.nodeId ?? null}
-                entities={worldState.entities}
-                enabled={
-                  entityChipsEnabled &&
-                  phase !== "generating" &&
-                  clipStatus === "off"
-                }
-                onSelect={() => setCodexOpen(true)}
+              <PictureLayers
+                page={page}
+                clipState={clipState}
+                imgRef={imgRef}
+                morphFx={morphFx}
+                setImgFailed={setImgFailed}
+                progressiveDraft={progressiveDraft}
+                phase={phase}
+                clipStatus={clipStatus}
+                editMode={editMode}
+                setMorphFx={setMorphFx}
+                pending={pending}
+                spatialMotion={spatialMotion}
+                strokeState={strokeState}
+                editDragRect={editDragRect}
+                editRegionDisplayRect={editRegionDisplayRect}
+                imageDataUrl={page.imageDataUrl}
+              />
+              <EditVerdicts
+                editVerdictChip={editVerdictChip}
+                setEditVerdictChip={setEditVerdictChip}
+                selectFromMap={selectFromMap}
+                page={page}
+                setPage={setPage}
+                setHistory={setHistory}
+                setError={setError}
+              />
+              <PointerMarks
+                imgFailed={imgFailed}
+                hoverPos={hoverPos}
+                phase={phase}
+                editMode={editMode}
+                clipStatus={clipStatus}
+                clickRipple={clickRipple}
+                blankTap={blankTap}
+                hintPrompt={hintPrompt}
+                setHintPrompt={setHintPrompt}
+                clickDetail={clickDetail}
+                setClickDetail={setClickDetail}
                 imgRef={imgRef}
               />
-              {worldEnabled &&
-                phase === "ready" &&
-                clipStatus === "off" &&
-                (!page?.sceneView || page.sceneView.level === "map") && (
-                  <EnterableMarkers
-                    entities={geoMap.entities}
-                    currentView={page?.sceneView ?? null}
-                    imgRef={imgRef}
-                    prominent={ENTER_COACH_ENABLED}
-                  />
-                )}
-              {WORLD_ROUTE_DRAW_ENABLED && routeDrawOn && worldEnabled && page?.imageDataUrl && (!page.sceneView || page.sceneView.level === "map") && (
-                <RouteDrawLayer
-                  // A stroke belongs to the image it was drawn on.
-                  key={page.nodeId ?? "unsaved"}
-                  entities={geoMap.entities}
-                  frame={page.sceneView?.map_crop ?? MAP_IMAGE_FRAME}
-                  // Whichever frame's places actually stand in this view --
-                  // not this node's own frame, which only the node that made
-                  // it ever has, leaving every other view routing against the
-                  // root's region-scale boxes or against nothing.
-                  frameParentId={frameForView(geoMap.entities, page.sceneView?.map_crop ?? MAP_IMAGE_FRAME)}
-                  imgRef={imgRef}
-                  sessionId={sessionId}
-                  // This page's own art is the medium a painted shot keeps.
-                  styleRefUrl={page.imageDataUrl ?? null}
-                  nodeId={page.nodeId ?? null}
-                  savedWalk={page.walk ?? null}
-                  onClose={() => setRouteDrawOn(false)}
-                />
-              )}
-              {worldEnabled &&
-                worldDomLabels &&
-                // The ⊞ geo debug layer already names every localized entity
-                // on its boxes — mounting both double-tags each place.
-                !geoOverlayOn &&
-                phase === "ready" &&
-                clipStatus === "off" &&
-                (!page?.sceneView || page.sceneView.level === "map") && (
-                  <MapLabelOverlay
-                    nodeId={page?.nodeId ?? null}
-                    entities={worldState.entities}
-                    geoEntities={geoMap.entities}
-                    currentView={page?.sceneView ?? null}
-                    imgRef={imgRef}
-                  />
-                )}
-              {geoOverlayOn && page?.nodeId && (
-                <GeometryOverlay
-                  nodeId={page.nodeId}
-                  entities={worldState.entities}
-                  imgRef={imgRef}
-                  onLocalize={() => void localizeCurrentNode()}
-                  localizeStatus={
-                    localizeStatus?.nodeId === page.nodeId
-                      ? localizeStatus.status
-                      : undefined
-                  }
-                  allowedEntityIds={
-                    // Inside a place → only its own children's boxes (scoped to
-                    // the current frame). At the top-level map → all (null).
-                    page?.sceneView &&
-                    page.sceneView.level !== "map" &&
-                    page.sceneView.focus_id
-                      ? new Set(
-                          childrenOf(geoMap.entities, page.sceneView.focus_id)
-                            .map((g) => g.entity_id)
-                            .filter((id): id is string => id != null),
-                        )
-                      : null
-                  }
-                />
-              )}
-              {geoOverlayOn && (
-                <WorldMiniMap
-                  sessionId={sessionId}
-                  focusId={
-                    page?.sceneView && page.sceneView.level !== "map"
-                      ? page.sceneView.focus_id ?? null
-                      : null
-                  }
-                  crop={
-                    page?.sceneView?.level === "map"
-                      ? page.sceneView.map_crop ?? null
-                      : null
-                  }
-                  // This page IS an interior arrival (#161 stamp) — the
-                  // "no interior mapped yet" complaint would be a lie.
-                  interiorHere={page?.sceneView?.place_form === "interior"}
-                />
-              )}
+              <WorldLayers
+                page={page}
+                phase={phase}
+                clipStatus={clipStatus}
+                worldEnabled={worldEnabled}
+                worldState={worldState}
+                geoMap={geoMap}
+                imgRef={imgRef}
+                entityChipsEnabled={entityChipsEnabled}
+                setCodexOpen={setCodexOpen}
+                routeDrawOn={routeDrawOn}
+                setRouteDrawOn={setRouteDrawOn}
+                sessionId={sessionId}
+                worldDomLabels={worldDomLabels}
+                geoOverlayOn={geoOverlayOn}
+                localizeCurrentNode={localizeCurrentNode}
+                localizeStatus={localizeStatus}
+              />
             </div>
 
-            {page?.nodeId &&
-              !beaconsHidden &&
-              (clipStatus === "off" || clipStatus === "error") && (
-                <BranchBeacons
-                  beacons={history.items
-                    .filter(
-                      (
-                        p,
-                      ): p is Page & {
-                        nodeId: string;
-                        clickInParent: { xPct: number; yPct: number };
-                      } =>
-                        Boolean(p.nodeId && p.parentId === page.nodeId && p.clickInParent),
-                    )
-                    .map((p) => ({
-                      nodeId: p.nodeId,
-                      title: p.title,
-                      clickInParent: p.clickInParent,
-                    }))}
-                  onSelect={selectFromMap}
-                />
-              )}
-
-            {pending ? <EmptyPicture strokes={pending.strokes} />
-              : phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
-
-            {phase === "ready" &&
-              localizeStatus?.status === "failed" &&
-              localizeStatus.nodeId === page?.nodeId && (
-                <div className="pointer-events-auto absolute bottom-3 end-3 z-10 flex items-center gap-3 rounded-full bg-amber-700/90 px-4 py-2 text-xs text-white shadow-lg">
-                  {/* end-3 (not left-3): the bottom-LEFT corner holds the 📌 Pin
-                      style button (z-10) which rendered on top and occluded this
-                      toast's text. Localize belongs on the right per TapHint's
-                      layout contract (Pin-style left / hint centered / localize
-                      right); z-10 keeps "Map it" tappable over the centered hint. */}
-                  <span>Couldn’t map this page — taps may miss.</span>
-                  <button
-                    type="button"
-                    onClick={() => void localizeCurrentNode()}
-                    className="rounded-full bg-white/20 px-2.5 py-1 font-medium hover:bg-white/30"
-                  >
-                    Map it
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Dismiss"
-                    onClick={() => setLocalizeStatus(null)}
-                    className="text-white/70 hover:text-white"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-
-            {phase !== "generating" &&
-              clipState.status === "loading" &&
-              !clipState.cachedUrl && (
-                <div className="pointer-events-none absolute inset-0 flex items-end bg-black/20">
-                  <div className="m-4 flex items-center gap-3 rounded-full bg-black/80 px-4 py-2 text-sm text-white shadow-lg">
-                    <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-white/90" />
-                    <span>
-                      Animating image… this can take 30-90s. The image stays
-                      visible until the clip is ready.
-                    </span>
-                  </div>
-                </div>
-              )}
-
-            {editMode ? (
-              <EditForm
-                instruction={editInstruction}
-                setInstruction={setEditInstruction}
-                onSubmit={submitEdit}
-                busy={phase === "generating"}
-                placeholder={t.editPlaceholder}
-                applyLabel={t.apply}
-                style={editFormStyle}
-              />
-            ) : (
-              // While a page is made, a tap does nothing, and the banner needs this room.
-              phase !== "generating" && !page.lesson && <TapHint text={t.tapHint} />
-            )}
+            <FigureFooter
+              page={page}
+              beaconsHidden={beaconsHidden}
+              clipStatus={clipStatus}
+              history={history}
+              selectFromMap={selectFromMap}
+              pending={pending}
+              phase={phase}
+              statusMsg={statusMsg}
+              localizeStatus={localizeStatus}
+              localizeCurrentNode={localizeCurrentNode}
+              setLocalizeStatus={setLocalizeStatus}
+              clipState={clipState}
+              editMode={editMode}
+              editInstruction={editInstruction}
+              setEditInstruction={setEditInstruction}
+              submitEdit={submitEdit}
+              t={t}
+              editFormStyle={editFormStyle}
+            />
           </div>
           {!onSheet && imageTools}
         </figure>
