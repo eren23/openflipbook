@@ -25,10 +25,10 @@ FAL = "https://api.fal.ai/v1/models/pricing"
 NO = (400, 401, 402, 403, 404, 413, 422, 429)  # a clear no: the service did not take the order
 LATER = (408, 429, 502, 503, 504)  # the result can still come
 WHY = {
-    401: "The service did not accept the key.",
-    402: "The service has no money left. Top up the balance, then press Go on.",
-    403: "The service did not allow the order. Check the key and top up the balance, then press Go on.",
-    429: "The service is busy. Wait a minute, then press Go on.",
+    401: "{at} did not accept the key.",
+    402: "There is no money left at {at}. Top up the balance there, then press Go on.",
+    403: "{at} did not allow the order. Check the key and the balance there, then press Go on.",
+    429: "{at} is busy. Wait a minute, then press Go on.",
 }
 
 
@@ -53,6 +53,12 @@ def router() -> str:
     same = os.environ.get("LLM_PROVIDER", "").strip().lower() in ("", "openrouter")
     other = os.environ.get("LLM_BASE_URL", "").strip() if same else ""
     return (other or "https://openrouter.ai/api/v1").rstrip("/") + "/chat/completions"
+
+
+def site(request: httpx.Request) -> str:
+    """The name of the service that got this request. A person can have an account at more than one."""
+    host = request.url.host
+    return "fal.ai" if host.endswith("fal.run") else host
 
 
 def key(name: str) -> str:
@@ -169,18 +175,19 @@ class Orders:
             }
             once(self.dir / f"{name}.reserve", record)
 
-    def refused(self, name: str, status: int, text: str) -> None:
+    def refused(self, name: str, r: httpx.Response) -> None:
         """The order was not taken: it costs nothing, and it can be sent later. The record keeps the reason."""
-        old = self.dir / f"{name}.reserve"
+        old, status, text = self.dir / f"{name}.reserve", r.status_code, r.text[:400]
         n = len(list(self.dir.glob(f"{name}.refused-*"))) + 1
         with self.alone():
             once(
                 self.dir / f"{name}.refused-{n}",
-                dict(json.loads(old.read_text()), status=status, reason=text[:400]),
+                dict(json.loads(old.read_text()), status=status, reason=text),
             )
             old.unlink()
-        print(f"{name}: refused ({status}): {text[:400]}", file=sys.stderr, flush=True)
-        raise Refused(WHY.get(status, f"The service refused an order ({status}).") + f" [{name}]")
+        print(f"{name}: refused ({status}): {text}", file=sys.stderr, flush=True)
+        why = WHY.get(status, f"{{at}} refused an order ({status}).")
+        raise Refused(why.format(at=site(r.request)) + f" [{name}]")
 
     def _head(self, word: str, name: str) -> dict:
         """What a service needs to take an order. Without it nothing gets reserved."""
@@ -243,7 +250,7 @@ class Orders:
             },
         )
         if r.status_code in NO:
-            self.refused(name, r.status_code, r.text)
+            self.refused(name, r)
         r.raise_for_status()
         once(self.dir / f"{name}.ticket", r.json())
         print(name, "ordered,", why, f"${usd}", flush=True)
@@ -340,7 +347,7 @@ class Orders:
         self.reserve(name, model, Decimal(reserve_usd), "upper limit for one question", _sha(body))
         r = self.http.post(router(), json=body, timeout=600, headers=head)
         if r.status_code in NO:
-            self.refused(name, r.status_code, r.text)
+            self.refused(name, r)
         d = r.json()
         if r.status_code != 200 or not d.get("choices"):
             print(f"{name}: {r.status_code} {json.dumps(d)[:400]}", file=sys.stderr, flush=True)
