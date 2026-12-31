@@ -1096,6 +1096,8 @@ export default function PlayPage() {
   const beforeFirstPage = !page && !pending && phase !== "generating" && !resuming && !resumeError;
   // A reader sees the book and nothing else. All tools come with Settings.
   const quiet = settings === "closed" && (onSheet || beforeFirstPage);
+  /** Pages that are not in the history yet: the open one is not saved, and another one is made. */
+  const coming = (page?.nodeId ? 0 : 1) + (pending ? 1 : 0);
   // On phones, wrapped controls must not cover the tappable map. With the World pill in the top-left
   // corner, stop short of it: full width, the first row ran under the pill and hid half its label
   // (1200px viewport, Wander over it by 40px).
@@ -1261,6 +1263,7 @@ export default function PlayPage() {
         <HistoryBar
           page={page}
           history={history}
+          coming={coming}
           selectFromMap={selectFromMap}
           worldEnabled={worldEnabled}
           ascendPending={ascendPending}
@@ -1295,7 +1298,7 @@ export default function PlayPage() {
           title={pending ? pending.title : page.title}
           lesson={pending ? pending.lesson : page.lesson ?? null}
           empty={pending !== null}
-          number={history.trailIdx + 1 + (page.nodeId ? 0 : 1) + (pending ? 1 : 0)}
+          number={history.trailIdx + 1 + coming}
           busy={phase === "generating"}
           hint={t.tapHint}
           isReady={(word) => !pending && isReady(word)}

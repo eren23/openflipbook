@@ -342,6 +342,8 @@ export interface GeneratePlannedEvent {
   type: "planned";
   word: string;
   plan: PlannedPage;
+  /** What this session has cost until now. */
+  session_spend_estimate?: number;
   trace_id?: string;
 }
 

@@ -99,8 +99,8 @@ test("the page draws itself in pencil while the painter works, and the painting 
   expect(Math.abs(await titleIsAt(page) - place)).toBeLessThan(2);
 });
 
-test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {
-  // The browser itself says which way the paper went.
+/** The browser itself says which way the paper goes. */
+async function turnsOf(page: Page): Promise<string[]> {
   const turns: string[] = [];
   await page.exposeFunction("turned", (way: string) => turns.push(way));
   await page.addInitScript(() => {
@@ -109,6 +109,27 @@ test("the sheet turns, the way back is open while the next page is made, and a f
       if (way) (window as unknown as { turned: (way: string) => void }).turned(way);
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-turn"] });
   });
+  return turns;
+}
+
+test("the next question opens the next page of the book", async ({ page }) => {
+  await holdThePainter(page);
+  const turns = await turnsOf(page);
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  await waitForStableImage(page);
+  await expect(page.getByText("step 1 of 1")).toBeVisible();
+  turns.length = 0;
+  await page.getByPlaceholder("Ask anything, or describe a place…").fill("how does a key open a lock");
+  await page.getByPlaceholder("Ask anything, or describe a place…").press("Enter");
+  await expect(page.locator(".pencil-plan path").first()).toBeVisible();
+  await expect(page.getByText("step 2 of 2")).toBeVisible(); // it is not painted yet
+  await waitForStableImage(page);
+  await expect(page.getByText("step 2 of 2")).toBeVisible();
+  expect([...new Set(turns)]).toEqual(["next", "ink"]);
+});
+
+test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {
+  const turns = await turnsOf(page);
   const title = page.getByRole("heading", { level: 1 });
   const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
   const painting = page.getByText("The picture is being painted");

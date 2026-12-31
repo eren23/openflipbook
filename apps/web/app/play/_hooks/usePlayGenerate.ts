@@ -20,7 +20,7 @@ import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, eventsOf, fetchGenerateStream, newLesson } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
-import { holdPaper, paperIsFlat, turnPage } from "@/lib/turn-page";
+import { holdPaper, paperIsFlat, turnPage, type Turn } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
   persistNode,
@@ -461,6 +461,8 @@ interface StreamRunState {
   /** What the sheet shows, and the last turn of the paper. A line of the plan waits until the paper has turned. */
   sheet: PendingSheet;
   shown: boolean;
+  /** How the next words come: on a new sheet of the open book, or on the sheet that lies there. */
+  turn: Turn;
   turned: Promise<void>;
   saved: Made["saved"];
   /** So many next pages are written with this one. They come after it. */
@@ -638,7 +640,10 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   const old = state.sheet;
   if (!lesson || (title === old.title && lesson.text === old.lesson?.text && lesson.labels.join() === old.lesson.labels.join())) return;
   state.sheet = { ...old, title, lesson };
-  state.turned = turnPage("ink", () => showSheet(state, signal, opts), !state.shown);
+  const { turn } = state;
+  state.turn = "ink";
+  const turned = turnPage(turn, () => showSheet(state, signal, opts), !state.shown);
+  state.turned = turn === "ink" ? turned : turned.then(paperIsFlat);
 }
 
 /** A plan that is ready comes in one piece. It draws itself in about four seconds, line by line. */
@@ -663,6 +668,7 @@ function endLessonPage({ labels, drawing }: Lesson, state: StreamRunState, opts:
 }
 
 function keepPlan(evt: GeneratePlannedEvent, state: StreamRunState, opts: GenerateOptions): void {
+  if (evt.session_spend_estimate) opts.setSessionSpend(evt.session_spend_estimate);
   void state.id.then((id) => { if (id) opts.plans.keep(id, evt); });
 }
 
@@ -674,6 +680,8 @@ function newRun(asked: ClientGenerateBody, made: Partial<Made>, opts: GenerateOp
     planned: false,
     sheet: { title: null, lesson: null, strokes: [] },
     shown: false,
+    // A typed question can also be about a place. Its sheet turns when the first words come.
+    turn: opts.pageRef.current?.lesson && asked.mode === "query" ? "next" : "ink",
     turned: Promise.resolve(),
     saved: made.saved,
     next: made.events ? 0 : opts.plans.count,

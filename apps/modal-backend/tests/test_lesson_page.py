@@ -516,7 +516,7 @@ async def test_a_page_that_nobody_paints_stays_a_pencil_drawing(monkeypatch: pyt
     assert page["type"] == "final" and page["image_model"] == "pencil" and page["lesson"]["text"] == DRAWN["text"]
     assert _color_and_size(page["image_data_url"])[1] == (1536, 864)
     assert "safety filter" in page["unpainted"]
-    assert page["session_spend_estimate"] == pytest.approx(spend.VLM_STACK_FLAT), "the drawing costs nothing"
+    assert page["session_spend_estimate"] == pytest.approx(spend.PLAN_AHEAD), "the drawing costs nothing"
 
 
 async def test_an_empty_purse_is_said_and_not_tried_twice(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -566,7 +566,7 @@ async def test_a_page_is_written_while_the_last_one_is_read_and_painted_at_the_t
     assert {(e["type"], e["word"]) for e in written} == {("planned", "Piston"), ("planned", "Flywheel")}
     assert not any(":" in call.kwargs["model"] for call in writer.await_args_list), "the half-price queue took 50 s and more"
     assert sorted("Flywheel" in json.dumps(call.kwargs["messages"][-1]) for call in writer.await_args_list) == [False, True]
-    assert spend.session_total("s1") == pytest.approx(2 * spend.PLAN_AHEAD)
+    assert written[-1]["session_spend_estimate"] == pytest.approx(2 * spend.PLAN_AHEAD)
 
     painted, painter = await _painted_by(monkeypatch, AHEAD, painting, plan=written[-1]["plan"], **_next_page())
     assert llm_mod._complete_json.await_count == 0, "it is written already"
@@ -577,6 +577,22 @@ async def test_a_page_is_written_while_the_last_one_is_read_and_painted_at_the_t
     assert painted[-1]["lesson"] == direct[-1]["lesson"]
     assert painted[-1]["page_title"] == direct[-1]["page_title"]
     assert painted[-1]["prompt_author_model"] == written[-1]["plan"]["author"]
+
+
+async def test_the_meter_counts_what_a_page_costs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The painting and its words. A better model draws the plan of a first page. A page that was written ahead has its words already."""
+    flare = "openai/gpt-image-2.6/flare/edit"
+    ahead = _next_page() | {"prefetched_subject": None, "plan_words": ["Piston"]}
+    written, _ = await _painted_by(monkeypatch, AHEAD, **ahead)
+
+    async def meter(answer: dict[str, Any], **more: Any) -> float:
+        events, _ = await _painted_by(monkeypatch, answer, GeneratedImage(b"jpeg", "image/jpeg", flare, "r"), **more)
+        return events[-1]["session_spend_estimate"]
+
+    assert await meter(DRAWN) == pytest.approx(0.04 + spend.PLAN_AHEAD)
+    assert await meter(AHEAD, plan=written[-1]["plan"], **_next_page()) == pytest.approx(0.04)
+    monkeypatch.setenv("LLM_FIRST_PLAN_MODEL", "a/better-model")
+    assert await meter(DRAWN) == pytest.approx(0.04 + spend.PLAN_AHEAD + spend.FIRST_PLAN)
 
 
 async def test_a_plan_that_fails_leaves_the_others_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -622,6 +638,7 @@ async def test_the_next_pages_are_written_while_this_one_is_painted(monkeypatch:
         assert page["page_title"] in asked and page["lesson"]["text"] in asked, "the writer knows what the reader reads now"
         assert page["lesson"]["drawing"].splitlines()[0] in asked, "and how it is drawn"
     assert spend.session_total("s1") == pytest.approx(alone + 2 * spend.PLAN_AHEAD)
+    assert [e["session_spend_estimate"] for e in plans] == [spend.session_total("s1")] * 2, "the meter never goes back"
 
 
 async def test_the_next_pages_of_a_next_page_know_the_whole_way(monkeypatch: pytest.MonkeyPatch) -> None:

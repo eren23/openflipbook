@@ -139,7 +139,7 @@ describe("QueryToolbar", () => {
     const { rerender } = render(<QueryToolbar {...props} />);
     const ahead = () => screen.getByRole("button", { name: "paint ahead" });
     expect(ahead().getAttribute("aria-pressed")).toBe("false");
-    expect(ahead().title).toContain("$0.10–0.14 and not $0.05");
+    expect(ahead().title).toContain("Each of these pages costs about $0.05, also when nobody opens it.");
     fireEvent.click(ahead());
     expect(props.setPaintAhead).toHaveBeenCalledWith(true);
     rerender(<QueryToolbar {...props} next="ahead" paintAhead />);
