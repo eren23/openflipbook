@@ -218,8 +218,8 @@ export interface NodeDoc extends Document {
   // DESCENT_AUTO's stored arrival clip. Absent on every legacy row.
   descent_video_url?: string | null;
   descent_video?: StoredDescentVideo | null;
-  // A painted walk drawn on this page, kept so it outlives the tab that made
-  // it -- a walk is paid for, and losing it to a refresh means paying twice.
+  // A film of the old route painting. Nothing makes new ones. A saved one was
+  // paid, so it still plays.
   walk?: StoredWalk | null;
   created_at: Date;
 }
@@ -623,14 +623,6 @@ export async function setNodeDescentClip(id: string, url: string, video: StoredD
     ] },
     { $set: { descent_video_url: url, descent_video: video } },
   );
-  return res.matchedCount > 0;
-}
-
-/** Keep a painted walk on the page it was drawn on. Replaces any earlier one:
- *  a route is redrawn freely, and only the walk on screen is worth keeping. */
-export async function setNodeWalk(id: string, walk: StoredWalk): Promise<boolean> {
-  const collection = await nodes();
-  const res = await collection.updateOne({ _id: id }, { $set: { walk } });
   return res.matchedCount > 0;
 }
 

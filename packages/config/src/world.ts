@@ -122,6 +122,7 @@ export interface WalkShotRow {
   sees: { label: string; share: number }[];
 }
 
+/** A film of the old route painting. Nothing makes new ones, but a saved one still plays. */
 export interface StoredWalk {
   clips: WalkClipRow[];
   shots: WalkShotRow[];

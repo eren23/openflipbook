@@ -1,19 +1,15 @@
 import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Two routes wrote into a session without asking who was writing. A session id
+// A route wrote into a session without asking who was writing. A session id
 // is in every /play?continue= link and every published session, so anyone who
 // could see a world could change it.
 
 const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(),
-  verifyOwnerReadonly: vi.fn(),
-  getNode: vi.fn(),
-  setNodeWalk: vi.fn(),
   applyEntityEdits: vi.fn(),
   getWorldMap: vi.fn(),
   getWorldState: vi.fn(),
-  inlineStoredImage: vi.fn(),
   markSessionScenesOutdated: vi.fn(),
   removeEntityGeos: vi.fn(),
   deleteEntity: vi.fn(),
@@ -44,14 +40,8 @@ vi.mock("@/lib/creator", async (importOriginal) => ({
   requireCreator: creator.requireCreator,
 }));
 
-// The walk route measures where each clip stops moving; no ffmpeg or network here.
-const video = vi.hoisted(() => ({ download: vi.fn(), legMotion: vi.fn() }));
-vi.mock("@/lib/motion-execution", () => ({ download: video.download }));
-vi.mock("@/lib/motion-video", async (importOriginal) => ({ ...(await importOriginal<object>()), legMotion: video.legMotion }));
-
 import { POST as editEntities } from "@/app/api/world/[sessionId]/edit-entities/route";
 import { POST as entity } from "@/app/api/world/[sessionId]/entity/route";
-import { POST as walk } from "@/app/api/world/[sessionId]/walk/route";
 
 const forbidden = () => ({
   ok: false,
@@ -67,10 +57,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   process.env.MODAL_API_URL = "https://modal.test";
   mocks.requireOwner.mockResolvedValue({ ok: true });
-  mocks.verifyOwnerReadonly.mockResolvedValue({ ok: true });
   mocks.getWorldMap.mockResolvedValue({ entities: [], bounds: { x: 0, y: 0, w: 0, h: 0 } });
   mocks.getWorldState.mockResolvedValue({ entities: [] });
-  mocks.getNode.mockResolvedValue({ id: "n1", session_id: "s1" });
   vi.stubGlobal("fetch", upstream);
 });
 
@@ -134,60 +122,5 @@ describe("the outdated mark of saved pages", () => {
     mocks.geosTouchedByRemoval.mockReturnValue([inn]);
     await entity(post({ op: "delete", id: "inn" }), inSession("s1"));
     expect(mocks.markSessionScenesOutdated).toHaveBeenCalledWith("s1");
-  });
-});
-
-describe("keeping a painted walk", () => {
-  const painted = { clips: [{ from_shot: 0, to_shot: 1, video_url: "https://v/c.mp4", model: "m", seconds: 5 }], spent_usd: 0.6 };
-  const body = { node_id: "n1", shots: [{ index: 0, distance: 0, sees: [["Hall", 0.3]] }] };
-
-  beforeEach(() => {
-    upstream.mockResolvedValue(new Response(JSON.stringify(painted), { status: 200 }));
-  });
-
-  it("keeps it on the owner's own node", async () => {
-    await walk(post(body), inSession("s1"));
-    expect(mocks.setNodeWalk).toHaveBeenCalledTimes(1);
-    expect(mocks.setNodeWalk.mock.calls[0]![0]).toBe("n1");
-  });
-
-  it("does not write into a session the caller does not own", async () => {
-    mocks.verifyOwnerReadonly.mockResolvedValue(forbidden());
-    await walk(post(body), inSession("s1"));
-    expect(mocks.setNodeWalk).not.toHaveBeenCalled();
-  });
-
-  it("does not write a node that belongs to a different session than the url names", async () => {
-    // the caller owns s1 and names somebody else's node in the body
-    mocks.getNode.mockResolvedValue({ id: "n1", session_id: "someone-else" });
-    await walk(post(body), inSession("s1"));
-    expect(mocks.setNodeWalk).not.toHaveBeenCalled();
-  });
-
-  it("still hands back the walk it painted, kept or not", async () => {
-    mocks.verifyOwnerReadonly.mockResolvedValue(forbidden());
-    const res = await walk(post(body), inSession("s1"));
-    expect(res.status).toBe(200);
-    expect((await res.json()).clips).toHaveLength(1);
-  });
-});
-
-describe("marking where each painted clip stops moving", () => {
-  it("sets play_until from the clip's own motion, and leaves it unset when that fails", async () => {
-    const clip = (name: string) => ({ from_shot: 0, to_shot: 1, video_url: `https://v3.fal.media/${name}.mp4`, model: "m", seconds: 5 });
-    upstream.mockResolvedValue(new Response(JSON.stringify({ clips: [clip("moving"), clip("still"), clip("gone")], spent_usd: 1.2 }), { status: 200 }));
-    video.download.mockImplementation(async (url: string) => {
-      if (url.includes("gone")) throw new Error("expired");
-      return Buffer.from(url);
-    });
-    // 2 fps: the moving clip changes for four frames, then holds still.
-    video.legMotion.mockImplementation(async (bytes: Buffer) => ({ fps: 2, frames: [], deltas: String(bytes).includes("moving") ? [1, 1, 1, 1, 0, 0] : [0, 0, 0, 0] }));
-    const res = await walk(post({ node_id: "n1", shots: [] }), inSession("s1"));
-    expect(res.status).toBe(200);
-    const clips = (await res.json()).clips as { play_until?: number }[];
-    expect(clips[0]!.play_until).toBe(2.5);
-    expect(clips[1]).not.toHaveProperty("play_until"); // never moved: no cut point
-    expect(clips[2]).not.toHaveProperty("play_until"); // download failed: plays to its end
-    expect(mocks.setNodeWalk.mock.calls[0]![1].clips[0].play_until).toBe(2.5);
   });
 });
