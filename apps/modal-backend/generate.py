@@ -925,9 +925,12 @@ def _note_duplicate_generate(body: GenerateBody) -> bool:
 
 def _friendly_error(exc: BaseException) -> tuple[str, str]:
     """(short human message, detail ≤300 chars) for the SSE error frame."""
+    from city.orders import site
     from providers.image import refused
 
     s = str(exc).lower()
+    request = vars(exc).get("request")  # only an error of the writer has it
+    writer = f" ({site(request)})" if request else ""
     name = type(exc).__name__
     detail = f"{name}: {exc}"[:300]
     rules: tuple[tuple[bool, str], ...] = (
@@ -940,11 +943,11 @@ def _friendly_error(exc: BaseException) -> tuple[str, str]:
         ),
         (
             "exhausted balance" in s or "top up your balance" in s,
-            "The image service is out of credit — top up the provider balance, then retry.",
+            "The image service (fal.ai) is out of credit — top up its account, then retry.",
         ),
         (
             getattr(exc, "status_code", None) == 402 or "insufficient credits" in s,
-            "The service that writes the text is out of credit — top up its account, then retry.",
+            f"The service that writes the text{writer} is out of credit — top up its account, then retry.",
         ),
         (
             isinstance(exc, TimeoutError) or "timed out" in s or "timeout" in name.lower(),

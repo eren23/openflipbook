@@ -94,7 +94,7 @@ def test_a_reserve_without_an_answer_is_never_sent_again(tmp_path):
 
 def test_a_refusal_frees_the_name_and_keeps_a_record(tmp_path):
     orders = make(tmp_path, Service(402))
-    with pytest.raises(Refused, match="money"):
+    with pytest.raises(Refused, match=r"no money left at openrouter\.ai"):
         orders.ask("a", "m", "q")
     assert orders.spent() == 0 and (orders.dir / "a.refused-1").exists()
     assert orders.ask("a", "m", "q") == "yes"
@@ -154,6 +154,20 @@ class Fal:
                 headers={"x-fal-billable-units": "2"},
             )
         return httpx.Response(200, content=b"png")
+
+
+class Empty(Fal):
+    """A fal account without money: it still gives prices."""
+
+    def __call__(self, request):
+        if request.url.path == "/m":
+            return httpx.Response(403, text="User is locked. Reason: Exhausted balance.")
+        return super().__call__(request)
+
+
+def test_a_refusal_of_a_picture_names_the_other_account(tmp_path):
+    with pytest.raises(Refused, match=r"^fal\.ai did not allow the order\. Check the key and the balance there"):
+        make(tmp_path, Empty()).order("a", "m", {}, units=1)
 
 
 def test_an_order_to_fal_keeps_its_files_and_pays_the_billed_units(tmp_path):
