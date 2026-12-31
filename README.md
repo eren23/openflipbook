@@ -1,6 +1,6 @@
 # openflipbook
 
-> **Explore illustrated worlds. Keep the places you create.** Start with a map or a prompt, enter a place, and return to its saved view. Edit names and canonical references, branch your world, and share a read-only journey. Open source and self-hosted, inspired by [flipbook.page](https://flipbook.page).
+> **Ask anything, tap any part, go deeper. Or type a place and walk in it.** openflipbook is an illustrated book that grows while you tap. It runs on your own computer, with your own keys. Every page and place is saved. Open source, inspired by [flipbook.page](https://flipbook.page).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/eren23/openflipbook?style=social)](https://github.com/eren23/openflipbook/stargazers)
@@ -11,22 +11,29 @@
 
 ## Demo
 
-![Crescent Bay Fishing Village, an original map generated in openflipbook](apps/modal-backend/tests/click_bench/fixtures/images/real/fishing_village.jpg)
+**Ask something, tap what you see, go deeper.** The words come first, then the painting, then the names of the parts.
 
-[World walkthrough](docs/WORLD_WALKTHROUGH.md) | [Place identity and its limits](docs/PLACE_IDENTITY.md) | [H3 Max vs LTX transition pilot](docs/research/12-transition-video-pilot.md)
+![A typed question about headphones becomes an illustrated page. A tap on the microphone opens the next page, which goes inside the microphone.](docs/images/demo-pages.webp)
 
-[Automatic exterior arrivals: implementation and pending visual audit](docs/EXTERIOR_ARRIVALS.md)
+**Type a place and walk in it.** The app plans the place in meters, paints it and builds it in 3D. Fly down from the painting, go into houses and meet people who have names. [How that works](docs/WALKABLE_PLACES.md).
 
-This is a saved product output, not a promise that every newly generated viewpoint will match it. Revisits retrieve saved images; new perspectives can still drift. The walkthrough separates persistence, generation accuracy, and animated transitions.
+![The camera flies from the painting of a desert city, and then of an ice palace, down into the 3D place. After that, people talk on a square.](docs/images/demo-towns.webp)
 
-<details>
-<summary>Earlier classic explainer demo</summary>
+**Draw a line, and the walk becomes a film.** The app walks along your line with a calm camera, and a video model makes a film of this walk for about $1.60.
 
-![openflipbook demo — tap any region of an AI-generated page; a vision model resolves what you tapped and renders the next page](apps/web/public/demo.gif)
+![A red line grows on a painted city. The 3D walk along this line follows, then a press on the button "Make it a film", then the same walk as an AI film. A slider compares both.](docs/images/demo-film.webp)
 
-Sped up 4×: landing → `"how does a steam engine work"` deeplink → two click-to-explore hops. [Full-quality MP4 with audio](https://github.com/eren23/openflipbook/raw/main/apps/web/public/demo.mp4). Recorded with the Playwright driver under [`scripts/record-demo/`](scripts/record-demo/) — run `pnpm record-demo` to re-capture against your own stack.
+The pictures come from the app and its models. For these clips I cut the waits and added the captions, the large button, the comparison and the dive from page to page. In the app, the page turns.
 
-</details>
+| | Real time | Price, with your own keys |
+|---|---|---|
+| A page | about 25 seconds | about $0.10 |
+| A place | about 6 minutes | about $0.50 |
+| A film | about 7 minutes | about $1.60 |
+
+The last step of this AI film still ran by hand. The button does that step by itself now. What you make is saved and opens again as it was. A new picture of the same place can still differ from the old one.
+
+More: [World walkthrough](docs/WORLD_WALKTHROUGH.md) | [Place identity and its limits](docs/PLACE_IDENTITY.md) | [Exterior arrivals](docs/EXTERIOR_ARRIVALS.md) | [H3 Max vs LTX transition pilot](docs/research/12-transition-video-pilot.md)
 
 ## Why this exists
 
@@ -34,7 +41,7 @@ Sped up 4×: landing → `"how does a steam engine work"` deeplink → two click
 
 ## TL;DR
 
-- **One image per page**, rendered by swappable image providers. Balanced fresh maps currently use Seedream; entered scenes have their own edit-model route. See [image tiers](apps/modal-backend/providers/image.py) and [model routing](apps/modal-backend/providers/model_router.py). Text inside the picture is pixels, not DOM.
+- **One image per page**, rendered by swappable image providers. Balanced fresh maps currently use Seedream; entered scenes have their own edit-model route. See [image tiers](apps/modal-backend/providers/image.py) and [model routing](apps/modal-backend/providers/model_router.py).
 - **Ask a question, read a page.** A question gets a real book page: a title, a drawing with a few labels, and two or three sentences under it. The words are there after about 5 seconds, and the painting about 25 seconds after your question. The model that writes the words also tells the painter exactly what to show. The painter writes no letters: the app puts the names on the picture itself, with a thin line to each thing, so they are always spelled right. Tap a word, a label or any spot in the drawing and the next page goes one level deeper. It knows what you already read, so it does not tell you twice. The page turns like paper, a swipe turns it back, and a shared link reads the same way. The painter gets the picture that you tapped, so the next page shows the same thing.
 - **Plan ahead.** On at the start. While the painter still works on your page, the next pages of the first two words are already being written, for about 4 cents in total. Tap one of them and its text is there at once. The painting still needs about 20 seconds, and until then you come closer to the thing that you tapped.
 - **Paint ahead.** A switch in Settings, off at the start. While you read, the app paints the pages of the first two words. Tap one of these words, or its thing in the drawing, and the next page is there at once. A page costs $0.11 to $0.16 then, and not $0.09. No page is painted twice, and your spending limits also count here.
