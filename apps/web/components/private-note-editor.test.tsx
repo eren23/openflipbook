@@ -7,6 +7,13 @@ import PlaceInspector from "./PlayPage/PlaceInspector";
 const note = (text = "saved", revision = 1) => ({ place_id: null, label: "World notes", text, revision, updated_at: "2026-09-09T00:00:00Z" });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+// The browser asks. happy-dom has no such box.
+const question = () => {
+  const confirm = vi.fn<() => boolean>();
+  vi.stubGlobal("confirm", confirm);
+  return confirm;
+};
+
 describe("private note editor", () => {
   it("loads, reports dirty state, saves plain text, and installs an unload guard", async () => {
     const changed = vi.fn(), saved = vi.fn();
@@ -39,7 +46,7 @@ describe("private note editor", () => {
   });
   it("can discard a conflicting draft only after confirmation", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ notes: [note()] })).mockResolvedValueOnce(json({ error: "Conflict" }, 409)).mockResolvedValueOnce(json({ notes: [note("remote", 2)] })));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const confirm = question().mockReturnValueOnce(false).mockReturnValueOnce(true);
     render(<PrivateNoteEditor sessionId="s1" />); fireEvent.change(await screen.findByRole("textbox"), { target: { value: "draft" } }); fireEvent.click(screen.getByRole("button", { name: "Save note" }));
     fireEvent.click(await screen.findByRole("button", { name: "Use saved version" })); expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("draft");
     fireEvent.click(screen.getByRole("button", { name: "Use saved version" })); expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("remote"); expect(confirm).toHaveBeenCalledTimes(2);
@@ -53,7 +60,7 @@ describe("notebook navigation", () => {
   it("keeps missing-place entries and guards close, escape and entry switching", async () => {
     const notes = [note(), { ...note("orphan"), place_id: "gone", label: "Old dock", missing_place: true }];
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(json({ notes }))));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false), close = vi.fn();
+    const confirm = question().mockReturnValue(false), close = vi.fn();
     render(<CreatorNotebook sessionId="s1" title="Harbor" onClose={close} />);
     await screen.findByRole("button", { name: "Old dock (place unavailable)" });
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "draft" } });
@@ -64,7 +71,7 @@ describe("notebook navigation", () => {
   });
   it("offers place notes only to owners and guards switching away", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(json({ notes: [] }))));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false), select = vi.fn();
+    const confirm = question().mockReturnValue(false), select = vi.fn();
     const props = { sessionId: "s1", places: [{ id: "p1", label: "Market", updated_at: "v1" }, { id: "p2", label: "Tower", updated_at: "v1" }] as any, pages: [], selectedId: "p1", onSelect: select, onClose: vi.fn(), onOpen: vi.fn(), onEnter: vi.fn(), onSaved: vi.fn(), busy: false };
     const view = render(<PlaceInspector {...props} />); expect(screen.queryByRole("tab", { name: "Notes" })).toBeNull();
     view.rerender(<PlaceInspector {...props} notesEnabled />); fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
