@@ -188,13 +188,16 @@ def whole(mark: dict) -> Body:
     for n, p in enumerate(wild.grown(mark["parts"])):
         x, y = (*p["at"], 0, 0)[:2]
         q, c = body(p)
-        one = np.add(_turn(q, float(p["turn"] or 0)), (x, max(0.0, float(p["up"])), -y))
+        up = max(0.0, float(p["up"]))
+        one = np.add(_turn(q, float(p["turn"] or 0)), (x, up, -y))
+        if under := p.get("under"):
+            one, c = crafts.cleared((one, c), up + size(p)[2], under)
         got.append((one, c))
-        part.append(np.full(len(q), n))
+        part.append(np.full(len(one), n))
         if p["form"] in crafts.FORMS:
             looks = crafts.surface(p, c, rgb(p["color"]))
         else:
-            looks = np.full(len(q), wild.surface(p, mark["parts"]))
+            looks = np.full(len(one), wild.surface(p, mark["parts"]))
         on.append(np.where((c == crafts.IRON).all(1), wild.METAL, looks))
     q, c = join(*got)
     return Body(_turn(q, float(mark["turn"])), c, np.concatenate(part), np.concatenate(on))

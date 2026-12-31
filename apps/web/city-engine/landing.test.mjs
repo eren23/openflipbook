@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blocked, facing, flight, hide, inPicture, lookout, meant, meets, SIGHTS, spread } from "./landing.mjs";
+import { blocked, facing, flight, hide, inPicture, lookout, meant, meets, roomy, SIGHTS, spread } from "./landing.mjs";
 const flat = () => true,
   near = (p, q, r) => (x, z) => Math.hypot(x - p, z - q) > r;
 test("beside a tower you look at it from a few steps back", () => {
@@ -16,6 +16,28 @@ test("a high floor is a wall too, and without room there is no such view", () =>
   assert.equal(
     facing((x, z) => z > 5 && z < 9, flat, 0, 7, 0, 0),
     null,
+  );
+});
+test("nobody stands right before you when you land", () => {
+  const north = 0,
+    east = Math.PI / 2;
+  assert.deepEqual(roomy(flat, [], 3, 4, north), [3, 4], "nobody is there: nobody moves you");
+  assert.deepEqual(roomy(flat, [[3, 6]], 3, 4, north), [3, 4], "somebody behind you is not in the way");
+  assert.deepEqual(roomy(flat, [[3, -4]], 3, 4, north), [3, 4], "somebody far away belongs to the picture");
+  for (const [who, yaw] of [
+    [[3.2, 2], north],
+    [[5, 4], east],
+  ]) {
+    const [x, z] = roomy(flat, [who], 3, 4, yaw),
+      off = Math.abs(Math.atan2(who[0] - x, z - who[1]) - yaw),
+      far = Math.hypot(who[0] - x, who[1] - z);
+    assert.ok(Math.hypot(x - 3, z - 4) <= 3, "a few steps, so you see what you wanted to see");
+    assert.ok(far > 4.5 || off > 0.4, `${far.toFixed(1)} m away, ${off.toFixed(2)} beside the middle of your picture`);
+  }
+  assert.deepEqual(
+    roomy(() => false, [[3.2, 2]], 3, 4, north),
+    [3, 4],
+    "without another free place you stay",
   );
 });
 // a wall of 60 m x 10 m that faces south, at z = 0

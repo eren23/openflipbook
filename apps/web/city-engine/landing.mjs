@@ -16,6 +16,24 @@ export function facing(free, step, x, z, mx, mz) {
   return wall + back < LEAST ? null : [...at(-back), a];
 }
 
+// Somebody who stands right before you hides the street: then you land a few steps beside. people: [x, z] of those around, yaw: where you look
+export function roomy(stands, people, x, z, yaw) {
+  const s = Math.sin(yaw),
+    c = Math.cos(yaw),
+    seen = (px, pz) =>
+      !people.some(([qx, qz]) => {
+        const ahead = (qx - px) * s - (qz - pz) * c;
+        return ahead > -0.3 && ahead < 4.5 && Math.abs((qx - px) * c + (qz - pz) * s) < 0.6 + ahead * 0.45;
+      });
+  for (let r = 0; r <= 3; r += 0.5)
+    for (let k = 0, n = Math.max(1, r * 8); k < n; k++) {
+      const a = (k / n) * 6.283,
+        p = [x + Math.cos(a) * r, z + Math.sin(a) * r];
+      if ((!r || stands(...p)) && seen(...p)) return p;
+    }
+  return [x, z];
+}
+
 const ROUND = [0, 1, 2, 3].flatMap((r) =>
   Array.from({ length: r ? 8 : 1 }, (_, i) => [Math.cos, Math.sin].map((f) => (f((i * Math.PI) / 4) * r) / 3)),
 );

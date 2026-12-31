@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, MIST, onDeck, plotter } from "./rules.mjs";
+import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, MIST, onDeck, plotter, porch } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { rooms } from "./inside.mjs";
 import { slopes } from "./floors.mjs";
@@ -24,6 +24,16 @@ test("each house is the same in any order", () => {
   for (let i = city.houses.length - 1; i >= 0; i -= 7) assert.equal(JSON.stringify(house(city.houses[i], L)), one[i]);
   assert.ok(new Set(one).size === one.length, "no two houses are equal");
 });
+test("the shops of a place have the trades of its plan, and without a plan the usual ones", () => {
+  const trades = [["net mender", "tailor"]],
+    own = land({ ...city, life: { trades } }, rise, plot),
+    shops = (on) => city.houses.map((q) => house(q, on)).filter((h) => h.trade);
+  assert.ok(shops(own).length > 0);
+  for (const h of shops(own)) assert.deepEqual([h.keeper, h.trade], trades[0]);
+  for (const h of shops(L)) assert.ok(city.life.trades || h.keeper === h.trade);
+  assert.equal(shops(own).length, shops(L).length, "as many shops as before");
+});
+
 test("every house has one door, and its windows do not touch each other", () => {
   for (const q of city.houses) {
     const h = house(q, L);
@@ -377,6 +387,8 @@ test("a door of a 3D model opens into the block behind it", () => {
     "it is closed until somebody comes",
   );
   assert.equal(chamber({ ...door, room: { ...door.room, w: 3 } }, {}), null, "no room in a small stall");
+  const [edge, deep] = [0, 1.4].map((flat) => porch(chamber({ ...door, flat }, {}), L.height));
+  assert.ok(Math.abs(deep.a[0] - edge.a[0] - 1.4) < 0.3, "the steps to a door deep in its arch begin before the arch");
   const under = (by) =>
     places({ ...city, models: [{ ...model, doors: [{ ...door, y: door.y - by }] }] }, L, up).find((e) => e.body)?.halls[0];
   assert.ok(
@@ -392,4 +404,14 @@ test("a door of a 3D model opens into the block behind it", () => {
     own = places({ ...city, models: [hut] }, L, up).filter((e) => e.halls && e.name === "White Horn");
   assert.equal(own.length, 1, "a building that the page draws has its hall itself");
   assert.ok(!own[0].body && own[0].halls[0].solid.length === 1, "and its wall opens");
+  const drawn = (bare) => {
+    const M = mesher(),
+      y = L.height(x, z); // a door without steps
+    places({ ...city, models: [{ ...model, doors: [{ ...door, y, bare }] }] }, L).find((e) => e.body).draw(M);
+    const top = M.peak() - y;
+    return { faces: M.faces, top, K: M.take().K };
+  };
+  assert.ok(!drawn(false).K.some((k, i) => i % 4 === 0 && k > 15), "a model of the builder has its own door");
+  assert.ok(drawn(true).K.some((k, i) => i % 4 === 0 && k > 15), "the page draws a shut door where the model has none");
+  assert.ok(Math.abs(drawn(true).top - 3.3) < 0.1, "with a frame around it");
 });

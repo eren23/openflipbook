@@ -1,5 +1,7 @@
 """The places that the app knows keep their names in the built place."""
 
+from city.export import folk
+from city.layout import question as plan_question
 from city.painted import called
 from city.reader import SCHEMA, named, question
 from city.ways import streets
@@ -18,6 +20,22 @@ def test_the_question_names_the_places_of_the_app():
     asked = question(PLACES)
     assert "- Lighthouse Fortress: [340, 50, 500, 310]" in asked and "- Outer Docks:" in asked
     assert "Lighthouse" not in question([]) and SCHEMA["additionalProperties"] is False
+
+
+def test_both_questions_ask_for_the_trades_and_the_talk_of_the_place():
+    for asked in (question([]), plan_question("a harbor")):
+        assert "trades: 12" in asked and "talk: 24" in asked
+
+
+def test_the_page_learns_from_the_plan_who_lives_there_and_what_they_say():
+    shop = {"name": " Net mender ", "like": "tailor"}
+    plan = {"first": list("ABCDE"), "last": list("FGHIJ"), "streets": [], "trades": [shop] * 5}
+    out = folk({**plan, "talk": ["The tide is late. ", "", "x" * 200]})
+    assert out["names"] == {"first": list("ABCDE"), "last": list("FGHIJ")}
+    assert out["trades"] == [["net mender", "tailor"]] * 5
+    assert out["talk"] == ["The tide is late."], "a sentence that is too long for a bubble stays out"
+    assert folk({"first": ["A"], "last": ["B"], "trades": [shop]}) == {}, "too few: the usual ones"
+    assert folk({}) == {}, "an old plan"
 
 
 def test_a_thing_in_the_box_of_a_place_gets_its_name():

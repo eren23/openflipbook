@@ -66,6 +66,19 @@ def planted(trees: list) -> list:
     ]
 
 
+def folk(names: dict) -> dict:
+    """What the plan says about the people: how they are called, the trades of the shops, and what they say to a visitor. The page has its own lists for a plan with too few of them."""
+    known = {k: names.get(k, []) for k in ("first", "last")}
+    trades = [[t["name"].strip().lower(), t["like"]] for t in names.get("trades", [])]
+    trades = [t for t in trades if t[0]]
+    talk = [s.strip() for s in names.get("talk", []) if 0 < len(s.strip()) <= 120]
+    return {
+        **({"names": known} if min(map(len, known.values())) >= 5 else {}),
+        **({"trades": trades} if len(trades) >= 5 else {}),
+        **({"talk": talk} if talk else {}),
+    }
+
+
 def _raw(path: Path, numbers) -> None:
     """A browser may change the pixels of a picture that a page reads, so the page gets the raw numbers."""
     path.write_bytes(gzip.compress(np.asarray(numbers).tobytes(), 9, mtime=0))
@@ -318,9 +331,7 @@ class Export:
             "country": style("country"),
             "colors": {"walls": walls, **self.tops()},
             "scene": scene,
-            "life": {"names": {k: names[k] for k in ("first", "last")}}
-            if min(len(names.get(k, [])) for k in ("first", "last")) >= 5
-            else {},
+            "life": folk(names),
             "edge": r1(self.land.exterior.coords[:-1]),
             "wall": r1(self.line),
             "open": self.open,
@@ -354,6 +365,7 @@ class Export:
                     "kind": "stone",
                     "wide": round(b["wide"], 1),
                     "line": r1(b["line"]),
+                    **({"metal": True, "color": hexa(b["color"])} if b.get("metal") else {}),
                     **self.bridge_color(b["name"]),
                 }
                 for b in self.spans

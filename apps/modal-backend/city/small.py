@@ -557,6 +557,21 @@ def plan(things: list[Thing], number: np.ndarray) -> dict:
             "first": ["Anka", "Bero", "Cilla", "Dag", "Elin", "Finn", "Gita", "Hauk"],
             "last": ["Reed", "Sandby", "Tarn", "Holm", "Kvist", "Strand"],
             "streets": ["Harbor Street", "Net Lane", "Salt Lane", "Tar Lane"],
+            "trades": [
+                {"name": n, "like": k}
+                for n, k in (
+                    ("net mender", "tailor"),
+                    ("fish smoker", "butcher"),
+                    ("tar boiler", "chandler"),
+                    ("ship's baker", "baker"),
+                    ("sail maker", "tailor"),
+                )
+            ],
+            "talk": [
+                "The tide is late today.",
+                "Salt gets into everything here, also into the bread.",
+                "Nobody whistles on the long pier. You will see why.",
+            ],
         },
     }
 

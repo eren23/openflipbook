@@ -3,6 +3,8 @@
 Result: two grids of the ground. high: height of the floor in metres. shut: nobody can stand here.
 """
 
+from typing import Any
+
 import numpy as np
 from scipy import ndimage as nd
 from scipy.sparse import coo_matrix
@@ -15,8 +17,8 @@ STEP, HEAD = (
 SLICE = 0.15  # metres of one layer
 
 
-def sample(v: np.ndarray, f: np.ndarray, per: float, seed: int = 1) -> tuple:
-    """Points on the triangles, about "per" for each square metre, with the upward part of the normal."""
+def sample(v: np.ndarray, f: np.ndarray, per: float, seed: int = 1, more: Any = None) -> tuple:
+    """Points on the triangles, about "per" for each square metre, with the upward part of the normal. more: something else that each vertex has, for example its color."""
     a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     n = np.cross(b - a, c - a)
     area = np.linalg.norm(n, axis=1) / 2
@@ -26,8 +28,14 @@ def sample(v: np.ndarray, f: np.ndarray, per: float, seed: int = 1) -> tuple:
     r, s = rng.random(len(i)), rng.random(len(i))
     flip = r + s > 1
     r[flip], s[flip] = 1 - r[flip], 1 - s[flip]
-    p = a[i] + (b[i] - a[i]) * r[:, None] + (c[i] - a[i]) * s[:, None]
-    return p, (np.abs(n[:, 1]) / np.maximum(1e-9, 2 * area))[i]
+
+    def there(q: np.ndarray) -> np.ndarray:
+        a, b, c = q[f[i, 0]], q[f[i, 1]], q[f[i, 2]]
+        return a + (b - a) * r[:, None] + (c - a) * s[:, None]
+
+    if more is not None:
+        return there(v), there(more)
+    return there(v), (np.abs(n[:, 1]) / np.maximum(1e-9, 2 * area))[i]
 
 
 def walkable(

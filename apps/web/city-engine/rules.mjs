@@ -268,7 +268,7 @@ export function land(city, rise = () => 0, plot) {
       w = room(x, z, r);
     return r > 10 || w <= 2 ? h : mix(h, mix(-4.2, 0.15, ease(-0.9 * w, w, r)) + (h - 0.15) * ease(0, w, r), ease(2, 5, w));
   }; // the shore is where the ground meets the water, also below a mountain
-  return { height, rise, outside, river, quay, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country };
+  return { height, rise, outside, river, quay, stream, west, east, look: (i) => city.districts[i]?.look ?? city.country, trades: city.life?.trades };
 }
 
 // ---- houses
@@ -288,7 +288,7 @@ const PLASTER = [
     [0.88, 0.92, 0.72],
     [1.02, 0.88, 0.5],
   ];
-const TRADES = [
+const USUAL = [
   "baker",
   "potter",
   "chandler",
@@ -301,7 +301,7 @@ const TRADES = [
   "grocer",
   "clockmaker",
   "candle maker",
-];
+].map((t) => [t, t]);
 export const WALL = { timber: 0, stone: 1, brick: 5, planks: 3, plaster: 0 };
 
 // colors from a painting, [r, g, b] of 0 to 255, on a surface picture with its own mean color.
@@ -361,7 +361,7 @@ export function house(q, land) {
     plain = (r.is(s.bright) ? r.pick(BRIGHT) : r.pick(s.paint ?? PLASTER)).map((c) => c * s.shade * r.in(0.95, 1.05)),
     tone = q[12] ? dyed("plaster", q[12]) : plain;
   const shop = r.is(s.shops) && f > 4.8,
-    trade = shop ? r.pick(TRADES) : null,
+    [keeper, trade] = shop ? r.pick(land.trades ?? USUAL) : [null, null], // what people call the keeper, and the shop that it looks like
     tall = [r.in(2.75, 3.15) + (shop ? 0.15 : 0)];
   for (let i = 1; i < floors; i++) tall.push(r.in(2.4, 2.72));
   const seen = q.length > 8,
@@ -433,6 +433,7 @@ export function house(q, land) {
     door,
     shop,
     trade,
+    keeper,
     ground: g,
     low,
     top: y,
@@ -588,10 +589,10 @@ export function hall(door, room, more) {
 
 // The hall behind a door of a 3D model, as the builder wrote it (entrances.py). at, a: place and direction of the door. room: the block behind it.
 // The street can be a little higher than the foot of the building. Then the floor is as high as the street, and the door is lower. H: height of the ground outside
-export function chamber({ at: [x, z], a, y, w, high, leaf, room: { at: mid, h, ...body } }, more, H = () => y) {
+export function chamber({ at: [x, z], a, y, w, high, leaf, flat, room: { at: mid, h, ...body } }, more, H = () => y) {
   const up = Math.max(0, H(x + Math.cos(a), z + Math.sin(a)) - y);
   if (high - up < 1.8) return null; // the ground hides it
-  return hall({ x, z, y: y + up, w, high: high - up, leaf, body: { ...body, h: h - up }, mid: { x: mid[0], z: mid[1], a } }, null, more);
+  return hall({ x, z, y: y + up, w, high: high - up, leaf, flat, body: { ...body, h: h - up }, mid: { x: mid[0], z: mid[1], a } }, null, more);
 }
 // The way up to the door of a hall and through its wall. H: height of the ground outside. foot: where its steps begin, long: how far they reach
 export function porch(h, H) {

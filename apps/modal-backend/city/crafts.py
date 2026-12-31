@@ -87,6 +87,17 @@ def stumps(w: float, _: float, h: float, color: tuple) -> Faces:
     return _round_teeth(w, high.ravel().tolist(), color)
 
 
+def cleared(part: Faces, height: float, under: list[dict]) -> Faces:
+    """Without the teeth that stand inside a part on the top. part: at its place in the plan of the landmark. Each tooth is a box of five faces."""
+    q, c = part
+    teeth = np.flatnonzero(q[..., 1].max(1) > height + 0.01).reshape(-1, 5)
+    middle = q[teeth].mean((1, 2))[:, [0, 2]] * (1, -1)
+    inside = [any(_inside(p, at) for p in under) for at in middle]
+    keep_ = np.ones(len(q), bool)
+    keep_[teeth[inside]] = False
+    return q[keep_], c[keep_]
+
+
 # ---- a market
 def _heap(color: tuple) -> Faces:
     """A flat box with a heap of something in it."""
@@ -332,7 +343,9 @@ def _armed(p: dict, parts: list[dict], look: str) -> dict | None:
     if p["form"] not in ("box", "cylinder") or min(p["size"]) < 3:
         return None
     on = [q for q in parts if q["form"] not in SMALL and _below(q, [p])]
-    return None if on else {"form": "keep" if p["form"] == "box" else "turret"}
+    if sum(q["size"][0] * q["size"][1] for q in on) >= p["size"][0] * p["size"][1] / 2:
+        return None
+    return {"form": "keep" if p["form"] == "box" else "turret", "under": on}
 
 
 def _roofed(p: dict, parts: list[dict], look: str) -> dict | None:

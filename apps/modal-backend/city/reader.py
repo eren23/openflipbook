@@ -104,6 +104,29 @@ def one_of(values: list) -> dict:
     return {"type": "string", "enum": values}
 
 
+SHOPS = [  # the page has rooms for these (inside.mjs)
+    "baker",
+    "potter",
+    "chandler",
+    "tailor",
+    "smith",
+    "tavern",
+    "butcher",
+    "cobbler",
+    "bookseller",
+    "grocer",
+    "clockmaker",
+    "candle maker",
+]
+NAMES = words(
+    first=LIST,
+    last=LIST,
+    streets=LIST,
+    trades={"type": "array", "items": words("name", like=one_of(SHOPS))},
+    talk=LIST,
+)
+FOLK = """trades: 12 kinds of shops that fit this place, its ground, water and climate. name: what people call the keeper, 1 to 3 words in small letters, for example "net mender". like: the usual shop that has the same things in it.
+talk: 24 short sentences that the people here say to a visitor, each with at most 12 words: about the weather, their work, the landmarks, a worry, a small secret. Each one fits only this place. No names of persons."""
 SCHEMA = words(
     things={
         "type": "array",
@@ -146,7 +169,7 @@ SCHEMA = words(
         sun_from=one_of(["left", "right", "behind the viewer", "ahead", "unclear"]),
         hour={"type": "integer"},
     ),
-    names=words(first=LIST, last=LIST, streets=LIST),
+    names=NAMES,
 )
 TEXT = (
     """This is a picture of a whole place. A program will build it as a 3D world, so it needs every special thing with its place in the picture. Do not list ordinary houses, single trees or streets.
@@ -179,7 +202,9 @@ place:
 - floors: floors of the usual house. roof_shape: "flat" only when most of the usual houses have a flat roof that one can stand on. hour: the hour of the day (0 to 23) that fits the light, 13 when the picture has no special light.
 
 names: for the people and the streets of this place. They fit its climate, its buildings and the names that are written in the picture, and they come from no book, film or game.
-- first: 40 first names. last: 30 family names. streets: 24 names of streets, the main street first."""
+- first: 40 first names. last: 30 family names. streets: 24 names of streets, the main street first.
+"""
+    + FOLK
 )
 
 

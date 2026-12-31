@@ -167,6 +167,7 @@ test("a bridge has the color that the painter gave it", () => {
   assert.ok(r > g && g > 1.4 * b, `brass: ${[r, g, b]}`);
   const [x, y, z] = stones({})[0];
   assert.ok(Math.max(x, y, z) < 1.5 * Math.min(x, y, z), `stone: ${[x, y, z]}`);
+  assert.equal(stones({ color: "#c9a23e", metal: true }).length, 0, "a bridge of metal is no masonry");
 });
 test("a bridge has as many arches as painters give to one of its length", () => {
   const piers = (long) => {

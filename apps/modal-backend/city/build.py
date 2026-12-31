@@ -21,7 +21,7 @@ from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
-from city import blocks, hills, homes, houses, land, rim, ring, woods
+from city import blocks, doorways, hills, homes, houses, land, rim, ring, woods
 from city.export import SUNK, Export
 from city.fit import load
 from city.marks import landmarks
@@ -1194,7 +1194,10 @@ class Build(Export):
         self.way = unary_union([LineString(e[3]) for e in self.edges])
         n = nd.label(walk)[0]
         near = np.unique(n[w.grid(self.way.buffer(0.6)) & walk])
-        self.wild = self.lawns & walk & np.isin(n, near)  # wild ground that you can reach on foot
+        reach = walk & np.isin(n, near)  # on foot
+        self.wild = self.lawns & reach
+        ground = np.where(reach, w.rise + self.high, np.nan)
+        self.say(doorways.add(w, self.models, ground), "landmarks got a door")
         self.rows, shut = homes.doors(self.rows, self.way), len(self.rows)
         self.say(shut - len(self.rows), "closed houses became yards")
         self.start = self.begin()
