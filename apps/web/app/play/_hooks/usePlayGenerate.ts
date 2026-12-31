@@ -9,8 +9,8 @@ import type {
   GenerateStage,
   GenerateStatusEvent,
   Lesson,
-  PencilStroke,
   SceneView,
+  SpotBox,
 } from "@openflipbook/config";
 import type { MorphFx } from "@/hooks/useImageMorph";
 import { decodeSpatialImage } from "@/hooks/useSpatialNavigation";
@@ -20,7 +20,7 @@ import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, eventsOf, fetchGenerateStream, newLesson } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
-import { holdPaper, paperIsFlat, turnPage, type Turn } from "@/lib/turn-page";
+import { holdPaper, turnPage, type Turn } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
   persistNode,
@@ -48,15 +48,18 @@ interface LocalizeStatus {
   status: "running" | "failed";
 }
 
-/** The next page of a book while it is made: first an empty sheet, then its words, then its pencil plan line by line. */
+/** The next page of a book while it is made: first an empty sheet, then its words. */
 export interface PendingSheet {
   title: string | null;
   lesson: Lesson | null;
-  strokes: SheetStroke[];
+  near: NearThing | null;
 }
 
-/** A line of the plan, and how long it waits (ms): lines that come together are drawn one after the other. */
-export type SheetStroke = PencilStroke & { after?: number };
+/** The thing that was tapped, in the picture of the last page. */
+export interface NearThing {
+  image: string;
+  box: SpotBox;
+}
 
 export interface UsePlayGenerateOptions {
   abortRef: MutableRefObject<AbortController | null>;
@@ -151,7 +154,6 @@ export function buildPersistedPage(
     sceneView: foldedSceneView ? { ...foldedSceneView, node_id: saved.id } : null,
     ...(evt.view_verdict ? { viewVerdict: evt.view_verdict } : {}),
     ...newLesson(evt, body),
-    ...(evt.unpainted ? { unpainted: true } : {}),
     ...(body.mode === "tap" && body.click
       ? { clickInParent: { xPct: body.click.x_pct, yPct: body.click.y_pct } }
       : {}),
@@ -287,12 +289,9 @@ export function withItem(items: Page[], page: Page): Page[] {
   return known ? items.map((p) => (p.nodeId === page.nodeId ? page : p)) : [...items, page];
 }
 
-/** Put a saved page behind the pages that were read. It takes the place of its own pencil drawing. */
+/** Put a saved page behind the pages that were read. */
 function withPage(prev: HistoryState, page: Page, id: string): HistoryState {
-  const read = prev.trail.slice(0, prev.trailIdx + 1);
-  const last = prev.items.find((p) => p.nodeId === read.at(-1));
-  if (last?.unpainted && last.lesson?.text === page.lesson?.text) read.pop();
-  const trail = [...read, id];
+  const trail = [...prev.trail.slice(0, prev.trailIdx + 1), id];
   return { items: withItem(prev.items, page), trail, trailIdx: trail.length - 1 };
 }
 
@@ -301,11 +300,6 @@ async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody,
   const sources: Citation[] = Array.isArray(evt.sources) ? evt.sources : [];
   emitFinalTelemetry(evt, body, traceId, opts);
   opts.setProgressiveDraft(false);
-  if (evt.unpainted && evt.lesson) {
-    opts.setError(`This page is still a pencil drawing. ${evt.unpainted}`);
-    // "Try again" paints this plan. Nobody writes the page a second time.
-    opts.lastGenerateRef.current = { ...body, plan: { page_title: evt.page_title, drawing: "", ...evt.lesson } };
-  }
   const { nodeId: _none, ...unsaved } = buildPersistedPage({ id: "", image_url: "" }, evt, body, sources, null);
   // The browser reads the picture first. Without this, the sheet shows the old picture for a moment.
   const shown = decodeSpatialImage(evt.image_data_url).catch(() => null).then(() => turnPage("ink", () => {
@@ -458,12 +452,11 @@ interface StreamRunState {
   lastTitle: string;
   /** The map of a planned place is on the screen until its painting arrives. */
   planned: boolean;
-  /** What the sheet shows, and the last turn of the paper. A line of the plan waits until the paper has turned. */
+  /** What the sheet shows. */
   sheet: PendingSheet;
   shown: boolean;
   /** How the next words come: on a new sheet of the open book, or on the sheet that lies there. */
   turn: Turn;
-  turned: Promise<void>;
   saved: Made["saved"];
   /** So many next pages are written with this one. They come after it. */
   next: number;
@@ -535,7 +528,6 @@ function showStatus(
   const msg = formatStatusMessage(evt, body, strict);
   if (msg) opts.setStatusMsg(msg);
   showWords(evt, state, signal, opts);
-  showStrokes(evt, state, signal, opts);
   if (evt.stage === "painting_place") {
     state.planned = true;
     state.lastTitle = evt.page_title ?? state.lastTitle;
@@ -617,6 +609,15 @@ async function fromSavedPage(body: ClientGenerateBody, source: Page | null, opts
   return saved;
 }
 
+/** Where the tapped thing is: the box of its word, or a place around the finger. */
+function nearThing({ click, prefetched_subject: word }: ClientGenerateBody, source: Page): NearThing | null {
+  const image = source.imageDataUrl, box = source.lesson?.spots?.find(({ label }) => label === word)?.thing;
+  if (!image || !(box ?? click)) return null;
+  if (box) return { image, box };
+  const { x_pct: x, y_pct: y } = click!, half = 0.125;
+  return { image, box: [x - half, y - half, x + half, y + half] };
+}
+
 /** A tap on a page of a book turns to the next sheet at once. A page that was written ahead has its words on it.
  *  Whatever stops the order takes the sheet away: the way back, an uploaded picture or the next order. */
 function turnToSheet(body: ClientGenerateBody, source: Page | null, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
@@ -624,8 +625,9 @@ function turnToSheet(body: ClientGenerateBody, source: Page | null, state: Strea
   if (!source?.lesson || body.mode !== "tap") return;
   const { plan } = body;
   state.sheet.title = plan?.page_title ?? body.prefetched_subject ?? null;
+  state.sheet.near = nearThing(body, source);
   if (plan) state.sheet.lesson = { text: plan.text, labels: plan.labels, style: plan.style };
-  state.turned = turnPage("next", () => showSheet(state, signal, opts), true).then(paperIsFlat);
+  void turnPage("next", () => showSheet(state, signal, opts), true);
 }
 
 function showSheet(state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
@@ -642,29 +644,17 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   state.sheet = { ...old, title, lesson };
   const { turn } = state;
   state.turn = "ink";
-  const turned = turnPage(turn, () => showSheet(state, signal, opts), !state.shown);
-  state.turned = turn === "ink" ? turned : turned.then(paperIsFlat);
-}
-
-/** A plan that is ready comes in one piece. It draws itself in about four seconds, line by line. */
-const LINE_MS = 90, PLAN_MS = 4000;
-
-function showStrokes({ strokes }: GenerateStatusEvent, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
-  if (!strokes?.length) return;
-  const step = Math.min(LINE_MS, PLAN_MS / strokes.length);
-  const drawn = strokes.map((stroke, i): SheetStroke => (i ? { ...stroke, after: Math.round(i * step) } : stroke));
-  state.sheet = { ...state.sheet, strokes: [...state.sheet.strokes, ...drawn] };
-  void state.turned.then(() => { if (!state.completed) showSheet(state, signal, opts); });
+  void turnPage(turn, () => showSheet(state, signal, opts), !state.shown);
 }
 
 /** The page is there. Its next pages can still come: they go on when the reader taps, and nobody waits for them. */
-function endLessonPage({ labels, drawing }: Lesson, state: StreamRunState, opts: GenerateOptions): void {
+function endLessonPage({ labels, scene }: Lesson, state: StreamRunState, opts: GenerateOptions): void {
   opts.setPhase("ready");
   opts.setStatusMsg(null);
   opts.abortRef.current = null;
   state.id = opts.savingRef.current;
-  // Without a pencil plan the next writer needs the painting. Then nobody writes ahead with this order.
-  if (drawing) void state.id.then((id) => { if (id) opts.plans.start(id, labels.slice(0, state.next)); });
+  // The next writer starts from what the picture shows. Without this, nobody writes ahead with this order.
+  if (scene) void state.id.then((id) => { if (id) opts.plans.start(id, labels.slice(0, state.next)); });
 }
 
 function keepPlan(evt: GeneratePlannedEvent, state: StreamRunState, opts: GenerateOptions): void {
@@ -678,11 +668,10 @@ function newRun(asked: ClientGenerateBody, made: Partial<Made>, opts: GenerateOp
     errorReported: false,
     lastTitle: asked.query,
     planned: false,
-    sheet: { title: null, lesson: null, strokes: [] },
+    sheet: { title: null, lesson: null, near: null },
     shown: false,
     // A typed question can also be about a place. Its sheet turns when the first words come.
     turn: opts.pageRef.current?.lesson && asked.mode === "query" ? "next" : "ink",
-    turned: Promise.resolve(),
     saved: made.saved,
     next: made.events ? 0 : opts.plans.count,
     id: Promise.resolve(null),

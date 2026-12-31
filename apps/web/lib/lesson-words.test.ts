@@ -47,6 +47,14 @@ it("opens the page that is there when two words name the same place", () => {
   expect(tap()).toBeUndefined();
 });
 
+it("knows the end of a name's line, as well as the name", () => {
+  const named: Lesson = { ...lesson, spots: lesson.spots!.map((spot, i) => ({ ...spot, point: [0.3 + i * 0.04, 0.7] })) };
+  const tap = (x_pct: number, y_pct: number) => wordAt(named, { x_pct, y_pct }, () => false);
+  expect(tap(0.29, 0.69)).toBe("Boiler");
+  expect(tap(0.325, 0.7)).toBe("Fire box"); // two ends side by side: the nearer one
+  expect(tap(0.3, 0.8)).toBeUndefined();
+});
+
 it("knows nothing on a page where nobody has looked", () => {
   const { spots: _none, ...unseen } = lesson;
   expect(wordAt(unseen, { x_pct: 0.2, y_pct: 0.07 }, () => true)).toBeUndefined();
@@ -58,5 +66,4 @@ it("finds the page that a word opened, the newest one", () => {
   expect(wordPage(pages, "root", "Boiler")?.nodeId).toBe("d");
   expect(wordPage(pages, "root", "Fire box")).toBeUndefined();
   expect(wordPage(pages, null, "Boiler")).toBeUndefined();
-  expect(wordPage([...pages, { ...page("e", "root", "Boiler"), unpainted: true }], "root", "Boiler")?.nodeId).toBe("d");
 });

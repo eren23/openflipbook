@@ -34,7 +34,7 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   // The mouse rests on the drawing first, as a hand does. On a map this asks what is there.
   await page.locator('img[alt^="Generated illustration"]').first().hover();
   await page.waitForTimeout(800);
-  await clickAtImageFraction(page, 0.5, 0.5);
+  await clickAtImageFraction(page, 0.42, 0.85);
   await expect(words.first()).toHaveText("Part 3.1");
   await waitForStableImage(page);
   expect(asked.at(-1)!.click).toBeTruthy();
@@ -66,6 +66,38 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(page.getByText("Mock text of page 2.")).toBeVisible();
 });
 
+const names = (page: Page) => page.locator(".picture-words b");
+const numbers = (page: Page) => page.locator(".picture-words .picture-number");
+
+test("the app writes the names on the painting: in the book, after a reload and behind a shared link", async ({ page }) => {
+  await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
+  const picture = page.locator('img[alt^="Generated illustration"]');
+  await waitForStableImage(page);
+  await expect(names(page)).toHaveText(["Part 1.1", "Part 1.2", "Part 1.3"]);
+  await expect(numbers(page).first()).toBeHidden();
+  // The mock finder puts the three things side by side. Each line ends on its thing.
+  const paper = (await picture.boundingBox())!, dot = (await page.locator(".picture-words circle").nth(1).boundingBox())!;
+  expect((dot.x + dot.width / 2 - paper.x) / paper.width).toBeCloseTo(0.5, 1);
+  expect((dot.y + dot.height / 2 - paper.y) / paper.height).toBeCloseTo(0.55, 1);
+  // A name opens its page. The next page brings its own names.
+  const name = (await names(page).nth(2).boundingBox())!;
+  await page.mouse.click(name.x + name.width / 2, name.y + name.height / 2);
+  await expect(page.getByRole("button", { name: "Part 2.1" })).toBeVisible();
+  await expect(names(page)).toHaveText(["Part 2.1", "Part 2.2", "Part 2.3"]);
+  await page.reload();
+  await expect(names(page)).toHaveText(["Part 2.1", "Part 2.2", "Part 2.3"]);
+
+  await page.goto(`/n/${new URL(page.url()).searchParams.get("node")}`);
+  await expect(names(page)).toHaveText(["Part 2.1", "Part 2.2", "Part 2.3"]);
+  await expect(page.locator(".word-key")).toBeHidden();
+  // In a small window the letters are too small: each thing has a number, and the list below says what it means.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(names(page).first()).toBeHidden();
+  await expect(numbers(page)).toHaveText(["1", "2", "3"]);
+  await expect(numbers(page).first()).toBeVisible();
+  await expect(page.locator(".word-key li")).toHaveText(["1Part 2.1", "2Part 2.2", "3Part 2.3"]);
+});
+
 const titleIsAt = async (page: Page) => (await page.getByRole("heading", { level: 1 }).boundingBox())!.y;
 
 test("on a phone a new page comes up to its title", async ({ browser, baseURL }) => {
@@ -83,20 +115,26 @@ test("on a phone a new page comes up to its title", async ({ browser, baseURL })
   await phone.close();
 });
 
-test("the page draws itself in pencil while the painter works, and the painting takes its place", async ({ page }) => {
+test("the reader has the words while the painter works, and the painting takes its place", async ({ page }) => {
   await holdThePainter(page);
-  const pencil = page.locator(".pencil-plan");
+  const painting = page.getByText("The picture is being painted");
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
-  await expect(pencil.locator("path").first()).toBeVisible();
-  await expect(pencil.locator("text").first()).toHaveText("Part 1.1");
   await expect(page.getByText("Mock text of page 1.")).toBeVisible();
+  await expect(painting).toBeVisible();
   await expect(page.locator('img[alt^="Generated illustration"]')).toHaveCount(0);
   const place = await titleIsAt(page);
   await waitForStableImage(page);
-  await expect(pencil).toHaveCount(0);
+  await expect(painting).toHaveCount(0);
   // The row with "back" comes in above the page. The page stays where somebody reads it.
   await expect(page.getByRole("button", { name: "← back" })).toBeVisible();
   expect(Math.abs(await titleIsAt(page) - place)).toBeLessThan(2);
+
+  // After a tap, the reader comes closer to the tapped thing until its painting is there.
+  await clickAtImageFraction(page, 0.5, 0.5);
+  await expect(page.locator(".come-closer")).toBeVisible();
+  await expect(painting).toBeVisible();
+  await expect(page.locator(".come-closer")).toHaveCount(0);
+  await expect(page.getByText("Mock text of page 2.")).toBeVisible();
 });
 
 /** The browser itself says which way the paper goes. */
@@ -121,7 +159,7 @@ test("the next question opens the next page of the book", async ({ page }) => {
   turns.length = 0;
   await page.getByPlaceholder("Ask anything, or describe a place…").fill("how does a key open a lock");
   await page.getByPlaceholder("Ask anything, or describe a place…").press("Enter");
-  await expect(page.locator(".pencil-plan path").first()).toBeVisible();
+  await expect(page.getByText("The picture is being painted")).toBeVisible();
   await expect(page.getByText("step 2 of 2")).toBeVisible(); // it is not painted yet
   await waitForStableImage(page);
   await expect(page.getByText("step 2 of 2")).toBeVisible();

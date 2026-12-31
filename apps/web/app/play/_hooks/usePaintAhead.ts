@@ -53,10 +53,10 @@ const save = (evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string
   persistNode(buildPersistPayload(evt, body, evt.sources ?? [], null), traceId);
 
 /** While somebody reads a page of a book, the next pages are made. "Plan ahead" writes the pages of the first
- *  words: their tap shows words and drawing at once and orders the painting. A new page brings these plans along
+ *  words: their tap shows the words at once and orders the painting. A new page brings these plans along
  *  (`plan_next`), so this order is for a saved page that somebody opens again. "Paint ahead" also paints pages.
  *  No page is ordered twice, and each order counts for the spending limits. It goes on when the reader turns to
- *  another page. */
+ *  another page. It also asks once where the things of a new picture are, because the app writes their names. */
 export function usePaintAhead(args: Args) {
   const now = useRef(args);
   useEffect(() => { now.current = args; });
@@ -64,6 +64,18 @@ export function usePaintAhead(args: Args) {
   const orders = useRef(new Map<string, Ahead | null>());
   const looked = useRef(new Set<string>());
   const [painting, setPainting] = useState<readonly string[]>([]);
+
+  const look = useCallback((nodeId: string) => {
+    if (looked.current.has(nodeId)) return;
+    looked.current.add(nodeId);
+    void fetch(`/api/nodes/${nodeId}/spots`, { method: "POST" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((found: { spots: LessonSpot[] } | null) => { if (found) now.current.onSpots(nodeId, found.spots); })
+      .catch(() => {}); // The words stand below the picture, too.
+  }, []);
+  const { nodeId: open = null, lesson } = args.page ?? {};
+  const unnamed = lesson?.scene && !lesson.spots ? open : null;
+  useEffect(() => { if (unnamed) look(unnamed); }, [unnamed, look]);
 
   /** One order for all words, because a browser has few lines to the server and the next tap needs one. */
   const write = useCallback((nodeId: string, words: string[], order: ClientGenerateBody) => {
@@ -93,30 +105,25 @@ export function usePaintAhead(args: Args) {
       if (!saved) return; // A tap still shows it from here.
       now.current.onPage(buildPersistedPage(saved, evt, body, evt.sources ?? [], null));
       orders.current.set(key, null);
+      if (evt.lesson?.scene) look(saved.id);
     }).catch((error: OrderError) => {
       orders.current.set(key, null);
       if (error.status === 429) now.current.onLimit(error.message);
     }).finally(() => setPainting((keys) => keys.filter((other) => other !== key)));
-  }, []);
+  }, [look]);
 
-  const nodeId = args.page?.lesson ? args.page.nodeId : null, writes = args.plans.count;
+  const nodeId = lesson ? open : null, writes = args.plans.count;
   useEffect(() => {
     if (!nodeId || !(args.on || writes)) return;
     const timer = window.setTimeout(() => {
       const { page, pages, order, on, plans } = now.current;
       if (!page?.lesson) return;
-      const { labels, spots } = page.lesson;
+      const { labels } = page.lesson;
       const missing = labels.filter((word) => !orders.current.has(keyOf(nodeId, word)) && !wordPage(pages, nodeId, word));
       const first = on ? missing.filter((word) => labels.indexOf(word) < WORDS_AHEAD) : [];
       for (const word of first) paint(keyOf(nodeId, word), { ...order(page, word), ...plans.of(nodeId, word) });
       const rest = missing.filter((word) => !first.includes(word) && labels.indexOf(word) < plans.count && !plans.isKnown(nodeId, word));
       if (rest[0]) write(nodeId, rest, order(page, rest[0]));
-      if (spots || looked.current.has(nodeId)) return;
-      looked.current.add(nodeId);
-      void fetch(`/api/nodes/${nodeId}/spots`, { method: "POST" })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((found: { spots: LessonSpot[] } | null) => { if (found) now.current.onSpots(nodeId, found.spots); })
-        .catch(() => {}); // The ring on the drawing works without it.
     }, READING_MS);
     return () => window.clearTimeout(timer);
   }, [args.on, writes, nodeId, paint, write]);

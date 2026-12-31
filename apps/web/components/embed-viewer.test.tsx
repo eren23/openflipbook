@@ -130,6 +130,19 @@ describe("EmbedViewer", () => {
     expect(document.querySelector("video")?.getAttribute("src")).toBe("/api/nodes/kid1/loop");
   });
 
+  it("writes the names on the picture of a page that explains", async () => {
+    const spots = [{ label: "Disk", word: [0, 0, 0.2, 0.1], thing: [0.4, 0.4, 0.6, 0.6], point: [0.5, 0.5] }];
+    stubChildren({ root: [{ ...CHILDREN[0], lesson: { text: "Steam pushes the disk.", labels: ["Disk"], style: "Ink", spots } }], kid1: [] });
+    const { container } = await act(async () =>
+      render(<EmbedViewer sessionId="s1" initial={{ ...INITIAL, text: "Fire turns water into steam." }} continueUrl="/play?continue=s1" />));
+    act(() => { fireEvent.load(screen.getByRole("img")); });
+    expect(container.querySelector(".picture-words")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Enter The Tower" })); });
+    act(() => { fireEvent.load(screen.getByRole("img")); });
+    expect(container.querySelector(".picture-words b")?.textContent).toBe("Disk");
+    expect(container.querySelector(".word-key")?.textContent).toBe("1Disk");
+  });
+
   it("lists a page that a word has opened, because the picture has no point for it", async () => {
     const lesson = { text: "The piston moves.", labels: [], style: "Ink" };
     stubChildren({ root: [{ ...CHILDREN[1], lesson }], kid2: [] });

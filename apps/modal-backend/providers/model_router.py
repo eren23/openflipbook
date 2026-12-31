@@ -204,6 +204,7 @@ CAPABILITIES: tuple[tuple[str, ModelCaps], ...] = (
     ("openrouter:sourceful/riverflow-v2.5-pro", ModelCaps("riverflow pro", False, False, True, 0.24, 150)),
     ("openai/gpt-image-2", ModelCaps("gpt-image-2", True, False, True, 0.17, 90)),
     ("openai/gpt-image-2.6/flare/text-to-image", ModelCaps("gpt-image-2.6 flare", False, False, True, 0.03, 9)),
+    ("openai/gpt-image-2.6/sunburst/text-to-image", ModelCaps("gpt-image-2.6 sunburst", False, False, True, 0.03, 14)),
 )
 
 
@@ -233,6 +234,7 @@ FALLBACK_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("openrouter:sourceful/riverflow-v2.5-pro", ("fal-ai/nano-banana-pro", "fal-ai/nano-banana")),
     ("bytedance/seedream/v5/pro", ("fal-ai/nano-banana-pro", "fal-ai/nano-banana")),
     ("openai/gpt-image-2.6/flare", ("google/nano-banana-3", "fal-ai/nano-banana-2")),
+    ("openai/gpt-image-2.6/sunburst", ("google/nano-banana-3",)),
     ("fal-ai/nano-banana-pro", ("fal-ai/nano-banana-2", "fal-ai/nano-banana")),
     ("fal-ai/nano-banana-2", ("fal-ai/nano-banana",)),
     ("fal-ai/nano-banana", ("fal-ai/nano-banana-2",)),

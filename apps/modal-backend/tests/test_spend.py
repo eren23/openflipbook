@@ -20,8 +20,8 @@ def test_estimate_image_longest_prefix_wins() -> None:
     assert spend.estimate_image("fal-ai/nano-banana-pro/edit") == 0.15
     assert spend.estimate_image("google/nano-banana-3/edit") == 0.08
     assert spend.estimate_image("fal-ai/flux-pro/kontext") == 0.04
-    assert spend.estimate_image("openai/gpt-image-2.6/flare/text-to-image") == 0.03
-    assert spend.estimate_image("openai/gpt-image-2.6/flare/edit") == 0.04
+    assert spend.estimate_image("openai/gpt-image-2.6/sunburst/text-to-image") == 0.03
+    assert spend.estimate_image("openai/gpt-image-2.6/sunburst/edit") == 0.035
     assert spend.estimate_image("openrouter:sourceful/riverflow-v2.5-pro") == 0.24
     # unknown slug -> the balanced default, never zero
     assert spend.estimate_image("acme/mystery-model") == 0.15

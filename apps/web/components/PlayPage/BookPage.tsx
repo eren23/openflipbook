@@ -1,7 +1,8 @@
-import { useRef, type ReactNode, type TouchEvent } from "react";
-import type { Lesson } from "@openflipbook/config";
+import { useRef, type CSSProperties, type ReactNode, type TouchEvent } from "react";
+import type { Lesson, SpotBox } from "@openflipbook/config";
 
-import type { SheetStroke } from "@/app/play/_hooks/usePlayGenerate";
+import type { NearThing } from "@/app/play/_hooks/usePlayGenerate";
+import { namedSpots } from "@/lib/lesson-words";
 
 import { WaitingTime } from "./WaitingTime";
 
@@ -58,6 +59,7 @@ function signOf(ready = false, painting = false) {
 /** What stands under the picture: the text, the words that open the next page, and the page number.
  *  The two buttons of a clip lie at the end of this place. Where there is no room beside the text, it starts below them. */
 function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "isPainting"> & { onWord: (word: string, byKey: boolean) => void }) {
+  const named = namedSpots(lesson?.spots).map(({ label }) => label);
   return (
     <div className={`mx-auto mt-5 max-w-2xl ${lesson?.loop ? "@max-[52.5rem]:mt-12" : ""}`} aria-live="polite">
       <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
@@ -71,6 +73,7 @@ function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick
               {...signOf(isReady?.(word), isPainting?.(word))}
               className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50 data-painting:animate-pulse motion-reduce:animate-none"
             >
+              {named.includes(word) && <i aria-hidden className="picture-number">{named.indexOf(word) + 1}</i>}
               {word}
             </button>
           </li>
@@ -105,31 +108,6 @@ export function BookPage({ title, onBack, onForward, onWord, empty = false, chil
   );
 }
 
-/** The pencil plan of the page. Each new line draws itself. */
-function PencilPlan({ strokes }: { strokes: SheetStroke[] }) {
-  return (
-    <svg aria-hidden viewBox="0 0 1600 900" className="pencil-plan absolute inset-0 h-full w-full">
-      {strokes.map((stroke, i) => {
-        const wait = stroke.after ? { style: { animationDelay: `${stroke.after}ms` } } : {};
-        return "words" in stroke ? (
-          <text key={i} x={stroke.x} y={stroke.y} {...wait}>{stroke.words}</text>
-        ) : (
-          <path
-            key={i}
-            {...wait}
-            d={stroke.d}
-            pathLength={stroke.dash ? undefined : 1}
-            data-dash={stroke.dash}
-            stroke={stroke.color}
-            strokeWidth={stroke.width}
-            fill={stroke.fill ?? "none"}
-          />
-        );
-      })}
-    </svg>
-  );
-}
-
 /** The app works on this picture. The sign lies in the corner, or in the middle while there is nothing to see. */
 export function AtWork({ alone = false, children }: { alone?: boolean; children: ReactNode }) {
   return (
@@ -144,13 +122,20 @@ export function AtWork({ alone = false, children }: { alone?: boolean; children:
   );
 }
 
-/** The place of the picture while it is painted. The reader sees the plan that the painter works from. */
-export function EmptyPicture({ strokes }: { strokes: SheetStroke[] }) {
-  const drawn = strokes.length > 0;
+/** How the last picture moves until the tapped thing is in the middle and fills most of the sheet. */
+function closer([left, top, right, bottom]: SpotBox): CSSProperties {
+  const times = Math.min(Math.max(0.7 / Math.max(right - left, bottom - top), 1.5), 3.5);
+  const shift = (from: number, to: number) => Math.min(Math.max(50 - 50 * times * (from + to), 100 - 100 * times), 0);
+  return { "--near": `translate(${shift(left, right)}%, ${shift(top, bottom)}%) scale(${times})` } as CSSProperties;
+}
+
+/** The place of the picture while it is painted. After a tap, the reader comes closer to the tapped thing. */
+export function EmptyPicture({ near }: { near: NearThing | null }) {
   return (
-    <div className={`absolute inset-0 z-40 ${drawn ? "bg-[#fffdf8]" : "bg-[var(--color-canvas)]"}`}>
-      {drawn && <PencilPlan strokes={strokes} />}
-      <AtWork alone={!drawn}>The picture is being painted</AtWork>
+    <div className="absolute inset-0 z-40 overflow-hidden bg-[var(--color-canvas)]">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {near && <img src={near.image} alt="" className="come-closer h-full w-full object-cover" style={closer(near.box)} />}
+      <AtWork alone={!near}>The picture is being painted</AtWork>
     </div>
   );
 }

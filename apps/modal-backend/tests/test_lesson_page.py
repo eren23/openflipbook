@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from openai.types.chat import ChatCompletion
 from PIL import Image
 
 sys.modules.setdefault("modal", MagicMock())
@@ -20,7 +21,7 @@ import providers.llm.planner as planner_mod  # noqa: E402
 from generate import GenerateBody, _event_stream  # noqa: E402
 from providers import spend  # noqa: E402
 from providers.image import GeneratedImage  # noqa: E402
-from providers.llm.client import DEFAULT_FIRST_PLAN_MODEL  # noqa: E402
+from providers.llm.client import DEFAULT_LESSON_MODEL, DEFAULT_TEXT_MODEL  # noqa: E402
 
 ANSWER: dict[str, Any] = {
     "place": False,
@@ -32,12 +33,6 @@ ANSWER: dict[str, Any] = {
 }
 TAP = {"mode": "tap", "parent_title": "Steam Engines", "parent_query": "How does a steam engine work?"}
 READ = [{"title": "Steam Engines", "text": "Fire turns water into steam.", "labels": ["Boiler", "Piston"]}]
-
-
-@pytest.fixture(autouse=True)
-def _one_hand(monkeypatch: pytest.MonkeyPatch) -> None:
-    """One model writes and draws, as for each page after the first one."""
-    monkeypatch.setenv("LLM_FIRST_PLAN_MODEL", "none")
 
 
 async def _page(
@@ -71,7 +66,7 @@ def _asked(ask: AsyncMock) -> str:
     return json.dumps(ask.await_args.kwargs["messages"], ensure_ascii=False)
 
 
-async def test_a_question_has_words_before_the_picture_and_in_it(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_question_has_words_before_the_picture_and_none_in_it(monkeypatch: pytest.MonkeyPatch) -> None:
     events, prompt, _ = await _page(monkeypatch, ANSWER)
     stages = {e.get("stage", e["type"]): e for e in events}
     lesson = stages["generating_image"]["lesson"]
@@ -79,16 +74,19 @@ async def test_a_question_has_words_before_the_picture_and_in_it(monkeypatch: py
     assert stages["final"]["lesson"] == lesson
     # At most six, at most three words each, and no word two times.
     assert lesson["labels"] == ["Boiler", "Piston", "Flywheel", "Valve", "Crank", "Chimney"]
-    assert "- Boiler\n- Piston" in prompt and "very long" not in prompt
-    assert "Do not write ANY names" not in prompt
+    # The painter gets what the picture shows. The app writes the labels on it.
+    assert lesson["scene"] == ANSWER["prompt"] and ANSWER["prompt"] in prompt
+    assert "no words, letters or numbers, no arrows" in prompt
+    assert "Flywheel" not in prompt and ANSWER["text"] not in prompt
 
 
 async def test_the_whole_book_has_one_look(monkeypatch: pytest.MonkeyPatch) -> None:
     events, prompt, _ = await _page(monkeypatch, ANSWER)
     assert events[-1]["lesson"]["style"] == ANSWER["style"] and ANSWER["style"] in prompt
-    events, prompt, _ = await _page(monkeypatch, ANSWER, session_style_anchor="Old copper engraving")
+    events, prompt, ask = await _page(monkeypatch, ANSWER, session_style_anchor="Old copper engraving")
     assert events[-1]["lesson"]["style"] == "Old copper engraving"
     assert "Old copper engraving" in prompt and ANSWER["style"] not in prompt
+    assert "MEDIUM LOCK" not in _asked(ask), "the writer describes things, and the painter gets the style"
 
 
 async def test_a_place_has_no_lesson(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,6 +143,7 @@ async def test_the_next_page_shows_the_same_thing(monkeypatch: pytest.MonkeyPatc
     order = image_mod.generate_image.await_args.kwargs  # type: ignore[attr-defined]
     assert [_color_and_size(url) for url in order["reference_urls"]] == [small]
     assert SEEN["same"] in order["reference_note"] and SEEN["view"] in order["reference_note"]
+    assert "the picture wins" in order["reference_note"]
     assert SEEN["same"] not in prompt  # a painter that takes no picture gets the order without the note
     assert SEEN["same"] not in json.dumps(events[-1]["lesson"])
 
@@ -214,9 +213,20 @@ async def test_the_web_is_asked_only_for_news(monkeypatch: pytest.MonkeyPatch) -
     assert ["plugins" in c.kwargs["extra_body"] for c in ask.await_args_list] == [False, True]
 
 
+def test_the_pages_of_the_web_are_read_from_a_real_answer() -> None:
+    """The SDK gives them as objects, not as plain dicts."""
+    page = {"type": "url_citation", "url_citation": {"url": "https://example.org/a", "title": "A page", "start_index": 0, "end_index": 1}}
+    message = {"role": "assistant", "content": "{}", "annotations": [page]}
+    answer = ChatCompletion.model_validate(
+        {"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [{"index": 0, "finish_reason": "stop", "message": message}]}
+    )
+    assert planner_mod._extract_citations(answer) == [planner_mod.Citation("https://example.org/a", "A page")]
+
+
 async def test_words_and_title_are_in_the_language_of_the_reader(monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, ask = await _page(monkeypatch, ANSWER, output_locale="de")
     assert "`text`" in _asked(ask) and "'de'" in _asked(ask)
+    assert "in-image labels" not in _asked(ask), "the app writes the labels, not the painter"
 
 
 async def test_an_answer_without_words_is_a_page_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -303,6 +313,12 @@ async def test_the_answer_is_read_while_it_is_written(monkeypatch: pytest.Monkey
     completions.create.assert_not_awaited()
     assert await llm_mod._complete_json(**order) == {"a": 1}
     completions.create.assert_awaited_once()
+    # The parts of an answer from the web carry the pages that it used. The SDK cannot put these
+    # together and stops ("Expected list delta entry to have an `index` key"), so this answer comes whole.
+    heard.clear()
+    assert await llm_mod._complete_json(**order, extra_body={"plugins": [{"id": "web"}]}, on_text=heard.append) == {"a": 1}
+    assert await llm_mod._complete_json(**order | {"model": "a/writer:online"}, on_text=heard.append) == {"a": 1}
+    assert heard == ['{"a": 1}'] * 2 and completions.stream.call_count == 1
     # A client that cannot stream tells the whole answer at its end.
     heard.clear()
     del completions.stream
@@ -310,179 +326,53 @@ async def test_the_answer_is_read_while_it_is_written(monkeypatch: pytest.Monkey
     assert heard == ['{"a": 1}']
 
 
-# --- the pencil plan ---------------------------------------------------------------
-
-PLAN = [
-    "# a cutaway of the cylinder",
-    "rect 100 300 600 300 #c9d2da",
-    "rect 130 330 200 240 #f6e6b8",
-    "rect 330 320 60 260 #b0b7c0",
-    "circle 1150 450 200 #e8dcc8",
-    "line 360 450 1000 330 w14",
-    "arrow 160 450 300 450 #cc3300",
-    "label 300 200 360 330 Piston",
-    "label 1150 160 1150 260 Flywheel",
-]
-DRAWN = {key: value for key, value in ANSWER.items() if key != "prompt"} | {"labels": ["Piston", "Flywheel"], "drawing": PLAN}
+# --- one writer for all pages -------------------------------------------------------
 
 
-def _order(painter: Any) -> dict[str, Any]:
-    return dict(painter.await_args.kwargs)
-
-
-async def test_the_painter_paints_over_the_plan_of_the_writer(monkeypatch: pytest.MonkeyPatch) -> None:
-    events, prompt, ask = await _page(monkeypatch, DRAWN)
-    order = _order(image_mod.generate_image)
-    (sheet,) = order["reference_urls"]
-    assert _color_and_size(sheet)[1] == (1024, 576)
-    assert order["reference_note"].startswith("Image 1 is a plain pencil plan")
-    assert "Image 2" not in order["reference_note"], "there is no page before this one"
-    assert "- Piston\n- Flywheel" in prompt and ANSWER["style"] in prompt
-    assert ANSWER["text"] not in prompt, "the plan says it, and more words can wake the safety filter"
-    assert events[-1]["lesson"]["drawing"].splitlines() == PLAN
-    assert "drawing: the pencil plan" in _asked(ask) and "prompt: <=130 words" not in _asked(ask)
-    assert ask.await_args is not None and "3.8-flash" in ask.await_args.kwargs["model"]
-    assert "3.8-flash" in events[-1]["prompt_author_model"]
-
-
-async def test_the_switch_brings_the_order_in_words_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BOOK_PENCIL_PLAN", "false")
-    _, prompt, ask = await _page(monkeypatch, ANSWER)
-    assert ANSWER["prompt"] in prompt
-    assert "prompt: <=130 words" in _asked(ask) and "drawing: the pencil plan" not in _asked(ask)
-
-
-async def test_a_painter_without_eyes_gets_the_order_in_words(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, _, ask = await _page(monkeypatch, ANSWER, image_tier="fast")
-    assert "drawing: the pencil plan" not in _asked(ask)
-
-
-async def test_an_empty_plan_is_painted_from_the_words(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, prompt, _ = await _page(monkeypatch, DRAWN | {"drawing": ["circle 1 2 3"]})
-    order = _order(image_mod.generate_image)
-    assert order["reference_urls"] is None and order["reference_note"] == ""
-    assert ANSWER["text"] in prompt
-
-
-async def test_the_next_page_is_drawn_from_the_plan_of_the_last_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    read = [READ[0] | {"drawing": "circle 800 450 222 #c4cbd4"}]
-    answer = DRAWN | {"tapped": "Piston", "same": "A gray steel disc", "view": "very close"}
-    page = _picture("red")
-    _, _, ask = await _page(
-        monkeypatch, answer, **TAP, trail=read, prefetched_subject="Piston",
-        condition_image_urls=[page], condition_roles=["page"],
-    )
+async def test_one_model_writes_the_words_and_the_description(monkeypatch: pytest.MonkeyPatch) -> None:
+    events, _, ask = await _page(monkeypatch, ANSWER)
+    assert [call.kwargs["model"] for call in ask.await_args_list] == [DEFAULT_LESSON_MODEL]
+    assert events[-1]["prompt_author_model"] == DEFAULT_LESSON_MODEL
     asked = _asked(ask)
-    assert "circle 800 450 222 #c4cbd4" in asked
-    assert "image_url" not in asked, "the writer knows the page from its plan"
-    order = _order(image_mod.generate_image)
-    assert len(order["reference_urls"]) == 2, "the plan, and the last page for its look"
-    assert "Image 2 is the page that the reader comes from" in order["reference_note"]
-    assert "A gray steel disc." in order["reference_note"]
+    assert asked.index("labels: ") < asked.index("shows: ") < asked.rindex("prompt: "), "first what must be seen, then the picture"
+    await _page(monkeypatch, ANSWER, **BOOK, prefetched_subject="Boiler")
+    assert llm_mod._complete_json.await_args.kwargs["model"] == DEFAULT_LESSON_MODEL  # type: ignore[attr-defined]
 
 
-async def test_a_tap_in_the_picture_shows_the_writer_the_ring_and_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
-    page = _picture("red")
-    _, _, ask = await _page(
-        monkeypatch, DRAWN | {"tapped": "Piston", "same": "a disc", "view": "close"}, **TAP,
-        trail=[READ[0] | {"drawing": "circle 800 450 222"}], image=page, click={"x_pct": 0.5, "y_pct": 0.5},
-        condition_image_urls=[page], condition_roles=["page"],
-    )
-    assert "image_url" in _asked(ask) and "circle 800 450 222" in _asked(ask)
+async def test_the_writer_can_be_another_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_LESSON_MODEL", "a/writer")
+    _, _, ask = await _page(monkeypatch, ANSWER)
+    assert ask.await_args is not None and ask.await_args.kwargs["model"] == "a/writer"
+    monkeypatch.delenv("LLM_LESSON_MODEL")
+    monkeypatch.setenv("LLM_PROVIDER", "google")  # it does not have the usual writer
+    _, _, ask = await _page(monkeypatch, ANSWER)
+    assert ask.await_args is not None and ask.await_args.kwargs["model"] == DEFAULT_TEXT_MODEL
 
 
-async def test_the_reader_sees_the_plan_grow(monkeypatch: pytest.MonkeyPatch) -> None:
-    whole = json.dumps(DRAWN)
-
-    async def write(**asked: Any) -> dict[str, Any]:
-        for end in range(200, len(whole), 40):
-            asked["on_text"](whole[:end])
-            await asyncio.sleep(0)
-        return DRAWN
-
-    monkeypatch.setattr(image_mod, "generate_image", AsyncMock(return_value=GeneratedImage(b"j", "image/jpeg", "m", "r")))
-    monkeypatch.setattr(llm_mod, "_complete_json", write)
-    body = GenerateBody(query="How does a steam engine work?", session_id="s1", web_search=False, world_mode=True)
-    events = [json.loads(c.decode()[6:]) async for c in _event_stream(body, "t1") if c.startswith(b"data: ")]
-    stages = [e.get("stage", e["type"]) for e in events]
-    assert stages.index("drawing") < stages.index("generating_image")
-    assert stages.count("drawing") > 3, "line by line, not all at once"
-    grown = [stroke for e in events if e.get("stage") == "drawing" for stroke in e["strokes"]]
-    assert grown == planner_mod.pencil.wire(planner_mod.pencil.read("\n".join(PLAN)))[: len(grown)]
-    words = next(e for e in events if e.get("lesson"))
-    assert words["stage"] == "planning" and words["lesson"]["text"] == ANSWER["text"]
+async def test_a_page_without_a_description_is_painted_from_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    events, prompt, _ = await _page(monkeypatch, {k: v for k, v in ANSWER.items() if k != "prompt"})
+    assert ANSWER["page_title"] in prompt and ANSWER["text"] in prompt
+    assert events[-1]["lesson"]["scene"] == ""
 
 
-# --- the first page: one hand writes, another one draws -----------------------------
-
-EXPERT = DEFAULT_FIRST_PLAN_MODEL
+SCENE = "The boiler, an upright brass tank with blue water, stands left of a gray steel piston."
 
 
-async def _two_hands(
-    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], drawing: Any, **more: Any
-) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
-    """The events of a page, the order for its painter, and the orders for the two writers."""
-    spend.reset_for_tests()
-    monkeypatch.delenv("LLM_FIRST_PLAN_MODEL")
-    asked: list[dict[str, Any]] = []
-
-    async def write(**order: Any) -> dict[str, Any]:
-        asked.append(order)
-        if order["model"] != EXPERT:
-            order["on_text"](json.dumps(answer))
-            await asyncio.sleep(0.01)
-            asked.append({"model": "the writer is ready"})
-            return answer
-        if isinstance(drawing, Exception):
-            raise drawing
-        whole = json.dumps({"drawing": drawing})
-        for end in range(100, len(whole), 60):
-            order["on_text"](whole[:end])
-            await asyncio.sleep(0.005)
-        return {"drawing": drawing}
-
-    painter = AsyncMock(return_value=GeneratedImage(b"jpeg", "image/jpeg", "m", "r1"))
-    monkeypatch.setattr(llm_mod, "_complete_json", write)
-    monkeypatch.setattr(image_mod, "generate_image", painter)
-    body = GenerateBody(
-        **{"query": "How does a steam engine work?", "session_id": "s1", "web_search": False, "world_mode": True} | more
-    )
-    events = [json.loads(c.decode()[6:]) async for c in _event_stream(body, "t1") if c.startswith(b"data: ")]
-    return events, _order(painter), asked
+async def test_the_next_page_is_written_from_the_description_of_the_last_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writer needs no look at the painting, so the page can be written before the painting is there."""
+    read = [READ[0] | {"scene": SCENE}]
+    _, _, ask = await _page(monkeypatch, ANSWER | SEEN, **BOOK | {"trail": read}, prefetched_subject="Boiler")
+    asked = _asked(ask)
+    assert SCENE in asked and "image_url" not in asked
+    order = image_mod.generate_image.await_args.kwargs  # type: ignore[attr-defined]
+    assert [_color_and_size(url)[0] for url in order["reference_urls"]] == ["blue"], "the painter sees the painting"
+    assert SEEN["same"] in order["reference_note"]
 
 
-async def test_one_hand_writes_the_first_page_and_a_better_one_draws_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    events, order, asked = await _two_hands(monkeypatch, ANSWER, PLAN)
-    assert [a["model"] for a in asked] == [asked[0]["model"], EXPERT, "the writer is ready"], "the drawing does not wait for the writer"
-    writer, expert = (json.dumps(a["messages"]) for a in asked[:2])
-    assert "prompt: <=130 words" in writer and "drawing: the pencil plan" not in writer
-    assert "drawing: the pencil plan" in expert and "decide if the query names" not in expert
-    assert "Do not write this down" in expert, "it thinks before it answers, so notes only cost time"
-    assert ANSWER["text"] in expert and "Boiler" in expert and "very long" not in expert, "it draws the words of the page"
-    assert asked[1]["schema"] is None, "a strict answer comes in one piece, and then no line is there early"
-
-    stages = [e.get("stage", e["type"]) for e in events]
-    assert stages[:2] == ["planning", "planning"] and stages.count("drawing") > 3
-    assert events[1]["lesson"]["text"] == ANSWER["text"], "the reader has the words before a line is drawn"
-    assert events[-1]["lesson"]["drawing"].splitlines() == PLAN
-    assert events[-1]["prompt_author_model"] == EXPERT
-    assert order["reference_note"].startswith("Image 1 is a plain pencil plan")
-    assert ANSWER["prompt"] not in order["prompt"], "the plan says it better"
-
-
-@pytest.mark.parametrize("nothing", [RuntimeError("503 overloaded"), [], ["# only a note"]])
-async def test_a_first_page_that_nobody_draws_is_painted_from_the_words(monkeypatch: pytest.MonkeyPatch, nothing: Any) -> None:
-    events, order, _ = await _two_hands(monkeypatch, ANSWER, nothing)
-    assert events[-1]["type"] == "final" and events[-1]["lesson"]["text"] == ANSWER["text"]
-    assert ANSWER["prompt"] in order["prompt"] and order["reference_urls"] is None
-
-
-async def test_the_better_hand_draws_only_the_first_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    town = {"place": True, "page_title": "Small Harbor", "prompt": "a bay", "facts": ["Reed Bank: a green spit"]}
-    for answer, more in ((town, {}), (DRAWN, dict(TAP, trail=READ)), (DRAWN, {"aspect_ratio": "9:16"})):
-        _, _, asked = await _two_hands(monkeypatch, answer, PLAN, **more)
-        monkeypatch.setenv("LLM_FIRST_PLAN_MODEL", "none")
-        assert EXPERT not in [a["model"] for a in asked], more
+async def test_a_tap_in_the_picture_shows_the_writer_the_ring_and_the_description(monkeypatch: pytest.MonkeyPatch) -> None:
+    tap = {"click": {"x_pct": 0.5, "y_pct": 0.5}, "image": _picture("red")}
+    _, _, ask = await _page(monkeypatch, ANSWER | SEEN, **BOOK | {"trail": [READ[0] | {"scene": SCENE}]}, **tap)
+    assert "image_url" in _asked(ask) and SCENE in _asked(ask)
 
 
 REFUSED = RuntimeError("422: content_policy_violation, the request was flagged by a content checker")
@@ -498,64 +388,25 @@ async def _painted_by(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], *
     return [json.loads(c.decode()[6:]) async for c in _event_stream(body, "t1") if c.startswith(b"data: ")], painter
 
 
-async def test_a_refused_page_is_ordered_once_more_without_its_subject(monkeypatch: pytest.MonkeyPatch) -> None:
-    events, painter = await _painted_by(monkeypatch, DRAWN, REFUSED, GeneratedImage(b"jpeg", "image/jpeg", "flare", "r2"))
-    assert events[-1]["type"] == "final" and events[-1]["image_model"] == "flare"
-    assert "unpainted" not in events[-1]
-    first, second = (dict(call.kwargs) for call in painter.await_args_list)
-    assert "- Piston" in first["prompt"]
-    said = second["prompt"] + second["reference_note"]
-    assert "Piston" not in said and "Steam" not in said and "cylinder" not in said
-    assert second["reference_urls"] == first["reference_urls"][:1], "the plan itself"
-
-
-async def test_a_page_that_nobody_paints_stays_a_pencil_drawing(monkeypatch: pytest.MonkeyPatch) -> None:
-    events, painter = await _painted_by(monkeypatch, DRAWN, REFUSED, REFUSED)
-    page = events[-1]
-    assert painter.await_count == 2
-    assert page["type"] == "final" and page["image_model"] == "pencil" and page["lesson"]["text"] == DRAWN["text"]
-    assert _color_and_size(page["image_data_url"])[1] == (1536, 864)
-    assert "safety filter" in page["unpainted"]
-    assert page["session_spend_estimate"] == pytest.approx(spend.PLAN_AHEAD), "the drawing costs nothing"
-
-
-async def test_an_empty_purse_is_said_and_not_tried_twice(monkeypatch: pytest.MonkeyPatch) -> None:
-    events, painter = await _painted_by(monkeypatch, DRAWN, RuntimeError("User is locked. Reason: Exhausted balance."))
-    assert painter.await_count == 1
-    assert events[-1]["image_model"] == "pencil" and "out of credit" in events[-1]["unpainted"]
-
-
-async def test_a_page_without_a_plan_still_ends_with_its_error(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_page_that_nobody_can_paint_ends_with_its_error(monkeypatch: pytest.MonkeyPatch) -> None:
     events, painter = await _painted_by(monkeypatch, ANSWER, REFUSED)
     assert painter.await_count == 1
     assert events[-1]["type"] == "error" and "safety filter" in events[-1]["message"]
 
 
-async def test_the_pencil_plan_is_the_draft(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PROGRESSIVE_DRAFT", "true")
-    events, painter = await _painted_by(monkeypatch, DRAWN, GeneratedImage(b"jpeg", "image/jpeg", "flare", "r"))
-    assert painter.await_count == 1, "no quick picture that knows nothing of the plan"
-    assert events[-1]["type"] == "final"
-
-
-async def test_only_a_wide_page_is_drawn(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, _, ask = await _page(monkeypatch, ANSWER, aspect_ratio="1:1")
-    assert "drawing: the pencil plan" not in _asked(ask)
-
-
 # --- a page that is written ahead ----------------------------------------------------
 
-AHEAD = DRAWN | {"tapped": "Piston", "same": "A gray steel disc", "view": "very close"}
+AHEAD = ANSWER | {"labels": ["Piston", "Flywheel"], "tapped": "Piston", "same": "A gray steel disc", "view": "very close"}
 
 
 def _next_page() -> dict[str, Any]:
     page = _picture("red")
-    read = [READ[0] | {"drawing": "circle 800 450 222 #c4cbd4"}]
+    read = [READ[0] | {"scene": SCENE}]
     return dict(TAP, trail=read, prefetched_subject="Piston", condition_image_urls=[page], condition_roles=["page"])
 
 
 async def test_a_page_is_written_while_the_last_one_is_read_and_painted_at_the_tap(monkeypatch: pytest.MonkeyPatch) -> None:
-    painting = GeneratedImage(b"jpeg", "image/jpeg", "flare", "r")
+    painting = GeneratedImage(b"jpeg", "image/jpeg", "painter", "r")
     direct, painter = await _painted_by(monkeypatch, AHEAD, painting, **_next_page())
     usual_order = dict(painter.await_args.kwargs)
 
@@ -564,35 +415,33 @@ async def test_a_page_is_written_while_the_last_one_is_read_and_painted_at_the_t
     writer = llm_mod._complete_json
     assert painter.await_count == 0, "nobody has opened a page yet"
     assert {(e["type"], e["word"]) for e in written} == {("planned", "Piston"), ("planned", "Flywheel")}
-    assert not any(":" in call.kwargs["model"] for call in writer.await_args_list), "the half-price queue took 50 s and more"
+    assert {call.kwargs["model"] for call in writer.await_args_list} == {DEFAULT_LESSON_MODEL}, "the half-price queue took 50 s and more"
     assert sorted("Flywheel" in json.dumps(call.kwargs["messages"][-1]) for call in writer.await_args_list) == [False, True]
-    assert written[-1]["session_spend_estimate"] == pytest.approx(2 * spend.PLAN_AHEAD)
+    assert written[-1]["session_spend_estimate"] == pytest.approx(2 * spend.LESSON_WORDS)
 
     painted, painter = await _painted_by(monkeypatch, AHEAD, painting, plan=written[-1]["plan"], **_next_page())
     assert llm_mod._complete_json.await_count == 0, "it is written already"
     assert dict(painter.await_args.kwargs) == usual_order
     shown = [e.get("stage", e["type"]) for e in painted]
-    assert shown == ["click_resolved", "planning", "planning", "drawing", "generating_image", "final"]
+    assert shown == ["click_resolved", "planning", "planning", "generating_image", "final"]
     assert painted[2]["lesson"]["text"] == direct[-1]["lesson"]["text"]
     assert painted[-1]["lesson"] == direct[-1]["lesson"]
     assert painted[-1]["page_title"] == direct[-1]["page_title"]
-    assert painted[-1]["prompt_author_model"] == written[-1]["plan"]["author"]
+    assert painted[-1]["prompt_author_model"] == direct[-1]["prompt_author_model"]
 
 
 async def test_the_meter_counts_what_a_page_costs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The painting and its words. A better model draws the plan of a first page. A page that was written ahead has its words already."""
-    flare = "openai/gpt-image-2.6/flare/edit"
+    """The painting and its words. A page that was written ahead has its words already."""
+    painter = "openai/gpt-image-2.6/sunburst/edit"
     ahead = _next_page() | {"prefetched_subject": None, "plan_words": ["Piston"]}
     written, _ = await _painted_by(monkeypatch, AHEAD, **ahead)
 
     async def meter(answer: dict[str, Any], **more: Any) -> float:
-        events, _ = await _painted_by(monkeypatch, answer, GeneratedImage(b"jpeg", "image/jpeg", flare, "r"), **more)
+        events, _ = await _painted_by(monkeypatch, answer, GeneratedImage(b"jpeg", "image/jpeg", painter, "r"), **more)
         return events[-1]["session_spend_estimate"]
 
-    assert await meter(DRAWN) == pytest.approx(0.04 + spend.PLAN_AHEAD)
-    assert await meter(AHEAD, plan=written[-1]["plan"], **_next_page()) == pytest.approx(0.04)
-    monkeypatch.setenv("LLM_FIRST_PLAN_MODEL", "a/better-model")
-    assert await meter(DRAWN) == pytest.approx(0.04 + spend.PLAN_AHEAD + spend.FIRST_PLAN)
+    assert await meter(ANSWER) == pytest.approx(0.035 + spend.LESSON_WORDS)
+    assert await meter(AHEAD, plan=written[-1]["plan"], **_next_page()) == pytest.approx(0.035)
 
 
 async def test_a_plan_that_fails_leaves_the_others_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -615,7 +464,7 @@ async def _with_next_pages(monkeypatch: pytest.MonkeyPatch, answer: dict[str, An
 
     async def paint(*_args: Any, **_kwargs: Any) -> GeneratedImage:
         await asyncio.wait_for(started.wait(), 2)
-        return GeneratedImage(b"jpeg", "image/jpeg", "flare", "r")
+        return GeneratedImage(b"jpeg", "image/jpeg", "painter", "r")
 
     monkeypatch.setattr(llm_mod, "_complete_json", write)
     monkeypatch.setattr(image_mod, "generate_image", paint)
@@ -624,20 +473,20 @@ async def _with_next_pages(monkeypatch: pytest.MonkeyPatch, answer: dict[str, An
 
 
 async def test_the_next_pages_are_written_while_this_one_is_painted(monkeypatch: pytest.MonkeyPatch) -> None:
-    await _painted_by(monkeypatch, DRAWN, GeneratedImage(b"jpeg", "image/jpeg", "flare", "r"))
+    await _painted_by(monkeypatch, ANSWER, GeneratedImage(b"jpeg", "image/jpeg", "painter", "r"))
     alone = spend.session_total("s1")
-    events, writer = await _with_next_pages(monkeypatch, DRAWN)
+    events, writer = await _with_next_pages(monkeypatch, ANSWER)
     page, *plans = events[[e["type"] for e in events].index("final"):]
     first = page["lesson"]["labels"][:2]
     assert sorted((e["type"], e["word"]) for e in plans) == sorted(("planned", word) for word in first)
-    assert all(e["plan"]["drawing"] for e in plans)
+    assert all(e["plan"]["scene"] == ANSWER["prompt"] for e in plans)
     assert writer.await_count == 3
     for word, call in zip(first, writer.await_args_list[1:], strict=True):
         asked = json.dumps(call.kwargs["messages"], ensure_ascii=False)
         assert f"Query: {word}" in asked
         assert page["page_title"] in asked and page["lesson"]["text"] in asked, "the writer knows what the reader reads now"
-        assert page["lesson"]["drawing"].splitlines()[0] in asked, "and how it is drawn"
-    assert spend.session_total("s1") == pytest.approx(alone + 2 * spend.PLAN_AHEAD)
+        assert page["lesson"]["scene"] in asked, "and what the picture shows"
+    assert spend.session_total("s1") == pytest.approx(alone + 2 * spend.LESSON_WORDS)
     assert [e["session_spend_estimate"] for e in plans] == [spend.session_total("s1")] * 2, "the meter never goes back"
 
 
@@ -646,7 +495,7 @@ async def test_the_next_pages_of_a_next_page_know_the_whole_way(monkeypatch: pyt
     assert [e["type"] for e in events][-3:] == ["final", "planned", "planned"]
     asked = json.dumps(writer.await_args_list[-1].kwargs["messages"], ensure_ascii=False)
     assert READ[0]["title"] in asked and AHEAD["page_title"] in asked
-    assert "222 #c4cbd4" not in asked, "only the last page shows its plan"
+    assert SCENE not in asked, "only the last page is described"
 
 
 async def test_a_reader_who_leaves_stops_the_next_pages(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -655,17 +504,17 @@ async def test_a_reader_who_leaves_stops_the_next_pages(monkeypatch: pytest.Monk
     async def write(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         write.calls += 1  # type: ignore[attr-defined]
         if write.calls == 1:  # type: ignore[attr-defined]
-            return DRAWN
+            return ANSWER
         try:
             await asyncio.sleep(30)
         except asyncio.CancelledError:
             stopped.append("a plan")
             raise
-        return DRAWN
+        return ANSWER
 
     write.calls = 0  # type: ignore[attr-defined]
     monkeypatch.setattr(llm_mod, "_complete_json", write)
-    monkeypatch.setattr(image_mod, "generate_image", AsyncMock(return_value=GeneratedImage(b"jpeg", "image/jpeg", "flare", "r")))
+    monkeypatch.setattr(image_mod, "generate_image", AsyncMock(return_value=GeneratedImage(b"jpeg", "image/jpeg", "painter", "r")))
     painted = asyncio.Event()
 
     async def read() -> None:
@@ -688,6 +537,6 @@ async def test_a_place_has_no_next_pages(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 async def test_a_plan_from_outside_has_limits() -> None:
-    plan = dict(page_title="A", text="B", labels=["C"], style="D", drawing="circle 1 2 3 #ffffff " * 2000)
-    with pytest.raises(ValueError, match="drawing"):
+    plan = dict(page_title="A", text="B", labels=["C"], style="D", scene="a very long picture " * 400)
+    with pytest.raises(ValueError, match="scene"):
         GenerateBody(query="q", session_id="s1", plan=plan)

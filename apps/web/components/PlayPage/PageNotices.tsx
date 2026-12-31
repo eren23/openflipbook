@@ -94,7 +94,7 @@ function TransitionError({ spatialError, spatialRetry, spatialCancel }: Pick<Pro
   );
 }
 
-function GenerationError({ page, phase, error, lastGenerateRef, retryLast, setFailedCandidate, setError, setPhase }: Pick<Props, "page" | "phase" | "error" | "lastGenerateRef" | "retryLast" | "setFailedCandidate" | "setError" | "setPhase">) {
+function GenerationError({ phase, error, lastGenerateRef, retryLast, setFailedCandidate, setError, setPhase }: Pick<Props, "phase" | "error" | "lastGenerateRef" | "retryLast" | "setFailedCandidate" | "setError" | "setPhase">) {
   return (
     <>
       {(phase === "error" || error) && (
@@ -102,7 +102,7 @@ function GenerationError({ page, phase, error, lastGenerateRef, retryLast, setFa
           <span className="min-w-0 break-words">
             {(error ?? "Generation failed.").slice(0, 220)}
           </span>
-          {(phase === "error" || page?.unpainted) && lastGenerateRef.current && (
+          {phase === "error" && lastGenerateRef.current && (
             <button
               type="button"
               onClick={retryLast}

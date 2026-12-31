@@ -1,18 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { Lesson } from "@openflipbook/config";
 import HeatmapOverlay from "@/components/heatmap-overlay";
 import { MovingPicture } from "@/components/PlayPage/MovingPicture";
+import { PictureWords } from "@/components/PlayPage/PictureWords";
+import { altText } from "@/lib/lesson-words";
 
 interface PermalinkImageProps {
   nodeId: string;
   imageUrl: string;
   query: string;
   sessionId: string;
-  /** Only the picture: it is part of a sheet with a title and a text. */
-  plain?: boolean | undefined;
-  /** The drawing moves: the page has a clip. */
-  moves?: boolean | undefined;
+  /** The page explains. Its picture is part of a sheet with a title and a text. */
+  lesson?: Lesson | null | undefined;
 }
 
 export default function PermalinkImage({
@@ -20,8 +21,7 @@ export default function PermalinkImage({
   imageUrl,
   query,
   sessionId,
-  plain = false,
-  moves = false,
+  lesson,
 }: PermalinkImageProps) {
   const [showHeatmap, setShowHeatmap] = useState(false);
 
@@ -58,11 +58,12 @@ export default function PermalinkImage({
     });
   };
 
-  if (plain) return (
+  if (lesson) return (
     <div className="relative">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={imageUrl} alt={`Generated illustration for ${query}`} className="block h-auto w-full" />
-      {moves && <MovingPicture nodeId={nodeId} />}
+      <img src={imageUrl} alt={altText(query, lesson)} className="block h-auto w-full" />
+      {lesson.loop && <MovingPicture nodeId={nodeId} />}
+      <PictureWords spots={lesson.spots} />
     </div>
   );
   return (
@@ -95,7 +96,7 @@ export default function PermalinkImage({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={imageUrl}
-          alt={`Generated illustration for ${query}`}
+          alt={altText(query)}
           className="block h-auto w-full"
         />
         {showHeatmap && <HeatmapOverlay parentId={nodeId} />}

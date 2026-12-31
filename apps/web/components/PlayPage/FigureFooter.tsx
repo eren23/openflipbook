@@ -67,7 +67,7 @@ function Beacons({ page, beaconsHidden, clipStatus, history, selectFromMap }: Pi
 function PageWait({ page, pending, phase, statusMsg }: Pick<Props, "page" | "pending" | "phase" | "statusMsg">) {
   return (
     <>
-      {pending ? <EmptyPicture strokes={pending.strokes} />
+      {pending ? <EmptyPicture near={pending.near} />
         : phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
     </>
   );

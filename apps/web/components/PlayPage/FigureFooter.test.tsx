@@ -41,7 +41,7 @@ it("says what happens while a page is made, and hides the tap hint", () => {
   rerender(<FigureFooter {...props({ phase: "generating", statusMsg: "Painting the quay" })} />);
   expect(screen.getByTestId("generating-banner").textContent).toContain("Painting the quay");
   expect(screen.queryByText(t.tapHint)).toBeNull();
-  rerender(<FigureFooter {...props({ phase: "generating", pending: { strokes: [] } as never })} />);
+  rerender(<FigureFooter {...props({ phase: "generating", pending: { title: null, lesson: null, near: null } })} />);
   expect(screen.queryByTestId("generating-banner")).toBeNull();
   expect(screen.getByText("The picture is being painted")).toBeTruthy();
 });
