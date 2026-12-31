@@ -38,7 +38,7 @@ The crew does not know these names, so say what a thing looks like. Large things
 
 light: the light of the first picture in 3 to 10 words. It fits the time and the weather above, for example "warm late afternoon light" or "grey morning light with soft rain".
 first, middle, last: 3 to 8 short lines about each picture, from near to far. One line for each thing, or group of equal things, that fills much of the picture: its material, color and form, how many there are, and where it stands (left, right, in the middle, behind what). One line for the ground. One line for the people, if there are some: what they wear and what they do. Give the number where somebody could build too many. Also say what a thing does not have if a builder would add it, for example "flat at the top, without battlements". A thing that two pictures show gets the same words in both.
-film: one or two sentences with 30 to 60 words about the whole walk as one shot, in the present tense. Begin with "The camera leaves". Tell what it leaves, what it passes and to what it comes at the end, with materials, colors and forms. If there are people, say what they wear, that they are real people with natural faces, and that they only stand, talk and walk.
+film: two to four sentences with 60 to 100 words about the whole walk as one shot, in the present tense. Begin with "The camera leaves". The camera crew sees only the first picture and these sentences. So say in a few words what the camera leaves. Then tell what it passes and to what it comes, and give each large thing that comes later its material, its form, the color of each part (wall, roof, door, clock, cloth) and what lies or stands on it, as in your lines for the middle and the end. If there are people, say what they wear, that they are real people with natural faces, and that they only stand, talk and walk.
 Name only what the pictures show."""
 
 FRAME = """Turn {what} into one frame of a live-action film, photographed on location with a cinema camera in {light}.
@@ -60,7 +60,7 @@ CHECK = """Picture 1 is a simple 3D view of a place. Picture 2 must be a photogr
 wrong: one short line for each building, tower, roof, wall, gate, tree or near person that is gone in picture 2, that is new there, or that has another spot, size, number or color there. For example: "The round tower at the right edge is gone." The worst ones first, at most 6. Real surfaces, finer detail on the same walls, other light, shadows and clouds, and small people far away are not wrong.
 same: true if there is no such line."""
 
-# One or two sentences are enough for this model. A word for the guide, like clay or 3D, would bring its look into the film.
+# The model keeps the look of the first picture, but follows the later ones only a little. So the words name the colors and parts of what comes later. A word for the guide, like clay or 3D, would bring its look into the film.
 SHOT = """A live-action film, shot on location in {light}. One smooth steadicam shot at the height of a person. {film} Real worn stone, wood and cloth. Steady camera, no cuts. No text."""
 
 LATE = "The film needs more time. Press Go on to fetch it. This costs nothing more."
