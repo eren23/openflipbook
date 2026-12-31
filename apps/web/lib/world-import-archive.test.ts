@@ -33,12 +33,13 @@ it("remaps global page identities and image references while retaining entity to
   const archive = await readWorldArchive(await archiveFixture()), originalJson = archive.json;
   archive.files.set("page.png", await sharp({ create: { width: 32, height: 32, channels: 4, background: "#68a496" } }).png().toBuffer());
   const page = { query: "City", title: "City", page_title: "City", image: "page.png", image_key: "original.png", image_model: "saved-model", prompt_author_model: "planner", aspect_ratio: "16:9", final_prompt: "City prompt", created_at: new Date(0).toISOString(), geo_extracted_at: new Date(1).toISOString() };
-  archive.json = path => path === "graph.json" ? { nodes: [{ ...page, id: "a", parent_id: null }, { ...page, id: "b", parent_id: "a", scene_view: { node_id: "b" } }] }
+  archive.json = path => path === "graph.json" ? { nodes: [{ ...page, id: "a", parent_id: null }, { ...page, id: "b", parent_id: "a", film: true, scene_view: { node_id: "b" } }] }
     : path === "entity-registry.json" ? { _id: "source", updated_at: new Date(0).toISOString(), entities: [{ id: "entity", first_seen_node_id: "a", last_seen_node_id: "b", appears_on_node_ids: ["a", "b"], appearance_bboxes: { a: [1, 2, 3, 4] }, updated_at: new Date(0).toISOString(), deleted_at: new Date(2).toISOString() }] }
     : originalJson(path);
   const plan = await prepareWorldImport(archive, "destination"), [a, b] = plan.records.nodes!;
   expect(a!._id).not.toBe("a"); expect(b!.parent_id).toBe(a!._id); expect(b!.scene_view.node_id).toBe(b!._id);
   expect(a!.image_key).toMatch(/^destination\/restored\//); expect(a!.geo_extracted_at).toEqual(new Date(1)); expect(a!.image_model).toBe("saved-model");
+  expect(b).not.toHaveProperty("film"); // An archive has no film file. The page keeps the first picture of the film.
   const e = plan.records.world_state![0]!.entities[0]; expect(e.appears_on_node_ids).toEqual([a!._id, b!._id]); expect(e.deleted_at).toEqual(new Date(2)); expect(e.appearance_bboxes[a!._id]).toEqual([1, 2, 3, 4]);
 });
 it("rejects a corrupted entry even when it still parses as JSON", async () => {

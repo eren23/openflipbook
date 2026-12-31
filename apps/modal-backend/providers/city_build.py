@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from decimal import Decimal
 from importlib.util import find_spec
 from pathlib import Path
@@ -37,10 +38,11 @@ HERE = Path(__file__).resolve().parents[1]
 COMMAND = [sys.executable, "-m", "city"]
 VIEW_COMMAND = [sys.executable, "-m", "city.plate"]  # paints one view of a place
 MOCK_COMMAND = [sys.executable, "-m", "city.mock"]
+FILM_COMMAND = [sys.executable, "-m", "providers.walk_film"]  # makes a film of a walk
 PACKAGES = ("numpy", "scipy", "shapely", "skimage", "cv2")
 KEYS = ("FAL_KEY", "OPENROUTER_API_KEY")
-TYPES = {"json": "application/json", "bin": "application/octet-stream", "jpg": "image/jpeg", "png": "image/png", "glb": "model/gltf-binary"}
-FILE = re.compile(r"[a-z0-9-]{1,40}\.(json|bin|jpg|png|glb)")
+TYPES = {"json": "application/json", "bin": "application/octet-stream", "jpg": "image/jpeg", "png": "image/png", "glb": "model/gltf-binary", "mp4": "video/mp4"}
+FILE = re.compile(r"[a-z0-9-]{1,40}\.(json|bin|jpg|png|glb|mp4)")
 SIGN = re.compile(r"^[0-9a-f]{64}$")
 LONGEST = 2048  # points of the longer side. A larger picture costs more and shows no more
 MAX_USD = Decimal("2.00")
@@ -48,9 +50,12 @@ ENLARGE_USD = 0.08  # for each started megapixel of the picture
 VIEW_USD, VIEW_MAX_USD = Decimal("0.08"), Decimal("0.20")  # a painted view usually, and with a second try
 VIEW_SIZE = (1344, 768)  # the page keeps all painted views in one texture (views.mjs)
 VIEW_WAIT_S = 100  # a call waits so long for the painter. Then the same call can ask again
+FILM_USD, FILM_MAX_USD = Decimal("1.60"), Decimal("2.00")  # a film usually, and with a second try for its pictures
+FILM_SIZE = (1920, 1080)
 
 BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
 ViewId = Annotated[str, InPath(pattern=r"^view-[a-z0-9-]{1,35}$")]  # a file name too, and no other file begins like this
+FilmId = Annotated[str, InPath(pattern=r"^film-[a-z0-9-]{1,35}$")]
 Share = Annotated[float, Field(ge=0, le=1)]
 _starting = threading.Lock()
 # A changed builder has another sign. It can make a finished place again from the saved answers.
@@ -130,10 +135,10 @@ def _alive(folder: Path) -> bool:
     return lock is None
 
 
-def _files(out: Path, view: str = "") -> list[dict[str, Any]]:
-    """The files of a build, or of one painted view of it."""
-    names = f"{view}.*" if view else "*"
-    found = [p for p in sorted(out.glob(names)) if FILE.fullmatch(p.name) and (view or not p.stem.startswith("view-"))]
+def _files(out: Path, only: str = "") -> list[dict[str, Any]]:
+    """The files of a build, or only those of one painted view or one film."""
+    names = f"{only}.*" if only else "*"
+    found = [p for p in sorted(out.glob(names)) if FILE.fullmatch(p.name) and (only or not p.stem.startswith("view-"))]
     return [
         {
             "name": p.name,
@@ -261,9 +266,10 @@ def _launch(folder: Path, free: bool) -> None:
     _run(folder, [*COMMAND, "--free"] if free else COMMAND, lock)
 
 
-def _run(folder: Path, command: list[str], lock: IO[str]) -> None:
+def _run(folder: Path, command: list[str], lock: IO[str], free: list[str] | None = None) -> None:
+    """free: what does this work in the free test stack."""
     if env_flag("MOCK_PROVIDERS"):
-        command = MOCK_COMMAND
+        command = free or MOCK_COMMAND
     with lock, (folder / "log.txt").open("a") as log:
         # The process takes over the lock. Its own group makes it possible to stop its workers too.
         builder = subprocess.Popen(
@@ -284,7 +290,9 @@ def capabilities() -> dict[str, object]:
 
     reason = _why_off()
     view = {"expected_usd": f"{VIEW_USD}", "max_usd": f"{VIEW_MAX_USD}"}
-    return {"enabled": reason is None, "reason": reason, "builder": BUILDER, "steps": [{"id": s[0], "label": s[1]} for s in STEPS], "view": view}
+    film = {"expected_usd": f"{FILM_USD}", "max_usd": f"{FILM_MAX_USD}"}
+    steps = [{"id": s[0], "label": s[1]} for s in STEPS]
+    return {"enabled": reason is None, "reason": reason, "builder": BUILDER, "steps": steps, "view": view, "film": film}
 
 
 @router.post("/quote")
@@ -334,7 +342,10 @@ def read(build_id: BuildId) -> dict[str, Any]:
 
 @router.get("/builds/{build_id}/files/{name}")
 def file(build_id: BuildId, name: str) -> FileResponse:
-    path = _known(build_id) / "out" / name
+    place = _known(build_id)
+    path = place / "out" / name
+    if name.startswith("film-"):  # each film has its own folder
+        path = place / "films" / path.stem / f"film{path.suffix}"
     if not FILE.fullmatch(name) or not path.is_file():
         raise HTTPException(404, "This file is not known.")
     return FileResponse(path, media_type=TYPES[path.suffix[1:]])
@@ -410,33 +421,38 @@ def _write_view(folder: Path, body: View) -> None:
     (folder / "take.json").write_text(json.dumps({**take, "max_usd": f"{body.max_usd:.2f}"}))
 
 
+def _answer(folder: Path, gone: str) -> dict[str, Any]:
+    """What the worker of a view or a film says. gone: the message when it ended without an answer."""
+    alive = _alive(folder)  # before the answer is read: the worker writes it, then it ends
+    stopped = {"state": "failed", "again": True, "message": gone}
+    got = {"state": "working", "again": False, "message": ""} if alive else _read(folder / "answer.json") or stopped
+    return {"id": folder.name, "spent_usd": f"{_spent(folder):.2f}", **got}
+
+
 def _view(folder: Path) -> dict[str, Any]:
-    alive = _alive(folder)  # before the answer is read: the painter writes it, then it ends
-    gone = {"state": "failed", "again": True, "message": "The painter stopped. Ask for the same view again."}
-    got = {"state": "working", "again": False, "message": ""} if alive else _read(folder / "answer.json") or gone
+    got = _answer(folder, "The painter stopped. Ask for the same view again.")
     painted = got["state"] == "painted"
     camera = {k: v for k, v in _read(folder / "take.json").items() if k in Camera.model_fields}
     return {
-        "id": folder.name,
         "tries": 0,
         "numbers": None,
-        "spent_usd": f"{_spent(folder):.2f}",
         **got,
         "plate": {"id": folder.name, **camera} if painted else None,
         "files": _files(folder.parent.parent / "out", folder.name) if painted else [],
     }
 
 
-def _start_view(place: Path, folder: Path, body: View) -> None:
+def _order(place: Path, folder: Path, write: Callable[[], None], command: list[str], free: list[str] | None = None) -> None:
+    """Starts the work on a view or a film. write: saves what the worker needs, only once."""
     if reason := _why_off():
         raise HTTPException(503, reason)
     if _alive(place) or _read(place / "state.json").get("state") != "ready":
         raise HTTPException(409, "This place is not ready. Build it first.")
     if not (folder / "take.json").exists():
-        _write_view(folder, body)
+        write()
     if lock := _try_lock(folder):
         (folder / "answer.json").unlink(missing_ok=True)
-        _run(folder, VIEW_COMMAND, lock)
+        _run(folder, command, lock, free)
 
 
 @router.put("/builds/{build_id}/views/{view_id}")
@@ -447,7 +463,7 @@ def paint_view(build_id: BuildId, view_id: ViewId, body: View) -> dict[str, Any]
     with _starting:
         known = (folder / "take.json").exists() and _view(folder)
         if not known or known["again"]:
-            _start_view(place, folder, body)
+            _order(place, folder, lambda: _write_view(folder, body), VIEW_COMMAND)
     _wait_for_end(folder, VIEW_WAIT_S)
     return _view(folder)
 
@@ -458,3 +474,82 @@ def read_view(build_id: BuildId, view_id: ViewId) -> dict[str, Any]:
     if not (folder / "take.json").exists():
         raise HTTPException(404, "This view is not known.")
     return _view(folder)
+
+
+# --- Films of a walk --------------------------------------------------------
+
+
+Name = Annotated[str, Field(max_length=160)]
+
+
+class About(BaseModel):
+    """What the walk knows about its pictures: the place, both ends of the way, the time and the weather, and the landmarks in the first, the middle and the last picture."""
+
+    place: Name
+    start: Name
+    goal: Name
+    hour: Name
+    seen: list[Annotated[list[Name], Field(max_length=20)]] = Field(min_length=3, max_length=3)
+
+
+class Film(BaseModel):
+    """The pictures of a walk, joined to one film (guide), and the limit in dollars. A film that goes on needs only the limit."""
+
+    max_usd: Decimal = Field(gt=0, le=FILM_MAX_USD, allow_inf_nan=False)
+    about: About | None = None
+    guide: str = Field(default="", max_length=90_000_000)
+    first: str = Field(default="", max_length=4_000_000)
+    middle: str = Field(default="", max_length=4_000_000)
+    last: str = Field(default="", max_length=4_000_000)
+
+
+def _mp4(value: str) -> bytes:
+    head, _, data = value.partition(",")
+    try:
+        raw = base64.b64decode(data, validate=True) if head == "data:video/mp4;base64" else b""
+    except binascii.Error:
+        raw = b""
+    if raw[4:8] != b"ftyp":
+        raise HTTPException(400, "The walk must be an MP4 file.")
+    return raw
+
+
+def _write_film(folder: Path, body: Film) -> None:
+    if not body.about:
+        raise HTTPException(409, "The pictures of this film are gone. Make the film again.")
+    guide = _mp4(body.guide)
+    pictures = {name: _picture(getattr(body, name))[0] for name in ("first", "middle", "last")}
+    if any(image.size != FILM_SIZE for image in pictures.values()):
+        raise HTTPException(400, f"The pictures of a film have {FILM_SIZE[0]} x {FILM_SIZE[1]} points.")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "guide.mp4").write_bytes(guide)
+    for name, image in pictures.items():
+        image.save(folder / f"{name}.jpg", quality=95)
+    take = {"about": body.about.model_dump(), "max_usd": f"{body.max_usd:.2f}"}
+    (folder / "take.json").write_text(json.dumps(take))  # the last file: from now on the film is known
+
+
+def _film(folder: Path) -> dict[str, Any]:
+    got = _answer(folder, "The film stopped. Press Go on.")
+    files = _files(folder, "film") if got["state"] == "filmed" else []
+    return {**got, "files": [{**f, "name": f["name"].replace("film", folder.name)} for f in files]}
+
+
+@router.put("/builds/{build_id}/films/{film_id}", status_code=202)
+def make_film(build_id: BuildId, film_id: FilmId, body: Film) -> dict[str, Any]:
+    """Makes a film from the pictures of a walk. This takes minutes, so the answer comes at once and the same address tells the end. The same film id is never ordered twice. When `again` is true, the same call goes on."""
+    place = _known(build_id)
+    folder = place / "films" / film_id
+    with _starting:
+        known = (folder / "take.json").exists() and _film(folder)
+        if not known or known["again"]:
+            _order(place, folder, lambda: _write_film(folder, body), FILM_COMMAND, [*FILM_COMMAND, "--free"])
+    return _film(folder)
+
+
+@router.get("/builds/{build_id}/films/{film_id}")
+def read_film(build_id: BuildId, film_id: FilmId) -> dict[str, Any]:
+    folder = _known(build_id) / "films" / film_id
+    if not (folder / "take.json").exists():
+        raise HTTPException(404, "This film is not known.")
+    return _film(folder)

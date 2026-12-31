@@ -28,7 +28,7 @@ interface Charge {
   ledger_ids: string[];
 }
 
-/** A painted view in the document of its place (city-views.ts). */
+/** A painted view or a film of a walk in the document of its place (city-views.ts, city-films.ts). */
 export interface PaintDoc extends CityPaint, Charge {
   /** The title of its page in Play. */
   title: string;
@@ -60,6 +60,8 @@ export interface CityDoc extends Charge {
   builder?: string;
   /** The painted views, the last one that somebody asked for at the end. */
   views?: PaintDoc[];
+  /** The films of a walk, in the same order. They have no camera. */
+  films?: PaintDoc[];
   created_at: Date;
 }
 

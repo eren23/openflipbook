@@ -46,6 +46,16 @@ it("shows the clip in place of the picture while it plays", () => {
   expect(screen.queryByRole("img")).toBeNull();
 });
 
+it("plays the film of a walk on its page, but not while the reader edits or another clip plays", () => {
+  const p = props({ page: { ...page, film: true } });
+  const { rerender } = render(<PictureLayers {...p} />);
+  expect(screen.getByText("moving drawing of n1")).toBeTruthy();
+  for (const other of [{ editMode: true }, { clipState: { status: "playing", url: "clip.mp4" } as const, clipStatus: "playing" as const }]) {
+    rerender(<PictureLayers {...p} {...other} />);
+    expect(screen.queryByText("moving drawing of n1")).toBeNull();
+  }
+});
+
 it("shows what the pointer can do: nothing while a clip loads, a cross while a page is made", () => {
   const { rerender } = render(<PictureLayers {...props({ clipStatus: "loading" })} />);
   expect(picture().className).toContain("cursor-wait");

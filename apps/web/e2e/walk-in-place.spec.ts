@@ -114,6 +114,20 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });
   await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
+  // A film needs a line first. The button leads up to the picture, where you draw it, also in the middle of a flight down.
+  const draw = page.getByRole("button", { name: "Draw a line to make a film" });
+  await inPage("([window.city.trip.k, window.city.trip.go] = [0.5, 1])");
+  await draw.click();
+  await expect.poll(() => inPage("window.city.trip.go || window.city.trip.k")).toBeLessThanOrEqual(0);
+  await inPage("window.city.travel(9)");
+  expect(await inPage("window.city.trip.k")).toBe(0);
+  // In the picture it shows where the page tells you how. This movement can end before a slow test looks, so the test notes its start.
+  await inPage(`(() => {
+    const hint = document.getElementById("hint"), animate = hint.animate;
+    hint.animate = (...how) => ((window.moved = Boolean(how[0].scale)), animate.apply(hint, how));
+  })()`);
+  await draw.click();
+  await expect.poll(() => inPage("window.moved")).toBe(true);
   // A line between two places in the picture is a walk along the streets, from the first place to the second.
   const walked = (await inPage(`(() => {
     const { ascend, travel, spots, step, me } = window.city, view = document.getElementById("view");
@@ -167,16 +181,29 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   expect(await plates()).toHaveLength(1);
   expect(await walls()).toBe(1);
 
+  // The line from before becomes a film. The free film is the walk itself. The pictures, the order, the join and the save are the real ones.
+  await inPage("(window.city.renderer.render = () => {})"); // 385 large pictures need too long without a graphics card. These are black.
+  await page.getByRole("button", { name: "Make it a film · about $1.60" }).click();
+  const film = page.getByRole("dialog", { name: "The film of the walk" });
+  await expect(film).toBeVisible({ timeout: 180_000 });
+  const clip = await page.request.get((await film.locator("video").getAttribute("src"))!, { headers: { Range: "bytes=0-7" } });
+  expect([clip.status(), clip.headers()["content-type"], (await clip.text()).slice(4)]).toEqual([206, "video/mp4", "ftyp"]);
+  await page.keyboard.press("Escape");
+  await expect(film).toBeHidden();
+
   await page.reload();
   await expect.poll(walls, { timeout: 120_000 }).toBe(1);
   await page.getByRole("button", { name: "Take the last paint off" }).click();
   await expect.poll(plates).toEqual([]);
+  await expect(page.getByRole("button", { name: "Show the film" })).toBeVisible();
 
-  // The painted view is also a page, one step below the picture.
+  // The painted view and the film are also pages, one step below the picture.
   const back = page.getByRole("link", { name: "Back to the picture" });
   const at = new URL((await back.getAttribute("href"))!, page.url()).searchParams;
   const { nodes } = await (await page.request.get(`/api/sessions/${at.get("continue")}`)).json();
-  expect(nodes.at(-1)).toMatchObject({ parent_id: at.get("node"), relation: "descend", page_title: expect.stringMatching(/, from the street$|^Street view$/) });
+  const below = { parent_id: at.get("node"), relation: "descend" };
+  expect(nodes.at(-2)).toMatchObject({ ...below, page_title: expect.stringMatching(/, from the street$|^Street view$/) });
+  expect(nodes.at(-1)).toMatchObject({ ...below, page_title: expect.stringMatching(/^A walk from .+ to /), film: true });
   await back.click();
   await waitForStableImage(page);
 });

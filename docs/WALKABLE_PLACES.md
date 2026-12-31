@@ -59,6 +59,36 @@ new page in Play, one step below the picture.
 
 Only the browser that owns the world shows these buttons. The app paints one view of a place at a time.
 
+## Make a film of a walk
+
+1. Select **Draw a line to make a film**. It takes you back to the picture, like **P**. Draw a line between two places.
+2. Select **Make it a film**. The button shows the usual price, about $1.60. The maximum is $2.00, if the pictures of the
+   film need a second try.
+3. Stay in this tab for about 10 seconds. The app goes the way again and takes 385 pictures. You cannot walk during this
+   time.
+4. Walk on while the app makes the film. This takes a few minutes. You can also close the tab and open the place again
+   later. The app does not order the film twice.
+
+The film opens over the walk when it is ready. You can save the file or open its page in Play, one step below the
+picture. **Show the film** opens the last film again.
+
+The film has 6.4 seconds with 60 pictures per second. It shows the whole way, or the last 45 meters of a longer way. It goes at an even speed and ends
+with a look at the goal. A way of less than 8 meters gets no film.
+
+The app makes the film in four steps:
+
+1. It joins the pictures of the walk to a silent guide film. The guide is gray and shows only shapes and movement, because
+   the video model copies each color and surface that it sees there.
+2. A language model looks at the first, the middle and the last picture. It writes what is there.
+3. An image model paints these three pictures like photos. Each later photo gets the look of the earlier ones. The
+   language model compares each photo with the 3D place. If something is gone, new or moved, the app orders one more photo
+   and takes the better one.
+4. A video model makes the film. It takes the look from the three photos, and the camera and the buildings from the guide.
+   The model chooses the colors of a thing that no photo shows.
+
+If a step needs too much time, the page shows **Go on with the film**. The app then fetches what is ready and does not pay
+for it again. Only the browser that owns the world can make a film, one at a time for each place.
+
 ## A typed place has a plan first
 
 The app does not let a painter invent the place. It works in this order:
@@ -92,8 +122,8 @@ that order as paid. **Go on** can send it one more time, but only inside the sam
 
 You can stop a build. **Go on** continues it later. The app keeps the finished steps and does not pay for them again.
 
-`CITY_DAILY_CAP_USD` limits the sum of all builds and painted views in one day. The default is $4. The app counts the
-maximum of a build or a view while it runs, and the real cost after that.
+`CITY_DAILY_CAP_USD` limits the sum of all builds, painted views and films in one day. The default is $4. The app counts
+the maximum of an order while it runs, and the real cost after that.
 
 ## Build a finished place again
 
@@ -170,14 +200,16 @@ SHA-256 of the picture.
 
 `apps/modal-backend/providers/city_build.py` starts, stops and reports builds. `apps/web/lib/city-build.ts` asks for
 consent, reserves the money, and copies the finished files to the picture store. `apps/web/lib/city-views.ts` does the same
-for a painted view, and `python -m city.plate <folder>` paints and checks it.
+for a painted view, and `python -m city.plate <folder>` paints and checks it. A film uses the same functions
+(`apps/web/lib/city-films.ts`), and `python -m providers.walk_film <folder>` makes it. `apps/web/city-engine/film.mjs` is the
+camera of the film.
 
 ## Settings
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CITY_DAILY_CAP_USD` | `4` | Limit for all builds and painted views of one day |
-| `CITY_BUILDER` | on | `0` hides the buttons and refuses new builds and painted views. Typed places get no plan |
+| `CITY_DAILY_CAP_USD` | `4` | Limit for all builds, painted views and films of one day |
+| `CITY_BUILDER` | on | `0` hides the buttons and refuses new builds, painted views and films. Typed places get no plan |
 | `CITY_BUILDS_DIR` | `apps/modal-backend/.city-builds` | Work folder of the backend. Keep it, because it holds the plans and the paid answers |
 | `PLAN_PLACES_FIRST` | on | `false` paints typed places from the text alone |
 | `PLACE_PLANNER_MODEL` | `anthropic/claude-sonnet-5.6` | Writes the plan |
@@ -190,7 +222,8 @@ A local backend needs the packages in `apps/modal-backend/requirements-city.txt`
 `make demo-mock` starts the app without keys. Type `a small harbor town` in Play. This place has a ready plan
 (`apps/modal-backend/city/reed-bank.json`), and its drawing is also the painting. For another picture, the builder does
 all steps with a small made-up town (`apps/modal-backend/city/small.py`). The answers of the models are ready, so nothing
-is sent and nothing costs money. **Paint this view** also works: a small program draws the brush strokes.
+is sent and nothing costs money. **Paint this view** also works: a small program draws the brush strokes. The film of
+**Make it a film** is the walk itself then.
 
 ```bash
 cd apps/modal-backend

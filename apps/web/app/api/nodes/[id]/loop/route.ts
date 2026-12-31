@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { askAboutPicture, type BookPage, ownBookPage, refuse } from "@/lib/book-page";
 import { LOOP_PRICE } from "@/lib/cost-estimate";
-import { getNode, setLessonLoop } from "@/lib/db";
+import { getNode, setLessonLoop, type NodeRow } from "@/lib/db";
 import { clipResponse, downloadDescentVideo } from "@/lib/descent-video-store";
 import { claimIdempotencyKey, releaseIdempotencyKey } from "@/lib/idempotency";
 import { getStoredBytes, uploadJpeg } from "@/lib/r2";
@@ -46,12 +46,16 @@ export async function POST(req: Request, { params }: Params) {
   return made.res;
 }
 
+/** The film of a walk lies beside its first picture. The page of a book has its own clip. */
+const clipOf = (page: NodeRow) => page.film ? page.image_key.replace(/\.jpg$/, ".mp4") : page.lesson?.loop;
+
 /** The clip, for everybody who can read the page. */
 export async function GET(req: Request, { params }: Params) {
   const page = await getNode((await params).id);
-  if (!page?.lesson?.loop) return refuse("This page does not move.", 404).res;
+  const key = page && clipOf(page);
+  if (!key) return refuse("This page does not move.", 404).res;
   const closed = await worldReadResponse(page.session_id);
   if (closed) return closed;
-  const clip = await getStoredBytes(page.lesson.loop, AbortSignal.timeout(30_000));
+  const clip = await getStoredBytes(key, AbortSignal.timeout(30_000));
   return clip ? clipResponse(clip.bytes, req, worldReadHeaders) : refuse("The app cannot read the clip of this page.", 404).res;
 }

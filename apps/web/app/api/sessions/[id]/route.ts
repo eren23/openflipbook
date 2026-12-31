@@ -66,6 +66,7 @@ export async function GET(req: Request, { params }: Params) {
       // A painted walk is paid for and kept on its page; without this the
       // ?continue= hydration dropped it and a reopened page never showed it.
       walk: row.walk ?? null,
+      ...(row.film ? { film: true } : {}),
       created_at: row.created_at,
     })),
   });

@@ -1,8 +1,7 @@
 // The shapes that the city builder, the city routes and Play share.
 
-export const CITY_FILE = /^[a-z0-9-]{1,40}\.(json|bin|jpg|png|glb)$/;
+export const CITY_FILE = /^[a-z0-9-]{1,40}\.(json|bin|jpg|png|glb|mp4)$/;
 const MAX_FILES = 100;
-const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 export const MAX_PLACES = 60;
 
@@ -68,6 +67,12 @@ export interface CityPaint {
   plate: CityPlate | null;
 }
 
+/** One film of a walk that a person asked for. It has the states of a painted view. */
+export interface CityFilm extends Pick<CityPaint, "id" | "state" | "message" | "again"> {
+  /** Its page in Play, when the film is there. */
+  node_id: string | null;
+}
+
 /** The two files of a painted view: the picture, and the distances with the amount of paint. */
 export const paintFiles = (id: string) => [`${id}.jpg`, `${id}.png`];
 
@@ -99,8 +104,7 @@ export function parseQuote(value: unknown): CityQuote | null {
 }
 
 function validFile(f: Raw): boolean {
-  return CITY_FILE.test(text(f.name)) && Number.isSafeInteger(f.bytes) && Number(f.bytes) > 0
-    && Number(f.bytes) <= MAX_FILE_BYTES && /^[0-9a-f]{64}$/.test(text(f.sha256));
+  return CITY_FILE.test(text(f.name)) && Number.isSafeInteger(f.bytes) && Number(f.bytes) > 0 && /^[0-9a-f]{64}$/.test(text(f.sha256));
 }
 
 export function parseFiles(value: unknown, needed = ["city.json"]): CityFile[] | null {

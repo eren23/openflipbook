@@ -80,7 +80,7 @@ export async function prepareWorldImport(archive: WorldArchive, sid: string): Pr
   acyclic(nodes);
   for (const n of nodes) {
     if (n.descent_video_url) invalidArchive("Arrival video bytes are not bundled in this archive");
-    const { image: _image, id: _id, title: _title, ...metadata } = n;
+    const { image: _image, id: _id, title: _title, film: _film, ...metadata } = n;
     const sceneView = n.scene_view == null ? null : archiveObject(n.scene_view);
     const transition = n.transition_context == null ? null : archiveObject(n.transition_context);
     if (transition?.source_node_id) node(transition.source_node_id);

@@ -3,7 +3,7 @@ import { cityBackend } from "./city-build-backend";
 import type { CityFile } from "./city-build-types";
 import { getStoredBytes, uploadJpeg } from "./r2";
 
-export const CITY_TYPES: Record<string, string> = { json: "application/json", bin: "application/octet-stream", jpg: "image/jpeg", png: "image/png", glb: "model/gltf-binary" };
+export const CITY_TYPES: Record<string, string> = { json: "application/json", bin: "application/octet-stream", jpg: "image/jpeg", png: "image/png", glb: "model/gltf-binary", mp4: "video/mp4" };
 export const cityFileKey = (sessionId: string, cityId: string, name: string) => `${sessionId}/city/${cityId}/${name}`;
 export const cityFileType = (name: string) => CITY_TYPES[name.split(".").at(-1)!]!;
 

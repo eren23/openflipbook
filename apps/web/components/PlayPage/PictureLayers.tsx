@@ -39,7 +39,13 @@ interface Props {
   making: string | null;
 }
 
-function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDraft, phase, clipStatus, editMode, setMorphFx, imageDataUrl }: Pick<Props, "page" | "clipState" | "imgRef" | "morphFx" | "setImgFailed" | "progressiveDraft" | "phase" | "clipStatus" | "editMode" | "setMorphFx" | "imageDataUrl">) {
+/** The film of a walk plays on its page, over its first picture. */
+function Film({ page, clipStatus, editMode, pending }: Pick<Props, "page" | "clipStatus" | "editMode" | "pending">) {
+  const rests = pending || editMode || clipStatus !== "off";
+  return page.film && page.nodeId && !rests && <MovingPicture key={page.nodeId} nodeId={page.nodeId} inside />;
+}
+
+function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDraft, phase, clipStatus, editMode, setMorphFx, pending, imageDataUrl }: Pick<Props, "page" | "clipState" | "imgRef" | "morphFx" | "setImgFailed" | "progressiveDraft" | "phase" | "clipStatus" | "editMode" | "setMorphFx" | "pending" | "imageDataUrl">) {
   return (
     <>
       {clipState.status === "playing" ? (
@@ -91,6 +97,7 @@ function Picture({ page, clipState, imgRef, morphFx, setImgFailed, progressiveDr
           }}
         />
       )}
+      <Film page={page} clipStatus={clipStatus} editMode={editMode} pending={pending} />
     </>
   );
 }

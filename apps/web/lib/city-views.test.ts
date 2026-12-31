@@ -5,7 +5,7 @@ import type { Document } from "mongodb";
 
 const memory = vi.hoisted(() => ({
   rows: new Map<string, Map<string, Document>>(), files: new Map<string, Buffer>(), tail: Promise.resolve(),
-  cookie: "me", pages: new Map<string, Document>(), saves: true, uploads: [] as string[],
+  cookie: "me", pages: new Map<string, Document>(), saves: true, uploads: [] as string[], joined: [] as string[], whole: true,
 }));
 const store = (name: string) => memory.rows.get(name) ?? memory.rows.set(name, new Map()).get(name)!;
 function collection(name: string) {
@@ -46,7 +46,15 @@ vi.mock("./r2", () => ({
   getStoredBytes: async (key: string) => memory.files.has(key) ? { bytes: memory.files.get(key)!, contentType: "x" } : null,
   uploadJpeg: async (key: string, bytes: Buffer) => { memory.uploads.push(key); memory.files.set(key, bytes); return { key, url: key }; },
 }));
+vi.mock("./motion-video", () => ({
+  joinPictures: async (jpegs: ReadableStream, want: object) => {
+    memory.joined.push(`${await new Response(jpegs).text()} ${JSON.stringify(want)}`);
+    if (!memory.whole) throw new Error("The walk has 153 pictures of 1920 x 1080 points");
+    return { guide: Buffer.from("guide"), stills: ["1", "2", "3"].map(n => Buffer.from(n)) };
+  },
+}));
 
+import { GET as FILMS, POST as SHOOT } from "@/app/api/sessions/[id]/city/films/route";
 import { DELETE, GET, POST } from "@/app/api/sessions/[id]/city/views/route";
 import { GET as FILE } from "@/app/api/city/[id]/[file]/route";
 
@@ -62,7 +70,7 @@ const view = (extra: Document = {}) => ({ id: "view-1", ...camera, shows, full: 
 
 // The builder: what it answers about a view, and what it was asked.
 const builder = {
-  enabled: true, price: { expected_usd: "0.08", max_usd: "0.20" }, answer: null as Document | null, lost: false, reject: 0,
+  enabled: true, price: { expected_usd: "0.08", max_usd: "0.20" }, film: { expected_usd: "1.60", max_usd: "2.00" } as Document | undefined, answer: null as Document | null, lost: false, reject: 0,
   served: {} as Record<string, Buffer>, calls: [] as { method: string; path: string; body?: Document }[],
 };
 const working = () => ({ state: "working", message: "", again: false, tries: 0, spent_usd: "0.10", plate: null, files: [] });
@@ -77,7 +85,7 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 async function fakeFetch(input: string | URL, init: RequestInit = {}) {
   const path = new URL(String(input)).pathname, method = init.method ?? "GET";
   builder.calls.push({ method, path, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
-  if (path === "/city/capabilities") return json({ enabled: builder.enabled, reason: null, steps: [], view: builder.price });
+  if (path === "/city/capabilities") return json({ enabled: builder.enabled, reason: null, steps: [], view: builder.price, film: builder.film });
   if (path.includes("/files/")) {
     const bytes = builder.served[path.split("/").at(-1)!];
     return bytes ? new Response(new Uint8Array(bytes)) : json({}, 500);
@@ -102,16 +110,17 @@ const spent = () => Number([...store("spend_ledger").values()].filter(r => Strin
 const orders = () => builder.calls.filter(c => c.method === "PUT");
 const saved = () => store("city_builds").get(CITY)!.views as Document[];
 /** The time passes. After half a minute a read asks the builder. After some minutes an order can no longer arrive there. */
-const later = (ms = 60_000) => { for (const v of saved()) v.ordered_at = new Date(Date.now() - ms); };
+const later = (ms = 60_000) => { for (const v of [...saved() ?? [], ...takes() ?? []]) v.ordered_at = new Date(Date.now() - ms); };
+const takes = () => store("city_builds").get(CITY)!.films as Document[];
 
 beforeEach(() => {
   memory.rows.clear(); memory.files.clear(); memory.pages.clear(); memory.uploads = []; memory.tail = Promise.resolve();
-  Object.assign(memory, { cookie: "me", saves: true });
+  Object.assign(memory, { cookie: "me", saves: true, joined: [], whole: true });
   store("session_owners").set("world", { _id: "world", owner_token: "me" });
   // A place from before the painted views. It has no list of them.
   store("city_builds").set(CITY, { _id: CITY, session_id: "world", node_id: "node1", name: "Small Harbor", state: "ready", files: [{ name: "city.json" }] });
   memory.files.set(`world/city/${CITY}/city.json`, Buffer.from("{}"));
-  Object.assign(builder, { enabled: true, price: { expected_usd: "0.08", max_usd: "0.20" }, answer: null, lost: false, reject: 0, served: {}, calls: [] });
+  Object.assign(builder, { enabled: true, price: { expected_usd: "0.08", max_usd: "0.20" }, film: { expected_usd: "1.60", max_usd: "2.00" }, answer: null, lost: false, reject: 0, served: {}, calls: [] });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
   vi.unstubAllEnvs();
   vi.stubEnv("MODAL_API_URL", "http://backend"); vi.stubEnv("MONGODB_URI", "mongodb://x"); vi.stubEnv("MONGODB_DB", "x");
@@ -383,4 +392,133 @@ it("needs a finished place", async () => {
   store("city_builds").clear();
   expect([(await start()).status, (await read()).status]).toEqual([404, 404]);
   expect(orders()).toHaveLength(0);
+});
+
+// --- Films of a walk. They use the same money, states and pages (city-films.ts) ---
+
+const films = "http://localhost/api/sessions/world/city/films?node=node1";
+const walk = { from: "Old Well", to: "Harbor Gate", hour: "noon, rain", seen: [["Harbor Gate", "Castle Hill"], [], ["Harbor Gate"]] };
+const pictures = (extra: Document = {}) => ({ about: JSON.stringify(walk), film: "all pictures", ...extra });
+const shootRequest = ({ film, ...told }: Document, headers: Record<string, string> = {}) =>
+  new Request(`${films}&${new URLSearchParams(told)}`, { method: "POST", ...(film && { body: film }), headers: { ...(film && { "Content-Type": "video/x-motion-jpeg", "content-length": "9000" }), ...headers } });
+const shoot = async (fields: Document = pictures(), id = "film-1", max_usd = "2.00") => answer(await SHOOT(shootRequest({ id, max_usd, ...fields }), params));
+const watch = async () => answer(await FILMS(new Request(films), params));
+const onlyId = {}; // a film that goes on. The builder has its pictures
+function filmed(id = "film-1", extra: Document = {}) {
+  builder.served = { [`${id}.jpg`]: Buffer.from(`still ${id}`), [`${id}.mp4`]: Buffer.from(`film ${id}`) };
+  const files = Object.entries(builder.served).map(([name, b]) => ({ name, bytes: b.length, type: "x/y", sha256: sha(b) }));
+  return ended("filmed", { spent_usd: "1.58", files, ...extra });
+}
+const PAGE = `${CITY}_film-1`;
+
+it("orders a film with all that the walk knows, and a later read finds it", async () => {
+  builder.answer = working();
+  const { status, body } = await shoot();
+  expect([status, body]).toEqual([200, { films: [{ id: "film-1", state: "painting", message: "", again: false, node_id: null }] }]);
+  expect(memory.joined).toEqual([`all pictures ${JSON.stringify({ pictures: 385, rate: 60, width: 1920, height: 1080, stills: [0, 192, 384] })}`]);
+  const data = (type: string, words: string) => `data:${type};base64,${Buffer.from(words).toString("base64")}`;
+  expect(orders()).toEqual([{ method: "PUT", path: `/city/builds/${CITY}/films/film-1`, body: {
+    max_usd: "2.00", guide: data("video/mp4", "guide"), first: data("image/jpeg", "1"), middle: data("image/jpeg", "2"), last: data("image/jpeg", "3"),
+    about: { place: "Small Harbor", start: "Old Well", goal: "Harbor Gate", hour: "noon, rain", seen: walk.seen },
+  } }]);
+  expect(spent()).toBe(2);
+  builder.answer = filmed(); later();
+  expect((await watch()).body.films).toEqual([{ id: "film-1", state: "painted", message: "", again: false, node_id: PAGE }]);
+  await watch();
+  expect([spent(), memory.uploads]).toEqual([1.58, [`world/city/${CITY}/film-1.jpg`, `world/city/${CITY}/film-1.mp4`]]);
+});
+
+it("makes the film a page in Play, a child of the painting", async () => {
+  builder.answer = filmed(); await shoot();
+  expect([...memory.pages.values()]).toEqual([expect.objectContaining({
+    id: PAGE, parent_id: "node1", session_id: "world", page_title: "A walk from Old Well to Harbor Gate", image_key: `world/city/${CITY}/film-1.jpg`, film: true, relation: "descend",
+  })]);
+  builder.answer = filmed("film-2"); await shoot(pictures({ about: JSON.stringify({ ...walk, from: "" }) }), "film-2");
+  expect([...memory.pages.values()][1]).toMatchObject({ page_title: "A walk to Harbor Gate" });
+});
+
+it("tries again to save the page of a film, because the film has no other address", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  memory.saves = false; builder.answer = filmed();
+  expect((await shoot()).body.films[0].state).toBe("painting");
+  expect(spent()).toBe(2);
+  memory.saves = true; later();
+  expect((await watch()).body.films[0]).toMatchObject({ state: "painted", node_id: PAGE });
+  expect(spent()).toBe(1.58);
+  log.mockRestore();
+});
+
+it("neither pays nor orders the same film twice, and makes one film at a time", async () => {
+  builder.answer = working();
+  await Promise.all([shoot(), shoot()]);
+  await shoot();
+  expect([orders().length, spent()]).toEqual([1, 2]);
+  const second = await shoot(pictures(), "film-2");
+  expect([second.status, second.body.error]).toEqual([409, "Another film of this place is still in work. Wait until it is done."]);
+  // The painter of the views is somebody else.
+  expect((await start()).status).toBe(200);
+  expect([orders().length, takes().length, saved().length]).toEqual([2, 1, 1]);
+});
+
+it("pictures that did not arrive whole cost nothing", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  memory.whole = false;
+  const bad = await shoot();
+  expect([bad.status, bad.body.error]).toEqual([400, "The pictures of this walk did not arrive whole. Make the film again."]);
+  memory.whole = true;
+  for (const extra of [{ film: undefined }, { about: "no words" }, { about: JSON.stringify({ ...walk, seen: [[]] }) }])
+    expect((await shoot(pictures(extra))).status).toBe(400);
+  for (const id of ["view-1", "film-A", `film-${"a".repeat(36)}`, ""]) expect((await shoot(pictures(), id)).status).toBe(400);
+  expect([orders().length, spent(), takes()]).toEqual([0, 0, undefined]);
+  log.mockRestore();
+});
+
+it("a film that stopped goes on with its id alone, and is not paid twice", async () => {
+  builder.answer = ended("failed", { again: true, spent_usd: "1.46", message: "The film needs more time. Press Go on to fetch it. This costs nothing more." });
+  expect((await shoot()).body.films[0]).toMatchObject({ state: "failed", again: true });
+  expect(spent()).toBe(1.46);
+  builder.answer = working();
+  expect((await shoot(onlyId)).body.films).toEqual([expect.objectContaining({ id: "film-1", state: "painting" })]);
+  expect([orders()[1]!.body, memory.joined.length, spent()]).toEqual([{ max_usd: "2.00" }, 1, 2]);
+  builder.answer = filmed(); later();
+  await watch();
+  expect(spent()).toBe(1.58);
+  expect([...memory.pages.values()][0]).toMatchObject({ page_title: "A walk from Old Well to Harbor Gate" });
+});
+
+it("a lost answer keeps the money of a film, and an order that never arrived gives it back", async () => {
+  builder.lost = true;
+  expect((await shoot()).body.films[0].state).toBe("painting");
+  later();
+  expect([(await watch()).body.films[0].state, spent()]).toEqual(["painting", 2]);
+  later(600_000);
+  expect((await watch()).body.films[0]).toMatchObject({ state: "failed", again: false, message: "The order did not arrive. Try again." });
+  expect(spent()).toBe(0);
+});
+
+it("the daily cap counts films too", async () => {
+  vi.stubEnv("CITY_DAILY_CAP_USD", "1.99");
+  const { status, body } = await shoot();
+  expect([status, body.error]).toEqual([429, expect.stringContaining("CITY_DAILY_CAP_USD")]);
+  expect([orders().length, takes()]).toEqual([0, undefined]);
+});
+
+it("never orders a film without the right price, or from a builder that makes none", async () => {
+  expect((await shoot(pictures(), "film-1", "1.60")).status).toBe(409);
+  builder.film = undefined; // a builder from before the films
+  const off = await shoot();
+  expect([off.status, off.body.error]).toEqual([503, "Films are not available now."]);
+  expect([orders().length, spent(), memory.joined.length]).toEqual([0, 0, 0]);
+});
+
+it("takes pictures only from the owner, from this site, and not too many", async () => {
+  const send = async (headers: Record<string, string>) => (await SHOOT(shootRequest({ id: "film-1", max_usd: "2.00", ...pictures() }, headers), params)).status;
+  expect(await send({ origin: "https://other.example" })).toBe(403);
+  expect(await send({ "content-length": "300000001" })).toBe(413);
+  expect(await send({ "Content-Type": "application/json" })).toBe(415);
+  memory.cookie = "stranger";
+  expect((await shoot()).status).toBe(403);
+  store("creator_worlds").set("world", { _id: "world", visibility: "private" });
+  expect((await watch()).status).toBe(403);
+  expect([orders().length, memory.joined.length]).toEqual([0, 0]);
 });

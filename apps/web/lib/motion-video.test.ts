@@ -7,7 +7,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { motionVideoToolsAvailable, silentMotionVideo, inspectMotionArchiveVideos, legMotion, motionEnd, landCheck, cutLeg, joinLegs, grayFrame, FREEZE_DELTA, LAND_MAX, SNAP_MAX, MAX_MOTION_SECONDS, MAX_PATH_VIDEO_SECONDS } from "./motion-video";
+import { motionVideoToolsAvailable, silentMotionVideo, inspectMotionArchiveVideos, legMotion, motionEnd, landCheck, cutLeg, joinLegs, joinPictures, grayFrame, FREEZE_DELTA, LAND_MAX, SNAP_MAX, MAX_MOTION_SECONDS, MAX_PATH_VIDEO_SECONDS } from "./motion-video";
 // These tests run real ffmpeg or sharp. Several take 1 to 3.4 s on Linux, and in a gVisor
 // sandbox or with two sandboxes on one host they pass the 5 s vitest default. So every test
 // in this file gets 20 s, from the describe below. vi.setConfig would not hold: with vitest
@@ -47,6 +47,34 @@ describe("motion video", { timeout: 20_000 }, () => {
     const other = join(directory, "other.mp4");
     await run("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=red:size=128x96:rate=12", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", other]);
     await expect(inspectMotionArchiveVideos(bytes, await readFile(other))).rejects.toThrow("different video stream");
+  });
+  it.skipIf(!available)("joins the pictures of a walk, and only when each one is there in the right size", async () => {
+    const path = join(directory, "walk.mjpeg");
+    await run("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24", "-frames:v", "7", "-c:v", "mjpeg", "-f", "mjpeg", path]);
+    const bytes = await readFile(path), film = join(directory, "walk.mp4"), size = { rate: 60, width: 128, height: 96, stills: [0, 3, 6] };
+    const pictures = (of = bytes) => new Blob([new Uint8Array(of)]).stream();
+    const { guide, stills } = await joinPictures(pictures(), { ...size, pictures: 7 });
+    await writeFile(film, guide);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,pix_fmt,r_frame_rate,nb_frames", "-of", "csv=p=0", film]);
+    expect(stdout.trim()).toBe("h264,yuv420p,60/1,7");
+    // The guide shows only shapes and movement. The video model would copy its colors. The look is in the stills.
+    const color = async (file: string) => {
+      const { stdout: rgb } = await run("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" });
+      return Math.max(...Array.from({ length: rgb.length / 3 }, (_, i) => Math.abs(rgb[3 * i]! - rgb[3 * i + 2]!)));
+    };
+    await writeFile(join(directory, "still.jpg"), stills[1]!);
+    expect(await color(film)).toBeLessThan(4);
+    expect(await color(join(directory, "still.jpg"))).toBeGreaterThan(150);
+    // The first, the middle and the last picture also come back as pictures.
+    const one = async (n: number) => (await run("ffmpeg", ["-nostdin", "-v", "error", "-i", path, "-vf", `select='eq(n,${n})',scale=64:36,format=gray`, "-frames:v", "1", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+    for (const [i, n] of size.stills.entries()) {
+      const want = await one(n), got = await grayFrame(stills[i]!);
+      expect(want.reduce((sum, v, j) => sum + Math.abs(v - got[j]!), 0) / want.length).toBeLessThan(2);
+    }
+    expect(stills).toHaveLength(3);
+    await expect(joinPictures(pictures(), { ...size, pictures: 8 })).rejects.toThrow("7 pictures of 128 x 96");
+    await expect(joinPictures(pictures(), { ...size, pictures: 7, width: 192 })).rejects.toThrow("7 pictures of 128 x 96");
+    await expect(joinPictures(pictures(Buffer.from("no pictures")), { ...size, pictures: 7 })).rejects.toThrow();
   });
   it("ends motion at the last sustained run and ignores blips and encoder spikes after it", () => {
     // Shape of a real H3 leg: an ease-out, then isolated blips and a periodic spike.
