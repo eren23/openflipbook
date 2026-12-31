@@ -128,6 +128,13 @@ test("people go into the hall of a 3D model", () => {
   assert.deepEqual(place.tags, ["temple"]);
   assert.ok(A.guests.get(hall)?.size > 3);
 });
+test("a play has players and an audience, in the afternoon and in the evening", () => {
+  const { A, place } = withHall("theater");
+  for (const T of [15, 20]) {
+    const acts = A.people.map((p) => ({ ...A.state(p, T) })).filter((s) => !s.on && s.e.q === place).map((s) => s.act);
+    assert.ok(acts.includes("perform") && acts.filter((a) => a === "watch").length > 9, T + ": " + acts);
+  }
+});
 test("people buy and sell inside a market hall, not in a row before its door", () => {
   const { A, place } = withHall("market hall"),
     acts = A.people.flatMap((p) => p.day.filter((e) => e.q === place).map((e) => e.act));

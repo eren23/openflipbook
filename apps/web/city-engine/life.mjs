@@ -126,7 +126,7 @@ export const JOBS = {
     day: [
       [7, "home", "craft"],
       [11.6, "market|shop", "buy"],
-      [13.2, "home", "craft"],
+      [13.2, "theater|home", "craft"],
       [17.6, "temple|door|square", "visit"],
       [19.2, "theater|home", "visit"],
       [22.6, "home", "sleep"],
@@ -185,8 +185,8 @@ export const JOBS = {
     hair: 3,
     day: [
       [10.5, "theater", "perform"],
-      [13.4, "square|tavern", "visit"],
-      [15.2, "theater", "perform"],
+      [12.2, "square|tavern", "visit"],
+      [13.8, "theater", "perform"],
       [17.2, "tavern", "tavern"],
       [18.8, "theater", "perform"],
       [22.2, "tavern", "tavern"],
@@ -309,7 +309,7 @@ const GUESTS = {
   market: "buy",
 };
 const LABOR = new Set(["inside", "serve", "work", "build", "perform", "sell", "pray", "dig"]);
-const INDOORS = { work: "build", sit: "stroll", dig: "stroll", talk: "stroll", sell: "serve", buy: "browse" }; // what these become at a place that has a hall
+const INDOORS = { craft: "watch", work: "build", sit: "stroll", dig: "stroll", talk: "stroll", sell: "serve", buy: "browse" }; // what these become at a place that has a hall
 export const NAMES = {
   // of nobody in particular
   first:
