@@ -1,0 +1,93 @@
+// The camera of a film: a walk once more, at an even pace and with a calm head. No drawing here.
+import { clamp, mix } from "./rules.mjs";
+
+export const PER = 24, // pictures in a second
+  PICTURES = 154; // the film has 6.4 seconds
+const LAST = (PICTURES - 1) / PER,
+  LONG = 45, // metres. Of a longer way you see only the end, so that the goal grows in the picture
+  PACE = 2.9, // metres in a second at least, as fast as the walk
+  AHEAD = 7, // metres to the point that you look at
+  TURN = Math.PI / 6 / PER, // you turn 30 degrees in a second at most,
+  UP = Math.PI / 15, // and look 12 degrees up or down at most
+  CALM = 6; // pictures before and after each one that make its change soft
+
+const flat = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]),
+  between = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t)],
+  turned = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** The metres to each corner of a line, its length, and the place after so many metres. */
+function ruler(line) {
+  const ends = [0];
+  for (let i = 1; i < line.length; i++) ends.push(ends[i - 1] + flat(line[i - 1], line[i]));
+  const at = (s) => {
+    let i = 1;
+    while (i < line.length - 1 && ends[i] < s) i++;
+    return between(line[i - 1], line[i], clamp((s - ends[i - 1]) / (ends[i] - ends[i - 1] || 1), 0, 1));
+  };
+  return { ends, long: ends.at(-1), at };
+}
+
+/** The part of the way that you see, in steps of half a metre. Each step moves to the middle of its neighbours where the ground allows it: that makes the corners round. */
+function road(line, can) {
+  const { ends, long, at } = ruler(line),
+    from = Math.max(0, long - LONG),
+    way = [at(from)];
+  line.forEach((b, i) => {
+    if (ends[i] <= from) return;
+    const a = way.at(-1),
+      n = Math.ceil(flat(a, b) * 2);
+    for (let k = 1; k <= n; k++) way.push(between(a, b, k / n));
+  });
+  for (let n = 0; n < 16; n++)
+    for (let i = 1; i < way.length - 1; i++) {
+      const p = between(way[i - 1], way[i + 1], 0.5);
+      if (can(...way[i - 1], ...p) && can(...p, ...way[i + 1])) way[i] = p;
+    }
+  return way;
+}
+
+/** Seconds of full pace that you have walked after t seconds, when you need d seconds to get up to it. */
+const run = (t, d) => (t >= d ? t - d / 2 : t > 0 ? d * ((t / d) ** 3 - (t / d) ** 4 / 2) : 0);
+
+const soft = (list) =>
+    list.map((_, n) => {
+      let sum = 0;
+      for (let k = -CALM; k <= CALM; k++) sum += list[clamp(n + k, 0, list.length - 1)];
+      return sum / (2 * CALM + 1);
+    }),
+  slow = (list) => {
+    const out = [list[0]];
+    for (const v of list.slice(1)) out.push(out.at(-1) + clamp(v - out.at(-1), -TURN, TURN));
+    return out;
+  },
+  slowBack = (list) => slow([...list].reverse()).reverse();
+/** A turn of the head without haste and without a jerk: half of it before the turn of the way, half of it after. It ends exactly at the last value. */
+function head(want) {
+  const late = slow(want),
+    early = slowBack(want),
+    half = late.map((v, n) => (v + early[n]) / 2).fill(want.at(-1), -2 * CALM);
+  return soft(soft(slowBack(half)));
+}
+
+/** All pictures of the film, as { x, y, z, yaw, pitch }. line: the way of the walk. The second argument: where it ends, and how you look at the goal from there.
+ * can(x0, z0, x1, z1): is this short step possible? eye(x, z): how high your eyes are at this place. */
+export function film(line, [x, z, yaw, pitch], { can, eye }) {
+  const way = road(line, can),
+    { long, at } = ruler(way),
+    // you look along the way, and at its end along the line to the goal
+    sight = ruler([...way, [x + Math.sin(yaw) * AHEAD, z - Math.cos(yaw) * AHEAD]]),
+    top = (s) => (s < long ? eye(...at(s)) : eye(x, z) + (s - long) * Math.tan(pitch)),
+    pace = Math.max(PACE, long / (LAST - 0.75)),
+    stop = long / pace - 0.25, // here the last second of the walk begins
+    list = Array.from({ length: PICTURES }, (_, n) => {
+      const s = pace * (run(n / PER, 0.5) - run(n / PER - stop, 1)),
+        [p, q] = at(s),
+        [a, b] = sight.at(s + AHEAD),
+        y = eye(p, q);
+      return { x: p, y, z: q, yaw: Math.atan2(a - p, q - b), pitch: clamp(Math.atan2(top(s + AHEAD) - y, AHEAD), -UP, UP) };
+    });
+  list.forEach((p, n) => n && (p.yaw = list[n - 1].yaw + turned(p.yaw - list[n - 1].yaw)));
+  const get = (k) => list.map((p) => p[k]),
+    [ys, yaws, pitches] = [soft(soft(get("y"))), head(get("yaw")), head(get("pitch"))];
+  return list.map((p, n) => ({ x: p.x, y: ys[n], z: p.z, yaw: yaws[n], pitch: pitches[n] }));
+}
