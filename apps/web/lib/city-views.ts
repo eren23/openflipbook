@@ -28,6 +28,8 @@ export interface Kind {
   /** The builder tells the price under this name. */
   price: "view" | "film";
   files: (id: string) => string[];
+  /** Keeps these files, in the same order. A DamagedFile can be asked for again. */
+  store: (place: CityDoc, id: string, files: CityFile[]) => Promise<void>;
   off: string;
   busy: string;
   refused: string;
@@ -36,6 +38,7 @@ export interface Kind {
 
 const VIEWS: Kind = {
   list: "views", price: "view", files: paintFiles,
+  store: (place, _, files) => copyCityFiles(place.session_id, place._id, files),
   off: "Painting is not available now.",
   busy: "The painter still works on another view. Wait until it is done.",
   refused: "The builder refused this view.",
@@ -63,7 +66,7 @@ function parseTake(value: unknown): Take | null {
 function parseAnswer(value: unknown, names: string[]): Answer | null {
   const raw = record(value), state = text(raw.state).replace("filmed", "painted");
   if (!["working", "painted", "refused", "failed"].includes(state)) return null;
-  const files = parseFiles(raw.files, names)?.filter(f => names.includes(f.name)) ?? null;
+  const listed = parseFiles(raw.files, names), files = listed && names.map(name => listed.find(f => f.name === name)!);
   return { state: state as Answer["state"], message: text(raw.message), again: raw.again === true, spent_usd: money(raw.spent_usd), plate: camera(raw.plate), files };
 }
 
@@ -177,7 +180,7 @@ async function savePage(kind: Kind, place: CityDoc, { id, title }: PaintDoc): Pr
 async function finish(kind: Kind, place: CityDoc, order: PaintDoc, { spent_usd, plate, files }: Answer): Promise<void> {
   try {
     if (!files || (kind === VIEWS && !plate)) throw new DamagedFile(order.id);
-    await copyCityFiles(place.session_id, place._id, files);
+    await kind.store(place, order.id, files);
   } catch (error) {
     // The connection or the store failed. The next read tries again.
     if (!(error instanceof DamagedFile)) return;

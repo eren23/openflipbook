@@ -50,7 +50,11 @@ vi.mock("./motion-video", () => ({
   joinPictures: async (jpegs: ReadableStream, want: object) => {
     memory.joined.push(`${await new Response(jpegs).text()} ${JSON.stringify(want)}`);
     if (!memory.whole) throw new Error("The walk has 153 pictures of 1920 x 1080 points");
-    return { guide: Buffer.from("guide"), stills: ["1", "2", "3"].map(n => Buffer.from(n)) };
+    return { guides: ["back", "on"].map(n => Buffer.from(n)), stills: ["1", "2", "3"].map(n => Buffer.from(n)) };
+  },
+  joinHalves: async (back: Buffer, on: Buffer, rate: number) => {
+    if (!memory.whole) throw new Error("moov atom not found");
+    return Buffer.from(`${back}, ${on}, ${rate} in a second`);
   },
 }));
 
@@ -405,7 +409,7 @@ const shoot = async (fields: Document = pictures(), id = "film-1", max_usd = "2.
 const watch = async () => answer(await FILMS(new Request(films), params));
 const onlyId = {}; // a film that goes on. The builder has its pictures
 function filmed(id = "film-1", extra: Document = {}) {
-  builder.served = { [`${id}.jpg`]: Buffer.from(`still ${id}`), [`${id}.mp4`]: Buffer.from(`film ${id}`) };
+  builder.served = { [`${id}-1.mp4`]: Buffer.from("back"), [`${id}-2.mp4`]: Buffer.from("on"), [`${id}.jpg`]: Buffer.from(`still ${id}`) };
   const files = Object.entries(builder.served).map(([name, b]) => ({ name, bytes: b.length, type: "x/y", sha256: sha(b) }));
   return ended("filmed", { spent_usd: "1.58", files, ...extra });
 }
@@ -415,17 +419,29 @@ it("orders a film with all that the walk knows, and a later read finds it", asyn
   builder.answer = working();
   const { status, body } = await shoot();
   expect([status, body]).toEqual([200, { films: [{ id: "film-1", state: "painting", message: "", again: false, node_id: null }] }]);
-  expect(memory.joined).toEqual([`all pictures ${JSON.stringify({ pictures: 385, rate: 60, width: 1920, height: 1080, stills: [0, 192, 384] })}`]);
+  expect(memory.joined).toEqual([`all pictures ${JSON.stringify({ half: 193, rate: 60, width: 1920, height: 1080 })}`]);
   const data = (type: string, words: string) => `data:${type};base64,${Buffer.from(words).toString("base64")}`;
   expect(orders()).toEqual([{ method: "PUT", path: `/city/builds/${CITY}/films/film-1`, body: {
-    max_usd: "2.00", guide: data("video/mp4", "guide"), first: data("image/jpeg", "1"), middle: data("image/jpeg", "2"), last: data("image/jpeg", "3"),
+    max_usd: "2.00", back: data("video/mp4", "back"), on: data("video/mp4", "on"), first: data("image/jpeg", "1"), middle: data("image/jpeg", "2"), last: data("image/jpeg", "3"),
     about: { place: "Small Harbor", start: "Old Well", goal: "Harbor Gate", hour: "noon, rain", seen: walk.seen },
   } }]);
   expect(spent()).toBe(2);
   builder.answer = filmed(); later();
   expect((await watch()).body.films).toEqual([{ id: "film-1", state: "painted", message: "", again: false, node_id: PAGE }]);
   await watch();
-  expect([spent(), memory.uploads]).toEqual([1.58, [`world/city/${CITY}/film-1.jpg`, `world/city/${CITY}/film-1.mp4`]]);
+  const saved = [`world/city/${CITY}/film-1.jpg`, `world/city/${CITY}/film-1.mp4`];
+  expect([spent(), memory.uploads]).toEqual([1.58, saved]);
+  expect(saved.map(key => String(memory.files.get(key)))).toEqual(["still film-1", "back, on, 60 in a second"]);
+});
+
+it("halves that cannot be joined are fetched again, and not paid again", async () => {
+  memory.whole = true; builder.answer = working(); await shoot();
+  memory.whole = false; builder.answer = filmed(); later();
+  expect((await watch()).body.films[0]).toMatchObject({ state: "failed", again: true, message: "The film did not arrive whole. Press Go on to fetch it again." });
+  expect([spent(), memory.uploads]).toEqual([1.58, []]);
+  memory.whole = true;
+  expect((await shoot(onlyId)).body.films[0]).toMatchObject({ state: "painted", node_id: PAGE });
+  expect([spent(), orders()[1]!.body]).toEqual([1.58, { max_usd: "2.00" }]);
 });
 
 it("makes the film a page in Play, a child of the painting", async () => {
@@ -468,7 +484,7 @@ it("pictures that did not arrive whole cost nothing", async () => {
   memory.whole = true;
   for (const extra of [{ film: undefined }, { about: "no words" }, { about: JSON.stringify({ ...walk, seen: [[]] }) }])
     expect((await shoot(pictures(extra))).status).toBe(400);
-  for (const id of ["view-1", "film-A", `film-${"a".repeat(36)}`, ""]) expect((await shoot(pictures(), id)).status).toBe(400);
+  for (const id of ["view-1", "film-A", `film-${"a".repeat(34)}`, ""]) expect((await shoot(pictures(), id)).status).toBe(400);
   expect([orders().length, spent(), takes()]).toEqual([0, 0, undefined]);
   log.mockRestore();
 });

@@ -47,7 +47,7 @@ import json, pathlib, sys, time
 folder = pathlib.Path(sys.argv[-1]); runs = folder / "runs"; runs.open("a").write("x")
 if folder.name == "film-slow": time.sleep(60)
 if folder.name == "film-dead" and runs.read_text() == "x": sys.exit(1)
-for kind in ("jpg", "mp4"): (folder / f"film.{kind}").write_bytes(kind.encode())
+for name in ("film.jpg", "film-1.mp4", "film-2.mp4"): (folder / name).write_bytes(name.encode())
 (folder / "answer.json").write_text(json.dumps({"state": "filmed", "again": False, "message": "", "spent_usd": "1.58"}))
 """
 
@@ -372,11 +372,11 @@ def test_a_view_has_a_price_too(client):
 # --- Films of a walk ------------------------------------------------------------
 
 STILL = picture(size=(1920, 1080))
-GUIDE = b"\0\0\0\x18ftypisom the walk"
+BACK, ON = b"\0\0\0\x18ftypisom back to the start", b"\0\0\0\x18ftypisom on to the end"
 ABOUT = {"place": "Crescent Bay", "start": "Old Well", "goal": "Tower", "hour": "noon", "seen": [["Tower"], [], ["Tower"]]}
 WALK = {
     "about": ABOUT,
-    "guide": "data:video/mp4;base64," + base64.b64encode(GUIDE).decode(),
+    **{n: "data:video/mp4;base64," + base64.b64encode(half).decode() for n, half in (("back", BACK), ("on", ON))},
     **{n: STILL for n in ("first", "middle", "last")},
     "max_usd": "2.00",
 }
@@ -402,18 +402,28 @@ def test_a_film_answers_at_once_and_tells_its_end_later(ready, tmp_path):
     assert first.status_code == 202 and first.json()["state"] in ("working", "filmed")
     got = filmed(ready)
     assert (got["id"], got["spent_usd"], got["again"]) == ("film-a", "1.58", False)
-    assert {f["name"]: f["type"] for f in got["files"]} == {"film-a.jpg": "image/jpeg", "film-a.mp4": "video/mp4"}
-    assert got["files"][1]["sha256"] == hashlib.sha256(b"mp4").hexdigest()
-    clip = ready.get("/city/builds/one/files/film-a.mp4")
-    assert clip.content == b"mp4" and clip.headers["content-type"] == "video/mp4"
-    assert ready.get("/city/builds/one/files/film-b.mp4").status_code == 404
+    video, image = "video/mp4", "image/jpeg"
+    assert {f["name"]: f["type"] for f in got["files"]} == {"film-a-1.mp4": video, "film-a-2.mp4": video, "film-a.jpg": image}
+    assert got["files"][0]["sha256"] == hashlib.sha256(b"film-1.mp4").hexdigest()
+    clip = ready.get("/city/builds/one/files/film-a-1.mp4")
+    assert clip.content == b"film-1.mp4" and clip.headers["content-type"] == video
+    for name in ("film-b-1.mp4", "film-a.mp4", "film-a-3.mp4"):
+        assert ready.get(f"/city/builds/one/files/{name}").status_code == 404
     names = {f["name"] for f in ready.get("/city/builds/one").json()["files"]}
     assert names == {"city.json", "m0.glb"}, "the files of the build stay the files of the build"
     folder = tmp_path / "builds/one/films/film-a"
     assert json.loads((folder / "take.json").read_text()) == {"about": ABOUT, "max_usd": "2.00"}
-    assert (folder / "guide.mp4").read_bytes() == GUIDE
+    assert [(folder / f"guide-{n}.mp4").read_bytes() for n in (1, 2)] == [BACK, ON]
     with Image.open(folder / "first.jpg") as image:
         assert image.size == (1920, 1080) and image.format == "JPEG"
+
+
+def test_a_film_with_the_longest_id_has_its_files_too(ready):
+    film = "film-" + "a-" * 16 + "1"
+    order_film(ready, film)
+    names = [f["name"] for f in filmed(ready, film)["files"]]
+    assert names == [f"{film}-1.mp4", f"{film}-2.mp4", f"{film}.jpg"]
+    assert all(ready.get(f"/city/builds/one/files/{name}").content == name.replace(film, "film").encode() for name in names)
 
 
 def test_a_film_is_never_started_twice(ready, tmp_path):
@@ -452,9 +462,11 @@ def test_only_a_ready_place_can_be_filmed(client):
     [
         {"film": "view-a"},
         {"film": "film-A"},
-        {"guide": "data:video/mp4;base64," + base64.b64encode(b"no film at all").decode()},
-        {"guide": "data:video/mp4;base64,%%%"},
-        {"guide": "https://example.com/walk.mp4"},
+        {"film": "film-" + "a" * 34},
+        {"back": "data:video/mp4;base64," + base64.b64encode(b"no film at all").decode()},
+        {"on": "data:video/mp4;base64,%%%"},
+        {"back": "https://example.com/walk.mp4"},
+        {"on": ""},
         {"last": picture(size=(1280, 720))},
         {"first": "data:image/jpeg;base64,AAAA"},
         {"about": {**ABOUT, "seen": [["Tower"]]}},
@@ -477,5 +489,5 @@ def test_in_the_free_test_stack_the_walk_itself_is_the_film(ready, tmp_path, mon
     monkeypatch.setenv("MOCK_PROVIDERS", "true")
     order_film(ready)
     assert filmed(ready)["spent_usd"] == "0.00"
-    assert ready.get("/city/builds/one/files/film-a.mp4").content == GUIDE
+    assert [ready.get(f"/city/builds/one/files/film-a-{n}.mp4").content for n in (1, 2)] == [BACK, ON]
     assert not (tmp_path / "builds/one/films/film-a/orders").exists()

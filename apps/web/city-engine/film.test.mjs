@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { develop, film, PER, PICTURES } from "./film.mjs";
+import { develop, film, HALF, halves, PER, PICTURES } from "./film.mjs";
 import { straight } from "./way.mjs";
 // one letter is one square of four metres. #: a house. The eyes are 1.66 m above the ground
 const ground = (text, height = () => 0, body = 0.34) => {
@@ -33,9 +33,12 @@ function calm(list) {
   assert.ok(most(list.map((p) => p.pitch)) < 12.01 * deg);
 }
 
-test("the film has 60 pictures in a second, for 6.4 seconds, and the builder knows the time of the middle one and the last one", () => {
-  assert.equal(PER, 60);
-  assert.deepEqual([(PICTURES >> 1) / PER, (PICTURES - 1) / PER], [3.2, 6.4]); // PICTURES in walk_film.py
+test("the film has 60 pictures in a second, for 6.4 seconds, and both halves start at the picture in the middle", () => {
+  assert.deepEqual([PER, (PICTURES - 1) / PER, (HALF - 1) / PER], [60, 6.4, 3.2]); // END in walk_film.py
+  const list = Array.from({ length: PICTURES }, (_, n) => n),
+    [back, on] = [halves(list).slice(0, HALF), halves(list).slice(HALF)];
+  assert.deepEqual(back.reverse(), list.slice(0, HALF));
+  assert.deepEqual(on, list.slice(HALF - 1));
 });
 
 test("the film has an even pace, a soft start and a soft stop", () => {
