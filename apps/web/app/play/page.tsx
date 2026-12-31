@@ -47,7 +47,6 @@ import { FirstRunCoach } from "@/components/PlayPage/FirstRunCoach";
 import { TapHint } from "@/components/PlayPage/TapHint";
 import { BookPage, EmptyPicture } from "@/components/PlayPage/BookPage";
 import { MovingPicture } from "@/components/PlayPage/MovingPicture";
-import { BloomGlyph } from "@/components/PlayPage/BloomGlyph";
 import { MorphImagePair } from "@/components/PlayPage/MorphImagePair";
 import { StrokeOverlay } from "@/components/PlayPage/StrokeOverlay";
 import { ClickRipple } from "@/components/PlayPage/ClickRipple";
@@ -94,11 +93,10 @@ import { MAP_IMAGE_FRAME, type GeoTapOverride } from "@/lib/geo-tap";
 import { childrenOf, frameForView } from "@/lib/world-geometry";
 // The in-session page graph node — lives in lib/session-pages.ts so the
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
-import { LOOP_PRICE } from "@/lib/cost-estimate";
 import { wordAt, wordPage } from "@/lib/lesson-words";
 import { branchIds, isFailedCheckPage, withOutdated, withoutPages, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
-import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
+import { Aperture, X, RotateCcw, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
 import { turnPage } from "@/lib/turn-page";
 import { SpatialTransitionLayer } from "@/components/SpatialTransitionLayer";
@@ -107,6 +105,8 @@ import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import CreatorNotebook from "@/components/creator-notebook";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { ClipTools } from "@/components/PlayPage/ClipTools";
+import { WorldTools } from "@/components/PlayPage/WorldTools";
 
 import {
   ENTER_COACH_ENABLED,
@@ -1205,91 +1205,31 @@ export default function PlayPage() {
     <div role="toolbar" aria-label="Image tools" className={onSheet
       ? "flex flex-wrap items-center justify-center gap-2"
       : `relative z-10 flex flex-wrap items-center gap-2 border-t border-[var(--color-edge)] bg-[var(--color-canvas)] p-3 sm:absolute sm:right-3 sm:top-3 ${worldEnabled ? "sm:max-w-[calc(100%-14rem)]" : "sm:max-w-[calc(100%-1.5rem)]"} sm:justify-end sm:border-0 sm:bg-transparent sm:p-0 sm:pointer-events-none [&>button]:pointer-events-auto [&>div]:pointer-events-auto`}>
-      {!quiet && <>
-      {wanderNote && (
-        <span className="flex items-center rounded-full bg-black/70 px-2.5 py-1 text-xs text-white/95">
-          {wanderNote}
-        </span>
+      {!quiet && (
+        <WorldTools
+          wanderNote={wanderNote}
+          setWanderNote={setWanderNote}
+          wandering={wandering}
+          setWandering={setWandering}
+          page={page}
+          triggerExpand={triggerExpand}
+          phase={phase}
+          bloom={bloom}
+          worldEnabled={worldEnabled}
+          routeDrawOn={routeDrawOn}
+          setRouteDrawOn={setRouteDrawOn}
+          geoOverlayOn={geoOverlayOn}
+          setGeoOverlayOn={setGeoOverlayOn}
+          codexOpen={codexOpen}
+          setCodexOpen={setCodexOpen}
+          worldState={worldState}
+          inspectMode={inspectMode}
+          inspectorOpen={inspectorOpen}
+          closeInspector={closeInspector}
+          setInspectMode={setInspectMode}
+          setInspectorOpen={setInspectorOpen}
+        />
       )}
-      <button
-        type="button"
-        onClick={() => {
-          setWanderNote(null);
-          setWandering((w) => !w);
-        }}
-        aria-pressed={wandering}
-        disabled={!page?.imageDataUrl}
-        className={
-          "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-white disabled:opacity-50 " +
-          (wandering
-            ? "animate-pulse bg-fuchsia-600"
-            : "bg-fuchsia-600/85 hover:bg-fuchsia-600")
-        }
-        title="Wander — let the world explore itself, tapping the most interesting spot each page (stops itself after 8). Tap again to stop."
-      >
-        <span aria-hidden>{wandering ? "⏸" : "▶"}</span>
-        {wandering ? "Wandering…" : "Wander"}
-      </button>
-      <button
-        type="button"
-        onClick={triggerExpand}
-        disabled={
-          phase === "generating" ||
-          !page?.imageDataUrl ||
-          (bloom !== null && !bloom.done)
-        }
-        className="flex items-center gap-1.5 rounded-full bg-teal-600/85 px-3 py-1 text-xs text-white hover:bg-teal-600 disabled:opacity-50"
-        title="Look around (E) — bloom the world around this page (vs tap a region to go in)"
-      >
-        <BloomGlyph className="h-3.5 w-3.5" />
-        Around
-      </button>
-      {WORLD_ROUTE_DRAW_ENABLED && worldEnabled && (!page?.sceneView || page.sceneView.level === "map") && (
-        <button
-          type="button"
-          onClick={() => setRouteDrawOn((v) => !v)}
-          aria-pressed={routeDrawOn}
-          disabled={!page?.imageDataUrl || phase === "generating"}
-          className="flex items-center gap-1.5 rounded-full border border-[var(--color-edge)] px-3 py-1 text-xs disabled:opacity-50"
-          title="Draw a camera route on the map: checkpoints mark where a new image is needed"
-        >
-          ✎ Route
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={() => setGeoOverlayOn((v) => !v)}
-        aria-pressed={geoOverlayOn}
-        disabled={!page?.nodeId}
-        className={
-          "rounded-full px-3 py-1 text-xs text-white disabled:opacity-50 " +
-          (geoOverlayOn ? "bg-emerald-600" : "bg-slate-600/85 hover:bg-slate-600")
-        }
-        title="Geometry layer (G) — draw each entity's detected coordinate box on the image"
-      >
-        ⊞ geo
-      </button>
-      <button
-        type="button"
-        onClick={() => setCodexOpen((c) => !c)}
-        aria-pressed={codexOpen}
-        className={
-          "rounded-full px-3 py-1 text-xs text-white " +
-          (codexOpen
-            ? "bg-[var(--color-ink)]"
-            : "bg-black/60 hover:bg-black/75")
-        }
-        title="Open the world codex (K). Lists every character, place, and item the explorer has seen."
-      >
-        Codex
-        {worldState.entities.length > 0 && (
-          <span className="ml-1.5 rounded-full bg-white/15 px-1.5 text-[10px] tabular-nums">
-            {worldState.entities.length}
-          </span>
-        )}
-      </button>
-      {worldEnabled && <button type="button" aria-label="Inspect places" title="Inspect places" aria-pressed={inspectMode} disabled={phase === "generating"} onClick={() => { if (inspectorOpen) { closeInspector(); return; } setInspectMode(true); setInspectorOpen(true); setCodexOpen(false); }} className="grid h-8 w-8 shrink-0 place-items-center rounded bg-emerald-700 text-white disabled:opacity-50"><ScanSearch size={17} /></button>}
-      </>}
       <button
         type="button"
         onClick={() => {
@@ -1308,121 +1248,31 @@ export default function PlayPage() {
       >
         {editMode ? t.cancelEdit : t.edit}
       </button>
-      {!quiet && clipStatus === "off" && (
-        <div
-          role="group"
-          aria-label="Video quality tier"
-          className="flex items-center overflow-hidden rounded-full border border-white/30 bg-black/60 text-[10px] text-white"
-          title="Video quality tier — fast (H3 turbo), balanced (H3), pro (H3 1080p)"
-        >
-          <span className="px-2 py-1 opacity-70">video</span>
-          {(["fast", "balanced", "pro"] as const).map((tier) => (
-            <button
-              key={tier}
-              type="button"
-              onClick={() => setVideoTier(tier)}
-              aria-pressed={videoTier === tier}
-              className={
-                "px-2 py-1 transition-colors " +
-                (videoTier === tier
-                  ? "bg-white text-black"
-                  : "hover:bg-white/15")
-              }
-            >
-              {tier}
-            </button>
-          ))}
-        </div>
-      )}
-      {!quiet && !page?.lesson && clipStatus === "off" && (
-        <input
-          type="text"
-          value={clipPrompt}
-          maxLength={400}
-          aria-label={t.animatePrompt}
-          placeholder={t.animatePrompt}
-          // A new prompt means a new clip: drop the old one so the
-          // button makes a clip instead of replaying the last.
-          onChange={(e) => {
-            setClipPrompt(e.target.value);
-            setClipState({ status: "off", cachedUrl: null });
-          }}
-          className="w-44 rounded-full border border-white/30 bg-black/60 px-3 py-1 text-xs text-white placeholder:text-white/60"
-        />
-      )}
-      {page?.lesson && clipStatus === "off" ? page.nodeId && (
-        <button
-          type="button"
-          disabled={moving.isMaking(page.nodeId)}
-          onClick={() => page.nodeId && void moving.move(page.nodeId, !!page.lesson?.loop)}
-          className="rounded-full bg-black/60 px-3 py-1 text-xs text-white disabled:opacity-60"
-          title={page.lesson.loop
-            ? "Another clip for this page. You pay again, and it takes the place of this one."
-            : "The drawing shows in 5 seconds what this page explains, again and again. You pay once: the clip stays with the page."}
-        >
-          {moving.isMaking(page.nodeId) ? t.generatingClip : `${page.lesson.loop ? "↻ " : ""}${t.moveIt} · $${LOOP_PRICE.toFixed(2)}`}
-        </button>
-      ) : <button
-        type="button"
-        onClick={
-          clipState.status === "off"
-            ? clipState.cachedUrl
-              ? replayVideo
-              : connectStream
-            : disconnectStream
-        }
-        className="rounded-full bg-black/60 px-3 py-1 text-xs text-white"
-        title={
-          clipState.status === "off" && clipState.cachedUrl
-            ? "Replay the clip you already generated for this page (no new fal call)"
-            : "Generate a 5-second clip via fal MiniMax H3 (not streaming — full MP4)"
-        }
-      >
-        {clipState.status === "off"
-          ? clipState.cachedUrl
-            ? "▶ Replay clip"
-            : t.animateClip
-          : clipState.status === "playing"
-            ? t.animateStop
-            : clipState.status === "loading"
-              ? t.generatingClip
-              : `… ${clipState.status}`}
-      </button>}
-      {SPATIAL_TRANSITIONS_ENABLED && clipStatus === "off" && descentParentImage && page?.imageDataUrl && (
-        <button type="button" title="Replay arrival" aria-label="Replay arrival" disabled={spatialPending || phase === "generating"}
-          className="flex h-9 w-9 items-center justify-center rounded bg-black/60 text-white disabled:opacity-50"
-          onClick={() => {
-            const parent = history.items.find(p => p.nodeId === page.parentId);
-            if (parent) void spatialNavigate(spatialPage(parent), spatialPage(page), () => {});
-          }}><RotateCcw size={16} /></button>
-      )}
-      {clipStatus === "off" &&
-        descentParentImage &&
-        page?.imageDataUrl && (
-          <button
-            type="button"
-            onClick={descendClip}
-            className="rounded-full bg-black/60 px-3 py-1 text-xs text-white"
-            title={SPATIAL_TRANSITIONS_ENABLED
-              ? page.descentVideoUrl ? "Play saved generated clip" : "Generate an AI clip that travels from the parent page into this one (first→last-frame video, saved on this page)"
-              : "Replay your arrival as a camera move: the parent map dives down into this page (first→last-frame clip via fal MiniMax H3)"}
-          >
-            {SPATIAL_TRANSITIONS_ENABLED
-              ? <span className="flex items-center gap-1"><Film size={14} /> {page.descentVideoUrl ? "Generated clip" : "Make travel clip"}</span>
-              : <>⤵ {t.descendClip}</>}
-          </button>
-        )}
-      {!quiet && clipStatus === "off" && page?.imageDataUrl && (
-        <button
-          type="button"
-          aria-pressed={lifeMode}
-          onClick={() => setLife(!lifeModeRef.current)}
-          className={`rounded-full px-3 py-1 text-xs text-white ${lifeMode ? "bg-amber-600" : "bg-black/60"}`}
-          title="Tap an object on the image, say what it does, and get a short AI clip of it moving"
-        >
-          {lifeMode ? "Tap what should move…" : "✨ Bring to life"}
-        </button>
-      )}
+      <ClipTools
+        quiet={quiet}
+        clipStatus={clipStatus}
+        videoTier={videoTier}
+        setVideoTier={setVideoTier}
+        page={page}
+        t={t}
+        clipPrompt={clipPrompt}
+        setClipPrompt={setClipPrompt}
+        setClipState={setClipState}
+        clipState={clipState}
+        moving={moving}
+        replayVideo={replayVideo}
+        connectStream={connectStream}
+        disconnectStream={disconnectStream}
+        descentParentImage={descentParentImage}
+        descendClip={descendClip}
+        spatialPending={spatialPending}
+        phase={phase}
+        history={history}
+        spatialNavigate={spatialNavigate}
+        lifeMode={lifeMode}
+        setLife={setLife}
+        lifeModeRef={lifeModeRef}
+      />
     </div>
   );
 
