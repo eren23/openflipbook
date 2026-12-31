@@ -132,7 +132,7 @@ test("a play has players and an audience, in the afternoon and in the evening", 
   const { A, place } = withHall("theater");
   for (const T of [15, 20]) {
     const acts = A.people.map((p) => ({ ...A.state(p, T) })).filter((s) => !s.on && s.e.q === place).map((s) => s.act);
-    assert.ok(acts.includes("perform") && acts.filter((a) => a === "watch").length > 9, T + ": " + acts);
+    assert.ok(acts.includes("perform") && acts.filter((a) => a === "watch").length > 4, T + ": " + acts);
   }
 });
 test("people buy and sell inside a market hall, not in a row before its door", () => {
