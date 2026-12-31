@@ -34,7 +34,10 @@ def dressed_body(parts: list, paint: Callable, look: str = "") -> tuple:
         at = {"plain": b, "body": fine, "at": (0, 0), "up": 0}
         was = dressed.before(SimpleNamespace(things=[thing], marks=[at], ground=ground), cam)[0]
         b, face = fine, draw(cam, ground, fine.q, fine.colors).face
-    got = dressed.dress(camera(FAR), b.q, b.colors, b, face, painting.astype(np.float32), was)
+    shade = None if look else dressed.shaded(drawing, b.q)
+    got = dressed.dress(
+        camera(FAR), b.q, b.colors, b, face, painting.astype(np.float32), was, shade=shade
+    )
     j, data = unpack(got.glb)
     at = j["meshes"][0]["primitives"][0]["attributes"]
     kind, spot = (accessor(j, data, at[k]) for k in ("_KIND", "TEXCOORD_0"))
@@ -212,3 +215,36 @@ def test_a_hidden_wall_takes_only_what_the_painter_showed():
     back = (b.part == 0) & (normals(b.q)[:, 2] < -0.9)
     across = np.median(colors[back].reshape(9, 9, 3), 0)  # nine places from one end to the other
     assert back.sum() == 1 and (across.min(1) < 120).sum() < 3, across.round()
+
+
+def under_a_tower() -> list:
+    hall = {"form": "box", "color": "#b8b8b8", "up": 0, "size": [16, 8, 5], "at": [0, 0]}
+    roof = {"form": "gable", "color": "#5e9480", "up": 5, "size": [16, 8, 4], "at": [0, 0]}
+    tower = {"form": "box", "color": "#8a6a4a", "up": 0, "size": [3, 3, 16], "at": [-11, -5]}
+    return [{**p, "turn": 0} for p in (hall, roof, tower)]
+
+
+def test_the_shadow_of_a_tower_stays_on_the_side_where_the_painter_saw_it():
+    """A tower throws its shadow on the front of a roof. The back of the roof looks as the front does, without the shadow: it lies on another side of the house."""
+    b, _, colors = dressed_body(under_a_tower(), lambda body, drawing, again: drawing.picture)
+    slope = (b.part == 1) & (normals(b.q)[:, 1] > 0.3)
+    front = slope & (normals(b.q)[:, 2] > 0.1)
+    back = slope & (normals(b.q)[:, 2] < -0.1)
+    dark = colors.sum(2) < 0.8 * np.median(colors.sum(2), 1)[:, None]
+    assert front.sum() == back.sum() == 1
+    assert 0.05 < dark[front].mean() < 0.5
+    assert dark[back].mean() < 0.01
+
+
+def test_a_shadow_that_the_painter_left_out_makes_no_bright_spot():
+    """He paints only the left two thirds of the shadow. The rest is as bright as the roof beside it, and it stays so on the back."""
+
+    def paint(body, drawing, again):
+        at = np.nan_to_num(drawing.at[..., 0], nan=99)
+        light = np.where((drawing.light <= 0) & (at > -4), 1 / 0.65, 1)
+        return (drawing.picture * light[..., None]).clip(0, 255)
+
+    b, _, colors = dressed_body(under_a_tower(), paint)
+    slope = (b.part == 1) & (normals(b.q)[:, 1] > 0.3)
+    back = colors[slope & (normals(b.q)[:, 2] < -0.1)].sum(2)
+    assert (back > 1.2 * np.median(back)).mean() < 0.01
