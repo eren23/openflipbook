@@ -16,6 +16,8 @@ interface Props {
   hint?: string;
   /** The page of this word is there: it opens at once. */
   isReady?: (word: string) => boolean;
+  /** The page of this word is painted now, before a tap. */
+  isPainting?: (word: string) => boolean;
   onWord: (word: string) => void;
   /** A finger turns the page: to the right goes back, to the left goes on. */
   onBack?: (() => void) | undefined;
@@ -47,10 +49,17 @@ function useSwipe({ onBack, onForward }: Pick<Props, "onBack" | "onForward">) {
   };
 }
 
-/** What stands under the picture: the text, the words that open the next page, and the page number. */
-function Words({ lesson, number, busy, hint, isReady, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "onWord">) {
+/** What a word shows about its page. */
+function signOf(ready = false, painting = false) {
+  if (ready) return { "data-ready": true, title: "This page is ready" };
+  return painting ? { "data-painting": true, title: "This page is being painted" } : {};
+}
+
+/** What stands under the picture: the text, the words that open the next page, and the page number.
+ *  The two buttons of a clip lie at the end of this place. Where there is no room beside the text, it starts below them. */
+function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "isPainting" | "onWord">) {
   return (
-    <div className={`mx-auto mt-5 max-w-2xl ${lesson?.loop ? "max-lg:mt-12" : ""}`} aria-live="polite">
+    <div className={`mx-auto mt-5 max-w-2xl ${lesson?.loop ? "@max-[52.5rem]:mt-12" : ""}`} aria-live="polite">
       <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
       <ul aria-label="Open one of these" className="mt-3 flex min-h-11 flex-wrap justify-center gap-x-5 gap-y-1">
         {lesson?.labels.map((word) => (
@@ -59,8 +68,8 @@ function Words({ lesson, number, busy, hint, isReady, onWord }: Pick<Props, "les
               type="button"
               disabled={busy}
               onClick={() => onWord(word)}
-              {...(isReady?.(word) ? { "data-ready": true, title: "This page is ready" } : {})}
-              className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50"
+              {...signOf(isReady?.(word), isPainting?.(word))}
+              className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50 data-painting:animate-pulse motion-reduce:animate-none"
             >
               {word}
             </button>
@@ -86,7 +95,7 @@ export function BookPage({ title, onBack, onForward, empty = false, children, ..
         </h1>
       )}
       {children}
-      {sheet && <Words {...words} />}
+      {sheet && <div className="@container"><Words {...words} /></div>}
     </article>
   );
 }
@@ -116,20 +125,27 @@ function PencilPlan({ strokes }: { strokes: SheetStroke[] }) {
   );
 }
 
+/** The app works on this picture. The sign lies in the corner, or in the middle while there is nothing to see. */
+export function AtWork({ alone = false, children }: { alone?: boolean; children: ReactNode }) {
+  return (
+    <div
+      role="status"
+      className={`pointer-events-none absolute flex items-center justify-center gap-3 text-sm ${alone ? "inset-0" : "bottom-2 end-2 rounded-full bg-black/60 px-3 py-1 text-white"}`}
+    >
+      <span aria-hidden className="inline-block h-2 w-2 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
+      <span className={alone ? "italic opacity-70" : ""}>{children}</span>
+      <WaitingTime />
+    </div>
+  );
+}
+
 /** The place of the picture while it is painted. The reader sees the plan that the painter works from. */
 export function EmptyPicture({ strokes }: { strokes: SheetStroke[] }) {
   const drawn = strokes.length > 0;
   return (
     <div className={`absolute inset-0 z-40 ${drawn ? "bg-[#fffdf8]" : "bg-[var(--color-canvas)]"}`}>
       {drawn && <PencilPlan strokes={strokes} />}
-      <div
-        role="status"
-        className={`absolute flex items-center justify-center gap-3 text-sm ${drawn ? "bottom-2 end-2 rounded-full bg-black/60 px-3 py-1 text-white" : "inset-0"}`}
-      >
-        <span aria-hidden className="inline-block h-2 w-2 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
-        <span className={drawn ? "" : "italic opacity-70"}>The picture is being painted</span>
-        <WaitingTime />
-      </div>
+      <AtWork alone={!drawn}>The picture is being painted</AtWork>
     </div>
   );
 }

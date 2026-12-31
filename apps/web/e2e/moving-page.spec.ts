@@ -8,7 +8,7 @@ import { clickAtImageFraction, waitForStableImage } from "./helpers";
 /** The two buttons of the clip hide no word: not the ones in the drawing, and not the text below it. */
 async function buttonsHideNothing(page: Page, text: Locator) {
   const box = async (thing: Locator) => (await thing.boundingBox())!;
-  for (const size of [{ width: 390, height: 844 }, { width: 820, height: 1180 }, { width: 1280, height: 720 }]) {
+  for (const size of [{ width: 390, height: 844 }, { width: 820, height: 1180 }, { width: 1024, height: 768 }, { width: 1280, height: 720 }]) {
     await page.setViewportSize(size);
     const drawing = await box(page.locator("video")), words = await box(text);
     for (const name of [/^(Pause|Play)$/, "Sound"]) {
