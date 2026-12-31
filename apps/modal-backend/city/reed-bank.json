@@ -1125,6 +1125,70 @@
    "Bell Lane",
    "Mill Lane",
    "Rope Walk"
+  ],
+  "trades": [
+   {
+    "name": "net mender",
+    "like": "tailor"
+   },
+   {
+    "name": "eel smoker",
+    "like": "butcher"
+   },
+   {
+    "name": "tar boiler",
+    "like": "chandler"
+   },
+   {
+    "name": "flour merchant",
+    "like": "baker"
+   },
+   {
+    "name": "reed weaver",
+    "like": "candle maker"
+   },
+   {
+    "name": "lantern smith",
+    "like": "smith"
+   },
+   {
+    "name": "ferry outfitter",
+    "like": "chandler"
+   },
+   {
+    "name": "river potter",
+    "like": "potter"
+   },
+   {
+    "name": "bridge tavern",
+    "like": "tavern"
+   },
+   {
+    "name": "boot greaser",
+    "like": "cobbler"
+   },
+   {
+    "name": "chart seller",
+    "like": "bookseller"
+   },
+   {
+    "name": "onion grocer",
+    "like": "grocer"
+   }
+  ],
+  "talk": [
+   "The river is high. The mill turns too fast today.",
+   "Every cart pays at the bridge, also the king's.",
+   "When the lantern goes out, the whole town wakes up.",
+   "The castle has a clock, but we go by the ferry bell.",
+   "Do not buy eels after noon.",
+   "The old linden was here before the wall.",
+   "They say the well has no bottom. I dropped a shoe in it.",
+   "The grain hall is full, so the mice are happy.",
+   "Fog tonight. Listen for the boats, you will not see them.",
+   "My roof loses a tile each time a barge hits the bridge.",
+   "Reeds for the roof, reeds for the floor, reeds for the pillow.",
+   "Nobody climbs the castle rock in the rain. Ask my knee."
   ]
  },
  "house_walls": "cream plaster and dark timber",
