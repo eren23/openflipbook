@@ -1,4 +1,4 @@
-import type { ClientSession, Db, Document } from "mongodb";
+import type { ClientSession, Db, Document, Filter } from "mongodb";
 import { createHash } from "node:crypto";
 import type { WorldEntityGeo } from "@openflipbook/config";
 
@@ -100,6 +100,256 @@ function remapKeys<T>(
   return out;
 }
 
+/** One copy inside the fork transaction. */
+interface ForkCopy {
+  db: Db;
+  options: { session: ClientSession };
+  from: string;
+  to: string;
+  // Source node id to fork node id. An unknown id is kept as it is: it was
+  // already dangling in the source, the fork must not invent or drop data.
+  idMap: Map<string, string>;
+  remap: (id: string) => string;
+}
+
+function sourceRows<T extends Document & { session_id: string }>(c: ForkCopy, name: string) {
+  return c.db.collection<T>(name).find({ session_id: c.from } as Filter<T>, c.options).toArray();
+}
+
+/** Copy rows that are keyed `session:id`. */
+async function insertRows<T extends Document & { id: string }>(c: ForkCopy, name: string, rows: T[]): Promise<void> {
+  if (rows.length) await c.db.collection<Document & { _id: string }>(name).insertMany(rows.map(row => ({ ...row, _id: `${c.to}:${row.id}`, session_id: c.to })), c.options);
+}
+
+/** Path receipts, camera views and illustrations: the owner's private evidence. */
+async function readPrivateEvidence(c: ForkCopy, ownsSource: boolean) {
+  if (!ownsSource) return { pathReceipts: [], privateViews: [], privateIllustrations: [] };
+  const pathReceipts = (await sourceRows<PathVideoDoc>(c, "path_videos"))
+    .flatMap(job => { const receipt = pathVideoReceipt(job); return receipt ? [receipt] : []; });
+  const checkpointIds = new Set(pathReceipts.flatMap(receipt => receipt.view_ids ?? []));
+  const privateViews = (await sourceRows<PlaceViewDoc>(c, "place_views")).filter(view => !view.walk_checkpoint || checkpointIds.has(view.id));
+  const privateIllustrations = privateViews.length ? await c.db.collection<MeshAssetDoc>("illustration_assets").find({ session_id: c.from, "view_dependency.view_id": { $in: privateViews.map(v => v.id) } }, c.options).toArray() : [];
+  return { pathReceipts, privateViews, privateIllustrations };
+}
+
+type PrivateEvidence = Awaited<ReturnType<typeof readPrivateEvidence>>;
+
+function forkSceneView(view: NodeDoc["scene_view"], idMap: Map<string, string>) {
+  if (!view) return view ?? null;
+  return { ...view, ...(view.node_id ? { node_id: idMap.get(view.node_id) ?? view.node_id } : {}) };
+}
+
+function forkNode(c: ForkCopy, n: NodeDoc, sourceNodeId: string | null): NodeDoc {
+  return {
+    ...n,
+    _id: c.idMap.get(n._id)!,
+    session_id: c.to,
+    parent_id: n.parent_id ? (c.idMap.get(n.parent_id) ?? null) : null,
+    scene_view: forkSceneView(n.scene_view, c.idMap),
+    transition_context: remapTransition(n.transition_context, c.idMap),
+    // Lineage rides the fork's root(s); created_at is preserved so the
+    // world's history (hydration order, atlas) stays the world's history.
+    ...(n.parent_id == null
+      ? {
+          forked_from: {
+            session_id: c.from,
+            node_id: sourceNodeId,
+          },
+        }
+      : {}),
+  };
+}
+
+// world_map: keyed by _id = session id. Geo ids (geo_*/geo_plan_*) are
+// session-local strings — copy verbatim.
+async function copyWorldMap(c: ForkCopy): Promise<void> {
+  const col = c.db.collection<Document & { _id: string }>("world_map");
+  const worldMap = await col.findOne({ _id: c.from }, c.options);
+  if (!worldMap) return;
+  await col.insertOne({ ...worldMap, _id: c.to, entities: (worldMap.entities as WorldEntityGeo[] ?? []).map(e => ({
+    ...e,
+    ...(e.identity_anchor ? { identity_anchor: { ...e.identity_anchor, node_id: c.remap(e.identity_anchor.node_id) } } : {}),
+  })) }, c.options);
+}
+
+interface WorldStateEntity extends Document {
+  first_seen_node_id: string | null;
+  last_seen_node_id: string | null;
+  appears_on_node_ids: string[];
+  appearance_bboxes?: Record<string, unknown>;
+  appearance_borders?: Record<string, unknown>;
+}
+
+/** Entities refer to node ids in five places. */
+function forkStateEntity(c: ForkCopy, e: WorldStateEntity) {
+  return {
+    ...e,
+    first_seen_node_id: e.first_seen_node_id ? c.remap(e.first_seen_node_id) : null,
+    last_seen_node_id: e.last_seen_node_id ? c.remap(e.last_seen_node_id) : null,
+    appears_on_node_ids: (e.appears_on_node_ids ?? []).map(c.remap),
+    ...(e.appearance_bboxes
+      ? { appearance_bboxes: remapKeys(e.appearance_bboxes, c.idMap) }
+      : {}),
+    ...(e.appearance_borders
+      ? { appearance_borders: remapKeys(e.appearance_borders, c.idMap) }
+      : {}),
+  };
+}
+
+// world_state: keyed by _id = session id.
+async function copyWorldState(c: ForkCopy): Promise<void> {
+  const col = c.db.collection<Document & { _id: string }>("world_state");
+  const worldState = await col.findOne({ _id: c.from }, c.options);
+  if (!worldState) return;
+  const entities = (worldState.entities as WorldStateEntity[] ?? []).map(e => forkStateEntity(c, e));
+  await col.insertOne({ ...worldState, _id: c.to, entities }, c.options);
+}
+
+// Scene/geo ids are session-local; source node ids are not. Proposal receipts
+// are intentionally not copied: a fork cannot replay an original's write.
+async function copyScenes(c: ForkCopy): Promise<void> {
+  for (const name of ["place_scenes", "place_scene_versions"]) {
+    const scenes = await sourceRows<SceneDoc>(c, name);
+    if (scenes.length) await c.db.collection<SceneDoc>(name).insertMany(scenes.map(({ text_edit_fence: _fence, ...scene }) => ({
+      ...scene, _id: `${c.to}:${scene.place_id}${name === "place_scene_versions" ? `:${scene.revision}` : ""}`,
+      session_id: c.to, source_node_id: scene.source_node_id ? c.remap(scene.source_node_id) : null,
+    })), c.options);
+  }
+}
+
+/** Studies get new session-scoped hashes. Returns the old and the new ones. */
+async function copyStudies(c: ForkCopy, privateViews: PlaceViewDoc[]) {
+  const studies = await sourceRows<MotionStudyDoc>(c, "motion_studies");
+  const viewIds = new Set(privateViews.map(view => view.id));
+  if (studies.some(study => !viewIds.has(study.view_id))) throw new CreatorError("Motion study camera is missing; fork was not created", 409);
+  const copiedStudies = studies.map(study => ({ ...study, _id: `${c.to}:${study.id}`, session_id: c.to,
+    forked_from: { session_id: c.from, study_id: study.id, study_sha256: viewHash(study) } }));
+  const sourceStudyHashes = new Map(studies.map(study => [study.id, viewHash(study)]));
+  const copiedStudyHashes = new Map(copiedStudies.map(study => [study.id, viewHash(study)]));
+  if (copiedStudies.length) await c.db.collection<MotionStudyDoc>("motion_studies").insertMany(copiedStudies, c.options);
+  return { studies, sourceStudyHashes, copiedStudyHashes };
+}
+
+type CopiedStudies = Awaited<ReturnType<typeof copyStudies>>;
+
+async function copyClips(c: ForkCopy, { sourceStudyHashes, copiedStudyHashes }: CopiedStudies) {
+  const assets = await sourceRows<MotionAssetDoc>(c, "motion_assets");
+  if (assets.some(asset => !copiedStudyHashes.has(asset.study_id) || asset.study_sha256 !== sourceStudyHashes.get(asset.study_id)))
+    throw new CreatorError("Motion clip study binding is invalid; fork was not created", 409);
+  // The session-scoped study hash changes, but file hashes, geometry and the
+  // provider receipt do not. Preserve the original binding as provenance.
+  if (assets.length) await c.db.collection<MotionAssetDoc>("motion_assets").insertMany(assets.map(asset => ({ ...asset, _id: `${c.to}:${asset.id}`, session_id: c.to,
+    study_sha256: copiedStudyHashes.get(asset.study_id)!,
+    forked_from: { session_id: c.from, asset_id: asset.id, study_sha256: asset.study_sha256 } })), c.options);
+  return new Map(assets.map(asset => [asset.id, asset]));
+}
+
+const reviewMatches = (review: MotionReviewDoc, asset: MotionAssetDoc | undefined): boolean =>
+  !!asset && asset.study_id === review.study_id && asset.silent.sha256 === review.video_sha256 && asset.comparison?.sha256 === review.comparison_sha256;
+
+async function copyReviews(c: ForkCopy, clips: Map<string, MotionAssetDoc>) {
+  const reviews = await sourceRows<MotionReviewDoc>(c, "motion_reviews");
+  if (reviews.some(review => !reviewMatches(review, clips.get(review.asset_id))))
+    throw new CreatorError("Motion review binding is invalid; fork was not created", 409);
+  await insertRows(c, "motion_reviews", reviews);
+  return reviews;
+}
+
+async function copySelections(c: ForkCopy, studies: MotionStudyDoc[], clips: Map<string, MotionAssetDoc>, reviews: MotionReviewDoc[]): Promise<void> {
+  const selections = c.db.collection<{ _id: string; asset_id: string; review_id?: string }>("motion_selections");
+  for (const study of studies) {
+    const selection = await selections.findOne({ _id: `${c.from}:${study.id}` }, c.options);
+    if (!selection) continue;
+    if (clips.get(selection.asset_id)?.study_id !== study.id || selection.review_id
+      && !reviews.some(review => review.id === selection.review_id && review.asset_id === selection.asset_id))
+      throw new CreatorError("Motion selection binding is invalid; fork was not created", 409);
+    await selections.insertOne({ ...selection, _id: `${c.to}:${study.id}` }, c.options);
+  }
+}
+
+/** Path videos and image-led walks come along as history: nothing runs or bills. */
+async function copyInertHistory(c: ForkCopy, evidence: PrivateEvidence, { studies, copiedStudyHashes }: CopiedStudies): Promise<void> {
+  for (const receipt of evidence.pathReceipts) {
+    assertPathReceiptSource(receipt, studies, evidence.privateViews);
+    const copied = inertPathVideoReceipt(receipt, c.to);
+    if (copied.study_id) copied.study_sha256 = copiedStudyHashes.get(copied.study_id)!;
+    await c.db.collection<PathVideoDoc>("path_videos").insertOne(copied, c.options);
+  }
+  for (const walk of await sourceRows<ImageLedWalkDoc>(c, "image_led_walks")) {
+    await c.db.collection<ImageLedWalkDoc>("image_led_walks").insertOne(inertImageLedWalkReceipt(imageLedWalkReceipt(walk), c.to, c.idMap), c.options);
+  }
+}
+
+/** Motion evidence is private: only the owner's fork gets it. */
+async function copyMotion(c: ForkCopy, evidence: PrivateEvidence): Promise<void> {
+  const copied = await copyStudies(c, evidence.privateViews);
+  const clips = await copyClips(c, copied);
+  const reviews = await copyReviews(c, clips);
+  await copySelections(c, copied.studies, clips, reviews);
+  await copyInertHistory(c, evidence, copied);
+}
+
+async function copyAlignmentDrafts(c: ForkCopy): Promise<void> {
+  const saved = await sourceRows<MapAlignmentDraft>(c, "map_alignment_drafts");
+  if (saved.some(d => !c.idMap.has(d.map_node_id) || !c.idMap.has(d.scene_source_node_id))) throw new CreatorError("Alignment draft source is missing", 409);
+  if (saved.length) await c.db.collection<MapAlignmentDraft>("map_alignment_drafts").insertMany(saved.map(d => ({ ...d, _id: `${c.to}:${d.place_id}`, session_id: c.to, map_node_id: c.remap(d.map_node_id), scene_source_node_id: c.remap(d.scene_source_node_id) })), c.options);
+}
+
+async function copyArtwork(c: ForkCopy, ownsSource: boolean): Promise<void> {
+  const versions = await sourceRows<MapArtworkVersion>(c, "map_artwork_versions");
+  if (ownsSource) await copyAlignmentDrafts(c);
+  if (versions.length) await c.db.collection<MapArtworkVersion>("map_artwork_versions").insertMany(versions.map(v => ({ ...v,
+    _id: c.remap(v.node_id), node_id: c.remap(v.node_id), session_id: c.to,
+    scene_source_node_id: c.remap(v.scene_source_node_id), map_root_node_id: c.remap(v.map_root_node_id), base_map_node_id: c.remap(v.base_map_node_id),
+  })), c.options);
+  const heads = await sourceRows<MapArtworkHead>(c, "map_artwork_heads");
+  if (heads.length) await c.db.collection<MapArtworkHead>("map_artwork_heads").insertMany(heads.map(h => ({ ...h,
+    _id: `${c.to}:${c.remap(h.map_root_node_id)}`, session_id: c.to,
+    node_id: c.remap(h.node_id), map_root_node_id: c.remap(h.map_root_node_id),
+  })), c.options);
+}
+
+interface SavedAssets {
+  sources: MeshSourceDoc[];
+  meshes: MeshAssetDoc[];
+}
+
+/** Concept originals are private: only the owner's fork reads them. */
+async function readMeshAssets(c: ForkCopy, ownsSource: boolean): Promise<SavedAssets> {
+  const meshes = await sourceRows<MeshAssetDoc>(c, "mesh_assets");
+  return { meshes, sources: ownsSource ? await sourceRows<MeshSourceDoc>(c, "mesh_sources") : [] };
+}
+
+async function copyAssets(c: ForkCopy, saved: SavedAssets, evidence: PrivateEvidence, ownsSource: boolean): Promise<void> {
+  // Reference origin IDs describe the original input, not fork geometry. Keys
+  // stay immutable; only the owner receives private concept bytes/provenance.
+  await insertRows(c, "mesh_sources", saved.sources);
+  if (saved.meshes.length) await c.db.collection<MeshAssetDoc>("mesh_assets").insertMany(saved.meshes.map(({ image_input, ...asset }) => ({ ...asset, _id: `${c.to}:${asset.id}`, session_id: c.to,
+    ...(image_input && ownsSource ? { image_input: { ...image_input, _id: `${c.to}:${image_input.id}`, session_id: c.to } } : {}) })), c.options);
+  await insertRows(c, "material_assets", await sourceRows<MeshAssetDoc>(c, "material_assets"));
+  // Private captures are copied only for their owner; immutable source IDs,
+  // geometry hashes and storage references survive without rendering again.
+  await insertRows(c, "place_views", evidence.privateViews);
+  await insertRows(c, "illustration_assets", evidence.privateIllustrations);
+}
+
+function checkForkNodes(sourceNodes: NodeDoc[], sourceNodeId: string | null, ownsSource: boolean): void {
+  // Source-free worlds have no public image link. They remain owner-only.
+  if (sourceNodes.length === 0 && !ownsSource) throw new CreatorError("This world is not owned by this browser", 403);
+  if (sourceNodeId && !sourceNodes.some(n => n._id === sourceNodeId)) throw new CreatorError("Fork source node is outside this world", 400);
+}
+
+interface CreatorWorldDoc { _id: string; visibility?: string; title?: string }
+
+/** A private or source-free world gets its own private creator record. */
+async function copyCreatorWorld(c: ForkCopy, source: CreatorWorldDoc | null, scenes: SceneDoc[], sourceFree: boolean): Promise<void> {
+  if (source?.visibility !== "private" && !sourceFree) return;
+  await c.db.collection<Document & { _id: string }>("creator_worlds").insertOne({
+    _id: c.to, visibility: "private", title: source?.title ?? scenes[0]?.definition.label,
+    resume_place_id: scenes[0]?.place_id ?? null, last_opened_at: new Date(),
+  }, c.options);
+}
+
 async function copySession(
   db: Db, session: ClientSession,
   sourceSessionId: string,
@@ -110,7 +360,7 @@ async function copySession(
   ownsSource: boolean,
 ): Promise<ForkResult | null> {
   const options = { session };
-  const sourceMetadata = await db.collection<{ _id: string; visibility?: string; title?: string }>("creator_worlds").findOne({ _id: sourceSessionId }, options);
+  const sourceMetadata = await db.collection<CreatorWorldDoc>("creator_worlds").findOne({ _id: sourceSessionId }, options);
   if (sourceMetadata?.visibility === "private" && !ownsSource) throw new CreatorError("This world is not owned by this browser", 403);
   const nodesCol = db.collection<NodeDoc>("nodes");
   const sourceNodes = await nodesCol
@@ -119,194 +369,22 @@ async function copySession(
     .toArray();
   const sourceScenes = await db.collection<SceneDoc>("place_scenes").find({ session_id: sourceSessionId }, options).toArray();
   if (sourceNodes.length === 0 && sourceScenes.length === 0) return null;
-  // Source-free worlds have no public image link. They remain owner-only.
-  if (sourceNodes.length === 0 && !ownsSource) throw new CreatorError("This world is not owned by this browser", 403);
-  if (sourceNodeId && !sourceNodes.some(n => n._id === sourceNodeId)) throw new CreatorError("Fork source node is outside this world", 400);
-  const viewCol = db.collection<PlaceViewDoc>("place_views");
-  const pathReceipts = ownsSource ? (await db.collection<PathVideoDoc>("path_videos").find({ session_id: sourceSessionId }, options).toArray())
-    .flatMap(job => { const receipt = pathVideoReceipt(job); return receipt ? [receipt] : []; }) : [];
-  const checkpointIds = new Set(pathReceipts.flatMap(receipt => receipt.view_ids ?? []));
-  const privateViews = ownsSource ? (await viewCol.find({ session_id: sourceSessionId }, options).toArray()).filter(view => !view.walk_checkpoint || checkpointIds.has(view.id)) : [];
-  const privateIllustrations = privateViews.length ? await db.collection<MeshAssetDoc>("illustration_assets").find({ session_id: sourceSessionId, "view_dependency.view_id": { $in: privateViews.map(v => v.id) } }, options).toArray() : [];
-  const meshAssets = db.collection<MeshAssetDoc>("mesh_assets");
-  const savedMeshes = await meshAssets.find({ session_id: sourceSessionId }, options).toArray();
-  const sourceCol = db.collection<MeshSourceDoc>("mesh_sources");
-  const privateSources = ownsSource ? await sourceCol.find({ session_id: sourceSessionId }, options).toArray() : [];
-  if (sourceMetadata?.visibility === "private" || sourceNodes.length === 0) await db.collection<Document & { _id: string }>("creator_worlds").insertOne({
-    _id: newSessionId, visibility: "private", title: sourceMetadata?.title ?? sourceScenes[0]?.definition.label,
-    resume_place_id: sourceScenes[0]?.place_id ?? null, last_opened_at: new Date(),
-  }, options);
+  checkForkNodes(sourceNodes, sourceNodeId, ownsSource);
   const idMap = new Map<string, string>(
     sourceNodes.map((n) => [n._id, crypto.randomUUID()])
   );
-
-  const forkedNodes: NodeDoc[] = sourceNodes.map((n) => {
-    const sceneView = n.scene_view
-      ? {
-          ...n.scene_view,
-          ...(n.scene_view.node_id
-            ? { node_id: idMap.get(n.scene_view.node_id) ?? n.scene_view.node_id }
-            : {}),
-        }
-      : (n.scene_view ?? null);
-    return {
-      ...n,
-      _id: idMap.get(n._id)!,
-      session_id: newSessionId,
-      parent_id: n.parent_id ? (idMap.get(n.parent_id) ?? null) : null,
-      scene_view: sceneView,
-      transition_context: remapTransition(n.transition_context, idMap),
-      // Lineage rides the fork's root(s); created_at is preserved so the
-      // world's history (hydration order, atlas) stays the world's history.
-      ...(n.parent_id == null
-        ? {
-            forked_from: {
-              session_id: sourceSessionId,
-              node_id: sourceNodeId,
-            },
-          }
-        : {}),
-    };
-  });
+  const c: ForkCopy = { db, options, from: sourceSessionId, to: newSessionId, idMap, remap: id => idMap.get(id) ?? id };
+  const evidence = await readPrivateEvidence(c, ownsSource);
+  const saved = await readMeshAssets(c, ownsSource);
+  await copyCreatorWorld(c, sourceMetadata, sourceScenes, sourceNodes.length === 0);
+  const forkedNodes = sourceNodes.map(n => forkNode(c, n, sourceNodeId));
   if (forkedNodes.length) await nodesCol.insertMany(forkedNodes, options);
-
-  // world_map: keyed by _id = session id. Geo ids (geo_*/geo_plan_*) are
-  // session-local strings — copy verbatim.
-  const worldMap = await db
-    .collection<Document & { _id: string }>("world_map")
-    .findOne({ _id: sourceSessionId }, options);
-  if (worldMap) {
-    await db
-      .collection<Document & { _id: string }>("world_map")
-      .insertOne({ ...worldMap, _id: newSessionId, entities: (worldMap.entities as WorldEntityGeo[] ?? []).map(e => ({
-        ...e,
-        ...(e.identity_anchor ? { identity_anchor: { ...e.identity_anchor, node_id: idMap.get(e.identity_anchor.node_id) ?? e.identity_anchor.node_id } } : {}),
-      })) }, options);
-  }
-
-  // world_state: keyed by _id = session id; entities reference node ids in
-  // five places — remap them all (an unmapped id is kept as-is: it was
-  // already dangling in the source, the fork must not invent or drop data).
-  interface WorldStateEntity extends Document {
-    first_seen_node_id: string | null;
-    last_seen_node_id: string | null;
-    appears_on_node_ids: string[];
-    appearance_bboxes?: Record<string, unknown>;
-    appearance_borders?: Record<string, unknown>;
-  }
-  const worldState = await db
-    .collection<Document & { _id: string; entities?: WorldStateEntity[] }>(
-      "world_state"
-    )
-    .findOne({ _id: sourceSessionId }, options);
-  if (worldState) {
-    const entities = (worldState.entities ?? []).map((e) => ({
-      ...e,
-      first_seen_node_id: e.first_seen_node_id ? idMap.get(e.first_seen_node_id) ?? e.first_seen_node_id : null,
-      last_seen_node_id: e.last_seen_node_id ? idMap.get(e.last_seen_node_id) ?? e.last_seen_node_id : null,
-      appears_on_node_ids: (e.appears_on_node_ids ?? []).map(
-        (id) => idMap.get(id) ?? id
-      ),
-      ...(e.appearance_bboxes
-        ? { appearance_bboxes: remapKeys(e.appearance_bboxes, idMap) }
-        : {}),
-      ...(e.appearance_borders
-        ? { appearance_borders: remapKeys(e.appearance_borders, idMap) }
-        : {}),
-    }));
-    await db
-      .collection<Document & { _id: string }>("world_state")
-      .insertOne({ ...worldState, _id: newSessionId, entities }, options);
-  }
-
-  // Scene/geo ids are session-local; source node ids are not. Proposal receipts
-  // are intentionally not copied: a fork cannot replay an original's write.
-  for (const name of ["place_scenes", "place_scene_versions"]) {
-    const col = db.collection<SceneDoc>(name);
-    const scenes = await col.find({ session_id: sourceSessionId }, options).toArray();
-    if (scenes.length) await col.insertMany(scenes.map(({ text_edit_fence: _fence, ...scene }) => ({
-      ...scene, _id: `${newSessionId}:${scene.place_id}${name === "place_scene_versions" ? `:${scene.revision}` : ""}`,
-      session_id: newSessionId, source_node_id: scene.source_node_id ? idMap.get(scene.source_node_id) ?? scene.source_node_id : null,
-    })), options);
-  }
-  const artwork = db.collection<MapArtworkVersion>("map_artwork_versions");
-  const connectionCol=db.collection<ConnectionDoc>("place_connections");
-  const connections=await connectionCol.find({session_id:sourceSessionId},options).toArray();
-  if(connections.length)await connectionCol.insertMany(connections.map(c=>({...c,_id:`${newSessionId}:${c.id}`,session_id:newSessionId})),options);
-  // Reference origin IDs describe the original input, not fork geometry. Keys
-  // stay immutable; only the owner receives private concept bytes/provenance.
-  if (privateSources.length) await sourceCol.insertMany(privateSources.map(source => ({ ...source, _id: `${newSessionId}:${source.id}`, session_id: newSessionId })), options);
-  if (savedMeshes.length) await meshAssets.insertMany(savedMeshes.map(({ image_input, ...asset }) => ({ ...asset, _id: `${newSessionId}:${asset.id}`, session_id: newSessionId,
-    ...(image_input && ownsSource ? { image_input: { ...image_input, _id: `${newSessionId}:${image_input.id}`, session_id: newSessionId } } : {}) })), options);
-  const materialAssets = db.collection<MeshAssetDoc>("material_assets");
-  const savedMaterials = await materialAssets.find({ session_id: sourceSessionId }, options).toArray();
-  if (savedMaterials.length) await materialAssets.insertMany(savedMaterials.map(asset => ({ ...asset, _id: `${newSessionId}:${asset.id}`, session_id: newSessionId })), options);
-  // Private captures are copied only for their owner; immutable source IDs,
-  // geometry hashes and storage references survive without rendering again.
-  if (privateViews.length) await viewCol.insertMany(privateViews.map(view => ({ ...view, _id: `${newSessionId}:${view.id}`, session_id: newSessionId })), options);
-  if (privateIllustrations.length) await db.collection<MeshAssetDoc>("illustration_assets").insertMany(privateIllustrations.map(asset => ({ ...asset, _id: `${newSessionId}:${asset.id}`, session_id: newSessionId })), options);
-  if (ownsSource) {
-    const studyCol = db.collection<MotionStudyDoc>("motion_studies");
-    const studies = await studyCol.find({ session_id: sourceSessionId }, options).toArray();
-    const viewIds = new Set(privateViews.map(view => view.id));
-    if (studies.some(study => !viewIds.has(study.view_id))) throw new CreatorError("Motion study camera is missing; fork was not created", 409);
-    const copiedStudies = studies.map(study => ({ ...study, _id: `${newSessionId}:${study.id}`, session_id: newSessionId,
-      forked_from: { session_id: sourceSessionId, study_id: study.id, study_sha256: viewHash(study) } }));
-    const sourceStudyHashes = new Map(studies.map(study => [study.id, viewHash(study)]));
-    const copiedStudyHashes = new Map(copiedStudies.map(study => [study.id, viewHash(study)]));
-    if (copiedStudies.length) await studyCol.insertMany(copiedStudies, options);
-    const assetsCol = db.collection<MotionAssetDoc>("motion_assets");
-    const assets = await assetsCol.find({ session_id: sourceSessionId }, options).toArray();
-    if (assets.some(asset => !copiedStudyHashes.has(asset.study_id) || asset.study_sha256 !== sourceStudyHashes.get(asset.study_id)))
-      throw new CreatorError("Motion clip study binding is invalid; fork was not created", 409);
-    // The session-scoped study hash changes, but file hashes, geometry and the
-    // provider receipt do not. Preserve the original binding as provenance.
-    if (assets.length) await assetsCol.insertMany(assets.map(asset => ({ ...asset, _id: `${newSessionId}:${asset.id}`, session_id: newSessionId,
-      study_sha256: copiedStudyHashes.get(asset.study_id)!,
-      forked_from: { session_id: sourceSessionId, asset_id: asset.id, study_sha256: asset.study_sha256 } })), options);
-    const assetById = new Map(assets.map(asset => [asset.id, asset]));
-    const reviewCol = db.collection<MotionReviewDoc>("motion_reviews");
-    const reviews = await reviewCol.find({ session_id: sourceSessionId }, options).toArray();
-    if (reviews.some(review => { const asset = assetById.get(review.asset_id); return !asset || asset.study_id !== review.study_id
-      || asset.silent.sha256 !== review.video_sha256 || asset.comparison?.sha256 !== review.comparison_sha256; }))
-      throw new CreatorError("Motion review binding is invalid; fork was not created", 409);
-    if (reviews.length) await reviewCol.insertMany(reviews.map(review => ({ ...review, _id: `${newSessionId}:${review.id}`, session_id: newSessionId })), options);
-    const selections = db.collection<{ _id: string; asset_id: string; review_id?: string }>("motion_selections");
-    for (const study of studies) {
-      const selection = await selections.findOne({ _id: `${sourceSessionId}:${study.id}` }, options);
-      if (!selection) continue;
-      if (assetById.get(selection.asset_id)?.study_id !== study.id || selection.review_id
-        && !reviews.some(review => review.id === selection.review_id && review.asset_id === selection.asset_id))
-        throw new CreatorError("Motion selection binding is invalid; fork was not created", 409);
-      await selections.insertOne({ ...selection, _id: `${newSessionId}:${study.id}` }, options);
-    }
-    for (const receipt of pathReceipts) {
-      assertPathReceiptSource(receipt, studies, privateViews);
-      const copied = inertPathVideoReceipt(receipt, newSessionId);
-      if (copied.study_id) copied.study_sha256 = copiedStudyHashes.get(copied.study_id)!;
-      await db.collection<PathVideoDoc>("path_videos").insertOne(copied, options);
-    }
-    const imageLed = db.collection<ImageLedWalkDoc>("image_led_walks");
-    for (const walk of await imageLed.find({ session_id: sourceSessionId }, options).toArray()) {
-      await imageLed.insertOne(inertImageLedWalkReceipt(imageLedWalkReceipt(walk), newSessionId, idMap), options);
-    }
-  }
-  const versions = await artwork.find({ session_id: sourceSessionId }, options).toArray();
-  const remap = (id: string) => idMap.get(id) ?? id;
-  if(ownsSource){
-    const drafts=db.collection<MapAlignmentDraft>("map_alignment_drafts"),saved=await drafts.find({session_id:sourceSessionId},options).toArray();
-    if(saved.some(d=>!idMap.has(d.map_node_id)||!idMap.has(d.scene_source_node_id)))throw new CreatorError("Alignment draft source is missing",409);
-    if(saved.length)await drafts.insertMany(saved.map(d=>({...d,_id:`${newSessionId}:${d.place_id}`,session_id:newSessionId,map_node_id:remap(d.map_node_id),scene_source_node_id:remap(d.scene_source_node_id)})),options);
-  }
-  if (versions.length) await artwork.insertMany(versions.map(v => ({ ...v,
-    _id: remap(v.node_id), node_id: remap(v.node_id), session_id: newSessionId,
-    scene_source_node_id: remap(v.scene_source_node_id), map_root_node_id: remap(v.map_root_node_id), base_map_node_id: remap(v.base_map_node_id),
-  })), options);
-  const heads = db.collection<MapArtworkHead>("map_artwork_heads");
-  const current = await heads.find({ session_id: sourceSessionId }, options).toArray();
-  if (current.length) await heads.insertMany(current.map(h => ({ ...h,
-    _id: `${newSessionId}:${remap(h.map_root_node_id)}`, session_id: newSessionId,
-    node_id: remap(h.node_id), map_root_node_id: remap(h.map_root_node_id),
-  })), options);
+  await copyWorldMap(c);
+  await copyWorldState(c);
+  await copyScenes(c);
+  await insertRows(c, "place_connections", await sourceRows<ConnectionDoc>(c, "place_connections"));
+  await copyAssets(c, saved, evidence, ownsSource);
+  if (ownsSource) await copyMotion(c, evidence);
+  await copyArtwork(c, ownsSource);
   return { session_id: newSessionId, nodes: forkedNodes.length, ...(!forkedNodes.length && sourceScenes[0] ? { place_id: sourceScenes[0].place_id } : {}) };
 }

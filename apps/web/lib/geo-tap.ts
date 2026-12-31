@@ -13,7 +13,7 @@ import type {
 import { finerTier } from "@openflipbook/config";
 
 import { clamp01 } from "./clamp";
-import { routeClick, routeToFocus, type ClickPoint } from "./click-route";
+import { routeClick, routeToFocus, type ClickPoint, type ClickRoute } from "./click-route";
 import { blockCorners, pointInBlock } from "./layout-control";
 import {
   childrenOf,
@@ -272,56 +272,13 @@ export function geoTapRequest(
   // routeClick's enterDirect note; absent = the historical ladder.
   opts?: { enterDirect?: boolean; isRoot?: boolean },
 ): GeoTap | null {
-  if (map.entities.length === 0) return null;
-  // A page without sceneView may only route against the city map when it is
-  // explicitly the root map page (prevents tapping an inside/uncalibrated page
-  // from opening an unrelated part of the city).
-  if (!currentView && !opts?.isRoot) return null;
-  // Imported perspective images have no calibrated camera. Defer to image
-  // classification rather than treating local world coordinates as map pixels.
-  if (currentView && currentView.level !== "map" && !currentView.observer) return null;
-  const insideId =
-    currentView && currentView.level !== "map"
-      ? currentView.focus_id ?? null
-      : null;
-  // The entities the tap can land on: the whole map at top level, else the
-  // current place's children (in their local frame). At map level, nested
-  // entities are RESOLVED to their absolute pos + unit-scaled footprint
-  // before hit-testing — raw parent-local coords let a child at local
-  // (50,30) shadow a real landmark, and the old top-level-only filter made
-  // every entity untappable after an OUTWARD ascend reparented the roots.
-  const candidates = insideId
-    ? { entities: childrenOf(map.entities, insideId), bounds: map.bounds }
-    : {
-        entities: toAbsoluteEntities(map.entities, map.entities),
-        bounds: map.bounds,
-      };
-  if (candidates.entities.length === 0) return null;
-  // Route the click through the frame the image actually DISPLAYS: a submap/
-  // closeup node shows only its crop window, so a click at image centre means
-  // the CROP's centre — not the seeded frame's. (Entity seeding and the hover
-  // affordance already map through the crop; this restores symmetry.) Top-
-  // level maps and entered interiors keep the seeded MAP_IMAGE_FRAME.
-  const routingFrame =
-    !insideId && currentView?.level === "map" && currentView.map_crop
-      ? currentView.map_crop
-      : MAP_IMAGE_FRAME;
-  const mapView: SceneView = {
-    node_id: nodeId,
-    level: "map",
-    observer: null,
-    map_crop: routingFrame,
-    // The ladder's transition detection: routeClick enters (instead of
-    // closeup-ing again) only when the tap hits the place this frame is
-    // already a closeup OF. Plain submaps carry focus_id without closeup.
-    ...(currentView?.focus_id ? { focus_id: currentView.focus_id } : {}),
-    ...(currentView?.closeup ? { closeup: true } : {}),
+  if (map.entities.length === 0 || !isRoutable(currentView, opts)) return null;
+  const candidates = {
+    entities: tapCandidates(map.entities, currentView),
+    bounds: map.bounds,
   };
-  const route = routeClick(candidates, mapView, click, aspect, {
-    ...(opts?.enterDirect !== undefined
-      ? { enterDirect: opts.enterDirect }
-      : {}),
-  });
+  if (candidates.entities.length === 0) return null;
+  const route = routeOnPage(candidates, nodeId, currentView, click, aspect, opts);
   if (route.kind === "explainer") return null;
   const byId = new Map(map.entities.map((e) => [e.id, e]));
 
@@ -330,11 +287,14 @@ export function geoTapRequest(
   // scene_view so a node's rung is consistent however it was reached. Optional —
   // only when the source frame carries a rung (PR A seeds it).
   const childTier = childTierFor(currentView, byId, route.focus_id ?? null);
+  const user: GeoTapOverride = override ?? {};
 
-  // The descent ladder's first rung: a tight Kontext zoom on the tapped
-  // place. Rides the submap machinery (same scene_view shape, same
+  // "closeup": the descent ladder's first rung, a tight Kontext zoom on the
+  // tapped place. It rides the submap machinery (same scene_view shape, same
   // place_submap wire mode) with the closeup flag marking the frame.
-  if (route.kind === "closeup") {
+  // "submap": a tap on empty map area that still holds a cluster stays in MAP
+  // mode and crops the region, instead of entering a single place.
+  if (route.kind !== "scene") {
     return buildSubmapTap(
       map.entities,
       candidates.entities,
@@ -342,22 +302,8 @@ export function geoTapRequest(
       route.crop,
       route.focus_id,
       childTier,
-      override?.view,
-      "closeup",
-    );
-  }
-
-  // Tap on empty map area that still holds a cluster → stay in MAP mode + crop
-  // the region (a sub-map), instead of entering a single place.
-  if (route.kind === "submap") {
-    return buildSubmapTap(
-      map.entities,
-      candidates.entities,
-      nodeId,
-      route.crop,
-      route.focus_id,
-      childTier,
-      override?.view,
+      user.view,
+      route.kind,
     );
   }
 
@@ -368,12 +314,82 @@ export function geoTapRequest(
     candidates.entities,
     nodeId,
     route.focus_id,
-    override?.observer ?? route.observer,
-    override?.level ?? route.level,
+    user.observer ?? route.observer,
+    user.level ?? route.level,
     aspect,
     childTier,
-    override?.view,
+    user.view,
   );
+}
+
+/** The pages a tap can be routed on. */
+function isRoutable(
+  currentView: SceneView | null | undefined,
+  opts: { isRoot?: boolean } | undefined,
+): boolean {
+  // A page without sceneView may only route against the city map when it is
+  // explicitly the root map page (prevents tapping an inside/uncalibrated page
+  // from opening an unrelated part of the city).
+  if (!currentView) return !!opts?.isRoot;
+  // Imported perspective images have no calibrated camera. Defer to image
+  // classification rather than treating local world coordinates as map pixels.
+  return currentView.level === "map" || !!currentView.observer;
+}
+
+/** The entities the tap can land on: the whole map at top level, else the
+ *  current place's children (in their local frame). At map level, nested
+ *  entities are RESOLVED to their absolute pos + unit-scaled footprint before
+ *  hit-testing — raw parent-local coords let a child at local (50,30) shadow a
+ *  real landmark, and the old top-level-only filter made every entity
+ *  untappable after an OUTWARD ascend reparented the roots. */
+function tapCandidates(
+  entities: WorldEntityGeo[],
+  currentView: SceneView | null | undefined,
+): WorldEntityGeo[] {
+  const insideId =
+    currentView && currentView.level !== "map"
+      ? currentView.focus_id ?? null
+      : null;
+  return insideId
+    ? childrenOf(entities, insideId)
+    : toAbsoluteEntities(entities, entities);
+}
+
+/** Route the click through the frame the image actually DISPLAYS: a submap/
+ *  closeup node shows only its crop window, so a click at image centre means
+ *  the CROP's centre — not the seeded frame's. (Entity seeding and the hover
+ *  affordance already map through the crop; this restores symmetry.) */
+function routeOnPage(
+  candidates: { entities: WorldEntityGeo[]; bounds: MapCrop },
+  nodeId: string,
+  currentView: SceneView | null | undefined,
+  click: ClickPoint,
+  aspect: number,
+  opts: { enterDirect?: boolean } | undefined,
+): ClickRoute {
+  const mapView: SceneView = {
+    node_id: nodeId,
+    level: "map",
+    observer: null,
+    map_crop: displayedFrame(currentView),
+    // The ladder's transition detection: routeClick enters (instead of
+    // closeup-ing again) only when the tap hits the place this frame is
+    // already a closeup OF. Plain submaps carry focus_id without closeup.
+    ...(currentView?.focus_id ? { focus_id: currentView.focus_id } : {}),
+    ...(currentView?.closeup ? { closeup: true } : {}),
+  };
+  return routeClick(candidates, mapView, click, aspect, {
+    ...(opts?.enterDirect !== undefined
+      ? { enterDirect: opts.enterDirect }
+      : {}),
+  });
+}
+
+/** The world window that the page image shows: a map page with a crop shows
+ *  only that window. Top-level maps and entered interiors show the seeded
+ *  MAP_IMAGE_FRAME. */
+function displayedFrame(view: SceneView | null | undefined): MapCrop {
+  return view?.level === "map" && view.map_crop ? view.map_crop : MAP_IMAGE_FRAME;
 }
 
 function buildSubmapTap(
@@ -535,11 +551,7 @@ export function regionBoxFor(
     (tap.kind === "closeup" || tap.kind === "submap") &&
     tap.scene_view.map_crop
   ) {
-    const frame =
-      currentView?.level === "map" && currentView.map_crop
-        ? currentView.map_crop
-        : MAP_IMAGE_FRAME;
-    return { box: frameCropToImageBox(tap.scene_view.map_crop, frame) };
+    return { box: frameCropToImageBox(tap.scene_view.map_crop, displayedFrame(currentView)) };
   }
   if (
     tap.kind === "scene" &&
@@ -555,11 +567,7 @@ export function regionBoxFor(
     entities.length > 0 &&
     (!currentView || currentView.level === "map")
   ) {
-    const frame =
-      currentView?.level === "map" && currentView.map_crop
-        ? currentView.map_crop
-        : MAP_IMAGE_FRAME;
-    const box = storedPlaceBox(tap.focus_id, entities, frame, undefined, undefined, detected);
+    const box = storedPlaceBox(tap.focus_id, entities, displayedFrame(currentView), undefined, undefined, detected);
     if (box) return { box };
   }
   return null;
@@ -603,7 +611,7 @@ export function degradedSubmapTap(
     node_id: nodeId,
     level: "map",
     observer: null,
-    map_crop: currentView?.map_crop ?? MAP_IMAGE_FRAME,
+    map_crop: displayedFrame(currentView),
   };
   const route = routeClick(map, mapView, click, aspect, {
     minSubmapEntities: 0,

@@ -507,39 +507,64 @@ async def _resolve_tapped_thing(
         await _resolve_live_click(ctx, body, cleaned_user_hint, hooks)
 
 
-async def _resolve_tap_context(
-    body: GenerateBody, canonical_bytes: bytes | None, hooks: _TapHooks
+def _new_tap_context(
+    body: GenerateBody,
+    canonical_bytes: bytes | None,
+    hooks: _TapHooks,
+    style_anchor: str | None,
 ) -> _TapContext:
-    session_lock = (body.session_style_anchor or "").strip() or None
     raw_mode = "explainer" if body.trail else (body.render_mode or "").strip().lower()
-    ctx = _TapContext(
+    return _TapContext(
         query=body.query,
-        style_anchor=session_lock,
+        style_anchor=style_anchor,
         subject_context=None,
         effective_world_mode=not body.trail and hooks.world_mode_on(body.world_mode),
         render_mode=raw_mode if raw_mode in _VALID_RENDER_MODES else "",
         canonical_bytes=canonical_bytes,
     )
+
+
+def _has_tapped_thing(body: GenerateBody) -> bool:
+    """A tapped word under the picture has no point in the picture."""
+    return body.mode == "tap" and bool(
+        _sanitize_hint(body.prefetched_subject, 160) or (body.click and body.image)
+    )
+
+
+async def _apply_tap(ctx: _TapContext, body: GenerateBody, hooks: _TapHooks) -> None:
+    """Name the tapped thing, and enter it when it is a mapped place."""
+    cleaned_user_hint = _sanitize_hint(body.click_hint, 240)
+    await _resolve_tapped_thing(ctx, body, cleaned_user_hint, hooks)
+    if ctx.effective_world_mode and ctx.render_mode in ("", "explainer"):
+        label_hit = hooks.match_entity(body.world_context, ctx.query)
+        if label_hit is not None:
+            ctx.render_mode = "place_scene"
+            log("info", "world.label_match", subject=ctx.query, entity=label_hit.get("name") or "")
+    ctx.view_subject = ctx.query
+    if cleaned_user_hint:
+        ctx.query = f"{ctx.query} — {cleaned_user_hint}"
+
+
+def _keep_places_only(ctx: _TapContext) -> None:
+    ctx.subject_context = place_only(ctx.subject_context or "") or None
+    ctx.surroundings = place_only(ctx.surroundings or "") or None
+    ctx.surroundings_behind = place_only(ctx.surroundings_behind or "") or None
+
+
+async def _resolve_tap_context(
+    body: GenerateBody, canonical_bytes: bytes | None, hooks: _TapHooks
+) -> _TapContext:
+    session_lock = (body.session_style_anchor or "").strip() or None
+    ctx = _new_tap_context(body, canonical_bytes, hooks, session_lock)
     if body.trail:
         await _asyncio.to_thread(_take_last_page, ctx, body, hooks)
-    # A tapped word under the picture has no point in the picture.
-    if body.mode == "tap" and (_sanitize_hint(body.prefetched_subject, 160) or (body.click and body.image)):
-        cleaned_user_hint = _sanitize_hint(body.click_hint, 240)
-        await _resolve_tapped_thing(ctx, body, cleaned_user_hint, hooks)
-        if ctx.effective_world_mode and ctx.render_mode in ("", "explainer"):
-            label_hit = hooks.match_entity(body.world_context, ctx.query)
-            if label_hit is not None:
-                ctx.render_mode = "place_scene"
-                log("info", "world.label_match", subject=ctx.query, entity=label_hit.get("name") or "")
-        ctx.view_subject = ctx.query
-        if cleaned_user_hint:
-            ctx.query = f"{ctx.query} — {cleaned_user_hint}"
+    if _has_tapped_thing(body):
+        await _apply_tap(ctx, body, hooks)
+    # Again: the click resolver can write its own style over the session lock.
     if session_lock:
         ctx.style_anchor = session_lock
     if ctx.render_mode == "place_scene":
-        ctx.subject_context = place_only(ctx.subject_context or "") or None
-        ctx.surroundings = place_only(ctx.surroundings or "") or None
-        ctx.surroundings_behind = place_only(ctx.surroundings_behind or "") or None
+        _keep_places_only(ctx)
     ctx.arrival_intent = (
         body.arrival_intent if body.strict_world and ctx.render_mode == "place_scene" else None
     )
@@ -996,22 +1021,15 @@ def _finish_enter_instruction(
     return text
 
 
-def _prepare_render_plan(
+def _steer_prompt(
     body: GenerateBody,
     ctx: _TapContext,
-    plan: llm.PagePlan,
     composed_prompt: str,
-    detailed_map: bool,
+    view_spec: ViewSpecDict | None,
     hooks: _TapHooks,
-) -> _RenderPlan:
-    from providers.prompt_library import camera as camera_lib
-
-    region_ref = _pick_region_ref(body, ctx.canonical_bytes)
-    image_op = model_router.select_operation(ctx.render_mode, region_ref is not None)
-    use_continuation = image_op == "zoom_continue"
-    submap_redraw = use_continuation and ctx.render_mode == "place_submap"
-    view_spec = _resolve_view_spec(body, ctx, region_ref is not None, image_op, hooks)
-
+) -> tuple[str, str, bool]:
+    """Add the layout and camera text to the prompt.
+    Returns (prompt, layout_clause, layout_suppressed)."""
     layout_suppressed = hooks.layout_mismatch(body, view_spec)
     if layout_suppressed:
         log("warn", "view.layout_register_mismatch", projection=view_spec.get("projection") if view_spec else None)
@@ -1022,31 +1040,85 @@ def _prepare_render_plan(
     camera_text = "" if ctx.render_mode == "place_scene" else hooks.camera_clause(body, view_spec)
     if camera_text:
         composed_prompt += "\n\n" + camera_text
+    return composed_prompt, layout_clause, layout_suppressed
 
-    enter_source = region_ref or body.image
-    use_enter_edit = image_op == "enter_scene" and enter_source is not None
-    zoom_register = "view" if ctx.render_mode == "place_closeup" else "map"
-    zoom_instruction = image_edit_provider.build_zoom_instruction(
+
+def _zoom_instruction(
+    body: GenerateBody,
+    ctx: _TapContext,
+    plan: llm.PagePlan,
+    layout_clause: str,
+    view: ViewSpecDict | None,
+    *,
+    register: str,
+    redraw: bool,
+) -> str:
+    from providers.prompt_library import camera as camera_lib
+
+    return image_edit_provider.build_zoom_instruction(
         plan.page_title,
         plan.facts,
         layout_clause,
         style_anchor=ctx.style_anchor,
-        view=view_spec if use_continuation else None,
+        view=view,
         family=camera_lib.model_family(body.image_model or model_router.resolve_model("zoom_continue")),
         label_free=body.suppress_map_labels,
-        register=zoom_register,
+        register=register,
         faithful=bool(body.scene_view and body.scene_view.closeup),
+        redraw=redraw,
+    )
+
+
+def _enter_models(
+    body: GenerateBody, enter_view: ViewSpecDict | None, projection: str | None
+) -> tuple[str | None, str | None, str]:
+    """The model of the first enter attempt, the model of the retry, and the
+    family of the first. A model that the request names wins for both."""
+    from providers.prompt_library import camera as camera_lib
+
+    slug = body.image_model or model_router.select_enter_model(projection)
+    retry_slug = slug if body.image_model else model_router.select_enter_retry_model(slug)
+    family = camera_lib.model_family(slug)
+    if enter_view is not None and family == "kontext":
+        log("warn", "view.kontext_enter_fallback", model=slug)
+    return slug, retry_slug, family
+
+
+def _prepare_render_plan(
+    body: GenerateBody,
+    ctx: _TapContext,
+    plan: llm.PagePlan,
+    composed_prompt: str,
+    detailed_map: bool,
+    hooks: _TapHooks,
+) -> _RenderPlan:
+    region_ref = _pick_region_ref(body, ctx.canonical_bytes)
+    image_op = model_router.select_operation(ctx.render_mode, region_ref is not None)
+    use_continuation = image_op == "zoom_continue"
+    submap_redraw = use_continuation and ctx.render_mode == "place_submap"
+    view_spec = _resolve_view_spec(body, ctx, region_ref is not None, image_op, hooks)
+
+    composed_prompt, layout_clause, layout_suppressed = _steer_prompt(
+        body, ctx, composed_prompt, view_spec, hooks
+    )
+
+    enter_source = region_ref or body.image
+    use_enter_edit = image_op == "enter_scene" and enter_source is not None
+    zoom_register = "view" if ctx.render_mode == "place_closeup" else "map"
+    zoom_instruction = _zoom_instruction(
+        body,
+        ctx,
+        plan,
+        layout_clause,
+        view_spec if use_continuation else None,
+        register=zoom_register,
         redraw=submap_redraw,
     )
     enter_view = view_spec if image_op == "enter_scene" else None
     enter_projection = str(enter_view.get("projection")) if enter_view else None
-    enter_model_slug = body.image_model or model_router.select_enter_model(enter_projection)
-    enter_retry_slug = (
-        enter_model_slug if body.image_model else model_router.select_enter_retry_model(enter_model_slug)
+    enter_model_slug, enter_retry_slug, enter_family = _enter_models(
+        body, enter_view, enter_projection
     )
-    enter_family = camera_lib.model_family(enter_model_slug)
-    if enter_view is not None and enter_family == "kontext":
-        log("warn", "view.kontext_enter_fallback", model=enter_model_slug)
     interior_enter = ctx.place_form == "interior" and ctx.render_mode == "place_scene"
     known_place, effective_subject_context = _known_place_context(
         body, ctx, interior_enter, hooks
@@ -1116,14 +1188,10 @@ def _prepare_render_plan(
     )
 
 
-async def _run_strict_tap(
-    body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, hooks: _TapHooks
-) -> _RenderOutcome:
-    from providers.arrival import reference_inputs
-    from providers.place_identity import verify_and_render
-    from providers.render_budget import RenderBudget
-
-    can_verify = (
+def _can_verify(body: GenerateBody, ctx: _TapContext, rp: _RenderPlan) -> bool:
+    """A strict image can be judged only when it has a camera, a saved place
+    reference and an edit source."""
+    return bool(
         (rp.use_continuation or rp.use_enter_edit)
         and ctx.canonical_bytes is not None
         and rp.region_ref is not None
@@ -1132,16 +1200,64 @@ async def _run_strict_tap(
         and not rp.layout_suppressed
         and rp.view_spec is not None
     )
-    if not can_verify:
-        return _RenderOutcome(
-            error_event={"type": "error", "message": "This view cannot be verified. Your world is unchanged."}
-        )
+
+
+def _strict_model(body: GenerateBody, rp: _RenderPlan) -> str | None:
+    """The model of the strict render. None when it cannot take a place reference."""
     model = (
         (body.image_model or model_router.resolve_model("submap_redraw"))
         if rp.use_continuation
         else rp.enter_model_slug
     )
     if not model or not image_edit_provider.supports_identity_reference(model):
+        return None
+    return model
+
+
+def _strict_extras(
+    context_url: str | None, rp: _RenderPlan, model: str, aspect_ratio: str
+) -> dict[str, Any]:
+    """The arguments of the strict edit that not every render has."""
+    extra: dict[str, Any] = {}
+    if context_url:
+        extra["context_ref_url"] = context_url
+    if not rp.use_continuation:
+        extra |= image_edit_provider.page_shape(model, aspect_ratio)
+    return extra
+
+
+def _log_arrival_references(body: GenerateBody, ctx: _TapContext, policy: str) -> None:
+    assert body.place_reference is not None and ctx.canonical_bytes is not None
+    log(
+        "info",
+        "arrival.references",
+        target_geo_id=body.target_geo_id,
+        policy=policy,
+        reference_sha256=hashlib.sha256(ctx.canonical_bytes).hexdigest(),
+        provenance=body.place_reference.provenance,
+        bbox=(
+            ctx.physical_receipt.get("effective_bbox")
+            if ctx.physical_receipt
+            else body.place_reference.bbox.model_dump()
+        ),
+        original_bbox=body.place_reference.bbox.model_dump(),
+        physical_reference=ctx.physical_receipt,
+    )
+
+
+async def _run_strict_tap(
+    body: GenerateBody, ctx: _TapContext, rp: _RenderPlan, hooks: _TapHooks
+) -> _RenderOutcome:
+    from providers.arrival import reference_inputs
+    from providers.place_identity import verify_and_render
+    from providers.render_budget import RenderBudget
+
+    if not _can_verify(body, ctx, rp):
+        return _RenderOutcome(
+            error_event={"type": "error", "message": "This view cannot be verified. Your world is unchanged."}
+        )
+    model = _strict_model(body, rp)
+    if model is None:
         return _RenderOutcome(
             error_event={"type": "error", "message": "The selected model cannot honor a place reference."}
         )
@@ -1160,31 +1276,12 @@ async def _run_strict_tap(
         body.place_reference.visual,
         exterior=ctx.arrival_intent == "exterior",
     )
-    log(
-        "info",
-        "arrival.references",
-        target_geo_id=body.target_geo_id,
-        policy=refs.policy,
-        reference_sha256=hashlib.sha256(ctx.canonical_bytes).hexdigest(),
-        provenance=body.place_reference.provenance,
-        bbox=(
-            ctx.physical_receipt.get("effective_bbox")
-            if ctx.physical_receipt
-            else body.place_reference.bbox.model_dump()
-        ),
-        original_bbox=body.place_reference.bbox.model_dump(),
-        physical_reference=ctx.physical_receipt,
-    )
+    _log_arrival_references(body, ctx, refs.policy)
     strict_prompt = refs.instruction
 
     async def _render(suffix: str, index: int) -> GeneratedImage:
         nonlocal strict_prompt
         strict_prompt = refs.instruction + "\n" + suffix
-        extra: dict[str, Any] = {}
-        if refs.context:
-            extra["context_ref_url"] = refs.context
-        if not rp.use_continuation:
-            extra |= image_edit_provider.page_shape(model, body.aspect_ratio)
         rendered = await image_edit_provider.edit_image(
             refs.source,
             strict_prompt,
@@ -1192,7 +1289,7 @@ async def _run_strict_tap(
             identity_ref_url=refs.identity,
             budget=budget,
             layout_ref_url=rp.enter_layout_ref,
-            **extra,
+            **_strict_extras(refs.context, rp, model, body.aspect_ratio),
         )
         log(
             "info",

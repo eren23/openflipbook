@@ -53,6 +53,7 @@ describe("local scene contract", () => {
   it("rejects duplicate identities, unsafe colors and unbound ids", () => {
     const d = gardenScene(); d.objects.push(d.objects[0]!); expect(() => parsePlaceScene(d)).toThrow();
     d.objects.pop(); d.objects[0]!.color = "url(secret)"; expect(() => parsePlaceScene(d)).toThrow();
+    d.objects[0]!.color = ["#445566"] as unknown as string; expect(() => parsePlaceScene(d)).toThrow();
     d.objects[0]!.color = "#445566"; d.objects[0]!.id = "../x"; expect(() => parsePlaceScene(d)).toThrow();
   });
   it("checks rotated footprints and blocked entrances", () => {
@@ -89,5 +90,57 @@ describe("local scene contract", () => {
     expect(beams.length).toBeGreaterThan(4); expect(beams.every(s => s.h < s.d || s.h < s.w)).toBe(true);
     expect(solids.some(s => Math.abs(s.x - pergola.x) < 0.5 && Math.abs(s.z - pergola.z) < 0.5 && s.y < 1.6)).toBe(false);
     expect(scene.children.length).toBeGreaterThan(def.objects.length); disposePlace(scene);
+  });
+});
+
+describe("saved place checks", () => {
+  type Patch = Record<string, unknown>;
+  const house = (patch: Patch = {}) => ({ ...newComponent("house", 10, 10), ...patch });
+  const place = (objects: unknown[], patch: Patch = {}) => ({ ...gardenScene(), objects, ...patch });
+  const tower = () => newComponent("building", 20, 20);
+  const big = (objects: unknown[]) => ({ ...place(objects), version: 2, width: 40, depth: 40, entrance: { x: 1, z: 1, yaw: 0 } });
+
+  it.each<[string, unknown]>([
+    ["Invalid place dimensions or objects", place([], { units: "feet" })],
+    ["Invalid place dimensions or objects", place([], { label: "  " })],
+    ["Unknown material pack", place([], { material_pack: "other" })],
+    ["Invalid floor placement", place([house({ placement: null })])],
+    ["Invalid floor placement", place([house({ placement: { building_id: "a b", floor_id: "f" } })])],
+    ["Invalid mesh asset binding", place([house({ kind: "mesh" })])],
+    ["Invalid mesh asset binding", place([house({ asset_id: "asset1" })])],
+    ["Invalid mesh scaling mode", place([house({ mesh_scale: "uniform" })])],
+    ["Invalid mesh scaling mode", place([house({ kind: "mesh", asset_id: "asset1", mesh_scale: "skew" })])],
+    ["Mesh shells require an explicit scaling mode", place([house({ kind: "building", asset_id: "asset1" })])],
+    ["Only meshes have source orientation", place([house({ mesh_orientation: {} })])],
+    ["Invalid mesh role", place([house({ mesh_role: "prop" })])],
+    ["Invalid mesh role", place([house({ kind: "mesh", asset_id: "asset1", mesh_role: "other" })])],
+    ["Invalid component", place([null])],
+    ["Invalid component", place([house({ kind: "castle" })])],
+    ["Invalid component", place([house({ label: "" })])],
+    ["Invalid component", place([house({ x: -1 })])],
+    ["Invalid component", place([house({ height: 21 })])],
+    ["Invalid component", place([house({ drawing_element_id: "a b" })])],
+    ["House extends outside the place", place([house({ x: 1 })])],
+    ["Invalid eave height", place([house({ eave_height: 6 })])],
+    ["Invalid roof offset", place([house({ roof_offset: 9 })])],
+    ["Invalid roof material", place([house({ roof_material: "gold" })])],
+    ["Structured buildings require scene version 2", place([tower()], { width: 40, depth: 40 })],
+    ["Only structured buildings can contain architecture", place([house({ structure: {} })])],
+    ["Invalid entrance", place([], { entrance: null })],
+    ["Invalid entrance", place([], { entrance: { x: 0, z: 1, yaw: 0 } })],
+    ["Entrance is blocked by an object", place([house()], { entrance: { x: 10, z: 10, yaw: 0 } })],
+  ])("says %s", (message, scene) => {
+    expect(() => parsePlaceScene(scene)).toThrow(new Error(message));
+  });
+
+  it("rejects a structure part that a second building also claims", () => {
+    const first = tower(), second = { ...tower(), x: 32, structure: first.structure };
+    expect(() => parsePlaceScene(big([first, second]))).toThrow("Architectural identity belongs to another building");
+  });
+
+  it("keeps the saved fields of a mesh and their order", () => {
+    const mesh = { ...newComponent("mesh", 10, 10), drawing_element_id: "line1", mesh_role: "prop", mesh_scale: "stretch", asset_id: "asset1", unknown: 1 };
+    const [parsed] = parsePlaceScene(place([mesh])).objects;
+    expect(Object.keys(parsed!)).toEqual(["id", "entity_id", "kind", "label", "x", "z", "width", "depth", "height", "heading", "color", "asset_id", "mesh_scale", "mesh_role", "drawing_element_id"]);
   });
 });
