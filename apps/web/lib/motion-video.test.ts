@@ -7,7 +7,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { motionVideoToolsAvailable, silentMotionVideo, inspectMotionArchiveVideos, legMotion, motionEnd, landCheck, cutLeg, joinLegs, grayFrame, FREEZE_DELTA, LAND_MAX, SNAP_MAX, MAX_MOTION_SECONDS, MAX_PATH_VIDEO_SECONDS } from "./motion-video";
+import { motionVideoToolsAvailable, silentMotionVideo, inspectMotionArchiveVideos, legMotion, motionEnd, landCheck, cutLeg, joinLegs, joinPictures, grayFrame, FREEZE_DELTA, LAND_MAX, SNAP_MAX, MAX_MOTION_SECONDS, MAX_PATH_VIDEO_SECONDS } from "./motion-video";
 // These tests run real ffmpeg or sharp. Several take 1 to 3.4 s on Linux, and in a gVisor
 // sandbox or with two sandboxes on one host they pass the 5 s vitest default. So every test
 // in this file gets 20 s, from the describe below. vi.setConfig would not hold: with vitest
@@ -47,6 +47,17 @@ describe("motion video", { timeout: 20_000 }, () => {
     const other = join(directory, "other.mp4");
     await run("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=red:size=128x96:rate=12", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", other]);
     await expect(inspectMotionArchiveVideos(bytes, await readFile(other))).rejects.toThrow("different video stream");
+  });
+  it.skipIf(!available)("joins the pictures of a walk, and only when each one is there in the right size", async () => {
+    const path = join(directory, "walk.mjpeg");
+    await run("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24", "-frames:v", "7", "-c:v", "mjpeg", "-f", "mjpeg", path]);
+    const pictures = await readFile(path), film = join(directory, "walk.mp4");
+    await writeFile(film, await joinPictures(pictures, { pictures: 7, width: 128, height: 96 }));
+    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,pix_fmt,r_frame_rate,nb_frames", "-of", "csv=p=0", film]);
+    expect(stdout.trim()).toBe("h264,yuv420p,24/1,7");
+    await expect(joinPictures(pictures, { pictures: 8, width: 128, height: 96 })).rejects.toThrow("7 pictures of 128 x 96");
+    await expect(joinPictures(pictures, { pictures: 7, width: 192, height: 96 })).rejects.toThrow("7 pictures of 128 x 96");
+    await expect(joinPictures(Buffer.from("no pictures"), { pictures: 7, width: 128, height: 96 })).rejects.toThrow();
   });
   it("ends motion at the last sustained run and ignores blips and encoder spikes after it", () => {
     // Shape of a real H3 leg: an ease-out, then isolated blips and a periodic spike.

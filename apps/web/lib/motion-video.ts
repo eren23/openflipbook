@@ -93,6 +93,20 @@ async function inTemp<T>(files: Record<string, Buffer>, work: (path: (name: stri
     return await work(path);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
+// The pictures of a walk, one JPEG after the other, become the guide of a film.
+// The film is paid by its length, so each picture must be there.
+export async function joinPictures(jpegs: Buffer, want: { pictures: number; width: number; height: number }) {
+  return inTemp({ "walk.mjpeg": jpegs }, async path => {
+    // A JPEG uses the full range of numbers for its colors, and a film does not.
+    await run("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-f", "mjpeg", "-framerate", String(LEG_FPS), "-i", path("walk.mjpeg"),
+      "-map", "0:v:0", "-vf", "scale=out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "18", "-movflags", "+faststart", "-f", "mp4", path("walk.mp4")], limits);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets", "-of", "json", path("walk.mp4")], limits);
+    const got = JSON.parse(stdout).streams[0] as { width: number; height: number; nb_read_packets: string };
+    if (got.width !== want.width || got.height !== want.height || Number(got.nb_read_packets) !== want.pictures)
+      throw new Error(`The walk has ${got.nb_read_packets} pictures of ${got.width} x ${got.height} points`);
+    return readFile(path("walk.mp4"));
+  });
+}
 const frames = (raw: Buffer) => Array.from({ length: Math.floor(raw.length / 2304) }, (_, i) => new Uint8Array(raw.subarray(i * 2304, (i + 1) * 2304)));
 function mad(a: Uint8Array, b: Uint8Array) {
   if (a.length !== b.length || !a.length) throw new Error("Frames differ in size");

@@ -196,6 +196,8 @@ export interface NodeDoc extends Document {
   scene_view?: SceneView | null;
   // The words of a page that explains. A page that has them is no place.
   lesson?: Lesson | null;
+  // A film of a walk. Its picture is the first one of the film, and the film has the same key with .mp4.
+  film?: boolean;
   // The render receipt: the judges' scores on the kept attempt (judged
   // enter/zoom paths only). Optional + null for unjudged / legacy nodes.
   view_verdict?: ViewVerdict | null;
@@ -246,6 +248,7 @@ export interface NodeInsert {
   scale_tier?: ScaleTier | null;
   scene_view?: SceneView | null;
   lesson?: Lesson | null;
+  film?: boolean;
   view_verdict?: ViewVerdict | null;
   sent_refs?: SentRefRecord[] | null;
   rejected_attempts?: RejectedAttemptRecord[] | null;
@@ -254,6 +257,7 @@ export interface NodeInsert {
 
 export interface NodeRow {
   lesson?: Lesson | null;
+  film?: boolean;
   unframed?: boolean;
   scene_outdated?: boolean;
   transition_context?: TransitionContextV1 | null;
@@ -391,6 +395,7 @@ export async function insertNode(n: NodeInsert, session?: ClientSession): Promis
     final_prompt: n.final_prompt,
     ...nodeInsertOptionalFields(n),
     ...(n.lesson ? { lesson: n.lesson } : {}),
+    ...(n.film ? { film: true } : {}),
     created_at: new Date(),
   };
   if (session) await collection.insertOne(doc, { session });
