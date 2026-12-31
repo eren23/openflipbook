@@ -33,8 +33,6 @@ import {
   spendOverCap,
 } from "./spend-ledger";
 
-const ENV = { ...process.env };
-
 function body(over: Partial<GenerateRequestBody>): GenerateRequestBody {
   return {
     query: "q",
@@ -48,11 +46,11 @@ function body(over: Partial<GenerateRequestBody>): GenerateRequestBody {
 
 beforeEach(() => {
   docs.clear();
-  process.env.MONGODB_URI = "mongodb://x";
-  process.env.MONGODB_DB = "y";
+  vi.stubEnv("MONGODB_URI", "mongodb://x");
+  vi.stubEnv("MONGODB_DB", "y");
 });
 afterEach(() => {
-  process.env = { ...ENV };
+  vi.unstubAllEnvs();
 });
 
 describe("spend-ledger (durable cross-container cap)", () => {
@@ -62,13 +60,13 @@ describe("spend-ledger (durable cross-container cap)", () => {
   });
 
   it("daily cap is global — blocks even a session that never spent", async () => {
-    process.env.MAX_DAILY_SPEND = "1";
+    vi.stubEnv("MAX_DAILY_SPEND", "1");
     await recordSpend("s1", 1.5);
     expect(await spendOverCap("s2")).toMatch(/daily/);
   });
 
   it("session cap blocks only the spendy session", async () => {
-    process.env.MAX_SESSION_SPEND = "0.5";
+    vi.stubEnv("MAX_SESSION_SPEND", "0.5");
     await recordSpend("hot", 0.6);
     expect(await spendOverCap("hot")).toMatch(/session/);
     expect(await spendOverCap("cold")).toBeNull();

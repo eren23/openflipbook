@@ -45,15 +45,13 @@ import {
   saveIdempotentResult,
 } from "./idempotency";
 
-const ENV = { ...process.env };
-
 beforeEach(() => {
   store.clear();
-  process.env.MONGODB_URI = "mongodb://x";
-  process.env.MONGODB_DB = "y";
+  vi.stubEnv("MONGODB_URI", "mongodb://x");
+  vi.stubEnv("MONGODB_DB", "y");
 });
 afterEach(() => {
-  process.env = { ...ENV };
+  vi.unstubAllEnvs();
 });
 
 describe("idempotency", () => {
@@ -79,7 +77,7 @@ describe("idempotency", () => {
   });
 
   it("fails open (fresh) when Mongo is unconfigured", async () => {
-    delete process.env.MONGODB_URI;
+    vi.stubEnv("MONGODB_URI", undefined);
     expect(await claimIdempotencyKey("gen:x")).toBe("fresh");
     expect(await getIdempotentResult("node:x")).toBeNull();
   });

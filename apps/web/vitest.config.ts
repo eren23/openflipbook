@@ -37,15 +37,18 @@ export default defineConfig({
       include: ["lib/**/*.{ts,tsx}", "hooks/**/*.{ts,tsx}", "components/**/*.{ts,tsx}"],
       exclude: ["**/*.test.{ts,tsx}"],
       // The RATCHET: floors pinned just under the measured baseline
-      // (2026-12-24: lines/stmts 89.46, functions 88.43, branches 88.93). CI
+      // (2026-12-31, vitest 4: lines 87.53, statements 83.83, functions 84.72,
+      // branches 80.47). Vitest 4 counts the statements of the syntax tree,
+      // version 3 counted lines. The same tests on the same code gave 90.56,
+      // 90.56, 89.86 and 89.41 there. CI
       // runs vitest with --coverage so a PR that drops below any floor
       // FAILS; a PR that raises coverage bumps the floor to the new number.
       // Never lower these to make a PR pass — that defeats the ratchet.
       thresholds: {
-        lines: 89,
-        statements: 89,
-        functions: 88,
-        branches: 88,
+        lines: 87,
+        statements: 83,
+        functions: 84,
+        branches: 80,
       },
     },
   },
