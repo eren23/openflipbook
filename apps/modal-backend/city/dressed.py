@@ -16,7 +16,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from city import bows, crafts, panes, pictures, slim, small, wild
-from city.drawn import SUN, draw, normals
+from city.drawn import SUN, View, draw, normals
 from city.forms import Body
 from city.masks import K
 from city.materials import linear
@@ -155,6 +155,7 @@ class Paint:
         self.to = to  # horizontal way from the body to the painter
         self.tex = np.zeros((sheet.wide, sheet.wide, 3), np.float32)
         self.known = np.zeros((sheet.wide, sheet.wide), bool)
+        self.shade = np.zeros((sheet.wide, sheet.wide), np.float32)  # from `shaded`
 
     def even(self, which: np.ndarray, narrow: np.ndarray) -> None:
         """All narrow faces of one part that have one color in the plan get one color of the painting, or count as hidden if it shows only a seam of them. which: the face of each point."""
@@ -167,6 +168,20 @@ class Paint:
             if self.known[on].any():
                 self.tex[on] = nearest(self.tex[known], np.array(color))
 
+    def lit(self) -> np.ndarray:
+        """The paint that another face can borrow. A shadow that a tower throws is light and no paint: its points get the light of the others on their face, and none gets brighter than these: a painter can leave a shadow out."""
+        tex = self.tex.copy()
+        for i in np.unique(self.sheet.places()[1][self.shade > 0]):
+            here = self.sheet.cut(i)
+            shade, known = self.shade[here], self.known[here]
+            dark, sun = known & (shade > 0.9), known & (shade == 0)
+            if min(dark.sum(), sun.sum()) > 50:
+                gain = np.median(tex[here][sun], 0) / np.median(tex[here][dark], 0).clip(1)
+                new = tex[here] * gain.clip(1, 2) ** shade[..., None]
+                most = tex[here].sum(2, keepdims=True).clip(np.median(tex[here][sun].sum(1)))
+                tex[here] = new * (most / new.sum(2, keepdims=True).clip(1)).clip(None, 1)
+        return tex
+
     def fill(self) -> None:
         """What the painter did not see: from the face that looks to them in its place, then from another one with its color in the plan, then from beside it."""
         s, self.on = self.sheet, self.sheet.covered()
@@ -175,10 +190,10 @@ class Paint:
         )
         self.share = full / np.maximum(on, 0.01)
         self.triangle = on * s.box.prod(1) < 0.75 * (s.box - 2 * GAP).prod(1)
-        first, usual = self.known.copy(), self.usual()
+        first, paint, usual = self.known.copy(), self.lit(), self.usual()
         for i in np.flatnonzero(full < 0.999):
             for j in self.like(i):
-                self.borrow(i, j, first)
+                self.borrow(i, j, paint, first)
             here, tex = self.known[s.cut(i)], self.tex[s.cut(i)]
             if here.any():
                 near = nd.distance_transform_edt(~here, return_distances=False, return_indices=True)
@@ -202,7 +217,7 @@ class Paint:
                 out.append(int(np.where(m, score, -np.inf).argmax()))
         return out
 
-    def borrow(self, i: int, j: int, first: np.ndarray) -> None:
+    def borrow(self, i: int, j: int, paint: np.ndarray, first: np.ndarray) -> None:
         """Copies points of face j to the unknown ones of face i: from the widest stretch that the painter showed and its lower edge, to and fro, and mirrored. A tower can hide the middle of a wall."""
         s = self.sheet
         (w, h), b = s.box[i] - 2 * GAP, s.box[j][1] - 2 * GAP
@@ -212,7 +227,7 @@ class Paint:
         rows = GAP + b - 1 - _back(h - 1 - np.arange(-GAP, h + GAP), b)
         from_ = np.ix_(rows, cols)
         new = ~self.known[s.cut(i)] & first[s.cut(j)][from_]
-        self.tex[s.cut(i)][new] = self.tex[s.cut(j)][from_][new]
+        self.tex[s.cut(i)][new] = paint[s.cut(j)][from_][new]
         self.known[s.cut(i)] |= new
 
     def usual(self) -> dict:
@@ -311,8 +326,9 @@ def dress(
     art: np.ndarray,
     was: Before | None = None,
     doors: Sequence[tuple[int, float]] = (),
+    shade: np.ndarray | None = None,
 ) -> Model:
-    """One body at its place. face: which of its faces each pixel of the drawing shows, else -1. doors: from bows.py. What is finer than the plan lies before something else in the painting."""
+    """One body at its place. face: which of its faces each pixel of the drawing shows, else -1. doors: from bows.py. shade: from `shaded`. What is finer than the plan lies before something else in the painting."""
     sheet, of = Sheet(q), surfaces(q, body.part)
     shown, narrow = np.where(face >= 0, of[face], -1), of[:0]
     y, x = (np.flatnonzero((shown >= 0).any(k)) for k in (1, 0))
@@ -336,6 +352,9 @@ def dress(
     light = (0.6 + 0.5 * np.maximum(0, sheet.out @ SUN)) ** 0.6  # the page has its own sun
     paint.tex /= light[which][..., None]
     paint.known[:] = ok
+    if shade is not None:
+        i, j = ((s[ok][:, k] * K).astype(int) for k in (1, 0))
+        paint.shade[ok] = shade[i, j] * (sheet.out @ SUN > 0)[which[ok]]
     seen_ = ok.astype(np.float32)
     if (body.on == wild.LEAVES).any():
         tree = np.unique(body.part[np.isin(body.on, (wild.LEAVES, wild.WOOD))]).tolist()
@@ -413,10 +432,16 @@ def _before(a: Body, b: Body, fine: np.ndarray, shown: np.ndarray) -> Before:
     return Before(np.where(np.isin(shown, fine), shown, -1), mine, mine & ~color, even)
 
 
-def shows(cam: Any, ground: Any, q: np.ndarray, colors: np.ndarray) -> np.ndarray:
-    """The face that each pixel of the drawing shows. Iron is thinner than the pen of a painter, so it hides nothing."""
+def shows(cam: Any, ground: Any, q: np.ndarray, colors: np.ndarray) -> View:
+    """What each pixel of the drawing shows. Iron is thinner than the pen of a painter, so it hides nothing."""
     iron = (colors == crafts.IRON).all(1)
-    return draw(cam, ground, np.where(iron[:, None, None], q[:, :1], q), colors).face
+    return draw(cam, ground, np.where(iron[:, None, None], q[:, :1], q), colors)
+
+
+def shaded(view: View, q: np.ndarray) -> np.ndarray:
+    """How much something else stands before the sun, from 0 to 1. The edge is soft: a painter does not stop at the very pixel."""
+    sunny = (view.face >= 0) & (normals(q) @ SUN > 0)[view.face]
+    return cv2.blur((sunny & (view.light <= 0)).astype(np.float32), (LINE * K + 1,) * 2)
 
 
 def before(place: Any, cam: Any) -> list[Before | None]:
@@ -429,7 +454,7 @@ def before(place: Any, cam: Any) -> list[Before | None]:
         at = m["at"][0], m["up"], m["at"][1]
         things[i] = things[i]._replace(q=np.add(m["plain"].q, at), colors=m["plain"].colors)
     q, colors, n = pictures.faces(things)
-    face = shows(cam, place.ground, q, colors)
+    face = shows(cam, place.ground, q, colors).face
     for i, m in enumerate(place.marks):
         mine = (face >= 0) & (n[face] == i)
         shown = np.where(mine, m["plain"].part[(face - first) * mine], -1)
@@ -442,12 +467,15 @@ def models(place: Any, painting: Image.Image) -> list[Model]:
     """One model for each landmark of the place. They are the first of its things."""
     q, colors, n = pictures.faces(place.things)
     big = pictures.larger(place.cam, K)
-    face, plan = shows(big, place.ground, q, colors), before(place, big)
+    view, plan = shows(big, place.ground, q, colors), before(place, big)
+    face, shade = view.face, shaded(view, q)
     art = np.asarray(painting.convert("RGB")).astype(np.float32)
     out = []
     for i, mark in enumerate(place.marks):
         mine = np.flatnonzero(n == i)
         own = np.where((face >= mine[0]) & (face <= mine[-1]), face - mine[0], -1)
         doors = bows.doors(mark["parts"], mark["turn"])
-        out.append(dress(place.cam, q[mine], colors[mine], mark["body"], own, art, plan[i], doors))
+        out.append(
+            dress(place.cam, q[mine], colors[mine], mark["body"], own, art, plan[i], doors, shade)
+        )
     return out
