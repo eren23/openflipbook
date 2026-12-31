@@ -152,7 +152,7 @@ docs/
 ## Further reading
 
 - **[Creator workspace](docs/CREATOR_WORKSPACE.md)**: saved-world library, reliable resume, private world/place notes, and browser-cookie access limits.
-- **[Walk in a place](docs/WALKABLE_PLACES.md)**: type a place. The app plans it from above in meters, paints this plan and builds it in 3D. Walk in its streets, go into houses, fly back up to the picture. This also works with a picture of your own. While you walk, **Paint this view** paints the walls that you see, for about $0.08. The paint stays on the walls, and the painting becomes a new page in Play. The app refuses a painting that moved a wall.
+- **[Walk in a place](docs/WALKABLE_PLACES.md)**: type a place. The app plans it from above in meters, paints this plan and builds it in 3D. Walk in its streets, go into houses, fly back up to the picture. This also works with a picture of your own. While you walk, **Paint this view** paints the walls that you see, for about $0.08. The paint stays on the walls, and the painting becomes a new page in Play. The app refuses a painting that moved a wall. Or draw a line between two places and press **Make it a film**: a few minutes and about $1.40 later you have a real-looking film of that walk.
 - **[City explorer](docs/CITY_EXPLORER.md)**: a map with landmarks to pan, zoom and search, and a starter city. Off by default.
 - **[Create studio](docs/CREATE_STUDIO.md)**: start from an idea, a picture or a drawing. Add pages, camera moves and simple 3D. Off by default.
 - **[Current roadmap](docs/ROADMAP.md)** and **[controllable-model report](docs/research/15-controllable-model-landscape.md)** — priorities, tested evidence, model options, and decision gates for arrivals and spatial movement.
