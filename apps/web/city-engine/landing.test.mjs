@@ -210,3 +210,18 @@ test("on the way down the picture only grows, also when the painter stood far aw
     for (let k = 0.01; k <= 1; k += 0.01) assert.ok(wide(k) <= wide(k - 0.01) * 1.01, `lens ${fov}: at ${k.toFixed(2)} you see ${wide(k).toFixed(0)} m, before it ${wide(k - 0.01).toFixed(0)} m`);
   }
 });
+test("on the way down the lens has no sudden change", () => {
+  const to = { x: 30, y: 1.7, z: 40, yaw: 0.6, pitch: 0.1, fov: 62 },
+    step = 0.001;
+  for (const [far, fov] of [
+    [690, 24],
+    [3234, 6],
+  ]) {
+    const from = { x: 0, y: far * 0.6, z: 40 + far * 0.8, yaw: 0, pitch: -0.64, fov },
+      zoom = (k) => Math.log(Math.tan((flight(k, from, to).fov * Math.PI) / 360));
+    for (let k = 0.01; k < 0.99; k += step) {
+      const jump = Math.abs(zoom(k + step) - 2 * zoom(k) + zoom(k - step)) / step;
+      assert.ok(jump < 1, `lens ${fov}: at ${k.toFixed(3)} the zoom changes its speed by ${jump.toFixed(2)}`);
+    }
+  }
+});
