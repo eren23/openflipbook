@@ -2,8 +2,8 @@
 import { clamp, mix } from "./rules.mjs";
 import { straight } from "./way.mjs";
 
-export const PER = 24, // pictures in a second
-  PICTURES = 154; // the film has 6.4 seconds
+export const PER = 60, // pictures in a second
+  PICTURES = 385; // the film has 6.4 seconds. The builder takes no more pictures than this
 const LAST = (PICTURES - 1) / PER,
   LONG = 45, // metres. Of a longer way you see only the end, so that the goal grows in the picture
   PACE = 2.9, // metres in a second at least, as fast as the walk
@@ -11,7 +11,7 @@ const LAST = (PICTURES - 1) / PER,
   TURN = Math.PI / 6 / PER, // you turn 30 degrees in a second at most,
   UP = Math.PI / 15, // and look 12 degrees up or down at most
   SIDES = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)]),
-  CALM = 6; // pictures before and after each one that make its change soft
+  CALM = PER / 4; // pictures before and after each one that make its change soft
 
 const flat = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]),
   between = (a, b, t) => a.map((v, i) => mix(v, b[i], t)),
@@ -68,11 +68,11 @@ function road(line, can) {
 /** Seconds of full pace that you have walked after t seconds, when you need d seconds to get up to it. */
 const run = (t, d) => (t >= d ? t - d / 2 : t > 0 ? d * ((t / d) ** 3 - (t / d) ** 4 / 2) : 0);
 
-const soft = (list) =>
+const soft = (list, calm = CALM) =>
     list.map((_, n) => {
       let sum = 0;
-      for (let k = -CALM; k <= CALM; k++) sum += list[clamp(n + k, 0, list.length - 1)];
-      return sum / (2 * CALM + 1);
+      for (let k = -calm; k <= calm; k++) sum += list[clamp(n + k, 0, list.length - 1)];
+      return sum / (2 * calm + 1);
     }),
   slow = (list) => {
     const out = [list[0]];
@@ -93,7 +93,7 @@ function head(want) {
  * can(x0, z0, x1, z1): is this short step possible? eye(x, z): how high your eyes are at this place. */
 export function film(line, [x, z, yaw, pitch], { can, eye }) {
   const flatWay = road(line, can),
-    heights = soft(soft(flatWay.map((p) => eye(...p)))), // your eyes do not follow each stair
+    heights = soft(soft(flatWay.map((p) => eye(...p)), 6), 6), // your eyes do not follow each stair, but the 3 metres before and after
     way = flatWay.map((p, i) => [...p, heights[i]]),
     { long, at } = ruler(way),
     // you look along the way, and at its end along the line to the goal

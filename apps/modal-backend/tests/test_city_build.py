@@ -48,7 +48,7 @@ folder = pathlib.Path(sys.argv[-1]); runs = folder / "runs"; runs.open("a").writ
 if folder.name == "film-slow": time.sleep(60)
 if folder.name == "film-dead" and runs.read_text() == "x": sys.exit(1)
 for kind in ("jpg", "mp4"): (folder / f"film.{kind}").write_bytes(kind.encode())
-(folder / "answer.json").write_text(json.dumps({"state": "filmed", "again": False, "message": "", "spent_usd": "1.38"}))
+(folder / "answer.json").write_text(json.dumps({"state": "filmed", "again": False, "message": "", "spent_usd": "1.58"}))
 """
 
 
@@ -378,7 +378,7 @@ WALK = {
     "about": ABOUT,
     "guide": "data:video/mp4;base64," + base64.b64encode(GUIDE).decode(),
     **{n: STILL for n in ("first", "middle", "last")},
-    "max_usd": "1.70",
+    "max_usd": "2.00",
 }
 REAL_FILMER = city_build.FILM_COMMAND
 
@@ -401,7 +401,7 @@ def test_a_film_answers_at_once_and_tells_its_end_later(ready, tmp_path):
     first = order_film(ready)
     assert first.status_code == 202 and first.json()["state"] in ("working", "filmed")
     got = filmed(ready)
-    assert (got["id"], got["spent_usd"], got["again"]) == ("film-a", "1.38", False)
+    assert (got["id"], got["spent_usd"], got["again"]) == ("film-a", "1.58", False)
     assert {f["name"]: f["type"] for f in got["files"]} == {"film-a.jpg": "image/jpeg", "film-a.mp4": "video/mp4"}
     assert got["files"][1]["sha256"] == hashlib.sha256(b"mp4").hexdigest()
     clip = ready.get("/city/builds/one/files/film-a.mp4")
@@ -410,7 +410,7 @@ def test_a_film_answers_at_once_and_tells_its_end_later(ready, tmp_path):
     names = {f["name"] for f in ready.get("/city/builds/one").json()["files"]}
     assert names == {"city.json", "m0.glb"}, "the files of the build stay the files of the build"
     folder = tmp_path / "builds/one/films/film-a"
-    assert json.loads((folder / "take.json").read_text()) == {"about": ABOUT, "max_usd": "1.70"}
+    assert json.loads((folder / "take.json").read_text()) == {"about": ABOUT, "max_usd": "2.00"}
     assert (folder / "guide.mp4").read_bytes() == GUIDE
     with Image.open(folder / "first.jpg") as image:
         assert image.size == (1920, 1080) and image.format == "JPEG"
@@ -430,12 +430,12 @@ def test_a_film_that_stopped_goes_on_without_its_pictures(ready):
     order_film(ready, "film-dead")
     got = filmed(ready, "film-dead", "failed")
     assert got["again"] and "Go on" in got["message"]
-    assert ready.put("/city/builds/one/films/film-dead", json={"max_usd": "1.70"}).status_code == 202
+    assert ready.put("/city/builds/one/films/film-dead", json={"max_usd": "2.00"}).status_code == 202
     assert filmed(ready, "film-dead")["files"]
 
 
 def test_a_film_that_nobody_knows_needs_its_pictures(ready, tmp_path):
-    got = ready.put("/city/builds/one/films/film-a", json={"max_usd": "1.70"})
+    got = ready.put("/city/builds/one/films/film-a", json={"max_usd": "2.00"})
     assert got.status_code == 409 and "pictures" in got.json()["detail"]
     assert ready.get("/city/builds/one/films/film-a").status_code == 404
     assert not (tmp_path / "builds/one/films").exists()
@@ -459,7 +459,7 @@ def test_only_a_ready_place_can_be_filmed(client):
         {"first": "data:image/jpeg;base64,AAAA"},
         {"about": {**ABOUT, "seen": [["Tower"]]}},
         {"about": {**ABOUT, "goal": "x" * 200}},
-        {"max_usd": "1.71"},
+        {"max_usd": "2.01"},
     ],
 )
 def test_a_wrong_film_is_refused_before_it_costs(ready, tmp_path, more):
@@ -469,7 +469,7 @@ def test_a_wrong_film_is_refused_before_it_costs(ready, tmp_path, more):
 
 def test_a_film_has_a_price_too(client):
     got = client.get("/city/capabilities").json()["film"]
-    assert got == {"expected_usd": "1.40", "max_usd": "1.70"}
+    assert got == {"expected_usd": "1.60", "max_usd": "2.00"}
 
 
 def test_in_the_free_test_stack_the_walk_itself_is_the_film(ready, tmp_path, monkeypatch):

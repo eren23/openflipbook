@@ -62,9 +62,9 @@ Only the browser that owns the world shows these buttons. The app paints one vie
 ## Make a film of a walk
 
 1. Select **Draw a line to make a film**. It takes you back to the picture, like **P**. Draw a line between two places.
-2. Select **Make it a film**. The button shows the usual price, about $1.40. The maximum is $1.70, if the first picture of
-   the film needs a second try.
-3. Stay in this tab for about 5 seconds. The app goes the way again and takes 154 pictures. You cannot walk during this
+2. Select **Make it a film**. The button shows the usual price, about $1.60. The maximum is $2.00, if the pictures of the
+   film need a second try.
+3. Stay in this tab for about 10 seconds. The app goes the way again and takes 385 pictures. You cannot walk during this
    time.
 4. Walk on while the app makes the film. This takes a few minutes. You can also close the tab and open the place again
    later. The app does not order the film twice.
@@ -72,16 +72,19 @@ Only the browser that owns the world shows these buttons. The app paints one vie
 The film opens over the walk when it is ready. You can save the file or open its page in Play, one step below the
 picture. **Show the film** opens the last film again.
 
-The film has 6.4 seconds. It shows the whole way, or the last 45 meters of a longer way. It goes at an even speed and ends
+The film has 6.4 seconds with 60 pictures per second. It shows the whole way, or the last 45 meters of a longer way. It goes at an even speed and ends
 with a look at the goal. A way of less than 8 meters gets no film.
 
 The app makes the film in four steps:
 
-1. It joins the pictures of the walk to a silent guide film.
+1. It joins the pictures of the walk to a silent guide film. The guide is gray and shows only shapes and movement, because
+   the video model copies each color and surface that it sees there.
 2. A language model looks at the first, the middle and the last picture. It writes what is there.
-3. An image model paints the first picture like a photo. The language model compares this photo with the 3D place. If
-   something is gone, new or moved, the app orders one more photo and takes the better one.
-4. A video model makes the film. It takes the look from the photo, and the camera and the buildings from the guide.
+3. An image model paints these three pictures like photos. Each later photo gets the look of the earlier ones. The
+   language model compares each photo with the 3D place. If something is gone, new or moved, the app orders one more photo
+   and takes the better one.
+4. A video model makes the film. It takes the look from the three photos, and the camera and the buildings from the guide.
+   The model chooses the colors of a thing that no photo shows.
 
 If a step needs too much time, the page shows **Go on with the film**. The app then fetches what is ready and does not pay
 for it again. Only the browser that owns the world can make a film, one at a time for each place.

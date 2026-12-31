@@ -114,9 +114,16 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   await inPage("window.city.travel(9), window.city.ascend(), (window.city.trip.k = 0.1)");
   await engine.click({ position: { x: 320, y: 200 } });
   await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(1);
-  // A film needs a line first. The button leads up to the picture, where you draw it.
-  await page.getByRole("button", { name: "Draw a line to make a film" }).click();
-  await expect.poll(() => inPage("window.city.travel(9), window.city.trip.k")).toBe(0);
+  // A film needs a line first. The button leads up to the picture, where you draw it, also in the middle of a flight down.
+  const draw = page.getByRole("button", { name: "Draw a line to make a film" });
+  await inPage("([window.city.trip.k, window.city.trip.go] = [0.5, 1])");
+  await draw.click();
+  await expect.poll(() => inPage("window.city.trip.go || window.city.trip.k")).toBeLessThanOrEqual(0);
+  await inPage("window.city.travel(9)");
+  expect(await inPage("window.city.trip.k")).toBe(0);
+  // In the picture it shows where the page tells you how.
+  await draw.click();
+  await expect.poll(() => inPage(`document.getElementById("hint").getAnimations().some((a) => a.effect.getKeyframes().some((k) => k.scale))`)).toBe(true);
   // A line between two places in the picture is a walk along the streets, from the first place to the second.
   const walked = (await inPage(`(() => {
     const { ascend, travel, spots, step, me } = window.city, view = document.getElementById("view");
@@ -171,8 +178,8 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
   expect(await walls()).toBe(1);
 
   // The line from before becomes a film. The free film is the walk itself. The pictures, the order, the join and the save are the real ones.
-  await inPage("(window.city.renderer.render = () => {})"); // 154 large pictures need too long without a graphics card. These are black.
-  await page.getByRole("button", { name: "Make it a film · about $1.40" }).click();
+  await inPage("(window.city.renderer.render = () => {})"); // 385 large pictures need too long without a graphics card. These are black.
+  await page.getByRole("button", { name: "Make it a film · about $1.60" }).click();
   const film = page.getByRole("dialog", { name: "The film of the walk" });
   await expect(film).toBeVisible({ timeout: 180_000 });
   const clip = await page.request.get((await film.locator("video").getAttribute("src"))!, { headers: { Range: "bytes=0-7" } });

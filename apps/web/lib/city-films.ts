@@ -1,5 +1,5 @@
 // Films of a walk. The 3D page takes the pictures of the way that the owner drew, this server joins them, and the builder makes a film from them.
-import { PICTURES } from "../city-engine/film.mjs";
+import { PER, PICTURES } from "../city-engine/film.mjs";
 import { findBuild, type CityDoc } from "./city-build";
 import { record, text, type CityFilm } from "./city-build-types";
 import { agreed, order, placeOf, priceOf, reconcile, type Kind } from "./city-views";
@@ -14,7 +14,7 @@ const FILMS: Kind = {
   damaged: "The film did not arrive whole. Press Go on to fetch it again.",
 };
 const ID = /^film-[a-z0-9-]{1,35}$/;
-const WALK = { pictures: PICTURES, width: 1920, height: 1080, stills: [0, PICTURES >> 1, PICTURES - 1] };
+const WALK = { pictures: PICTURES, rate: PER, width: 1920, height: 1080, stills: [0, PICTURES >> 1, PICTURES - 1] };
 const NAME = 160; // letters
 
 export const filmPrice = () => priceOf(FILMS);

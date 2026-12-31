@@ -189,7 +189,7 @@ function Film({ frame, ready, offer, place }: { frame: Frame; ready: boolean; of
   return (
     <>
       {price && way && (
-        <button type="button" className={MAIN} title={`At most $${price.max_usd}, if its first picture needs a second try.`} onClick={press}>
+        <button type="button" className={MAIN} title={`At most $${price.max_usd}, if its pictures need a second try.`} onClick={press}>
           Make it a film · about ${price.expected_usd}
         </button>
       )}

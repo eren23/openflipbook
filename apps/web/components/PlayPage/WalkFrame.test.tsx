@@ -284,7 +284,7 @@ it("says when the paint could not be taken off", async () => {
 // --- Make it a film ---
 
 const film = (extra: Partial<CityFilm> = {}): CityFilm => ({ id: "film-1", state: "painted", message: "", again: false, node_id: "page-1", ...extra });
-const FILM = "Make it a film · about $1.40", SHOW = "Show the film", DRAW = "Draw a line to make a film", MAKING = "Making the film. This takes a few minutes. You can go on walking.";
+const FILM = "Make it a film · about $1.60", SHOW = "Show the film", DRAW = "Draw a line to make a film", MAKING = "Making the film. This takes a few minutes. You can go on walking.";
 const way = { type: "city", what: "way", from: "Old Gate", to: "Mill", metres: 62 };
 const about = { from: "Old Gate", to: "Mill", hour: "evening", seen: [["Old Gate"], [], ["Mill"]] };
 const shots = { about, film: new Blob(["all pictures"]) };
@@ -292,7 +292,7 @@ const filmLine = () => [...document.querySelectorAll("[aria-live=polite]")].at(-
 const player = () => screen.queryByRole("dialog", { name: "The film of the walk" });
 const video = () => player()?.querySelector("video")?.getAttribute("src");
 async function stroll(films?: CityFilm[]) {
-  filmPrice.mockResolvedValue({ expected_usd: "1.40", max_usd: "1.70", planned: false });
+  filmPrice.mockResolvedValue({ expected_usd: "1.60", max_usd: "2.00", planned: false });
   await walk([], films);
 }
 /** Draw a line, press the button, and the 3D page takes the pictures. The result is the id of the film. */
@@ -318,7 +318,7 @@ it("offers a film only after a line with some way to go", async () => {
   await say({ ...way, metres: 5 });
   expect(screen.queryByRole("button", { name: FILM })).toBeNull();
   await say(way);
-  expect(screen.getByRole("button", { name: FILM }).title).toBe("At most $1.70, if its first picture needs a second try.");
+  expect(screen.getByRole("button", { name: FILM }).title).toBe("At most $2.00, if its pictures need a second try.");
 });
 
 it("films the way, sends the pictures with the shown price, and shows the film over the walk", async () => {
@@ -335,7 +335,7 @@ it("films the way, sends the pictures with the shown price, and shows the film o
   answer = [film({ id: id!, state: "painting", node_id: null })];
   await say({ type: "city", what: "filmed", id, ...shots });
   const { about: words, ...rest } = wordsIn(asked[0]!.url);
-  expect([asked[0]!.method, rest, JSON.parse(words!)]).toEqual(["POST", { id, max_usd: "1.70" }, about]);
+  expect([asked[0]!.method, rest, JSON.parse(words!)]).toEqual(["POST", { id, max_usd: "2.00" }, about]);
   expect(await (asked[0]!.body!.film as Blob).text()).toBe("all pictures");
   expect(filmLine()).toBe(MAKING);
   expect(screen.queryByRole("button", { name: FILM })).toBeNull();
@@ -378,7 +378,7 @@ it("goes on with a film that needs more time, without new pictures", async () =>
   expect(filmLine()).toBe("The film needs more time.");
   answer = [film()];
   await press("Go on with the film");
-  expect([told, asked]).toEqual([[], [{ method: "POST", url: `${FILMS}&id=film-1&max_usd=1.70` }]]);
+  expect([told, asked]).toEqual([[], [{ method: "POST", url: `${FILMS}&id=film-1&max_usd=2.00` }]]);
   expect(video()).toBe("/api/nodes/page-1/loop");
 });
 

@@ -1304,13 +1304,19 @@ function wander(way) {
   tell("way", { ...way.ends, metres: Math.round(FILM.metres(way.line)) });
 }
 function ascend() {
-  if (!art || trip.k < 1) return;
+  if (!art || !trip.k) return;
   const h = home?.h,
     door = h && global(h, home.q.door.m, h.d / 2 + 1.6);
   leave();
   if (h) go(...visit([door[0], h.ground, door[1]])); // from where a tap on this place takes you, not along the wall
   me.auto = false;
   trip.go = -1;
+}
+/** To the painting, where you draw a line. If you are there already, the words that tell you how show themselves. */
+function toDraw() {
+  openChart(false);
+  if (trip.k) ascend();
+  else $("hint").animate({ scale: ["1.15", "1.15", "1"], color: ["#fcd34d", "#fcd34d", "#f7ecd2"] }, 2500);
 }
 function travel(dt) {
   if (!trip.go) return;
@@ -2293,7 +2299,7 @@ function inTheWay(list) {
       d = Math.hypot(a, b);
     return !s.inside && (d < 4 || (d < (n ? 9 : 24) && a * Math.sin(yaw) - b * Math.cos(yaw) > 0.6 * d));
   };
-  return new Set(folk.life.people.filter((p) => list.some((q, n) => n % 4 === 0 && close(p, q, n))));
+  return new Set(folk.life.people.filter((p) => list.some((q, n) => n % 10 === 0 && close(p, q, n))));
 }
 const KEY = [0, FILM.PICTURES >> 1, FILM.PICTURES - 1]; // the first picture, the middle one and the last one
 async function roll(id, list) {
@@ -2314,8 +2320,7 @@ async function roll(id, list) {
     look();
     aim(true);
     draw();
-    // at once: the browser empties the canvas after it showed it. A place full of small stones must not make the film too large to send
-    pictures.push(FILM.develop(renderer.domElement, pictures.at(-1)?.size > 7e5 ? 0.8 : 0.9));
+    pictures.push(FILM.develop(renderer.domElement, 0.75)); // at once: the browser empties the canvas after it showed it
     if (renderer.getContext().isContextLost()) throw Error("The graphics card stopped. Please load the page again."); // nobody pays for black pictures
     if (KEY.includes(n)) seen.push(shows(paint.see({ at: camera.position.toArray(), ...q, fov: camera.fov, ...V.SIZE, picture: false })));
     if (n % 8 === 0) tell("filming", { id, done: n / list.length });
@@ -2367,7 +2372,7 @@ async function answer(work, q) {
 }
 addEventListener("message", (e) => {
   const q = V.asked(e),
-    work = { take, hang, film: shoot, painting: () => (openChart(false), ascend()) }[q?.what];
+    work = { take, hang, film: shoot, painting: toDraw }[q?.what];
   if (work) busy = busy.then(() => answer(work, q));
 });
 async function still() {

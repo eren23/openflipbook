@@ -51,12 +51,20 @@ describe("motion video", { timeout: 20_000 }, () => {
   it.skipIf(!available)("joins the pictures of a walk, and only when each one is there in the right size", async () => {
     const path = join(directory, "walk.mjpeg");
     await run("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24", "-frames:v", "7", "-c:v", "mjpeg", "-f", "mjpeg", path]);
-    const bytes = await readFile(path), film = join(directory, "walk.mp4"), size = { width: 128, height: 96, stills: [0, 3, 6] };
+    const bytes = await readFile(path), film = join(directory, "walk.mp4"), size = { rate: 60, width: 128, height: 96, stills: [0, 3, 6] };
     const pictures = (of = bytes) => new Blob([new Uint8Array(of)]).stream();
     const { guide, stills } = await joinPictures(pictures(), { ...size, pictures: 7 });
     await writeFile(film, guide);
     const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,pix_fmt,r_frame_rate,nb_frames", "-of", "csv=p=0", film]);
-    expect(stdout.trim()).toBe("h264,yuv420p,24/1,7");
+    expect(stdout.trim()).toBe("h264,yuv420p,60/1,7");
+    // The guide shows only shapes and movement. The video model would copy its colors. The look is in the stills.
+    const color = async (file: string) => {
+      const { stdout: rgb } = await run("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" });
+      return Math.max(...Array.from({ length: rgb.length / 3 }, (_, i) => Math.abs(rgb[3 * i]! - rgb[3 * i + 2]!)));
+    };
+    await writeFile(join(directory, "still.jpg"), stills[1]!);
+    expect(await color(film)).toBeLessThan(4);
+    expect(await color(join(directory, "still.jpg"))).toBeGreaterThan(150);
     // The first, the middle and the last picture also come back as pictures.
     const one = async (n: number) => (await run("ffmpeg", ["-nostdin", "-v", "error", "-i", path, "-vf", `select='eq(n,${n})',scale=64:36,format=gray`, "-frames:v", "1", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
     for (const [i, n] of size.stills.entries()) {

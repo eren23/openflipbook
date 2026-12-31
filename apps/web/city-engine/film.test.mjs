@@ -5,8 +5,8 @@ import { straight } from "./way.mjs";
 // one letter is one square of four metres. #: a house. The eyes are 1.66 m above the ground
 const ground = (text, height = () => 0, body = 0.34) => {
     const rows = text.trim().split("\n"),
-      at = (v) => Math.floor(v / 4),
-      open = (x, z) => (rows[at(z)]?.[at(x)] ?? "#") !== "#";
+      cell = (v) => Math.floor(v / 4),
+      open = (x, z) => (rows[cell(z)]?.[cell(x)] ?? "#") !== "#";
     return {
       can: (x0, z0, x, z) => [-body, body].every((a) => [-body, body].every((b) => open(x + a, z + b))),
       eye: (x, z) => height(x, z) + 1.66,
@@ -18,6 +18,7 @@ const ground = (text, height = () => 0, body = 0.34) => {
   metres = (list) => steps(list, (a, b) => Math.hypot(b.x - a.x, b.z - a.z)),
   turns = (list) => steps(list, (a, b) => (b.yaw - a.yaw) / deg),
   most = (list) => Math.max(...list.map(Math.abs)),
+  at = (seconds) => Math.round(seconds * PER), // the number of the picture at this time
   north = (from, to) => [
     [80, from],
     [80, to],
@@ -26,29 +27,33 @@ const ground = (text, height = () => 0, body = 0.34) => {
 function calm(list) {
   assert.equal(list.length, PICTURES);
   assert.ok(most(turns(list)) * PER < 30.1, `turns ${most(turns(list)) * PER} degrees in a second`);
-  assert.ok(most(steps(turns(list), (a, b) => b - a)) * PER < 5, "the head turns with a jerk");
+  assert.ok(most(steps(turns(list), (a, b) => b - a)) * PER ** 2 < 120, "the head turns with a jerk");
   assert.ok(most([turns(list)[0], turns(list).at(-1)]) * PER < 2, "the head does not begin and end at rest");
-  assert.ok(most(steps(metres(list), (a, b) => b - a)) * PER < 1.5, "the feet jerk");
+  assert.ok(most(steps(metres(list), (a, b) => b - a)) * PER ** 2 < 36, "the feet jerk");
   assert.ok(most(list.map((p) => p.pitch)) < 12.01 * deg);
 }
 
-test("the film has 6.4 seconds, an even pace, a soft start and a soft stop", () => {
+test("the film has 60 pictures in a second, for 6.4 seconds, and the builder knows the time of the middle one and the last one", () => {
+  assert.equal(PER, 60);
+  assert.deepEqual([(PICTURES >> 1) / PER, (PICTURES - 1) / PER], [3.2, 6.4]); // PICTURES in walk_film.py
+});
+
+test("the film has an even pace, a soft start and a soft stop", () => {
   const list = film(north(120, 80), [80, 80, 0, 0], field),
     m = metres(list),
-    pace = m[70];
+    pace = m[at(3)];
   calm(list);
-  assert.equal(Math.round((PICTURES / PER) * 10), 64);
   assert.deepEqual([list[0].x, list[0].z, list.at(-1).x, list.at(-1).z].map(Math.round), [80, 120, 80, 80]);
-  assert.ok(m.slice(14, -26).every((v) => Math.abs(v - pace) < 0.001));
+  assert.ok(m.slice(at(0.6), -at(1.1)).every((v) => Math.abs(v - pace) < 0.001));
   assert.ok(m[0] < pace / 10 && m.at(-1) < pace / 10);
-  assert.ok(list.every((p) => p.y === 1.66));
+  assert.ok(list.every((p) => Math.abs(p.y - 1.66) < 1e-9));
 });
 
 test("of a long way it shows the last 45 metres, and a short way is walked and not crept", () => {
   assert.ok(Math.abs(film(north(150, 20), [80, 20, 0, 0], field)[0].z - 65) < 0.01);
   const short = film(north(90, 80), [80, 80, 0, 0], field);
-  assert.ok(Math.abs(metres(short)[40] * PER - 2.9) < 0.01);
-  assert.ok(Math.abs(short.at(-30).z - 80) < 0.01, "it waits at the goal");
+  assert.ok(Math.abs(metres(short)[at(1.7)] * PER - 2.9) < 0.01);
+  assert.ok(Math.abs(short.at(-at(1.25)).z - 80) < 0.01, "it waits at the goal");
 });
 
 const lanes = ground(`
@@ -90,7 +95,7 @@ test("it keeps away from a wall where there is room, and goes in the middle of a
       ],
       list = film(line, [4.6, 20, 0, 0], place);
     calm(list);
-    assert.ok(list.slice(40, 110).every((p) => x(p.x)), list.map((p) => p.x.toFixed(1)).join(" "));
+    assert.ok(list.slice(at(1.7), at(4.6)).every((p) => x(p.x)), list.map((p) => p.x.toFixed(1)).join(" "));
   }
 });
 
@@ -133,9 +138,9 @@ test("on stairs the eyes do not bob, and they look up the hill", () => {
     up = steps(list, (a, b) => b.y - a.y);
   calm(list);
   assert.ok(up.every((v) => v > -1e-6));
-  assert.ok(most(steps(up, (a, b) => b - a)) < 0.012, "" + most(steps(up, (a, b) => b - a)));
+  assert.ok(most(steps(up, (a, b) => b - a)) * PER < 0.29, "the climb changes by so many metres in a second: " + most(steps(up, (a, b) => b - a)) * PER);
   assert.ok(Math.abs(list.at(-1).y - 5.61 - 1.66) < 0.01);
-  assert.ok(list[60].pitch > 5 * deg);
+  assert.ok(list[at(2.5)].pitch > 5 * deg);
   const slope = ground(Array(40).fill(".".repeat(40)).join("\n"), (x, z) => (z - 80) / 6),
     down = film(north(120, 80), [80, 80, 0, 0], slope);
   assert.ok(Math.abs(down[1].y - down[0].y) < 0.001, "before the first step the eyes rest: " + (down[1].y - down[0].y));

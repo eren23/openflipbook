@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 // To join the pictures takes some seconds, and at most 90. The builder then answers at once.
 export const maxDuration = 180;
 
-// 154 JPEG pictures of 1920 x 1080 points usually have 45 to 110 MB.
+// 385 JPEG pictures of 1920 x 1080 points usually have about 120 MB.
 const MAX_BODY = 300_000_000;
 
 interface Params { params: Promise<{ id: string }> }
