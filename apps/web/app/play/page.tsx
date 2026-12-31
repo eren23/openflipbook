@@ -1350,15 +1350,17 @@ export default function PlayPage() {
           className="w-44 rounded-full border border-white/30 bg-black/60 px-3 py-1 text-xs text-white placeholder:text-white/60"
         />
       )}
-      {page?.lesson && clipStatus === "off" ? page.nodeId && !page.lesson.loop && (
+      {page?.lesson && clipStatus === "off" ? page.nodeId && (
         <button
           type="button"
           disabled={moving.isMaking(page.nodeId)}
-          onClick={() => page.nodeId && void moving.move(page.nodeId)}
+          onClick={() => page.nodeId && void moving.move(page.nodeId, !!page.lesson?.loop)}
           className="rounded-full bg-black/60 px-3 py-1 text-xs text-white disabled:opacity-60"
-          title="The drawing shows in 5 seconds what this page explains, again and again. You pay once: the clip stays with the page."
+          title={page.lesson.loop
+            ? "Another clip for this page. You pay again, and it takes the place of this one."
+            : "The drawing shows in 5 seconds what this page explains, again and again. You pay once: the clip stays with the page."}
         >
-          {moving.isMaking(page.nodeId) ? t.generatingClip : `${t.moveIt} · $${LOOP_PRICE.toFixed(2)}`}
+          {moving.isMaking(page.nodeId) ? t.generatingClip : `${page.lesson.loop ? "↻ " : ""}${t.moveIt} · $${LOOP_PRICE.toFixed(2)}`}
         </button>
       ) : <button
         type="button"
@@ -1812,7 +1814,7 @@ export default function PlayPage() {
                 />
               )}
               {page.nodeId && page.lesson?.loop && !pending && !editMode && clipStatus === "off" && (
-                <MovingPicture key={page.nodeId} nodeId={page.nodeId} />
+                <MovingPicture key={page.lesson.loop} nodeId={page.nodeId} />
               )}
               <SpatialTransitionLayer motion={spatialMotion} />
               {strokeState && <StrokeOverlay pxPoints={strokeState.pxPoints} />}

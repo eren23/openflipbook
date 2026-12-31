@@ -19,7 +19,8 @@ it("lets the reader go on, and gives the clip to its page", async () => {
   expect(onLoop).toHaveBeenCalledWith("one", "s1/loops/one.mp4");
   expect(result.current.isMaking("one")).toBe(false);
 
-  act(() => void result.current.move("two"));
+  act(() => void result.current.move("two", true));
+  expect(send).toHaveBeenLastCalledWith("/api/nodes/two/loop?again=1", { method: "POST" });
   await act(async () => answer(Response.json({ error: "daily cap reached" }, { status: 429 })));
   expect(onError).toHaveBeenCalledWith("daily cap reached");
   expect(onLoop).toHaveBeenCalledOnce();

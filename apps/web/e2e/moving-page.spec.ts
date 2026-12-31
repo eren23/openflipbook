@@ -23,11 +23,12 @@ async function buttonsHideNothing(page: Page, text: Locator) {
 test("a page starts to move, once, and every reader sees it", async ({ page }) => {
   const orders: string[] = [];
   page.on("request", (req) => {
-    if (req.method() === "POST" && req.url().endsWith("/loop")) orders.push(req.url());
+    if (req.method() === "POST" && /\/loop(\?again=1)?$/.test(req.url())) orders.push(req.url());
   });
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
   await waitForStableImage(page);
-  const move = page.getByRole("button", { name: "Make it move · $0.20" });
+  const move = page.getByRole("button", { name: "Make it move · $0.20", exact: true });
+  const again = page.getByRole("button", { name: "↻ Make it move · $0.20" });
   const clip = page.locator("video");
   const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
   await expect(clip).toHaveCount(0);
@@ -38,6 +39,13 @@ test("a page starts to move, once, and every reader sees it", async ({ page }) =
   await buttonsHideNothing(page, page.getByText("Mock text of page 1."));
   const file = await page.request.get((await clip.getAttribute("src"))!);
   expect([file.status(), file.headers()["content-type"]]).toEqual([200, "video/mp4"]);
+
+  // A bad clip: the reader orders another one. The page keeps its address.
+  const answer = page.waitForResponse((res) => res.url().endsWith("/loop?again=1"));
+  await again.click();
+  expect((await answer).status()).toBe(200);
+  await expect(again).toBeEnabled();
+  await expect(clip).toHaveCount(1);
 
   // A tap goes through the clip to the drawing. The next page rests.
   await clickAtImageFraction(page, 0.5, 0.5);
@@ -54,5 +62,5 @@ test("a page starts to move, once, and every reader sees it", async ({ page }) =
   await page.goto(`/n/${orders[0]!.split("/").at(-2)}`);
   await expect(clip).toHaveCount(1);
   await buttonsHideNothing(page, page.getByText("Mock text of page 1."));
-  expect(orders).toHaveLength(1);
+  expect(orders).toHaveLength(2);
 });
