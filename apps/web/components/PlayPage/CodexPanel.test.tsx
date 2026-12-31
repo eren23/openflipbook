@@ -290,3 +290,11 @@ describe("CodexPanel", () => {
     });
   });
 });
+
+it("takes no focus while it is closed", () => {
+  const panel = (open: boolean) => <CodexPanel open={open} onClose={() => {}} entities={[]} loading={false} error={null} />;
+  const { rerender } = render(panel(false));
+  expect(screen.getByRole("dialog", { hidden: true }).hasAttribute("inert")).toBe(true);
+  rerender(panel(true));
+  expect(screen.getByRole("dialog").hasAttribute("inert")).toBe(false);
+});

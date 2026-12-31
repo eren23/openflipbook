@@ -230,3 +230,34 @@ describe("QueryToolbar", () => {
     expect(props.setWorldMode).toHaveBeenCalledWith(false);
   });
 });
+
+describe("Settings", () => {
+  it("says below the switches what the pressed one does and costs", () => {
+    render(<QueryToolbar {...makeProps()} />);
+    const help = document.getElementById("settings-help")!;
+    expect(help.textContent).toBe("");
+    const ahead = screen.getByRole("button", { name: "paint ahead" });
+    fireEvent.click(ahead);
+    expect(help.textContent).toBe(ahead.title);
+    expect(help.textContent).toMatch(/^Paint ahead: .*\$/);
+    fireEvent.click(screen.getByRole("button", { name: t.themeSepia })); // the group has the text
+    expect(help.textContent).toMatch(/^Theme/);
+  });
+
+  it("closes with Escape and gives the focus back to its button", () => {
+    const props = makeProps();
+    render(<QueryToolbar {...props} />);
+    const theme = screen.getByRole("button", { name: t.themeSepia });
+    theme.focus();
+    fireEvent.keyDown(theme, { key: "Escape" });
+    expect(props.setSettingsOpen).toHaveBeenCalledWith(false);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: t.settings }));
+  });
+
+  it("leaves Escape alone while it is closed", () => {
+    const props = makeProps({ settingsOpen: false });
+    render(<QueryToolbar {...props} />);
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    expect(props.setSettingsOpen).not.toHaveBeenCalled();
+  });
+});

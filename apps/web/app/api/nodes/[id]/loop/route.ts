@@ -27,7 +27,7 @@ async function make(page: BookPage, req: Request) {
   const loop = `${page.session_id}/loops/${page.id}-${Date.now()}.mp4`;
   await uploadJpeg(loop, clip, "video/mp4", AbortSignal.timeout(90_000));
   await setLessonLoop(page.id, loop);
-  return { ok: true as const, res: NextResponse.json({ loop }) };
+  return { ok: true as const, res: NextResponse.json({ loop, session_spend_estimate: made.answer.session_spend_estimate }) };
 }
 
 /** Make the drawing of a page move: a short loop that starts and ends with its picture. It is ordered once

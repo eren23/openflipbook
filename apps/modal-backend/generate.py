@@ -1405,7 +1405,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
     # Reserve BEFORE submitting, as /walk does: the caps apply, and a timeout
     # cannot prove that fal did not bill.
     try:
-        spend.reserve(body.session_id or "_anon", estimate)
+        session_total = spend.reserve(body.session_id or "_anon", estimate)
     except RuntimeError as exc:
         return JSONResponse(
             {"error": str(exc), "trace_id": trace_id},
@@ -1449,6 +1449,7 @@ async def animate(req: Request, body: AnimateBody) -> JSONResponse:
             "content_type": clip.content_type,
             "model": clip.model,
             "duration_seconds": clip.duration_seconds,
+            "session_spend_estimate": session_total,
             "trace_id": trace_id,
             **({"provider_request_id": clip.provider_request_id}
                if body.street_walk is not None and clip.provider_request_id else {}),

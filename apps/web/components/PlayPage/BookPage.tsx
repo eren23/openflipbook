@@ -57,7 +57,7 @@ function signOf(ready = false, painting = false) {
 
 /** What stands under the picture: the text, the words that open the next page, and the page number.
  *  The two buttons of a clip lie at the end of this place. Where there is no room beside the text, it starts below them. */
-function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "isPainting" | "onWord">) {
+function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick<Props, "lesson" | "number" | "busy" | "hint" | "isReady" | "isPainting"> & { onWord: (word: string, byKey: boolean) => void }) {
   return (
     <div className={`mx-auto mt-5 max-w-2xl ${lesson?.loop ? "@max-[52.5rem]:mt-12" : ""}`} aria-live="polite">
       <p className="min-h-24 text-pretty text-lg leading-relaxed">{lesson?.text}</p>
@@ -67,7 +67,7 @@ function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick
             <button
               type="button"
               disabled={busy}
-              onClick={() => onWord(word)}
+              onClick={(e) => onWord(word, e.detail === 0)}
               {...signOf(isReady?.(word), isPainting?.(word))}
               className="book-word cursor-pointer disabled:cursor-default disabled:opacity-50 data-painting:animate-pulse motion-reduce:animate-none"
             >
@@ -84,18 +84,23 @@ function Words({ lesson, number, busy, hint, isReady, isPainting, onWord }: Pick
 
 /** A page of the book: title, picture, a short text, the words that open the next page, and the page number.
  *  A place has none of these and shows only its picture. */
-export function BookPage({ title, onBack, onForward, empty = false, children, ...words }: Props) {
-  const swipe = useSwipe({ onBack, onForward });
+export function BookPage({ title, onBack, onForward, onWord, empty = false, children, ...words }: Props) {
+  const swipe = useSwipe({ onBack, onForward }), heading = useRef<HTMLHeadingElement>(null);
+  /** The pressed word is gone with its page. A reader with a keyboard goes on from the top of the new page. */
+  const open = (word: string, byKey: boolean) => {
+    if (byKey) heading.current?.focus();
+    onWord(word);
+  };
   const sheet = words.lesson !== null || empty;
   return (
     <article {...(sheet ? swipe : {})} className={sheet ? "book-sheet px-4 pb-4 pt-6 sm:px-8 sm:pt-8" : "contents"}>
       {sheet && (
-        <h1 className="mb-4 min-h-9 text-balance text-center text-2xl font-semibold leading-tight sm:mb-6 sm:min-h-11 sm:text-4xl">
+        <h1 ref={heading} tabIndex={-1} className="mb-4 min-h-9 text-balance text-center text-2xl font-semibold leading-tight sm:mb-6 sm:min-h-11 sm:text-4xl">
           {title}
         </h1>
       )}
       {children}
-      {sheet && <div className="@container"><Words {...words} /></div>}
+      {sheet && <div className="@container"><Words {...words} onWord={open} /></div>}
     </article>
   );
 }
