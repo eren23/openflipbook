@@ -19,9 +19,20 @@ it("knows a printed word always, and its thing only when the page of the word is
   expect(at(0.9, 0.9, ["Boiler", "Fire box"])).toBeUndefined();
 });
 
-it("takes the smallest thing at the spot, and asks when its page is not there", () => {
+it("takes the small thing in a big one, and asks when its page is not there", () => {
   expect(at(0.3, 0.7, ["Boiler", "Fire box"])).toBe("Fire box");
   expect(at(0.3, 0.7, ["Boiler"])).toBeUndefined();
+});
+
+it("takes the thing that the reader aims at when two boxes lie over each other", () => {
+  // The cables hang over the wheel. Their box is a little smaller, and it holds the middle of the wheel.
+  const lift: Lesson = { ...lesson, spots: [
+    { label: "Wheel", word: [0.738, 0.107, 0.95, 0.193], thing: [0.403, 0.049, 0.655, 0.378] },
+    { label: "Cables", word: [0.753, 0.347, 0.908, 0.428], thing: [0.392, 0.187, 0.597, 0.559] },
+  ] };
+  const tap = (x_pct: number, y_pct: number) => wordAt(lift, { x_pct, y_pct }, () => true);
+  expect(tap(0.529, 0.2135)).toBe("Wheel");
+  expect(tap(0.4945, 0.373)).toBe("Cables");
 });
 
 it("opens the page that is there when two words name the same place", () => {

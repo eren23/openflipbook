@@ -22,6 +22,15 @@ function overlap(a: SpotBox, b: SpotBox): number {
   return shared / (size(a) + size(b) - shared);
 }
 
+/** How well this spot fits the thing: a bell over its box, two standard deviations to each side. The middle of a thing
+ *  is then always this thing, also when a neighbour has a smaller box there. A small thing wins over the big one around it. */
+function fits(box: SpotBox, at: { x_pct: number; y_pct: number }): number {
+  const [left, top, right, bottom] = box;
+  const across = (at.x_pct - (left + right) / 2) / (right - left);
+  const down = (at.y_pct - (top + bottom) / 2) / (bottom - top);
+  return Math.exp(-8 * (across ** 2 + down ** 2)) / size(box);
+}
+
 /** The word of a spot in the picture. A printed word always counts. The thing that it names counts only when
  *  the page of the word is there or written: a box also holds a bit of the neighbours, and the ring on the drawing is
  *  more exact (17 of 20 taps against 19). Two words can name one place, for example a pipe and what rises in
@@ -31,6 +40,6 @@ export function wordAt(lesson: Lesson, at: { x_pct: number; y_pct: number }, isT
   const spots = lesson.spots ?? [];
   const printed = spots.find((spot) => inside(spot.word));
   if (printed) return printed.label;
-  const things = spots.filter((spot) => inside(spot.thing)).sort((a, b) => size(a.thing) - size(b.thing));
+  const things = spots.filter((spot) => inside(spot.thing)).sort((a, b) => fits(b.thing, at) - fits(a.thing, at));
   return things.find((spot) => isThere(spot.label) && overlap(spot.thing, things[0]!.thing) >= SAME_PLACE)?.label;
 }
