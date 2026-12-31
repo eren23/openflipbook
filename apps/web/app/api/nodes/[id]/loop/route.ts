@@ -23,21 +23,23 @@ async function make(page: BookPage, req: Request) {
   if (!made.ok) return made;
   const url = String(made.answer.video_url);
   const clip = url.startsWith(IN_THE_ANSWER) ? Buffer.from(url.slice(IN_THE_ANSWER.length), "base64") : await downloadDescentVideo(url);
-  const loop = `${page.session_id}/loops/${page.id}.mp4`;
+  // A new clip has a new address: a copy of the book keeps the old one.
+  const loop = `${page.session_id}/loops/${page.id}-${Date.now()}.mp4`;
   await uploadJpeg(loop, clip, "video/mp4", AbortSignal.timeout(90_000));
   await setLessonLoop(page.id, loop);
   return { ok: true as const, res: NextResponse.json({ loop }) };
 }
 
 /** Make the drawing of a page move: a short loop that starts and ends with its picture. It is ordered once
- *  (about 15 s, $0.20) and kept with the page. */
+ *  (about 15 s, $0.20) and kept with the page. `?again=1`: the reader wants another clip and pays again. */
 export async function POST(req: Request, { params }: Params) {
   const own = await ownBookPage((await params).id);
   if (!own.ok) return own.res;
   const { id, lesson } = own.page;
-  if (lesson.loop) return NextResponse.json({ loop: lesson.loop });
+  const again = new URL(req.url).searchParams.has("again");
+  if (lesson.loop && !again) return NextResponse.json({ loop: lesson.loop });
   // Press, reload, press again: one order. The hour in the key lets a page try again after a crash.
-  const order = `loop:${id}:${new Date().toISOString().slice(0, 13)}`;
+  const order = `loop:${id}:${lesson.loop ?? ""}:${new Date().toISOString().slice(0, 13)}`;
   if ((await claimIdempotencyKey(order)) === "duplicate") return refuse("This page starts to move in a few seconds. Open it again then.", 409).res;
   const made = await make(own.page, req).catch(() => refuse("The clip is made, but the app could not store it.", 502));
   if (!made.ok) await releaseIdempotencyKey(order);

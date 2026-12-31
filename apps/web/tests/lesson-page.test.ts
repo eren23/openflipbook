@@ -146,7 +146,8 @@ describe("the place of the words in the picture", () => {
 
 describe("a page that moves", () => {
   const at = (id: string) => ({ params: Promise.resolve({ id }) });
-  const move = (id: string) => makeLoop(post({}), at(id));
+  const move = (id: string, how = "") => makeLoop(new Request("http://localhost/x" + how, { method: "POST" }), at(id));
+  const clip = expect.stringMatching(/^s1\/loops\/one-\d+\.mp4$/);
   beforeEach(() => {
     mocks.inlineStoredKey.mockImplementation(async (key: string) => `data:image/jpeg;base64,${key}`);
     mocks.downloadDescentVideo.mockResolvedValue(Buffer.from("clip"));
@@ -155,12 +156,12 @@ describe("a page that moves", () => {
   });
 
   it("shows what its text explains, and the clip is kept with the page", async () => {
-    expect(await (await move("one")).json()).toEqual({ loop: "s1/loops/one.mp4" });
+    expect(await (await move("one")).json()).toEqual({ loop: clip });
     expect(upstream.mock.lastCall![0]).toBe("https://modal.test/animate");
     expect(JSON.parse(upstream.mock.lastCall![1].body)).toEqual({ image_data_url: "data:image/jpeg;base64,s1/one.jpg", prompt: lesson.text, loop: true, session_id: "s1" });
     expect(mocks.downloadDescentVideo).toHaveBeenCalledWith("https://v3b.fal.media/loop.mp4");
-    expect(mocks.uploadJpeg.mock.lastCall!.slice(0, 3)).toEqual(["s1/loops/one.mp4", Buffer.from("clip"), "video/mp4"]);
-    expect(mocks.setLessonLoop).toHaveBeenCalledWith("one", "s1/loops/one.mp4");
+    expect(mocks.uploadJpeg.mock.lastCall!.slice(0, 3)).toEqual([clip, Buffer.from("clip"), "video/mp4"]);
+    expect(mocks.setLessonLoop).toHaveBeenCalledWith("one", clip);
     expect(mocks.recordSpend).toHaveBeenCalledWith("s1", 0.2);
     expect(mocks.releaseIdempotencyKey).not.toHaveBeenCalled();
   });
@@ -189,6 +190,22 @@ describe("a page that moves", () => {
     expect(await open("bytes=0-1")).toEqual([206, "th"]); // Safari plays only what comes in parts
     mocks.worldReadResponse.mockResolvedValue(new Response("closed", { status: 403 }));
     expect(await open()).toEqual([403, "closed"]);
+  });
+
+  it("is made again when the reader asks, and the old clip stays until then", async () => {
+    const old = "s1/loops/one-5.mp4";
+    mocks.getNode.mockResolvedValue({ id: "one", session_id: "s1", image_key: "k", lesson: { ...lesson, loop: old } });
+    upstream.mockResolvedValueOnce(Response.json({ error: "busy" }, { status: 502 }));
+    expect((await move("one", "?again=1")).ok).toBe(false);
+    expect(mocks.setLessonLoop).not.toHaveBeenCalled();
+    const { loop } = await (await move("one", "?again=1")).json();
+    expect(loop).toEqual(clip);
+    expect(loop).not.toBe(old); // a copy of the book keeps the old clip
+    expect(mocks.setLessonLoop).toHaveBeenCalledWith("one", loop);
+    // One order for each clip: a second press on the same clip is the same order.
+    const orders = mocks.claimIdempotencyKey.mock.calls.map(([key]) => String(key)).slice(-2);
+    expect(orders[0]).toBe(orders[1]);
+    expect(orders[0]).toContain(old);
   });
 
   it("costs nothing on a place, on a page that rests, and for a reader who does not own the book", async () => {
