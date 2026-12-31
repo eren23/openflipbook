@@ -15,9 +15,7 @@ import {
 import { entityAtPoint, type EntityHit } from "@/lib/entity-hit";
 import { playNodeUrl } from "@/lib/play-url";
 import { coachPreDefault } from "@/lib/coach";
-import WorldMap from "@/components/world-map";
 import DebugHud from "@/components/debug-hud";
-import SessionMinimap from "@/components/session-minimap";
 import WaterfallHUD from "@/components/waterfall-hud";
 import NeighbourTray from "@/components/PlayPage/NeighbourTray";
 import TimeScrubber from "@/components/time-scrubber";
@@ -68,6 +66,7 @@ import { spatialPage, SPATIAL_TRANSITIONS_ENABLED } from "@/lib/spatial-mode";
 import PlaceInspector from "@/components/PlayPage/PlaceInspector";
 import { loadCreatorSession, loadOutdatedIds } from "@/lib/creator-resume";
 import { usePrefetchCache } from "@/hooks/usePrefetchCache";
+import { SessionCornerMap, SessionWorldMap } from "@/components/PlayPage/SessionMaps";
 import { PlaceChoice } from "@/components/PlayPage/PlaceChoice";
 import { PageContextMenu } from "@/components/PlayPage/PageContextMenu";
 import { PermalinkRow } from "@/components/PlayPage/PermalinkRow";
@@ -1286,25 +1285,11 @@ export default function PlayPage() {
       {page?.imageDataUrl && !quiet && <WaterfallHUD />}
 
       {page?.imageDataUrl && viewMode === "map" ? (
-        <WorldMap
-          pages={history.items
-            .filter((p): p is Page & { nodeId: string } => Boolean(p.nodeId))
-            .map((p) => ({
-              nodeId: p.nodeId,
-              parentId: p.parentId ?? null,
-              imageDataUrl: p.imageDataUrl,
-              title: p.title,
-              ...(p.clickInParent ? { clickInParent: p.clickInParent } : {}),
-              ...(p.relation ? { relation: p.relation } : {}),
-            }))}
-          activeNodeId={page?.nodeId ?? null}
-          onSelect={selectFromMap}
-          onClose={() => setViewMode("page")}
-          sceneViews={Object.fromEntries(
-            history.items
-              .filter((p): p is Page & { nodeId: string } => Boolean(p.nodeId))
-              .map((p) => [p.nodeId, p.sceneView ?? null]),
-          )}
+        <SessionWorldMap
+          history={history}
+          page={page}
+          selectFromMap={selectFromMap}
+          setViewMode={setViewMode}
         />
       ) : page?.imageDataUrl ? (
         <>
@@ -1608,20 +1593,11 @@ export default function PlayPage() {
       {/* Both navigation overlays occupy the bottom edge; keep the active
           scrubber unobstructed, including its close button on narrow screens. */}
       {!quiet && viewMode !== "map" && !scrubberOpen && history.items.length >= 2 && (
-        <SessionMinimap
-          pages={history.items
-            .filter((p): p is Page & { nodeId: string } => Boolean(p.nodeId))
-            .map((p) => ({
-              nodeId: p.nodeId,
-              parentId: p.parentId ?? null,
-              imageDataUrl: p.imageDataUrl,
-              title: p.title,
-              ...(p.clickInParent ? { clickInParent: p.clickInParent } : {}),
-              ...(p.relation ? { relation: p.relation } : {}),
-            }))}
-          activeNodeId={page?.nodeId ?? null}
-          onExpand={() => setViewMode("map")}
-          onJump={selectFromMap}
+        <SessionCornerMap
+          history={history}
+          page={page}
+          selectFromMap={selectFromMap}
+          setViewMode={setViewMode}
         />
       )}
     </main>
