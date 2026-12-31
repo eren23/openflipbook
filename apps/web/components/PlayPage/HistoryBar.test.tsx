@@ -39,7 +39,7 @@ it("goes back and on, and says which step this is", () => {
   rerender(<HistoryBar {...p} canGoBack={false} canGoForward={false} history={{ items: [root, child], trail: ["n2"], trailIdx: 0 }} />);
   expect(button("← back").disabled).toBe(true);
   expect(button("forward →").disabled).toBe(true);
-  expect(screen.getByText("step 1 of 1 · 2 pages in all")).toBeTruthy();
+  expect(screen.getByText("step 1 of 1 · 1 more in this book")).toBeTruthy();
 });
 
 it("jumps to an ancestor from the trail", () => {

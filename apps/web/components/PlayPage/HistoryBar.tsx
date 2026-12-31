@@ -129,7 +129,7 @@ function StepCount({ history, shared }: Pick<Props, "history" | "shared">) {
       <span className="whitespace-nowrap opacity-60">
         step {history.trailIdx + 1} of {history.trail.length}
         {history.items.length > history.trail.length
-          ? ` · ${history.items.length} pages in all`
+          ? ` · ${history.items.length - history.trail.length} more in this book`
           : ""}
         {shared.viewers !== null && shared.viewers > 1 && (
           <span title="people viewing this session right now">

@@ -20,7 +20,7 @@ import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, eventsOf, fetchGenerateStream, newLesson } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
-import { paperIsFlat, turnPage } from "@/lib/turn-page";
+import { holdPaper, paperIsFlat, turnPage } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
   persistNode,
@@ -325,8 +325,10 @@ async function showLessonPage(evt: GenerateFinalEvent, body: ClientGenerateBody,
       opts.setHistory((prev) => ({ ...prev, items: withItem(prev.items, page) }));
       return saved.id;
     }
-    opts.setPage(page);
-    opts.setHistory((prev) => withPage(prev, page, saved.id));
+    holdPaper(() => { // the row with "back" comes in above the first page
+      opts.setPage(page);
+      opts.setHistory((prev) => withPage(prev, page, saved.id));
+    });
     window.history.replaceState({}, "", playNodeUrl(evt.session_id, saved.id));
     return saved.id;
   });

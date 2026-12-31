@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { clickAtImageFraction, holdThePainter, waitForStableImage, writeAtTheTap } from "./helpers";
 
@@ -66,18 +66,20 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   await expect(page.getByText("Mock text of page 2.")).toBeVisible();
 });
 
+const titleIsAt = async (page: Page) => (await page.getByRole("heading", { level: 1 }).boundingBox())!.y;
+
 test("on a phone a new page comes up to its title", async ({ browser, baseURL }) => {
   const phone = await browser.newContext({ ...(baseURL ? { baseURL } : {}), viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await phone.newPage();
-  const titleIsAt = async () => (await page.getByRole("heading", { level: 1 }).boundingBox())!.y;
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
   await waitForStableImage(page);
-  await expect.poll(titleIsAt).toBeLessThan(80);
+  await expect(page.getByRole("button", { name: "← back" })).toBeVisible();
+  expect(await titleIsAt(page)).toBeLessThan(80);
   await page.evaluate(() => scrollTo(0, 0)); // to the buttons, which fill half of the screen
-  expect(await titleIsAt()).toBeGreaterThan(300);
+  expect(await titleIsAt(page)).toBeGreaterThan(300);
   await page.getByRole("button", { name: "Part 1.1" }).tap();
   await expect(page.getByRole("button", { name: "Part 2.1" })).toBeVisible();
-  await expect.poll(titleIsAt).toBeLessThan(80);
+  await expect.poll(() => titleIsAt(page)).toBeLessThan(80);
   await phone.close();
 });
 
@@ -89,8 +91,12 @@ test("the page draws itself in pencil while the painter works, and the painting 
   await expect(pencil.locator("text").first()).toHaveText("Part 1.1");
   await expect(page.getByText("Mock text of page 1.")).toBeVisible();
   await expect(page.locator('img[alt^="Generated illustration"]')).toHaveCount(0);
+  const place = await titleIsAt(page);
   await waitForStableImage(page);
   await expect(pencil).toHaveCount(0);
+  // The row with "back" comes in above the page. The page stays where somebody reads it.
+  await expect(page.getByRole("button", { name: "← back" })).toBeVisible();
+  expect(Math.abs(await titleIsAt(page) - place)).toBeLessThan(2);
 });
 
 test("the sheet turns, the way back is open while the next page is made, and a failed page turns back", async ({ page }) => {
