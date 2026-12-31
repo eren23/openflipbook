@@ -23,7 +23,8 @@ import {
 import { drawBlock, drawHouse, L, LEAFY, mat, mesher, OWN, PALE, tree, TREES } from "./mesh.mjs";
 import { places as makePlaces } from "./places.mjs";
 import { tint } from "./kinds.mjs";
-import { CALLED, daylight, drawLevel, rooms, SLIM } from "./inside.mjs";
+import { CALLED, rooms, SLIM } from "./inside.mjs";
+import { daylight, drawLevel } from "./storey.mjs";
 import * as G from "./glsl.mjs";
 import { HOUR, life } from "./life.mjs";
 import { prepare, sound } from "./sound.js";

@@ -7,6 +7,7 @@ import { chamber, clear, country, global, house, inBox, land, inside, local, MEA
 import { places } from "./places.mjs";
 import { rooms } from "./inside.mjs";
 import { slopes } from "./floors.mjs";
+import { drawLevel } from "./storey.mjs";
 import { drawBlock, drawHouse, L as L_, mesher, OWN, undyed } from "./mesh.mjs";
 import { gunzipSync } from "node:zlib";
 
@@ -356,6 +357,17 @@ test("a small dome hall keeps a ceiling around its skylight", () => {
       [F] = rooms(h, [false, false, false]).floors,
       [u0, u1, v0, v1] = F.sky;
     assert.ok(u1 - u0 <= 0.61 * h.f && v1 - v0 <= 0.61 * h.d && u1 - u0 > 2, `${h.f} m wide: ${u1 - u0}`);
+    // each box that hangs under the ceiling, at the depth of the skylight
+    const q = rooms(h, [false, false, false]),
+      M = mesher(),
+      { box } = M,
+      beams = [];
+    M.box = (...a) => {
+      if (a[3] === q.floors[0].top && a[4] > v0 && a[5] < v1 && a[0] < u0 && a[1] > u1) beams.push(a.slice(0, 6));
+      return box(...a);
+    };
+    drawLevel(M, q, 0);
+    assert.equal(beams.length, 0, "a beam crosses the skylight");
   }
 });
 

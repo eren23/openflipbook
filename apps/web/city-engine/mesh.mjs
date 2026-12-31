@@ -721,254 +721,292 @@ export function drawBlock(M, h) {
 
 // ---- one house. near: everything that you can touch. shut: sides that a neighbour covers [right, back, left]. room: free metres in front of the door
 export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
-  const { f, d, levels, roof, n } = h,
-    r = dice(h.x, h.z, 7),
-    H = h.top,
+  const r = dice(h.x, h.z, 7),
     out = { lamps: [], smoke: [], props: [] },
-    dark = h.look.dark,
     wood =
       h.look.frame === "stone"
         ? M_(L.stone, [1.75, 1.72, 1.62])
         : M_(
             L.wood,
-            [0.98, 0.9, 0.84].map((c) => c * (h.beams === 2 ? 1.35 : 1) * (dark < 1 ? 0.85 : 1)),
+            [0.98, 0.9, 0.84].map((c) => c * (h.beams === 2 ? 1.35 : 1) * (h.look.dark < 1 ? 0.85 : 1)),
           );
   M.frame(h.x, h.ground, h.z, h.a, ...h.lean, h.tilt);
-  const skin = (w) => skinOf(h, w),
+  // what every step of the house needs
+  const site = { M, h, near, shut, room, r, out, wood },
     side = sides(h, shut);
-  const size = (s, o) => (s === 0 ? [-f / 2, f / 2] : s === 2 ? [-f / 2, f / 2] : s === 1 ? [-(d / 2 + o), d / 2] : [-d / 2, d / 2 + o]),
-    at = (s, o, a, y, e) =>
-      s === 0 ? [a, y, d / 2 + o + e] : s === 1 ? [f / 2 + e, y, -a] : s === 2 ? [-a, y, -d / 2 - e] : [-f / 2 - e, y, a];
-  const flat = (s, o, a, b, y0, y1, e, mat, uv, ao) =>
-    M.quad(at(s, o, a, y0, e), at(s, o, b, y0, e), at(s, o, b, y1, e), at(s, o, a, y1, e), mat, uv, ao);
-  // a beam on a wall, from one point to another
-  function beam(s, o, a0, y0, a1, y1, w, thick = 0.05, mat = wood) {
-    const l = Math.hypot(a1 - a0, y1 - y0) || 1,
-      x = ((-(y1 - y0) / l) * w) / 2,
-      y = (((a1 - a0) / l) * w) / 2,
-      k = SIZE[mat.l],
-      q = (((a0 * 1.9 + y0 * 2.7 + s) % 1) + 1) % 1,
-      W = w / k,
-      E = l / k,
-      uv = [q, 0, q, E, q + W, E, q + W, 0],
-      e = near ? thick : 0.022;
-    const p = [
-        [a0 - x, y0 - y],
-        [a1 - x, y1 - y],
-        [a1 + x, y1 + y],
-        [a0 + x, y0 + y],
-      ],
-      t = p.map(([i, j]) => at(s, o, i, j, e));
-    M.quad(t[0], t[1], t[2], t[3], mat, uv, 0.97);
-    if (!near) return;
-    const g = p.map(([i, j]) => at(s, o, i, j, -0.01));
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
-      M.quad(g[i], g[j], t[j], t[i], mat, i % 2 ? [q, 0, q + W, 0, q + W, 0.05, q, 0.05] : [q, 0, q, E, q + 0.05, E, q + 0.05, 0], 0.62);
-    }
+  stoneFoot(site);
+  storeyWalls(site, side);
+  roofOver(site);
+  for (let i = 0; i < h.chimneys; i++) chimney(site, i);
+  if (near) onTheFront(site);
+  return out;
+}
+
+// where side s of a house with jetty o starts and ends, and a point on it: a along the wall, e out of it
+function span({ f, d }, s, o) {
+  return s === 0 ? [-f / 2, f / 2] : s === 2 ? [-f / 2, f / 2] : s === 1 ? [-(d / 2 + o), d / 2] : [-d / 2, d / 2 + o];
+}
+function pointOn({ f, d }, s, o, a, y, e) {
+  return s === 0 ? [a, y, d / 2 + o + e] : s === 1 ? [f / 2 + e, y, -a] : s === 2 ? [-a, y, -d / 2 - e] : [-f / 2 - e, y, a];
+}
+// a flat piece on a wall
+function flat({ M, h }, s, o, a, b, y0, y1, e, mat, uv, ao) {
+  M.quad(pointOn(h, s, o, a, y0, e), pointOn(h, s, o, b, y0, e), pointOn(h, s, o, b, y1, e), pointOn(h, s, o, a, y1, e), mat, uv, ao);
+}
+// a beam on a wall, from one point to another
+function beam(site, s, o, a0, y0, a1, y1, w, thick = 0.05, mat = site.wood) {
+  const { M, h, near } = site;
+  const l = Math.hypot(a1 - a0, y1 - y0) || 1,
+    x = ((-(y1 - y0) / l) * w) / 2,
+    y = (((a1 - a0) / l) * w) / 2,
+    k = SIZE[mat.l],
+    q = (((a0 * 1.9 + y0 * 2.7 + s) % 1) + 1) % 1,
+    W = w / k,
+    E = l / k,
+    uv = [q, 0, q, E, q + W, E, q + W, 0],
+    e = near ? thick : 0.022;
+  const p = [
+      [a0 - x, y0 - y],
+      [a1 - x, y1 - y],
+      [a1 + x, y1 + y],
+      [a0 + x, y0 + y],
+    ],
+    t = p.map(([i, j]) => pointOn(h, s, o, i, j, e));
+  M.quad(t[0], t[1], t[2], t[3], mat, uv, 0.97);
+  if (!near) return;
+  const g = p.map(([i, j]) => pointOn(h, s, o, i, j, -0.01));
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    M.quad(g[i], g[j], t[j], t[i], mat, i % 2 ? [q, 0, q + W, 0, q + W, 0.05, q, 0.05] : [q, 0, q, E, q + 0.05, E, q + 0.05, 0], 0.62);
   }
-  const lit = (s) => {
-    const on = r.is(h.look.lit);
-    return M_(L.window, on ? [1.12, 1.08, 1.02] : [0.36, 0.42, 0.5], { g: on ? r.in(0.55, 1) : 0 });
-  };
-  function grid(s, o, a, b, y0, y1, many) {
-    // a window in a hot, dry land: a deep hole behind a grid of thin bars, and one beam above it. The front of a shop is open
-    const on = r.is(h.look.lit),
-      deep = M_(L.wood, [0.3, 0.26, 0.22], { g: on ? r.in(0.5, 0.9) : 0 });
-    if (!near) return flat(s, o, a, b, y0, y1, 0.02, deep);
-    const e = -0.24,
-      m = skin(h.wall),
-      side = (x, u, v) => M.quad(at(s, o, x, y0, u), at(s, o, x, y0, v), at(s, o, x, y1, v), at(s, o, x, y1, u), m, null, 0.5);
-    flat(s, o, a, b, y0, y1, e, deep);
-    side(a, 0, e);
-    side(b, e, 0);
-    M.quad(at(s, o, a, y0, 0), at(s, o, b, y0, 0), at(s, o, b, y0, e), at(s, o, a, y0, e), m, null, 0.8);
-    M.quad(at(s, o, a, y1, e), at(s, o, b, y1, e), at(s, o, b, y1, 0), at(s, o, a, y1, 0), m, null, 0.4);
-    beam(s, o, a - 0.16, y1 + 0.06, b + 0.16, y1 + 0.06, 0.15, 0.05);
-    if (many > 1) return;
-    const bar = h.shutters
-        ? M_(
-            L.wood,
-            h.shutters.map((x) => x * 2.4),
-          )
-        : wood,
-      n = Math.max(2, Math.round((b - a) / 0.15)),
-      k = Math.max(2, Math.round((y1 - y0) / 0.15)),
-      w = 0.02;
-    for (let i = 1; i < n; i++) flat(s, o, mix(a, b, i / n) - w, mix(a, b, i / n) + w, y0, y1, -0.07, bar);
-    for (let i = 1; i < k; i++) flat(s, o, a, b, mix(y0, y1, i / k) - w, mix(y0, y1, i / k) + w, -0.065, bar);
+}
+// the glass of a window, lit or dark
+function litGlass({ h, r }) {
+  const on = r.is(h.look.lit);
+  return M_(L.window, on ? [1.12, 1.08, 1.02] : [0.36, 0.42, 0.5], { g: on ? r.in(0.55, 1) : 0 });
+}
+// a window in a hot, dry land: a deep hole behind a grid of thin bars, and one beam above it. The front of a shop is open
+function barredHole(site, s, o, a, b, y0, y1, many) {
+  const { M, h, near, r, wood } = site;
+  const on = r.is(h.look.lit),
+    deep = M_(L.wood, [0.3, 0.26, 0.22], { g: on ? r.in(0.5, 0.9) : 0 });
+  if (!near) return flat(site, s, o, a, b, y0, y1, 0.02, deep);
+  const e = -0.24,
+    m = skinOf(h, h.wall),
+    at = (x, y, e) => pointOn(h, s, o, x, y, e),
+    reveal = (x, u, v) => M.quad(at(x, y0, u), at(x, y0, v), at(x, y1, v), at(x, y1, u), m, null, 0.5);
+  flat(site, s, o, a, b, y0, y1, e, deep);
+  reveal(a, 0, e);
+  reveal(b, e, 0);
+  M.quad(at(a, y0, 0), at(b, y0, 0), at(b, y0, e), at(a, y0, e), m, null, 0.8);
+  M.quad(at(a, y1, e), at(b, y1, e), at(b, y1, 0), at(a, y1, 0), m, null, 0.4);
+  beam(site, s, o, a - 0.16, y1 + 0.06, b + 0.16, y1 + 0.06, 0.15, 0.05);
+  if (many > 1) return;
+  const bar = h.shutters
+      ? M_(
+          L.wood,
+          h.shutters.map((x) => x * 2.4),
+        )
+      : wood,
+    n = Math.max(2, Math.round((b - a) / 0.15)),
+    k = Math.max(2, Math.round((y1 - y0) / 0.15)),
+    w = 0.02;
+  for (let i = 1; i < n; i++) flat(site, s, o, mix(a, b, i / n) - w, mix(a, b, i / n) + w, y0, y1, -0.07, bar);
+  for (let i = 1; i < k; i++) flat(site, s, o, a, b, mix(y0, y1, i / k) - w, mix(y0, y1, i / k) + w, -0.065, bar);
+}
+// glass, frame and sill
+function pane(site, s, o, a, b, y0, y1, many = 1) {
+  const { M, h, near, wood } = site;
+  if (h.look.glass === 0) return barredHole(site, s, o, a, b, y0, y1, many);
+  const g = litGlass(site);
+  if (!near) return flat(site, s, o, a - 0.05, b + 0.05, y0 - 0.05, y1 + 0.05, 0.03, g, [0, 0, many, 0, many, 1, 0, 1]);
+  flat(site, s, o, a, b, y0, y1, -0.11, g, [0.02, 0.02, many - 0.02, 0.02, many - 0.02, 0.98, 0.02, 0.98], 0.9);
+  const e = -0.11,
+    at = (x, y, out) => pointOn(h, s, o, x, y, out);
+  M.quad(at(a, y0, 0), at(a, y0, e), at(a, y1, e), at(a, y1, 0), wood, null, 0.5);
+  M.quad(at(b, y0, e), at(b, y0, 0), at(b, y1, 0), at(b, y1, e), wood, null, 0.5);
+  M.quad(at(a, y0, 0), at(b, y0, 0), at(b, y0, e), at(a, y0, e), wood, null, 0.8);
+  M.quad(at(a, y1, e), at(b, y1, e), at(b, y1, 0), at(a, y1, 0), wood, null, 0.4);
+  beam(site, s, o, a - 0.04, y0, a - 0.04, y1, 0.1, 0.06);
+  beam(site, s, o, b + 0.04, y0, b + 0.04, y1, 0.1, 0.06);
+  beam(site, s, o, a - 0.12, y1 + 0.05, b + 0.12, y1 + 0.05, 0.13, 0.09);
+  beam(site, s, o, a - 0.14, y0 - 0.05, b + 0.14, y0 - 0.05, 0.11, 0.15);
+  for (let i = 1; i < many; i++) {
+    const x = mix(a, b, i / many);
+    beam(site, s, o, x, y0, x, y1, 0.08, 0.03);
   }
-  function pane(s, o, a, b, y0, y1, many = 1) {
-    // glass, frame and sill
-    if (h.look.glass === 0) return grid(s, o, a, b, y0, y1, many);
-    const g = lit(s);
-    if (!near) return flat(s, o, a - 0.05, b + 0.05, y0 - 0.05, y1 + 0.05, 0.03, g, [0, 0, many, 0, many, 1, 0, 1]);
-    flat(s, o, a, b, y0, y1, -0.11, g, [0.02, 0.02, many - 0.02, 0.02, many - 0.02, 0.98, 0.02, 0.98], 0.9);
-    const side = wood,
-      e = -0.11;
-    M.quad(at(s, o, a, y0, 0), at(s, o, a, y0, e), at(s, o, a, y1, e), at(s, o, a, y1, 0), side, null, 0.5);
-    M.quad(at(s, o, b, y0, e), at(s, o, b, y0, 0), at(s, o, b, y1, 0), at(s, o, b, y1, e), side, null, 0.5);
-    M.quad(at(s, o, a, y0, 0), at(s, o, b, y0, 0), at(s, o, b, y0, e), at(s, o, a, y0, e), side, null, 0.8);
-    M.quad(at(s, o, a, y1, e), at(s, o, b, y1, e), at(s, o, b, y1, 0), at(s, o, a, y1, 0), side, null, 0.4);
-    beam(s, o, a - 0.04, y0, a - 0.04, y1, 0.1, 0.06);
-    beam(s, o, b + 0.04, y0, b + 0.04, y1, 0.1, 0.06);
-    beam(s, o, a - 0.12, y1 + 0.05, b + 0.12, y1 + 0.05, 0.13, 0.09);
-    beam(s, o, a - 0.14, y0 - 0.05, b + 0.14, y0 - 0.05, 0.11, 0.15);
-    for (let i = 1; i < many; i++) {
-      const x = mix(a, b, i / many);
-      beam(s, o, x, y0, x, y1, 0.08, 0.03);
-    }
-    if (h.shutters && many === 1 && s === 0)
-      for (const k of [-1, 1]) {
-        const w = (b - a) * 0.46,
-          c = (k < 0 ? a : b) + k * (w / 2 + 0.1),
-          t = M_(
-            L.wood,
-            h.shutters.map((x) => x * 2.4),
-          );
-        beam(s, o, c, y0 - 0.02, c, y1 + 0.02, w, 0.055, t);
-        for (const y of [0.2, 0.8]) beam(s, o, c - w * 0.44, mix(y0, y1, y), c + w * 0.44, mix(y0, y1, y), 0.07, 0.075, t);
-      }
+  if (h.shutters && many === 1 && s === 0) shutters(site, s, o, a, b, y0, y1);
+}
+function shutters(site, s, o, a, b, y0, y1) {
+  const { h } = site;
+  for (const k of [-1, 1]) {
+    const w = (b - a) * 0.46,
+      c = (k < 0 ? a : b) + k * (w / 2 + 0.1),
+      t = M_(
+        L.wood,
+        h.shutters.map((x) => x * 2.4),
+      );
+    beam(site, s, o, c, y0 - 0.02, c, y1 + 0.02, w, 0.055, t);
+    for (const y of [0.2, 0.8]) beam(site, s, o, c - w * 0.44, mix(y0, y1, y), c + w * 0.44, mix(y0, y1, y), 0.07, 0.075, t);
   }
-  function wall(s, i, holes) {
-    // one storey on one side: the wall around its openings, then what is in them
-    const l = levels[i],
-      [a, b] = size(s, l.out),
-      m = skin(l.wall),
-      k = SIZE[m.l],
-      o0 = (h.seed % 97) / 97 + s * 0.37,
-      o1 = (h.seed % 89) / 89,
-      under = levels[i + 1]?.out > l.out && s === 0 ? 0.62 : i === levels.length - 1 ? 0.8 : 1,
-      sh = (y) => (i ? 0.96 : 0.58) + (under - (i ? 0.96 : 0.58)) * ((y - l.y0) / (l.y1 - l.y0)),
-      part = (x0, x1, y0, y1) =>
-        x1 > x0 + 0.001 &&
-        y1 > y0 + 0.001 &&
-        flat(
-          s,
-          l.out,
-          x0,
-          x1,
-          y0,
-          y1,
-          0,
-          m,
-          [o0 + x0 / k, o1 + y0 / k, o0 + x1 / k, o1 + y0 / k, o0 + x1 / k, o1 + y1 / k, o0 + x0 / k, o1 + y1 / k],
-          [sh(y0), sh(y0), sh(y1), sh(y1)],
-        );
-    if (!near) part(a, b, l.y0, l.y1);
-    else {
-      let x = a;
-      for (const q of holes) {
-        const q0 = q.m - q.w / 2,
-          q1 = q.m + q.w / 2;
-        part(x, q0, l.y0, l.y1);
-        part(q0, q1, l.y0, l.y0 + q.y0);
-        part(q0, q1, l.y0 + q.y1, l.y1);
-        x = q1;
-      }
-      part(x, b, l.y0, l.y1);
-    }
+}
+// one storey on one side: the wall around its openings, then what is in them
+function storeyWall(site, s, i, holes) {
+  const { h } = site,
+    l = h.levels[i],
+    [a, b] = span(h, s, l.out);
+  wallSkin(site, s, l, a, b, holes, i);
+  for (const q of holes) {
+    const q0 = q.m - q.w / 2,
+      q1 = q.m + q.w / 2,
+      y0 = l.y0 + q.y0,
+      y1 = l.y0 + q.y1;
+    if (q.kind === "window") pane(site, s, l.out, q0, q1, y0, y1);
+    else if (q.kind === "shop") pane(site, s, l.out, q0, q1, y0, y1, Math.max(1, Math.round(q.w / 0.95)));
+    else doorway(site, l, q0, q1, y0, y1);
+  }
+  if (l.wall === "timber") timbering(site, s, l, a, b, holes, i);
+}
+function wallSkin(site, s, l, a, b, holes, i) {
+  const { h, near } = site,
+    { levels } = h,
+    m = skinOf(h, l.wall),
+    k = SIZE[m.l],
+    o0 = (h.seed % 97) / 97 + s * 0.37,
+    o1 = (h.seed % 89) / 89,
+    under = levels[i + 1]?.out > l.out && s === 0 ? 0.62 : i === levels.length - 1 ? 0.8 : 1,
+    sh = (y) => (i ? 0.96 : 0.58) + (under - (i ? 0.96 : 0.58)) * ((y - l.y0) / (l.y1 - l.y0)),
+    part = (x0, x1, y0, y1) =>
+      x1 > x0 + 0.001 &&
+      y1 > y0 + 0.001 &&
+      flat(
+        site,
+        s,
+        l.out,
+        x0,
+        x1,
+        y0,
+        y1,
+        0,
+        m,
+        [o0 + x0 / k, o1 + y0 / k, o0 + x1 / k, o1 + y0 / k, o0 + x1 / k, o1 + y1 / k, o0 + x0 / k, o1 + y1 / k],
+        [sh(y0), sh(y0), sh(y1), sh(y1)],
+      );
+  if (!near) part(a, b, l.y0, l.y1);
+  else {
+    let x = a;
     for (const q of holes) {
       const q0 = q.m - q.w / 2,
-        q1 = q.m + q.w / 2,
-        y0 = l.y0 + q.y0,
-        y1 = l.y0 + q.y1;
-      if (q.kind === "window") pane(s, l.out, q0, q1, y0, y1);
-      else if (q.kind === "shop") pane(s, l.out, q0, q1, y0, y1, Math.max(1, Math.round(q.w / 0.95)));
-      else doorway(l, q0, q1, y0, y1);
+        q1 = q.m + q.w / 2;
+      part(x, q0, l.y0, l.y1);
+      part(q0, q1, l.y0, l.y0 + q.y0);
+      part(q0, q1, l.y0 + q.y1, l.y1);
+      x = q1;
     }
-    if (l.wall === "timber") timber(s, l, a, b, holes, i);
+    part(x, b, l.y0, l.y1);
   }
-  function doorway(l, a, b, y0, y1) {
-    const t = r.in(0.8, 1.5),
-      m = M_(
-        L.door,
-        r.is(0.3)
-          ? r.pick([
-              [1.2, 1.7, 1.3],
-              [2, 1.1, 0.9],
-              [1.1, 1.4, 1.9],
-            ])
-          : [t * 1.1, t, t * 0.95],
-      ),
-      e = near ? -0.13 : 0.03,
-      flip = r.is(0.5);
-    h.leaf = { m, flip };
-    flat(0, l.out, a, b, y0, y1, e, m, flip ? [0, 0, 1, 0, 1, 1, 0, 1] : [1, 0, 0, 0, 0, 1, 1, 1], [0.7, 0.7, 1, 1]);
-    const hood = r.is(0.2);
-    if (!near) return beam(0, l.out, a - 0.1, y1 + 0.06, b + 0.1, y1 + 0.06, 0.16);
-    M.quad(at(0, 0, a, y0, 0), at(0, 0, a, y0, e), at(0, 0, a, y1, e), at(0, 0, a, y1, 0), wood, null, 0.5);
-    M.quad(at(0, 0, b, y0, e), at(0, 0, b, y0, 0), at(0, 0, b, y1, 0), at(0, 0, b, y1, e), wood, null, 0.5);
-    M.quad(at(0, 0, a, y1, e), at(0, 0, b, y1, e), at(0, 0, b, y1, 0), at(0, 0, a, y1, 0), wood, null, 0.4);
-    beam(0, 0, a - 0.07, y0 - 0.1, a - 0.07, y1, 0.15, 0.07);
-    beam(0, 0, b + 0.07, y0 - 0.1, b + 0.07, y1, 0.15, 0.07);
-    beam(0, 0, a - 0.18, y1 + 0.08, b + 0.18, y1 + 0.08, 0.18, 0.1);
-    M.box(a - 0.2, b + 0.2, -0.5, y0 + 0.01, d / 2 - 0.14, d / 2 + 0.34, STONE, "bd", "u", [0.6, 1]);
-    if (!h.shop && hood && levels[0].y1 > y1 + 0.45) {
-      const y = y1 + 0.42,
-        v = d / 2,
-        w = 0.85,
-        c = M_(roof.cover, [0.95, 0.95, 0.95]);
-      M.quad([a - 0.3, y - 0.32, v + w], [b + 0.3, y - 0.32, v + w], [b + 0.3, y + 0.1, v], [a - 0.3, y + 0.1, v], c);
-      M.quad([a - 0.3, y + 0.02, v], [b + 0.3, y + 0.02, v], [b + 0.3, y - 0.38, v + w], [a - 0.3, y - 0.38, v + w], WOOD, null, 0.5);
-      for (const u of [a - 0.2, b + 0.2])
-        M.quad(
-          [u - 0.04, y - 0.8, v + 0.02],
-          [u + 0.04, y - 0.8, v + 0.02],
-          [u + 0.04, y - 0.36, v + w - 0.1],
-          [u - 0.04, y - 0.36, v + w - 0.1],
-          wood,
-        );
-    }
-    if (h.lamp) {
-      const u = a - 0.34 > -f / 2 + 0.15 ? a - 0.34 : b + 0.34;
-      lamp(M, u, y1 - 0.12, d / 2 + 0.42);
-      out.lamps.push(M.world(u, y1 - 0.12, d / 2 + 0.5));
-    }
+}
+function doorway(site, l, a, b, y0, y1) {
+  const { M, h, near, r, wood, out } = site,
+    { f, d } = h;
+  const t = r.in(0.8, 1.5),
+    m = M_(
+      L.door,
+      r.is(0.3)
+        ? r.pick([
+            [1.2, 1.7, 1.3],
+            [2, 1.1, 0.9],
+            [1.1, 1.4, 1.9],
+          ])
+        : [t * 1.1, t, t * 0.95],
+    ),
+    e = near ? -0.13 : 0.03,
+    flip = r.is(0.5);
+  h.leaf = { m, flip };
+  flat(site, 0, l.out, a, b, y0, y1, e, m, flip ? [0, 0, 1, 0, 1, 1, 0, 1] : [1, 0, 0, 0, 0, 1, 1, 1], [0.7, 0.7, 1, 1]);
+  const hood = r.is(0.2);
+  if (!near) return beam(site, 0, l.out, a - 0.1, y1 + 0.06, b + 0.1, y1 + 0.06, 0.16);
+  const at = (x, y, out) => pointOn(h, 0, 0, x, y, out);
+  M.quad(at(a, y0, 0), at(a, y0, e), at(a, y1, e), at(a, y1, 0), wood, null, 0.5);
+  M.quad(at(b, y0, e), at(b, y0, 0), at(b, y1, 0), at(b, y1, e), wood, null, 0.5);
+  M.quad(at(a, y1, e), at(b, y1, e), at(b, y1, 0), at(a, y1, 0), wood, null, 0.4);
+  beam(site, 0, 0, a - 0.07, y0 - 0.1, a - 0.07, y1, 0.15, 0.07);
+  beam(site, 0, 0, b + 0.07, y0 - 0.1, b + 0.07, y1, 0.15, 0.07);
+  beam(site, 0, 0, a - 0.18, y1 + 0.08, b + 0.18, y1 + 0.08, 0.18, 0.1);
+  M.box(a - 0.2, b + 0.2, -0.5, y0 + 0.01, d / 2 - 0.14, d / 2 + 0.34, STONE, "bd", "u", [0.6, 1]);
+  if (!h.shop && hood && h.levels[0].y1 > y1 + 0.45) doorHood(site, a, b, y1);
+  if (h.lamp) {
+    const u = a - 0.34 > -f / 2 + 0.15 ? a - 0.34 : b + 0.34;
+    lamp(M, u, y1 - 0.12, d / 2 + 0.42);
+    out.lamps.push(M.world(u, y1 - 0.12, d / 2 + 0.5));
   }
-  function timber(s, l, a, b, holes, i) {
-    const o = l.out,
-      y0 = l.y0,
-      y1 = l.y1,
-      w = 0.17,
-      count = s === 0 ? n : Math.max(2, Math.round((b - a) / 1.75)),
-      step = (b - a) / count,
-      blocked = (x, y, e = 0.08) =>
-        holes.some((q) => x > q.m - q.w / 2 - e && x < q.m + q.w / 2 + e && y > y0 + q.y0 - e && y < y0 + q.y1 + e),
-      rail = y0 + 0.74;
-    if (s && shut[s - 1] && !near) return;
-    if (i || h.wall !== "timber") beam(s, o, a, y0 + 0.1, b, y0 + 0.1, 0.2, 0.075);
-    beam(s, o, a, y1 - 0.08, b, y1 - 0.08, 0.16, 0.055);
-    beam(s, o, a + 0.09, y0, a + 0.09, y1, 0.19, 0.065);
-    beam(s, o, b - 0.09, y0, b - 0.09, y1, 0.19, 0.065);
-    if (s && !near) return;
-    for (let k = 1; k < count; k++) {
-      const x = a + step * k;
-      if (!blocked(x, y0 + 1.4) && !blocked(x, y0 + 0.3)) beam(s, o, x, y0 + 0.18, x, y1 - 0.15, w * 0.88);
-    }
-    for (let k = 0; k < count; k++) {
-      const x0 = a + step * k + 0.08,
-        x1 = a + step * (k + 1) - 0.08,
-        x = (x0 + x1) / 2,
-        free = !blocked(x, y0 + 0.4);
-      if (free && !blocked(x, rail)) beam(s, o, x0, rail, x1, rail, 0.13, 0.045);
-      if (!free) continue;
-      const end = k === 0 || k === count - 1,
-        low = y0 + 0.2,
-        up = rail - 0.06;
-      if (h.beams === 1 && i) {
-        beam(s, o, x0, low, x1, up, 0.1, 0.035);
-        beam(s, o, x0, up, x1, low, 0.1, 0.038);
-      } else if (h.beams === 0 && end) beam(s, o, k ? x1 : x0, up, k ? x0 : x1, low, 0.12, 0.04);
-      else if (h.beams === 2 && end && !blocked(x, y0 + 1.5)) beam(s, o, k ? x0 : x1, low, k ? x1 : x0, y1 - 0.2, 0.14, 0.045);
-      else if (h.beams === 3) beam(s, o, x, low, x, up, 0.1, 0.04);
-    }
+}
+// a small roof over the door
+function doorHood({ M, h, wood }, a, b, y1) {
+  const { d, roof } = h;
+  const y = y1 + 0.42,
+    v = d / 2,
+    w = 0.85,
+    c = M_(roof.cover, [0.95, 0.95, 0.95]);
+  M.quad([a - 0.3, y - 0.32, v + w], [b + 0.3, y - 0.32, v + w], [b + 0.3, y + 0.1, v], [a - 0.3, y + 0.1, v], c);
+  M.quad([a - 0.3, y + 0.02, v], [b + 0.3, y + 0.02, v], [b + 0.3, y - 0.38, v + w], [a - 0.3, y - 0.38, v + w], WOOD, null, 0.5);
+  for (const u of [a - 0.2, b + 0.2])
+    M.quad(
+      [u - 0.04, y - 0.8, v + 0.02],
+      [u + 0.04, y - 0.8, v + 0.02],
+      [u + 0.04, y - 0.36, v + w - 0.1],
+      [u - 0.04, y - 0.36, v + w - 0.1],
+      wood,
+    );
+}
+// the timber frame of one storey wall
+function timbering(site, s, l, a, b, holes, i) {
+  const { h, near, shut } = site;
+  const o = l.out,
+    y0 = l.y0,
+    y1 = l.y1,
+    w = 0.17,
+    count = s === 0 ? h.n : Math.max(2, Math.round((b - a) / 1.75)),
+    step = (b - a) / count,
+    blocked = (x, y, e = 0.08) =>
+      holes.some((q) => x > q.m - q.w / 2 - e && x < q.m + q.w / 2 + e && y > y0 + q.y0 - e && y < y0 + q.y1 + e),
+    rail = y0 + 0.74;
+  if (s && shut[s - 1] && !near) return;
+  if (i || h.wall !== "timber") beam(site, s, o, a, y0 + 0.1, b, y0 + 0.1, 0.2, 0.075);
+  beam(site, s, o, a, y1 - 0.08, b, y1 - 0.08, 0.16, 0.055);
+  beam(site, s, o, a + 0.09, y0, a + 0.09, y1, 0.19, 0.065);
+  beam(site, s, o, b - 0.09, y0, b - 0.09, y1, 0.19, 0.065);
+  if (s && !near) return;
+  for (let k = 1; k < count; k++) {
+    const x = a + step * k;
+    if (!blocked(x, y0 + 1.4) && !blocked(x, y0 + 0.3)) beam(site, s, o, x, y0 + 0.18, x, y1 - 0.15, w * 0.88);
   }
-  const low = h.low - h.ground - 0.7,
-    foot = h.wall === "timber" ? 0.42 + (h.seed % 5) * 0.1 : h.wall === "planks" ? 0.3 : 0.24; // stone foot down into the ground
+  for (let k = 0; k < count; k++) {
+    const x0 = a + step * k + 0.08,
+      x1 = a + step * (k + 1) - 0.08,
+      x = (x0 + x1) / 2,
+      free = !blocked(x, y0 + 0.4);
+    if (free && !blocked(x, rail)) beam(site, s, o, x0, rail, x1, rail, 0.13, 0.045);
+    if (!free) continue;
+    const low = y0 + 0.2,
+      up = rail - 0.06,
+      end = k === 0 || k === count - 1;
+    if (h.beams === 1 && i) {
+      beam(site, s, o, x0, low, x1, up, 0.1, 0.035);
+      beam(site, s, o, x0, up, x1, low, 0.1, 0.038);
+    } else if (h.beams === 0 && end) beam(site, s, o, k ? x1 : x0, up, k ? x0 : x1, low, 0.12, 0.04);
+    else if (h.beams === 2 && end && !blocked(x, y0 + 1.5)) beam(site, s, o, k ? x0 : x1, low, k ? x1 : x0, y1 - 0.2, 0.14, 0.045);
+    else if (h.beams === 3) beam(site, s, o, x, low, x, up, 0.1, 0.04);
+  }
+}
+// the stone foot goes down into the ground
+function stoneFoot(site) {
+  const { M, h, near, shut } = site,
+    low = h.low - h.ground - 0.7,
+    foot = h.wall === "timber" ? 0.42 + (h.seed % 5) * 0.1 : h.wall === "planks" ? 0.3 : 0.24;
   for (let s = 0; s < 4; s++)
     if (s === 0 || !shut[s - 1]) {
-      const [a, b] = size(s, 0),
+      const [a, b] = span(h, s, 0),
         o = (h.seed % 53) / 53,
         k = SIZE[1],
         door = s === 0 ? h.holes.find((q) => q.kind === "door") : null,
@@ -981,6 +1019,7 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
       for (const [x0, x1] of spans)
         if (x1 > x0 + 0.05) {
           flat(
+            site,
             s,
             0,
             x0,
@@ -993,18 +1032,32 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
             [0.45, 0.45, 0.85, 0.85],
           );
           if (near)
-            M.quad(at(s, 0, x0, foot, 0.05), at(s, 0, x1, foot, 0.05), at(s, 0, x1, foot, 0), at(s, 0, x0, foot, 0), STONE, null, 0.95);
+            M.quad(
+              pointOn(h, s, 0, x0, foot, 0.05),
+              pointOn(h, s, 0, x1, foot, 0.05),
+              pointOn(h, s, 0, x1, foot, 0),
+              pointOn(h, s, 0, x0, foot, 0),
+              STONE,
+              null,
+              0.95,
+            );
         }
     }
+}
+// the storeys, each with the floor of its jetty
+function storeyWalls(site, side) {
+  const { M, h, near, wood } = site,
+    { f, d, levels } = h;
   for (let i = 0; i < levels.length; i++) {
     const l = levels[i],
       back = levels[i - 1]?.out ?? 0;
-    wall(
+    storeyWall(
+      site,
       0,
       i,
       h.holes.filter((q) => q.level === i),
     );
-    for (let s = 1; s < 4; s++) wall(s, i, side[s - 1][i]);
+    for (let s = 1; s < 4; s++) storeyWall(site, s, i, side[s - 1][i]);
     if (l.out > back) {
       const v0 = d / 2 + back,
         v1 = d / 2 + l.out;
@@ -1014,317 +1067,375 @@ export function drawHouse(M, h, near, shut = [false, false, false], room = 9) {
           M.box(u - 0.07, u + 0.07, l.y0 - 0.17, l.y0, v0 - 0.02, v1 + 0.03, wood, "bt", "v", 0.8);
     }
   }
-  // roof
-  const top = levels[levels.length - 1],
+}
+// the roof: flat, with the gable to the front, or with the gables to the sides
+function roofOver(site) {
+  const { M, h } = site,
+    { roof, levels } = h,
+    top = levels[levels.length - 1],
+    tile = tileOf(h, roof.moss > 0.7 ? 1.03 : 0.98),
+    up = skinOf(h, top.wall);
+  if (!roof.rise) terrace(M, h, up);
+  else if (roof.front) frontGable(site, top, tile, up);
+  else sideGable(site, top, tile, up);
+}
+// one side of a roof, from tiles of tile
+function slope({ M, h, near }, tile, p) {
+  // p: three pairs along the roof, each from the eave to the ridge
+  const k = SIZE[tile.l],
+    l = len3(p[0][0], p[0][1]);
+  let s = (h.seed % 31) / 31;
+  for (let i = 1; i < 3; i++) {
+    const w = len3(p[i - 1][0], p[i][0]) / k,
+      [a, b, c, e] = [p[i - 1][0], p[i][0], p[i][1], p[i - 1][1]];
+    M.quad(a, b, c, e, tile, [s, 0, s + w, 0, s + w, l / k, s, l / k], [0.86, 0.86, 1, 1]);
+    if (near) {
+      const t = (q) => [q[0], q[1] - 0.09, q[2]];
+      M.quad(t(b), t(a), t(e), t(c), WOOD, null, 0.42);
+      M.quad(t(a), t(b), b, a, tile, null, 0.6);
+    }
+    s += w;
+  }
+}
+function frontGable(site, top, tile, up) {
+  const { M, h, shut, r, wood } = site,
+    { f, d, roof } = h,
+    H = h.top,
     o = top.out,
     V1 = d / 2 + o,
     V0 = -d / 2,
     R = roof.rise,
-    g = roof.sag,
-    tile = tileOf(h, roof.moss > 0.7 ? 1.03 : 0.98),
-    k = SIZE[tile.l],
-    up = skin(top.wall);
-  function slope(p) {
-    // p: three pairs along the roof, each from the eave to the ridge
-    const l = len3(p[0][0], p[0][1]);
-    let s = (h.seed % 31) / 31;
-    for (let i = 1; i < 3; i++) {
-      const w = len3(p[i - 1][0], p[i][0]) / k,
-        [a, b, c, e] = [p[i - 1][0], p[i][0], p[i][1], p[i - 1][1]];
-      M.quad(a, b, c, e, tile, [s, 0, s + w, 0, s + w, l / k, s, l / k], [0.86, 0.86, 1, 1]);
-      if (near) {
-        const t = (q) => [q[0], q[1] - 0.09, q[2]];
-        M.quad(t(b), t(a), t(e), t(c), WOOD, null, 0.42);
-        M.quad(t(a), t(b), b, a, tile, null, 0.6);
-      }
-      s += w;
-    }
-  }
-  if (!R) terrace(M, h, up);
-  else if (roof.front) {
-    const e = shut[0] || shut[2] ? 0.12 : 0.34,
-      q = R / (f / 2),
-      a0 = V0 - 0.16,
-      a1 = V1 + 0.36,
-      am = (a0 + a1) / 2;
-    for (const s of [1, -1]) {
-      const E = (v, sag) => [s * (f / 2 + e), H - e * q - sag, v],
-        T = (v, sag) => [0, H + R - sag, v],
-        row = [
-          [E(a1, 0), T(a1, 0)],
-          [E(am, g * 0.4), T(am, g)],
-          [E(a0, 0), T(a0, 0)],
-        ];
-      slope(s > 0 ? row : row.reverse());
-    }
-    M.tri([-f / 2, H, V1], [f / 2, H, V1], [0, H + R, V1], up, null, 0.88);
-    M.tri([f / 2, H, V0], [-f / 2, H, V0], [0, H + R, V0], up, null, 0.88);
-    if (h.upper === "timber" || top.wall === "timber") {
-      const c = H + R * 0.42,
-        w = (f / 2) * 0.58;
-      beam(0, o, 0, H, 0, H + R - 0.25, 0.15);
-      beam(0, o, -w, c, w, c, 0.13);
-      if (h.beams % 2 === 0) {
-        beam(0, o, -f * 0.3, H + 0.05, -0.1, c - 0.05, 0.11, 0.04);
-        beam(0, o, f * 0.3, H + 0.05, 0.1, c - 0.05, 0.11, 0.04);
-      }
-    }
-    if (R > 2.5 && r.is(0.6)) {
-      const y = H + R * 0.16;
-      pane(0, o + 0.01, -0.32, 0.32, y, y + 0.8);
-    }
-    for (const s of [-1, 1]) {
-      const a = [s * (f / 2 + e), H - e * q];
-      const p = [
-        [a[0], a[1] - 0.14, a1 + 0.01],
-        [0, H + R - 0.16, a1 + 0.01],
-        [0, H + R + 0.05, a1 + 0.01],
-        [a[0], a[1] + 0.07, a1 + 0.01],
+    g = roof.sag;
+  const e = shut[0] || shut[2] ? 0.12 : 0.34,
+    q = R / (f / 2),
+    a0 = V0 - 0.16,
+    a1 = V1 + 0.36,
+    am = (a0 + a1) / 2;
+  for (const s of [1, -1]) {
+    const E = (v, sag) => [s * (f / 2 + e), H - e * q - sag, v],
+      T = (v, sag) => [0, H + R - sag, v],
+      row = [
+        [E(a1, 0), T(a1, 0)],
+        [E(am, g * 0.4), T(am, g)],
+        [E(a0, 0), T(a0, 0)],
       ];
-      s < 0 ? M.quad(p[0], p[1], p[2], p[3], wood) : M.quad(p[1], p[0], p[3], p[2], wood);
-    }
-  } else {
-    const c = (V0 + V1) / 2,
-      q = R / ((V1 - V0) / 2),
-      e = 0.42,
-      a = f / 2 + (shut[0] ? 0.02 : 0.2),
-      b = -f / 2 - (shut[2] ? 0.02 : 0.2);
-    for (const s of [1, -1]) {
-      const E = (u, sag) => [u, H - e * q - sag, s > 0 ? V1 + e : V0 - e],
-        T = (u, sag) => [u, H + R - sag, c],
-        row = [
-          [E(b, 0), T(b, 0)],
-          [E((a + b) / 2, g * 0.4), T((a + b) / 2, g)],
-          [E(a, 0), T(a, 0)],
-        ];
-      slope(s > 0 ? row : row.reverse());
-    }
-    M.tri([f / 2, H, V1], [f / 2, H, V0], [f / 2, H + R, c], up, null, 0.9);
-    M.tri([-f / 2, H, V0], [-f / 2, H, V1], [-f / 2, H + R, c], up, null, 0.9);
-    for (let i = 0; i < h.dormers; i++) {
-      const u = h.dormers === 1 ? r.in(-0.2, 0.2) * f : (i ? 1 : -1) * f * 0.24,
-        w = 0.66,
-        v = V1 - 0.42,
-        y = H + 0.42 * q,
-        t = y + 1.18,
-        rr = 0.62,
-        bk = (z) => V1 - (z - H) / q;
-      if (t + rr > H + R - 0.1) continue;
-      M.quad([u - w, y - 0.1, v], [u + w, y - 0.1, v], [u + w, t, v], [u - w, t, v], up, null, 0.9);
-      M.tri([u - w, t, v], [u + w, t, v], [u, t + rr, v], up);
-      {
-        const g2 = lit(0);
-        M.quad(
-          [u - 0.4, y + 0.12, v + 0.03],
-          [u + 0.4, y + 0.12, v + 0.03],
-          [u + 0.4, t - 0.06, v + 0.03],
-          [u - 0.4, t - 0.06, v + 0.03],
-          g2,
-          [0, 0, 1, 0, 1, 1, 0, 1],
-        );
-      }
-      M.tri([u - w, y, v], [u - w, t, v], [u - w, t, bk(t)], up, null, 0.8);
-      M.tri([u + w, t, v], [u + w, y, v], [u + w, t, bk(t)], up, null, 0.8);
-      const x = w + 0.16,
-        z = t - 0.12;
-      M.quad([u + x, z, v + 0.2], [u + x, z, bk(z) - 0.1], [u, t + rr, bk(t + rr) - 0.1], [u, t + rr, v + 0.2], tile);
-      M.quad([u - x, z, bk(z) - 0.1], [u - x, z, v + 0.2], [u, t + rr, v + 0.2], [u, t + rr, bk(t + rr) - 0.1], tile);
-      if (near) {
-        M.quad([u - x, z - 0.1, v + 0.21], [u, t + rr - 0.12, v + 0.21], [u, t + rr + 0.02, v + 0.21], [u - x, z + 0.02, v + 0.21], wood);
-        M.quad([u, t + rr - 0.12, v + 0.21], [u + x, z - 0.1, v + 0.21], [u + x, z + 0.02, v + 0.21], [u, t + rr + 0.02, v + 0.21], wood);
-      }
+    slope(site, tile, s > 0 ? row : row.reverse());
+  }
+  M.tri([-f / 2, H, V1], [f / 2, H, V1], [0, H + R, V1], up, null, 0.88);
+  M.tri([f / 2, H, V0], [-f / 2, H, V0], [0, H + R, V0], up, null, 0.88);
+  if (h.upper === "timber" || top.wall === "timber") {
+    const c = H + R * 0.42,
+      w = (f / 2) * 0.58;
+    beam(site, 0, o, 0, H, 0, H + R - 0.25, 0.15);
+    beam(site, 0, o, -w, c, w, c, 0.13);
+    if (h.beams % 2 === 0) {
+      beam(site, 0, o, -f * 0.3, H + 0.05, -0.1, c - 0.05, 0.11, 0.04);
+      beam(site, 0, o, f * 0.3, H + 0.05, 0.1, c - 0.05, 0.11, 0.04);
     }
   }
-  for (let i = 0; i < h.chimneys; i++) {
-    const c = M_(h.wall === "brick" || r.is(0.4) ? L.brick : L.stone, [0.95, 0.92, 0.9]),
-      u = (i ? -1 : r.is(0.5) ? 1 : -1) * f * r.in(0.12, 0.34),
-      v = roof.front ? r.in(-0.3, 0.1) * d : (V0 + V1) / 2 - r.in(0.1, 0.7),
-      y = H + R + r.in(0.5, 1.1),
-      a = r.in(0.34, 0.46),
-      b = 0.3,
-      base = H + 0.2;
-    M.box(u - a, u + a, base, y, v - b, v + b, c, "d");
-    M.box(u - a - 0.07, u + a + 0.07, y, y + 0.14, v - b - 0.07, v + b + 0.07, c, near ? "" : "d");
-    for (const s of a > 0.4 ? [-0.5, 0.5] : [0])
-      M.turn(
-        u + s * a,
-        v,
-        [
-          [0.13, y + 0.14],
-          [0.1, y + 0.5],
-        ],
-        near ? 8 : 5,
-        M_(L.tiles, [1.1, 0.95, 0.85]),
-      );
-    if (r.is(0.5)) out.smoke.push(M.world(u, y + 0.55, v));
+  if (R > 2.5 && r.is(0.6)) {
+    const y = H + R * 0.16;
+    pane(site, 0, o + 0.01, -0.32, 0.32, y, y + 0.8);
   }
-  if (!near) return out;
-  // what people put on and before their house
-  const door = h.holes.find((q) => q.kind === "door"),
+  for (const s of [-1, 1]) {
+    const a = [s * (f / 2 + e), H - e * q];
+    const p = [
+      [a[0], a[1] - 0.14, a1 + 0.01],
+      [0, H + R - 0.16, a1 + 0.01],
+      [0, H + R + 0.05, a1 + 0.01],
+      [a[0], a[1] + 0.07, a1 + 0.01],
+    ];
+    s < 0 ? M.quad(p[0], p[1], p[2], p[3], wood) : M.quad(p[1], p[0], p[3], p[2], wood);
+  }
+}
+function sideGable(site, top, tile, up) {
+  const { M, h, shut } = site,
+    { f, d, roof } = h,
+    H = h.top,
+    V1 = d / 2 + top.out,
+    V0 = -d / 2,
+    R = roof.rise,
+    g = roof.sag;
+  const c = (V0 + V1) / 2,
+    q = R / ((V1 - V0) / 2),
+    e = 0.42,
+    a = f / 2 + (shut[0] ? 0.02 : 0.2),
+    b = -f / 2 - (shut[2] ? 0.02 : 0.2);
+  for (const s of [1, -1]) {
+    const E = (u, sag) => [u, H - e * q - sag, s > 0 ? V1 + e : V0 - e],
+      T = (u, sag) => [u, H + R - sag, c],
+      row = [
+        [E(b, 0), T(b, 0)],
+        [E((a + b) / 2, g * 0.4), T((a + b) / 2, g)],
+        [E(a, 0), T(a, 0)],
+      ];
+    slope(site, tile, s > 0 ? row : row.reverse());
+  }
+  M.tri([f / 2, H, V1], [f / 2, H, V0], [f / 2, H + R, c], up, null, 0.9);
+  M.tri([-f / 2, H, V0], [-f / 2, H, V1], [-f / 2, H + R, c], up, null, 0.9);
+  for (let i = 0; i < h.dormers; i++) dormer(site, i, V1, q, tile, up);
+}
+// window i in the slope of the roof. V1: the front wall, q: how steep the roof is
+function dormer(site, i, V1, q, tile, up) {
+  const { M, h, near, r, wood } = site,
+    { f, roof } = h,
+    H = h.top,
+    R = roof.rise;
+  const u = h.dormers === 1 ? r.in(-0.2, 0.2) * f : (i ? 1 : -1) * f * 0.24,
+    w = 0.66,
+    v = V1 - 0.42,
+    y = H + 0.42 * q,
+    t = y + 1.18,
+    rr = 0.62,
+    bk = (z) => V1 - (z - H) / q;
+  if (t + rr > H + R - 0.1) return;
+  M.quad([u - w, y - 0.1, v], [u + w, y - 0.1, v], [u + w, t, v], [u - w, t, v], up, null, 0.9);
+  M.tri([u - w, t, v], [u + w, t, v], [u, t + rr, v], up);
+  const glass = litGlass(site);
+  M.quad(
+    [u - 0.4, y + 0.12, v + 0.03],
+    [u + 0.4, y + 0.12, v + 0.03],
+    [u + 0.4, t - 0.06, v + 0.03],
+    [u - 0.4, t - 0.06, v + 0.03],
+    glass,
+    [0, 0, 1, 0, 1, 1, 0, 1],
+  );
+  M.tri([u - w, y, v], [u - w, t, v], [u - w, t, bk(t)], up, null, 0.8);
+  M.tri([u + w, t, v], [u + w, y, v], [u + w, t, bk(t)], up, null, 0.8);
+  const x = w + 0.16,
+    z = t - 0.12;
+  M.quad([u + x, z, v + 0.2], [u + x, z, bk(z) - 0.1], [u, t + rr, bk(t + rr) - 0.1], [u, t + rr, v + 0.2], tile);
+  M.quad([u - x, z, bk(z) - 0.1], [u - x, z, v + 0.2], [u, t + rr, v + 0.2], [u, t + rr, bk(t + rr) - 0.1], tile);
+  if (near) {
+    M.quad([u - x, z - 0.1, v + 0.21], [u, t + rr - 0.12, v + 0.21], [u, t + rr + 0.02, v + 0.21], [u - x, z + 0.02, v + 0.21], wood);
+    M.quad([u, t + rr - 0.12, v + 0.21], [u + x, z - 0.1, v + 0.21], [u + x, z + 0.02, v + 0.21], [u, t + rr + 0.02, v + 0.21], wood);
+  }
+}
+function chimney({ M, h, near, r, out }, i) {
+  const { f, d, roof } = h,
+    H = h.top,
+    R = roof.rise,
+    V1 = d / 2 + h.levels[h.levels.length - 1].out,
+    V0 = -d / 2;
+  const c = M_(h.wall === "brick" || r.is(0.4) ? L.brick : L.stone, [0.95, 0.92, 0.9]),
+    u = (i ? -1 : r.is(0.5) ? 1 : -1) * f * r.in(0.12, 0.34),
+    v = roof.front ? r.in(-0.3, 0.1) * d : (V0 + V1) / 2 - r.in(0.1, 0.7),
+    y = H + R + r.in(0.5, 1.1),
+    a = r.in(0.34, 0.46),
+    b = 0.3,
+    base = H + 0.2;
+  M.box(u - a, u + a, base, y, v - b, v + b, c, "d");
+  M.box(u - a - 0.07, u + a + 0.07, y, y + 0.14, v - b - 0.07, v + b + 0.07, c, near ? "" : "d");
+  for (const s of a > 0.4 ? [-0.5, 0.5] : [0])
+    M.turn(
+      u + s * a,
+      v,
+      [
+        [0.13, y + 0.14],
+        [0.1, y + 0.5],
+      ],
+      near ? 8 : 5,
+      M_(L.tiles, [1.1, 0.95, 0.85]),
+    );
+  if (r.is(0.5)) out.smoke.push(M.world(u, y + 0.55, v));
+}
+// what people put on and before their house
+function onTheFront(site) {
+  const { h } = site,
+    { f } = h,
+    door = h.holes.find((q) => q.kind === "door"),
     shop = h.holes.find((q) => q.kind === "shop"),
-    y1 = levels[0].y1;
-  if (shop) {
-    const a = shop.m - shop.w / 2,
-      b = shop.m + shop.w / 2,
-      v = d / 2,
-      y = levels[0].y0 + shop.y0;
-    M.box(a - 0.05, b + 0.05, y - 0.14, y - 0.08, v, v + 0.42, PALE, "", "u");
-    for (const u of [a + 0.1, b - 0.1])
-      M.quad(
-        [u - 0.04, y - 0.55, v + 0.02],
-        [u + 0.04, y - 0.55, v + 0.02],
-        [u + 0.04, y - 0.14, v + 0.36],
-        [u - 0.04, y - 0.14, v + 0.36],
-        wood,
-      );
-    for (let u = a + 0.16; u < b - 0.1; u += r.in(0.2, 0.32)) {
-      const w = r.in(0.06, 0.11),
-        c = r.pick([
-          [1.2, 0.7, 0.3],
-          [0.9, 0.3, 0.2],
-          [0.6, 0.75, 0.3],
-          [1.2, 1, 0.5],
-          [0.6, 0.4, 0.3],
-        ]);
-      r.is(0.5)
-        ? M.turn(
-            u,
-            v + 0.24,
-            [
-              [w * 0.5, y - 0.08],
-              [w, y - 0.08 + w * 0.6],
-              [w * 0.7, y - 0.08 + w * 1.3],
-              [0, y - 0.08 + w * 1.6],
-            ],
-            6,
-            M_(L.cloth, c),
-          )
-        : M.box(u - w, u + w, y - 0.08, y - 0.08 + w * 1.7, v + 0.14, v + 0.34, M_(L.cloth, c), "d");
-    }
-    if (room > 3.6 && r.is(0.75)) {
-      const w = 1.05,
-        t = y1 - 0.3,
-        e = t - 0.55,
-        c = r.pick([
-          [1.25, 0.5, 0.4],
-          [0.5, 0.72, 0.5],
-          [0.5, 0.62, 0.95],
-          [1.25, 0.95, 0.45],
-          [1.1, 1.05, 0.95],
-        ]),
-        m = M_(L.cloth, c, { s: 0.15 }),
-        n = Math.max(3, Math.round((b - a + 0.5) / 0.42)),
-        x = (i) => mix(a - 0.25, b + 0.25, i / n);
-      for (let i = 0; i < n; i++) {
-        const q = i % 2 ? m : M_(L.cloth, [1.15, 1.1, 1], { s: 0.15 });
-        M.quad([x(i), e, v + w], [x(i + 1), e, v + w], [x(i + 1), t, v + 0.04], [x(i), t, v + 0.04], q);
-        M.quad(
-          [x(i + 1), e - 0.01, v + w],
-          [x(i), e - 0.01, v + w],
-          [x(i), t - 0.02, v + 0.04],
-          [x(i + 1), t - 0.02, v + 0.04],
-          q,
-          null,
-          0.55,
-        );
-        M.quad([x(i), e - 0.2, v + w], [x(i + 1), e - 0.2, v + w], [x(i + 1), e, v + w], [x(i), e, v + w], q);
-      }
-    }
-  }
+    y1 = h.levels[0].y1;
+  if (shop) shopFront(site, shop, y1);
   const clear = (u, w) =>
     u - w > -f / 2 + 0.1 &&
     u + w < f / 2 - 0.1 &&
     Math.abs(u - door.m) > door.w / 2 + w + 0.2 &&
     (!shop || Math.abs(u - shop.m) > shop.w / 2 + w);
-  if (h.bill >= 0)
-    for (let i = 0; i < 1 + (h.seed % 2); i++) {
-      const u = r.in(-f / 2 + 0.5, f / 2 - 0.5),
-        b = (h.bill + i) % 6;
-      if (h.holes.some((q) => q.level === 0 && Math.abs(q.m - u) < q.w / 2 + 0.42)) continue;
-      const y = r.in(1.05, 1.35),
-        x = b % 4,
-        z = 1 - Math.floor(b / 4);
-      flat(0, 0, u - 0.24, u + 0.24, y, y + 0.86, h.wall === "timber" ? 0.085 : 0.02, M_(L.bills, [1.05, 1.05, 1.05]), [
-        x / 4 + 0.004,
-        z / 2 + 0.004,
-        (x + 1) / 4 - 0.004,
-        z / 2 + 0.004,
-        (x + 1) / 4 - 0.004,
-        (z + 1) / 2 - 0.004,
-        x / 4 + 0.004,
-        (z + 1) / 2 - 0.004,
+  if (h.bill >= 0) bills(site);
+  if (h.sign >= 0 && site.room > 2.6) hangingSign(site, door, y1);
+  if (h.ivy) ivy(site);
+  weeds(site, clear);
+  if (site.room > 3.2) clutter(site, clear);
+}
+// the counter with its goods, and on some shops an awning
+function shopFront(site, shop, y1) {
+  const { M, h, r, wood } = site,
+    { d, levels } = h;
+  const a = shop.m - shop.w / 2,
+    b = shop.m + shop.w / 2,
+    v = d / 2,
+    y = levels[0].y0 + shop.y0;
+  M.box(a - 0.05, b + 0.05, y - 0.14, y - 0.08, v, v + 0.42, PALE, "", "u");
+  for (const u of [a + 0.1, b - 0.1])
+    M.quad(
+      [u - 0.04, y - 0.55, v + 0.02],
+      [u + 0.04, y - 0.55, v + 0.02],
+      [u + 0.04, y - 0.14, v + 0.36],
+      [u - 0.04, y - 0.14, v + 0.36],
+      wood,
+    );
+  for (let u = a + 0.16; u < b - 0.1; u += r.in(0.2, 0.32)) {
+    const w = r.in(0.06, 0.11),
+      c = r.pick([
+        [1.2, 0.7, 0.3],
+        [0.9, 0.3, 0.2],
+        [0.6, 0.75, 0.3],
+        [1.2, 1, 0.5],
+        [0.6, 0.4, 0.3],
       ]);
-    }
-  if (h.sign >= 0 && room > 2.6) {
-    const u = door.m > 0 ? door.m - door.w / 2 - 0.5 : door.m + door.w / 2 + 0.5,
-      y = Math.min(y1 - 0.1, 2.95),
-      v = d / 2,
-      x = (h.sign % 4) / 4,
-      m = M_(L.bills, [1.15, 1.15, 1.15], { s: 0.2 }),
-      q = [x + 0.004, 0.004, x + 0.246, 0.004, x + 0.246, 0.496, x + 0.004, 0.496];
-    M.box(u - 0.025, u + 0.025, y, y + 0.05, v, v + 1, IRON);
-    M.box(u - 0.02, u + 0.02, y - 0.5, y, v + 0.04, v + 0.08, IRON);
-    M.quad(
-      [u + 0.01, y - 1.02, v + 0.92],
-      [u + 0.01, y - 1.02, v + 0.28],
-      [u + 0.01, y - 0.04, v + 0.28],
-      [u + 0.01, y - 0.04, v + 0.92],
-      m,
-      q,
-    );
-    M.quad(
-      [u - 0.01, y - 1.02, v + 0.28],
-      [u - 0.01, y - 1.02, v + 0.92],
-      [u - 0.01, y - 0.04, v + 0.92],
-      [u - 0.01, y - 0.04, v + 0.28],
-      m,
-      q,
-    );
+    r.is(0.5)
+      ? M.turn(
+          u,
+          v + 0.24,
+          [
+            [w * 0.5, y - 0.08],
+            [w, y - 0.08 + w * 0.6],
+            [w * 0.7, y - 0.08 + w * 1.3],
+            [0, y - 0.08 + w * 1.6],
+          ],
+          6,
+          M_(L.cloth, c),
+        )
+      : M.box(u - w, u + w, y - 0.08, y - 0.08 + w * 1.7, v + 0.14, v + 0.34, M_(L.cloth, c), "d");
   }
-  if (h.ivy) {
-    const s = r.is(0.5) ? 1 : -1,
-      t = r.in(2, Math.min(H, 6)),
-      w = r.in(0.7, 1.5);
-    for (let i = 0; i < 26; i++) {
-      const y = r() ** 1.3 * t,
-        u = s * (f / 2 - r() * w * (1.1 - (y / t) * 0.7)),
-        lv = levels.findLast((l) => l.y0 <= y) ?? levels[0];
-      if (h.holes.some((q) => q.level === levels.indexOf(lv) && Math.abs(q.m - u) < q.w / 2 + 0.2)) continue;
-      M.leaves(u, y, d / 2 + lv.out + 0.1, r.in(0.45, 0.8), r, alone([0.62, 0.62, 0.5]), [u, y - 0.2, d / 2 - 1]);
-    }
+  if (site.room > 3.6 && r.is(0.75)) awning(site, a, b, y1);
+}
+function awning({ M, h, r }, a, b, y1) {
+  const v = h.d / 2;
+  const w = 1.05,
+    t = y1 - 0.3,
+    e = t - 0.55,
+    c = r.pick([
+      [1.25, 0.5, 0.4],
+      [0.5, 0.72, 0.5],
+      [0.5, 0.62, 0.95],
+      [1.25, 0.95, 0.45],
+      [1.1, 1.05, 0.95],
+    ]),
+    m = M_(L.cloth, c, { s: 0.15 }),
+    n = Math.max(3, Math.round((b - a + 0.5) / 0.42)),
+    x = (i) => mix(a - 0.25, b + 0.25, i / n);
+  for (let i = 0; i < n; i++) {
+    const q = i % 2 ? m : M_(L.cloth, [1.15, 1.1, 1], { s: 0.15 });
+    M.quad([x(i), e, v + w], [x(i + 1), e, v + w], [x(i + 1), t, v + 0.04], [x(i), t, v + 0.04], q);
+    M.quad(
+      [x(i + 1), e - 0.01, v + w],
+      [x(i), e - 0.01, v + w],
+      [x(i), t - 0.02, v + 0.04],
+      [x(i + 1), t - 0.02, v + 0.04],
+      q,
+      null,
+      0.55,
+    );
+    M.quad([x(i), e - 0.2, v + w], [x(i + 1), e - 0.2, v + w], [x(i + 1), e, v + w], [x(i), e, v + w], q);
   }
+}
+// paper bills on the front wall
+function bills(site) {
+  const { h, r } = site,
+    { f } = h;
+  for (let i = 0; i < 1 + (h.seed % 2); i++) {
+    const u = r.in(-f / 2 + 0.5, f / 2 - 0.5),
+      b = (h.bill + i) % 6;
+    if (h.holes.some((q) => q.level === 0 && Math.abs(q.m - u) < q.w / 2 + 0.42)) continue;
+    const y = r.in(1.05, 1.35),
+      x = b % 4,
+      z = 1 - Math.floor(b / 4);
+    flat(site, 0, 0, u - 0.24, u + 0.24, y, y + 0.86, h.wall === "timber" ? 0.085 : 0.02, M_(L.bills, [1.05, 1.05, 1.05]), [
+      x / 4 + 0.004,
+      z / 2 + 0.004,
+      (x + 1) / 4 - 0.004,
+      z / 2 + 0.004,
+      (x + 1) / 4 - 0.004,
+      (z + 1) / 2 - 0.004,
+      x / 4 + 0.004,
+      (z + 1) / 2 - 0.004,
+    ]);
+  }
+}
+function hangingSign({ M, h }, door, y1) {
+  const { d } = h;
+  const u = door.m > 0 ? door.m - door.w / 2 - 0.5 : door.m + door.w / 2 + 0.5,
+    y = Math.min(y1 - 0.1, 2.95),
+    v = d / 2,
+    x = (h.sign % 4) / 4,
+    m = M_(L.bills, [1.15, 1.15, 1.15], { s: 0.2 }),
+    q = [x + 0.004, 0.004, x + 0.246, 0.004, x + 0.246, 0.496, x + 0.004, 0.496];
+  M.box(u - 0.025, u + 0.025, y, y + 0.05, v, v + 1, IRON);
+  M.box(u - 0.02, u + 0.02, y - 0.5, y, v + 0.04, v + 0.08, IRON);
+  M.quad(
+    [u + 0.01, y - 1.02, v + 0.92],
+    [u + 0.01, y - 1.02, v + 0.28],
+    [u + 0.01, y - 0.04, v + 0.28],
+    [u + 0.01, y - 0.04, v + 0.92],
+    m,
+    q,
+  );
+  M.quad(
+    [u - 0.01, y - 1.02, v + 0.28],
+    [u - 0.01, y - 1.02, v + 0.92],
+    [u - 0.01, y - 0.04, v + 0.92],
+    [u - 0.01, y - 0.04, v + 0.28],
+    m,
+    q,
+  );
+}
+function ivy({ M, h, r }) {
+  const { f, d, levels } = h,
+    H = h.top;
+  const s = r.is(0.5) ? 1 : -1,
+    t = r.in(2, Math.min(H, 6)),
+    w = r.in(0.7, 1.5);
+  for (let i = 0; i < 26; i++) {
+    const y = r() ** 1.3 * t,
+      u = s * (f / 2 - r() * w * (1.1 - (y / t) * 0.7)),
+      lv = levels.findLast((l) => l.y0 <= y) ?? levels[0];
+    if (h.holes.some((q) => q.level === levels.indexOf(lv) && Math.abs(q.m - u) < q.w / 2 + 0.2)) continue;
+    M.leaves(u, y, d / 2 + lv.out + 0.1, r.in(0.45, 0.8), r, alone([0.62, 0.62, 0.5]), [u, y - 0.2, d / 2 - 1]);
+  }
+}
+function weeds({ M, h, r }, clear) {
+  const { f, d } = h;
   for (let u = -f / 2 + 0.3; u < f / 2; u += r.in(0.5, 1.9))
     if (r.is(0.34) && clear(u, 0.2)) plant(M, u, d / 2 + 0.16, 0.02, r, r.in(0.45, 0.85), [0.7, 0.66, 0.48]);
-  const clay = h.look.glass === 0, // a dry land
-    full = clay ? jar : sack;
-  if (room > 3.2)
-    for (let i = 0; i < h.stuff * 2; i++) {
-      const u = r.in(-f / 2 + 0.5, f / 2 - 0.5),
-        v = d / 2 + 0.5;
-      if (!clear(u, 0.4) || out.props.some((p) => Math.abs(p[2] - u) < 0.85)) continue;
-      const q = r(),
-        w = M.world(u, 0, v);
-      let size = 0.38;
-      M.frame(w[0], h.ground - 0.04, w[2], h.a + r.in(-0.3, 0.3));
-      if (q < 0.42) {
-        if (clay) jar(M, 0, 0, 0, r);
-        else barrel(M, 0, 0, 0, r.in(0.9, 1.1));
-        if (!clay && r.is(0.25)) crate(M, 0, 0, 0.9, 0.42);
-      } else if (q < 0.68) {
-        crate(M, 0, 0, 0, r.in(0.5, 0.72));
-        if (r.is(0.4)) full(M, 0.05, 0, 0.5, r);
-      } else if (q < 0.86) {
-        full(M, -0.18, 0, 0, r);
-        full(M, 0.24, 0.06, 0, r);
-        size = 0.45;
-      } else {
-        M.box(-0.7, 0.7, 0.4, 0.46, -0.18, 0.18, PALE, "", "u");
-        for (const e of [-0.55, 0.55]) M.box(e - 0.05, e + 0.05, 0, 0.4, -0.15, 0.15, wood, "td");
-        size = 0.6;
-      }
-      M.frame(h.x, h.ground, h.z, h.a, ...h.lean, h.tilt);
-      out.props.push([w[0], w[2], u, size]);
-    }
-  return out;
+}
+// barrels, crates, sacks and benches by the front wall
+function clutter(site, clear) {
+  const { M, h, r, out } = site,
+    { f, d } = h,
+    full = h.look.glass === 0 ? jar : sack; // a dry land has jars
+  for (let i = 0; i < h.stuff * 2; i++) {
+    const u = r.in(-f / 2 + 0.5, f / 2 - 0.5),
+      v = d / 2 + 0.5;
+    if (!clear(u, 0.4) || out.props.some((p) => Math.abs(p[2] - u) < 0.85)) continue;
+    const q = r(),
+      w = M.world(u, 0, v);
+    M.frame(w[0], h.ground - 0.04, w[2], h.a + r.in(-0.3, 0.3));
+    const size = clutterPiece(site, q, full);
+    M.frame(h.x, h.ground, h.z, h.a, ...h.lean, h.tilt);
+    out.props.push([w[0], w[2], u, size]);
+  }
+}
+// one of them, chosen by q. Gives back how much room it takes
+function clutterPiece({ M, h, r, wood }, q, full) {
+  const clay = h.look.glass === 0;
+  if (q < 0.42) {
+    if (clay) jar(M, 0, 0, 0, r);
+    else barrel(M, 0, 0, 0, r.in(0.9, 1.1));
+    if (!clay && r.is(0.25)) crate(M, 0, 0, 0.9, 0.42);
+  } else if (q < 0.68) {
+    crate(M, 0, 0, 0, r.in(0.5, 0.72));
+    if (r.is(0.4)) full(M, 0.05, 0, 0.5, r);
+  } else if (q < 0.86) {
+    full(M, -0.18, 0, 0, r);
+    full(M, 0.24, 0.06, 0, r);
+    return 0.45;
+  } else {
+    M.box(-0.7, 0.7, 0.4, 0.46, -0.18, 0.18, PALE, "", "u");
+    for (const e of [-0.55, 0.55]) M.box(e - 0.05, e + 0.05, 0, 0.4, -0.15, 0.15, wood, "td");
+    return 0.6;
+  }
+  return 0.38;
 }
 const len3 = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
