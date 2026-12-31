@@ -282,7 +282,7 @@ it("says when the paint could not be taken off", async () => {
 // --- Make it a film ---
 
 const film = (extra: Partial<CityFilm> = {}): CityFilm => ({ id: "film-1", state: "painted", message: "", again: false, node_id: "page-1", ...extra });
-const FILM = "Make it a film · about $1.40", SHOW = "Show the film", MAKING = "Making the film. This takes a few minutes. You can go on walking.";
+const FILM = "Make it a film · about $1.40", SHOW = "Show the film", DRAW = "Draw a line to make a film", MAKING = "Making the film. This takes a few minutes. You can go on walking.";
 const way = { type: "city", what: "way", from: "Old Gate", to: "Mill", metres: 62 };
 const shot = (text: string) => new Blob([text], { type: "image/jpeg" });
 const about = { from: "Old Gate", to: "Mill", hour: "evening", seen: [["Old Gate"], [], ["Mill"]] };
@@ -302,6 +302,14 @@ async function shoot() {
   await say({ type: "city", what: "filmed", id, ...shots });
   return id!;
 }
+
+it("leads the owner to the painting as long as there is no line", async () => {
+  await stroll(); await ready();
+  await press(DRAW);
+  expect(told).toEqual([{ type: "app", what: "painting" }]);
+  await say(way);
+  expect(screen.queryByRole("button", { name: DRAW })).toBeNull();
+});
 
 it("offers a film only after a line with some way to go", async () => {
   await stroll(); await ready();

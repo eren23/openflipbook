@@ -25,6 +25,7 @@ const SHORT = 8; // metres. A shorter way is no film
 const POLL_MS = 4000;
 const PILL = "rounded-2xl bg-black/70 px-3 py-1 text-xs text-white";
 const BUTTON = `${PILL} hover:bg-black disabled:opacity-60`;
+const MAIN = "rounded-2xl bg-amber-300 px-4 py-2 text-sm font-semibold text-black shadow-lg hover:bg-amber-200";
 
 const fromEngine = (event: MessageEvent, frame: HTMLIFrameElement | null) =>
   event.origin === window.location.origin && event.source === frame?.contentWindow;
@@ -45,7 +46,7 @@ function useEngine(frame: Frame, hear: (message: EngineMessage) => void) {
   });
 }
 
-const tell = (frame: Frame, message: { what: "take" | "film"; id: string } | { what: "hang"; plate: CityPaint["plate"] }) =>
+const tell = (frame: Frame, message: { what: "take" | "film"; id: string } | { what: "hang"; plate: CityPaint["plate"] } | { what: "painting" }) =>
   frame.current?.contentWindow?.postMessage({ type: "app", ...message }, window.location.origin);
 
 const newId = (kind: "view" | "film") => `${kind}-${newTraceId().replaceAll("-", "")}`;
@@ -189,13 +190,18 @@ function FilmLine({ step, part, said }: { step: Work["step"] | undefined; part: 
   return line && <p className={`${PILL} max-w-sm`}>{line}</p>;
 }
 
-function Film({ frame, offer, place }: { frame: Frame; offer: FilmOffer; place: string }) {
+function Film({ frame, ready, offer, place }: { frame: Frame; ready: boolean; offer: FilmOffer; place: string }) {
   const { step, part, said, price, way, press, again, goOn, film, shown, setShown } = useFilm(frame, offer);
   return (
     <>
       {price && way && (
-        <button type="button" className={BUTTON} title={`At most $${price.max_usd}, if its first picture needs a second try.`} onClick={press}>
+        <button type="button" className={MAIN} title={`At most $${price.max_usd}, if its first picture needs a second try.`} onClick={press}>
           Make it a film · about ${price.expected_usd}
+        </button>
+      )}
+      {price && !way && (
+        <button type="button" className={BUTTON} disabled={!ready} onClick={() => { frame.current?.focus(); tell(frame, { what: "painting" }); }}>
+          Draw a line to make a film
         </button>
       )}
       {price && again && <button type="button" className={BUTTON} onClick={goOn}>Go on with the film</button>}
@@ -245,7 +251,7 @@ export function WalkFrame({ src, title, back, paint, film }: { src: string; titl
       <div className="absolute left-2 top-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <a href={back} className={BUTTON}>Back to the picture</a>
         {paint && <Paint frame={frame} ready={ready} offer={paint} reopen={reopen} />}
-        <Film frame={frame} offer={film} place={title} />
+        <Film frame={frame} ready={ready} offer={film} place={title} />
       </div>
       {/* The engine shows all this on its own page. These lines are for screen readers. */}
       {!failed && <p role="status" className="sr-only">{ready ? visit : "Opening the place..."}</p>}

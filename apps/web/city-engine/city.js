@@ -2367,7 +2367,7 @@ async function answer(work, q) {
 }
 addEventListener("message", (e) => {
   const q = V.asked(e),
-    work = { take, hang, film: shoot }[q?.what];
+    work = { take, hang, film: shoot, painting: () => (openChart(false), ascend()) }[q?.what];
   if (work) busy = busy.then(() => answer(work, q));
 });
 async function still() {
