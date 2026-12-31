@@ -102,6 +102,42 @@ def test_the_door_is_where_the_painter_has_it(body):
     assert abs(found["at"][0] - 4) < 0.6 and found["at"][1] > 4.9
 
 
+def test_a_door_deep_in_its_arch(body):
+    """The dark wall of the arch is 1.2 m behind the front, and it begins 2.4 m above the ground."""
+    back = {**block([10, 8.8, 30]), "at": [0, 0.6]}
+    beside = [{**block([3.5, 1.2, 30]), "at": [x, -4.4]} for x in (-3.25, 3.25)]
+    below, above = ({**block([3, 1.2, h], up), "at": [0, -4.4]} for h, up in ((2.4, 0), (22, 8)))
+    v, f, paint = body(back, *beside, below, above)
+    dark = (np.abs(v[:, 0]) < 1.6) & (np.abs(v[:, 2] - 3.8) < 0.1)
+    paint = np.where(dark[:, None], [42, 28, 16], paint)
+
+    def floor(x, z):
+        return np.where((np.abs(x) < 5.5) & (np.abs(z) < 5.5), np.nan, 0.0)
+
+    door = doorways.found(v, f, paint, floor, "down")
+    assert (
+        abs(door["at"][0]) < 0.6 and abs(door["at"][1] - 3.8) < 0.2 and abs(door["y"] - 2.4) < 0.4
+    )
+    assert abs(door["flat"] - 1.2) < 0.2, (
+        "the way through the arch is level, and its steps begin before it"
+    )
+
+
+def test_high_steps_lead_only_to_a_painted_door(body):
+    house = block([25, 9, 2.5]), block([26, 10, 8], 2.5)
+
+    def painted(v, paint):
+        dark = (np.abs(v[:, 0]) < 1.5) & (np.abs(v[:, 2] - 5) < 0.1) & (v[:, 1] < 6)
+        return np.where(dark[:, None], [42, 28, 16], paint)
+
+    v, f, paint = body(*house)
+    assert doorways.found(v, f, paint, flat, "down") is None
+    door = doorways.found(v, f, painted(v, paint), flat, "down")
+    assert abs(door["y"] - 2.5) < 0.3 and abs(door["at"][0]) < 0.6
+    v, f, paint = body(*house, {**block([6, 9, 1]), "at": [0, -9]})
+    assert doorways.found(v, f, painted(v, paint), flat, "down") is None, "a pier is in the way"
+
+
 def test_the_door_of_a_large_building_is_large(body):
     small, large = (
         doorways.found(*body(block([24, 20, h])), flat, "down")["high"] for h in (7, 30)

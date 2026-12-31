@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, MIST, onDeck, plotter } from "./rules.mjs";
+import { chamber, clear, country, global, house, inBox, land, inside, local, MEAN, MIST, onDeck, plotter, porch } from "./rules.mjs";
 import { places } from "./places.mjs";
 import { rooms } from "./inside.mjs";
 import { slopes } from "./floors.mjs";
@@ -387,6 +387,8 @@ test("a door of a 3D model opens into the block behind it", () => {
     "it is closed until somebody comes",
   );
   assert.equal(chamber({ ...door, room: { ...door.room, w: 3 } }, {}), null, "no room in a small stall");
+  const [edge, deep] = [0, 1.4].map((flat) => porch(chamber({ ...door, flat }, {}), L.height));
+  assert.ok(Math.abs(deep.a[0] - edge.a[0] - 1.4) < 0.3, "the steps to a door deep in its arch begin before the arch");
   const under = (by) =>
     places({ ...city, models: [{ ...model, doors: [{ ...door, y: door.y - by }] }] }, L, up).find((e) => e.body)?.halls[0];
   assert.ok(

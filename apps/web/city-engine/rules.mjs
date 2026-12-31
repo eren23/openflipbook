@@ -589,10 +589,10 @@ export function hall(door, room, more) {
 
 // The hall behind a door of a 3D model, as the builder wrote it (entrances.py). at, a: place and direction of the door. room: the block behind it.
 // The street can be a little higher than the foot of the building. Then the floor is as high as the street, and the door is lower. H: height of the ground outside
-export function chamber({ at: [x, z], a, y, w, high, leaf, room: { at: mid, h, ...body } }, more, H = () => y) {
+export function chamber({ at: [x, z], a, y, w, high, leaf, flat, room: { at: mid, h, ...body } }, more, H = () => y) {
   const up = Math.max(0, H(x + Math.cos(a), z + Math.sin(a)) - y);
   if (high - up < 1.8) return null; // the ground hides it
-  return hall({ x, z, y: y + up, w, high: high - up, leaf, body: { ...body, h: h - up }, mid: { x: mid[0], z: mid[1], a } }, null, more);
+  return hall({ x, z, y: y + up, w, high: high - up, leaf, flat, body: { ...body, h: h - up }, mid: { x: mid[0], z: mid[1], a } }, null, more);
 }
 // The way up to the door of a hall and through its wall. H: height of the ground outside. foot: where its steps begin, long: how far they reach
 export function porch(h, H) {

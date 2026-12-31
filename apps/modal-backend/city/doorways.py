@@ -22,7 +22,9 @@ FLAT = 0.35  # meters: rougher than this is no wall for a door
 # meters: so much wall goes on at both sides of a door, not deeper than this. A pillar is no wall
 BESIDE, DEEP = 0.75, 1.5
 HIGHEST = 6.0  # meters from the foot of the model to the highest door
-STAIRS = 3.0  # meters: the page builds steps from the floor up to a door
+# meters: the page builds steps from the floor up to a door, and one meter more up to a painted door
+STAIRS = 2.2
+PAINTED = 0.2  # so much the color of a painted door differs from its wall (0 to 1)
 STEP = 2.6  # meters of these steps for each meter up (porch in rules.mjs)
 BEST = 40  # so many places of each side and size get a look for a room behind them
 ROOF = 0.5  # meters between a room and the roof above it
@@ -79,6 +81,7 @@ class Side:
         o = np.argsort(out)  # the outermost point comes last and stays
         o = o[k[o] < far.shape[1]]
         far[i[o], k[o]], self.color[i[o], k[o]] = out[o], paint[o]
+        self.seen = (far > NOTHING).astype(float)
         self.far = nd.grey_closing(far, 3)  # a square without a point shows the wall behind it
 
     def world(self, u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -86,7 +89,7 @@ class Side:
         return u * c - v * d, u * d + v * c
 
     def walls(self, wide: float, high: float) -> tuple:
-        """For each square as the lower corner of a door: how far out the wall is (NOTHING: no flat wall), and how much the door would differ from the wall on both sides of it (0 to 1). There the painter has a door."""
+        """For each square as the lower corner of a door: how far out the wall is (NOTHING: no flat wall), how much the door would differ from the wall on both sides of it (0 to 1): there the painter has a door. And how far out the building reaches before the door, from its foot up."""
         size, more = (round(wide / C), round(high / C)), round(BESIDE / C)
         first = [(1 - n) // 2 for n in size]
         most, least = (
@@ -96,31 +99,44 @@ class Side:
         around = nd.minimum_filter(
             self.far, (size[0] + 2 * more, size[1]), origin=first, mode="constant", cval=NOTHING
         )
+        known = nd.uniform_filter(self.seen, size, origin=first, mode="nearest")
         mean = nd.uniform_filter(self.color, (*size, 1), origin=(*first, 0), mode="nearest")
+        mean /= known.clip(0.01)[..., None]
         at = np.arange(len(mean))
-        beside = [mean[np.clip(at + n * size[0], 0, len(mean) - 1)] for n in (-1, 1)]
-        other = np.min([np.linalg.norm(mean - b, axis=2) for b in beside], 0) / 255
+        beside = [np.clip(at + n * size[0], 0, len(mean) - 1) for n in (-1, 1)]
+        other = [
+            np.where(
+                known[b] > 0.5, np.linalg.norm(mean - mean[b], axis=2), 0
+            )  # the wall ends: no color
+            for b in beside
+        ]
+        other = np.min(other, 0) / 255
         wall = (most - least < FLAT) & (most - around < DEEP)
-        return np.where(wall, most, NOTHING), other
+        return np.where(wall, most, NOTHING), other, np.maximum.accumulate(most, axis=1)
 
     def spots(self, floor: Floor, tall: float) -> list[tuple]:
-        """The best places for a door on this side of a building of this height: what speaks against each one, x, z, height, and its size."""
+        """The best places for a door on this side of a building of this height: what speaks against each one, x, z, height, its size, and how deep it lies in an arch."""
         got = []
         for n, (wide, high) in enumerate(SIZES):
             if high > 1.5 + 0.2 * tall:
                 continue
-            wall, other = self.walls(wide, high)
+            wall, other, reach = self.walls(wide, high)
             i, k = np.nonzero(wall[:, 1 : int(HIGHEST / C)] > NOTHING)
             u, v, y = wall[i, k + 1], self.v0 + i * C + wide / 2, self.low + k * C
-            near = floor(*self.world(u + 1, v))
+            near, other, out = floor(*self.world(u + 1, v)), other[i, k + 1], reach[i, k + 1] - u
+            # nobody can stand in an arch: the floor begins before the building
+            deep = np.where(np.isnan(near) & (out < DEEP), out, 0)
+            near = np.where(deep > 0, floor(*self.world(u + deep + 1, v)), near)
             up = y - near
-            on = floor(*self.world(u + np.fmax(2.5, 1 + STEP * up), v))  # where its steps begin
-            ok = np.flatnonzero((up > -0.6 * C) & (up < STAIRS) & (np.abs(on - near) < 0.7))
+            steps = u + deep + np.fmax(2.5, 1 + STEP * up)  # they begin here
+            on = floor(*self.world(steps, v))
+            most = np.where(out < DEEP, STAIRS + (other > PAINTED), 1)  # high steps need free space
+            ok = np.flatnonzero((up > -0.6 * C) & (up < most) & (np.abs(on - near) < 0.7))
             bad = 0.35 * np.abs(v - self.middle) + up.clip(0) + 0.5 * k * C + 1.2 * n
-            bad -= 4 * np.tanh(3 * other[i, k + 1])
+            bad -= 4 * np.tanh(3 * other)
             x, z = self.world(u, v)
             best = ok[np.argsort(bad[ok])[:BEST]]
-            got += [(bad[j], x[j], z[j], max(y[j], near[j]), (wide, high)) for j in best]
+            got += [(bad[j], x[j], z[j], max(y[j], near[j]), (wide, high), deep[j]) for j in best]
         return got
 
 
@@ -135,7 +151,7 @@ def found(p: np.ndarray, f: np.ndarray, paint: np.ndarray, floor: Floor, front: 
     for a in np.radians(np.arange(0, 360, 7.5)):
         turn = 6 * abs(math.remainder(a - want, 2 * math.pi))
         todo += [(turn + bad, a, *at) for bad, *at in Side(s, colors, a, low).spots(floor, tall)]
-    for _, a, x, z, y, (wide, high) in sorted(todo):
+    for _, a, x, z, y, (wide, high), deep in sorted(todo):
         if room := roof.room(x, z, a, y):
             edge = forms.frame(wide)
             return {
@@ -146,6 +162,7 @@ def found(p: np.ndarray, f: np.ndarray, paint: np.ndarray, floor: Floor, front: 
                 "high": round(min(high - edge, room["h"] - 0.9), 2),
                 "color": hexa(forms.DOOR),
                 "bare": True,  # the model has no door there, so the page draws one
+                "flat": round(float(deep), 2),  # the way through an arch is level
                 "room": {k: np.round(v, 2).tolist() for k, v in room.items()},
             }
     return None
