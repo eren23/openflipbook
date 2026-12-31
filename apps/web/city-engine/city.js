@@ -36,6 +36,7 @@ import { inking } from "./ink.js";
 import { colored, FLAT, floors, slopes } from "./floors.mjs";
 import { across, blocked, facing, flight, hide, inPicture, lookout, meant, meets, roomy, SIDE, SIGHTS, spread } from "./landing.mjs";
 import { along, detour, straight } from "./way.mjs";
+import * as FILM from "./film.mjs";
 import { trail } from "./trail.js";
 import { apart, fit, groups, margin, points, usual } from "./tune.mjs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -1293,11 +1294,14 @@ function descend(at) {
   trip.to = null;
   document.body.classList.remove("above");
 }
+let lately = null; // the last way that you drew. The app can make a film of it
 function wander(way) {
   // down to the start of a drawn line, and along it
   const [a, b] = way.line;
   descend([...a, Math.atan2(b[0] - a[0], a[1] - b[1])]);
   Object.assign(me, { road: way, leg: 1, to: way.to, auto: true });
+  lately = way;
+  tell("way", { ...way.ends, metres: Math.round(FILM.metres(way.line)) });
 }
 function ascend() {
   if (!art || trip.k < 1) return;
@@ -1977,15 +1981,17 @@ const under_ = (e) =>
     target,
     e.pointerType === "mouse" ? 8 : 20,
   ); // the point of the city under the mouse or the finger
+const called = (p) =>
+  (
+    p &&
+    (target(p) ??
+      city.squares.find((q) => inside(q.line, p[0], p[2])) ??
+      city.gates.find((g) => Math.hypot(g.at[0] - p[0], g.at[1] - p[2]) < 20))
+  )?.name ?? ""; // the name of this point of the city, if it has one
 function point(e) {
   const p = under_(e),
-    m =
-      p &&
-      (target(p) ??
-        city.squares.find((q) => inside(q.line, p[0], p[2])) ??
-        city.gates.find((g) => Math.hypot(g.at[0] - p[0], g.at[1] - p[2]) < 20)),
     o = $("sign");
-  o.textContent = m?.name ?? "";
+  o.textContent = called(p);
   o.style.translate = `${Math.min(e.clientX, innerWidth - o.offsetWidth - 32)}px ${Math.max(e.clientY, 44)}px`; // the whole name stays in the window
   $("view").style.cursor = p ? "pointer" : "";
 }
@@ -1995,7 +2001,7 @@ function drawn(from, to) {
     way = at && walkway(visit(from), at);
   if (way) gold.show(way.line);
   document.body.classList.toggle("line", !!way);
-  return way && { ...way, to: at };
+  return way && { ...way, to: at, ends: { from: called(from), to: called(to) } };
 }
 {
   let p = null,
@@ -2276,16 +2282,97 @@ async function hang(q) {
   lighted(...painted()); // so you see it at once
   tell("hung", { id: p.id });
 }
-addEventListener("message", async (e) => {
-  const q = V.asked(e),
-    work = { take, hang }[q?.what];
-  if (!work) return;
+// The pictures of a film: the last way that you drew once more, with a camera of its own (film.mjs)
+const HELD = ["keydown", "pointerdown", "pointermove", "click", "wheel", "resize"],
+  hold = (e) => e.stopImmediatePropagation(); // you cannot touch the city while the film is made
+function inTheWay(list) {
+  // who stands before the camera, within 24 m at the start and within 9 m later, or steps aside for it. All others stay in the picture
+  const close = (p, { x, z, yaw }, n) => {
+    const s = folk.life.state(p, air.T + n / FILM.PER / HOUR),
+      [a, b] = [s.x - x, s.z - z],
+      d = Math.hypot(a, b);
+    return !s.inside && (d < 4 || (d < (n ? 9 : 24) && a * Math.sin(yaw) - b * Math.cos(yaw) > 0.6 * d));
+  };
+  return new Set(folk.life.people.filter((p) => list.some((q, n) => n % 4 === 0 && close(p, q, n))));
+}
+function develop(quality) {
+  // the picture that was just drawn. It must be taken at once: the browser empties the canvas after it showed it
+  return new Promise((done, no) =>
+    renderer.domElement.toBlob((b) => (b ? done(b) : no(Error("The graphics card gave no picture."))), "image/jpeg", quality),
+  );
+}
+const KEY = [0, FILM.PICTURES >> 1, FILM.PICTURES - 1]; // the first picture, the middle one and the last one
+async function roll(id, list) {
+  const pictures = [],
+    seen = [],
+    dt = 1 / FILM.PER;
+  for (const [n, q] of list.entries()) {
+    if (document.hidden) throw Error("The film stopped because you left this tab. Please try again.");
+    Object.assign(me, q);
+    U.time.value += dt;
+    hour(dt);
+    folk.tick(dt, air.T, home, view(), false, true);
+    paint.near(me.x, me.z);
+    survey();
+    while (work(200)) survey();
+    fade(dt);
+    lampsAndSmoke();
+    look();
+    aim(true);
+    draw();
+    pictures.push(await develop(pictures.at(-1)?.size > 7e5 ? 0.8 : 0.9)); // a place full of small stones must not make the film too large to send
+    if (KEY.includes(n)) seen.push(shows(paint.see({ at: camera.position.toArray(), ...q, fov: camera.fov, ...V.SIZE, picture: false })));
+    if (n % 8 === 0) tell("filming", { id, done: n / list.length });
+  }
+  return { pictures, seen: seen.map((l) => l.map((m) => m.name)) };
+}
+async function shoot({ id }) {
+  if (!lately?.to) throw Error("Draw a line in the painting first.");
+  const back = [{ ...me }, { ...trip }];
+  for (const n of HELD) addEventListener(n, hold, true);
+  document.body.classList.add("filming");
+  renderer.setAnimationLoop(null);
+  try {
+    Object.assign(trip, { k: 1, go: 0 });
+    gold?.tick(0, 1); // no golden line in the street
+    renderer.setPixelRatio(1);
+    renderer.setSize(1920, 1080, false);
+    camera.aspect = 16 / 9;
+    lens((me.fov = 62));
+    const list = FILM.film(lately.line, lately.to, { can, eye: (x, z) => floor(x, z) + EYE });
+    Object.assign(me, list[0]);
+    look(); // the light of the first picture follows from the height of the camera
+    finish();
+    folk.clearing(0, inTheWay(list));
+    window.city.people();
+    const { pictures, seen } = await roll(id, list),
+      [first, middle, last] = KEY.map((n) => pictures[n]);
+    tell("filmed", { id, about: { ...lately.ends, hour: told, seen }, film: new Blob(pictures), first, middle, last });
+  } finally {
+    for (const n of HELD) removeEventListener(n, hold, true);
+    document.body.classList.remove("filming");
+    [me, trip].forEach((o, i) => Object.assign(o, back[i]));
+    keys.clear();
+    folk.clearing(0);
+    resize();
+    finish();
+    before = performance.now();
+    renderer.setAnimationLoop(frame);
+  }
+}
+let busy = Promise.resolve(); // one thing after the other: a film takes some seconds
+async function answer(work, q) {
   try {
     if (!loaded) throw Error("The place is still opening.");
     await work(q);
   } catch (x) {
     tell("cannot", { id: q.id ?? q.plate?.id, why: x.message });
   }
+}
+addEventListener("message", (e) => {
+  const q = V.asked(e),
+    work = { take, hang, film: shoot }[q?.what];
+  if (work) busy = busy.then(() => answer(work, q));
 });
 async function still() {
   // the painting. It is the first thing that you see

@@ -138,7 +138,8 @@ export function crowd(life, { scene, lit, U, me, floor, ground, global }) {
   let turn = 0,
     clock = 0,
     count = 0,
-    gap = 0; // gap: nobody stands closer to a camera than this
+    gap = 0,
+    away = new Set(); // gap: nobody stands closer to a camera than this. away: who is not in the picture at all
   function search(T, fast, all) {
     const t = performance.now();
     for (let n = 0; n < people.length; n++) {
@@ -233,7 +234,7 @@ export function crowd(life, { scene, lit, U, me, floor, ground, global }) {
           look = d < 4.5 && Math.abs(a) < 1.5 ? clamp(-a, -1.1, 1.1) : 0;
         v.free += (look - v.free) * soft(dt, 4);
       } // they look at you
-      if (d >= gap && (open || d < 7 || (dx * fx + dz * fz) / d > edge)) seen.push(p);
+      if (d >= gap && !away.has(p) && (open || d < 7 || (dx * fx + dz * fz) / d > edge)) seen.push(p);
     }
     seen.sort((a, b) => a.view.d - b.view.d);
     for (const s of all) s.n = 0;
@@ -365,8 +366,9 @@ export function crowd(life, { scene, lit, U, me, floor, ground, global }) {
       }
       return out;
     },
-    clearing(d) {
+    clearing(d, hidden = new Set()) {
       gap = d;
+      away = hidden;
     }, // you stand somewhere else
     tick(dt, T, home, view, fast = false, all = false) {
       clock += dt;

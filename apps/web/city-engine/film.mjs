@@ -1,5 +1,6 @@
 // The camera of a film: a walk once more, at an even pace and with a calm head. No drawing here.
 import { clamp, mix } from "./rules.mjs";
+import { straight } from "./way.mjs";
 
 export const PER = 24, // pictures in a second
   PICTURES = 154; // the film has 6.4 seconds
@@ -9,10 +10,11 @@ const LAST = (PICTURES - 1) / PER,
   AHEAD = 7, // metres to the point that you look at
   TURN = Math.PI / 6 / PER, // you turn 30 degrees in a second at most,
   UP = Math.PI / 15, // and look 12 degrees up or down at most
+  SIDES = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)]),
   CALM = 6; // pictures before and after each one that make its change soft
 
 const flat = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]),
-  between = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t)],
+  between = (a, b, t) => a.map((v, i) => mix(v, b[i], t)),
   turned = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** The metres to each corner of a line, its length, and the place after so many metres. */
@@ -27,7 +29,22 @@ function ruler(line) {
   return { ends, long: ends.at(-1), at };
 }
 
-/** The part of the way that you see, in steps of half a metre. Each step moves to the middle of its neighbours where the ground allows it: that makes the corners round. */
+/** How long a line is. */
+export const metres = (line) => ruler(line).long;
+
+/** The direction away from the walls around a place. A near wall counts more than a far one, and two sides of a lane cancel out. */
+function away([x, z], can) {
+  const to = [0, 0];
+  for (const far of [1, 2, 4])
+    for (const [a, b] of SIDES)
+      if (!straight([x, z], [x + a * far, z + b * far], can)) {
+        to[0] -= a;
+        to[1] -= b;
+      }
+  return to;
+}
+
+/** The part of the way that you see, in steps of half a metre. Each step moves to the middle of its neighbours, which makes the corners round, and away from the walls. It moves only where the ground allows it. */
 function road(line, can) {
   const { ends, long, at } = ruler(line),
     from = Math.max(0, long - LONG),
@@ -38,10 +55,12 @@ function road(line, can) {
       n = Math.ceil(flat(a, b) * 2);
     for (let k = 1; k <= n; k++) way.push(between(a, b, k / n));
   });
-  for (let n = 0; n < 16; n++)
+  for (let n = 0; n < 32; n++)
     for (let i = 1; i < way.length - 1; i++) {
-      const p = between(way[i - 1], way[i + 1], 0.5);
-      if (can(...way[i - 1], ...p) && can(...p, ...way[i + 1])) way[i] = p;
+      const [x, z] = between(way[i - 1], way[i + 1], 0.5),
+        [a, b] = n < 20 ? away(way[i], can) : [0, 0], // the last rounds only make it smooth
+        p = [x + a * 0.06, z + b * 0.06];
+      if (straight(way[i - 1], p, can) && straight(p, way[i + 1], can)) way[i] = p;
     }
   return way;
 }
@@ -61,33 +80,34 @@ const soft = (list) =>
     return out;
   },
   slowBack = (list) => slow([...list].reverse()).reverse();
-/** A turn of the head without haste and without a jerk: half of it before the turn of the way, half of it after. It ends exactly at the last value. */
+/** A turn of the head without haste and without a jerk: half of it before the turn of the way, half of it after. The head rests for half a second at both ends, and it ends exactly at the last value. */
 function head(want) {
   const late = slow(want),
     early = slowBack(want),
-    half = late.map((v, n) => (v + early[n]) / 2).fill(want.at(-1), -2 * CALM);
-  return soft(soft(slowBack(half)));
+    rest = 2 * CALM,
+    list = slowBack(late.map((v, n) => (v + early[n]) / 2).fill(want.at(-1), -rest));
+  return soft(soft(list.fill(list[rest], 0, rest)));
 }
 
 /** All pictures of the film, as { x, y, z, yaw, pitch }. line: the way of the walk. The second argument: where it ends, and how you look at the goal from there.
  * can(x0, z0, x1, z1): is this short step possible? eye(x, z): how high your eyes are at this place. */
 export function film(line, [x, z, yaw, pitch], { can, eye }) {
-  const way = road(line, can),
+  const flatWay = road(line, can),
+    heights = soft(soft(flatWay.map((p) => eye(...p)))), // your eyes do not follow each stair
+    way = flatWay.map((p, i) => [...p, heights[i]]),
     { long, at } = ruler(way),
     // you look along the way, and at its end along the line to the goal
-    sight = ruler([...way, [x + Math.sin(yaw) * AHEAD, z - Math.cos(yaw) * AHEAD]]),
-    top = (s) => (s < long ? eye(...at(s)) : eye(x, z) + (s - long) * Math.tan(pitch)),
+    goal = [x + Math.sin(yaw) * AHEAD, z - Math.cos(yaw) * AHEAD, heights.at(-1) + Math.tan(pitch) * AHEAD],
+    sight = ruler([...way, goal]),
     pace = Math.max(PACE, long / (LAST - 0.75)),
     stop = long / pace - 0.25, // here the last second of the walk begins
     list = Array.from({ length: PICTURES }, (_, n) => {
       const s = pace * (run(n / PER, 0.5) - run(n / PER - stop, 1)),
-        [p, q] = at(s),
-        [a, b] = sight.at(s + AHEAD),
-        y = eye(p, q);
-      return { x: p, y, z: q, yaw: Math.atan2(a - p, q - b), pitch: clamp(Math.atan2(top(s + AHEAD) - y, AHEAD), -UP, UP) };
+        [a, b, y] = at(s),
+        [p, q, h] = sight.at(s + AHEAD);
+      return { x: a, y, z: b, yaw: Math.atan2(p - a, b - q), pitch: clamp(Math.atan2(h - y, AHEAD), -UP, UP) };
     });
   list.forEach((p, n) => n && (p.yaw = list[n - 1].yaw + turned(p.yaw - list[n - 1].yaw)));
-  const get = (k) => list.map((p) => p[k]),
-    [ys, yaws, pitches] = [soft(soft(get("y"))), head(get("yaw")), head(get("pitch"))];
-  return list.map((p, n) => ({ x: p.x, y: ys[n], z: p.z, yaw: yaws[n], pitch: pitches[n] }));
+  const [yaws, pitches] = ["yaw", "pitch"].map((k) => head(list.map((p) => p[k])));
+  return list.map((p, n) => ({ ...p, yaw: yaws[n], pitch: pitches[n] }));
 }

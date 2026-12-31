@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { film, PER, PICTURES } from "./film.mjs";
 import { straight } from "./way.mjs";
 // one letter is one square of four metres. #: a house. The eyes are 1.66 m above the ground
-const ground = (text, height = () => 0) => {
+const ground = (text, height = () => 0, body = 0.34) => {
     const rows = text.trim().split("\n"),
       at = (v) => Math.floor(v / 4),
       open = (x, z) => (rows[at(z)]?.[at(x)] ?? "#") !== "#";
     return {
-      can: (x0, z0, x, z) => [-0.34, 0.34].every((a) => [-0.34, 0.34].every((b) => open(x + a, z + b))),
+      can: (x0, z0, x, z) => [-body, body].every((a) => [-body, body].every((b) => open(x + a, z + b))),
       eye: (x, z) => height(x, z) + 1.66,
     };
   },
@@ -27,6 +27,7 @@ function calm(list) {
   assert.equal(list.length, PICTURES);
   assert.ok(most(turns(list)) * PER < 30.1, `turns ${most(turns(list)) * PER} degrees in a second`);
   assert.ok(most(steps(turns(list), (a, b) => b - a)) * PER < 5, "the head turns with a jerk");
+  assert.ok(most([turns(list)[0], turns(list).at(-1)]) * PER < 2, "the head does not begin and end at rest");
   assert.ok(most(steps(metres(list), (a, b) => b - a)) * PER < 1.5, "the feet jerk");
   assert.ok(most(list.map((p) => p.pitch)) < 12.01 * deg);
 }
@@ -75,22 +76,41 @@ test("around corners you look where the way goes, and no wall is touched", () =>
   assert.ok(most(steps(heading.slice(1, -1), (a, b) => b - a)) < 0.2, "the way bends softly");
 });
 
-test("a wall right at the corner keeps the way as it is", () => {
-  const post = ground(`
+test("it keeps away from a wall where there is room, and goes in the middle of a narrow lane", () => {
+  // houses begin at x = 4 and end there, so the wide lane has 20 m and the narrow one 4 m
+  const wide = ground(Array(20).fill("#.....#").join("\n")),
+    narrow = ground(Array(20).fill("#.#").join("\n"));
+  for (const [place, x] of [
+    [wide, (v) => v > 5.8],
+    [narrow, (v) => Math.abs(v - 6) < 0.3],
+  ]) {
+    const line = [
+        [4.6, 60],
+        [4.6, 20],
+      ],
+      list = film(line, [4.6, 20, 0, 0], place);
+    calm(list);
+    assert.ok(list.slice(40, 110).every((p) => x(p.x)), list.map((p) => p.x.toFixed(1)).join(" "));
+  }
+});
+
+test("a way close around a corner does not cut it", () => {
+  const post = `
 #####
 #...#
 #.#.#
 #.#.#
 #####
-`),
+`,
+    slim = ground(post, undefined, 0.28).can, // half a hand less than the walker
     line = [
       [7.5, 15],
       [7.5, 7.5],
       [12.5, 7.5],
       [12.5, 15],
     ],
-    list = film(line, [12.5, 15, Math.PI, 0], post);
-  list.slice(1).forEach((p, n) => assert.ok(straight([list[n].x, list[n].z], [p.x, p.z], post.can)));
+    list = film(line, [12.5, 15, Math.PI, 0], ground(post));
+  list.slice(1).forEach((p, n) => assert.ok(straight([list[n].x, list[n].z], [p.x, p.z], slim), "through the post at picture " + n));
 });
 
 test("at the end you look at the goal, and up as far as it needs, but at most 12 degrees", () => {
@@ -116,4 +136,7 @@ test("on stairs the eyes do not bob, and they look up the hill", () => {
   assert.ok(most(steps(up, (a, b) => b - a)) < 0.012, "" + most(steps(up, (a, b) => b - a)));
   assert.ok(Math.abs(list.at(-1).y - 5.61 - 1.66) < 0.01);
   assert.ok(list[60].pitch > 5 * deg);
+  const slope = ground(Array(40).fill(".".repeat(40)).join("\n"), (x, z) => (z - 80) / 6),
+    down = film(north(120, 80), [80, 80, 0, 0], slope);
+  assert.ok(Math.abs(down[1].y - down[0].y) < 0.001, "before the first step the eyes rest: " + (down[1].y - down[0].y));
 });
