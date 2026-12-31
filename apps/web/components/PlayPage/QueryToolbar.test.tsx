@@ -35,6 +35,8 @@ function makeProps(over: Partial<Props> = {}): Props {
     setSettingsOpen: vi.fn(),
     paintAhead: false,
     setPaintAhead: vi.fn(),
+    planAhead: false,
+    setPlanAhead: vi.fn(),
     sessionSpend: null,
     devModel: null,
     setDevModel: undefined,
@@ -108,7 +110,7 @@ describe("QueryToolbar", () => {
     const groups = () => screen.queryAllByRole("group").map((g) => g.getAttribute("aria-label"));
     expect(groups()).toEqual([]);
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.04/tap");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.05/tap");
     expect(settings().getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(settings());
     expect(props.setSettingsOpen).toHaveBeenCalledWith(true);
@@ -124,12 +126,25 @@ describe("QueryToolbar", () => {
     const { rerender } = render(<QueryToolbar {...props} />);
     const ahead = () => screen.getByRole("button", { name: "paint ahead" });
     expect(ahead().getAttribute("aria-pressed")).toBe("false");
-    expect(ahead().title).toContain("$0.08–0.12 and not $0.04");
+    expect(ahead().title).toContain("$0.10–0.14 and not $0.05");
     fireEvent.click(ahead());
     expect(props.setPaintAhead).toHaveBeenCalledWith(true);
     rerender(<QueryToolbar {...props} next="ahead" paintAhead />);
     expect(ahead().getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.08–0.12/tap");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.10–0.14/tap");
+  });
+
+  it("says what plan ahead gives and costs", () => {
+    const props = makeProps({ next: "page" });
+    const { rerender } = render(<QueryToolbar {...props} planAhead />);
+    const plan = () => screen.getByRole("button", { name: "plan ahead" });
+    expect(plan().getAttribute("aria-pressed")).toBe("true");
+    expect(plan().title).toContain("$0.07 and not $0.05");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.07/tap");
+    fireEvent.click(plan());
+    expect(props.setPlanAhead).toHaveBeenCalledWith(false);
+    rerender(<QueryToolbar {...props} next="page" planAhead={false} />);
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.05/tap");
   });
 
   it("is a big sheet before the first page, and names the price of a new page", () => {
@@ -137,7 +152,9 @@ describe("QueryToolbar", () => {
     const sheet = () => screen.getByPlaceholderText(t.placeholder).closest("form")!.className;
     expect(sheet()).toContain("ask-sheet");
     expect(screen.getByRole("heading", { name: "What do you want to know?" })).toBeTruthy();
-    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.03–0.25 for a new page");
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.07–0.25 for a new page");
+    rerender(<QueryToolbar {...makeProps({ next: "query", big: true, settingsOpen: false, planAhead: true })} />);
+    expect(screen.getByTestId("cost-chip").textContent).toContain("$0.09–0.25 for a new page");
     rerender(<QueryToolbar {...makeProps({ next: "page", settingsOpen: false })} />);
     expect(sheet()).not.toContain("ask-sheet");
   });

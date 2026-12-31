@@ -178,6 +178,29 @@ h3,
 }
 .book-word:hover, .book-word[data-ready] { border-bottom-style: solid; }
 
+/* The pencil plan of a page. A new line runs from its start to its end, then its area gets its color. */
+.pencil-plan path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  animation: pencil-line 700ms ease-out both;
+}
+.pencil-plan path[data-dash] { stroke-dasharray: 14 12; animation-name: pencil-ink; }
+.pencil-plan text {
+  font: 700 42px var(--font-display);
+  text-anchor: middle;
+  dominant-baseline: central;
+  fill: #222;
+  stroke: #fffdf8;
+  stroke-width: 10px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  animation: pencil-ink 500ms ease-out both;
+}
+@keyframes pencil-line { from { stroke-dashoffset: 1; fill-opacity: 0; } 60% { fill-opacity: 0; } to { stroke-dashoffset: 0; fill-opacity: 1; } }
+@keyframes pencil-ink { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pencil-plan * { animation: none !important; } }
+
 /* When the title gets a second line, the picture goes down. The browser would keep the picture in its
  * place and push the title out at the top. */
 .book-sheet > :not(h1) { overflow-anchor: none; }

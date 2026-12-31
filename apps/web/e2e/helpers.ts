@@ -27,6 +27,29 @@ export async function waitForStableImage(
   throw new Error(`image src never stabilised within ${timeoutMs}ms`);
 }
 
+/** The painter takes its time: the last event of each order comes a second later. So a test can see the page before its picture. */
+export async function holdThePainter(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const answer = await real(...args);
+      if (!String(args[0]).endsWith("/api/generate-page") || !answer.body) return answer;
+      const slow = new TransformStream<Uint8Array, Uint8Array>({
+        async transform(chunk, out) {
+          const text = new TextDecoder("latin1").decode(chunk);
+          const last = /data: \{"type": ?"final"/.exec(text)?.index;
+          if (last !== undefined) {
+            out.enqueue(chunk.slice(0, last));
+            await new Promise((done) => setTimeout(done, 1000));
+          }
+          out.enqueue(chunk.slice(last ?? 0));
+        },
+      });
+      return new Response(answer.body.pipeThrough(slow), { status: answer.status, headers: answer.headers });
+    };
+  });
+}
+
 export async function clickAtImageFraction(
   page: Page,
   xFrac: number,
@@ -38,3 +61,7 @@ export async function clickAtImageFraction(
   expect(box, "image must have a bounding box before clicking").not.toBeNull();
   await page.mouse.click(box!.x + box!.width * xFrac, box!.y + box!.height * yFrac, { button });
 }
+
+/** Switches "plan ahead" off: no page is written before somebody opens it, and each tap has its own writer. */
+export const writeAtTheTap = (page: Page) =>
+  page.addInitScript(() => window.localStorage.setItem("openflipbook.plan-ahead", "off"));

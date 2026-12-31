@@ -29,18 +29,20 @@ interface Props {
 
 const DEV_PROVIDERS = process.env.NEXT_PUBLIC_DEV_PROVIDERS === "1";
 
-export function priceOf({ imageTier, knobs }: Pick<Props, "imageTier" | "knobs">, action: CostAction): string {
-  const bundle = { tier: imageTier, ...knobs, editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const) };
+type How = Pick<Props, "imageTier" | "knobs"> & { planAhead?: boolean };
+
+export function priceOf({ imageTier, knobs, planAhead = false }: How, action: CostAction): string {
+  const bundle = { tier: imageTier, ...knobs, planAhead, editScope: EDIT_REGION_ENABLED ? ("region" as const) : ("whole" as const) };
   return formatCostRange(projectCost(bundle, action));
 }
 
-function prices({ next, ...how }: Pick<Props, "imageTier" | "knobs" | "next">) {
+function prices({ next, ...how }: How & Pick<Props, "next">) {
   return { tap: priceOf(how, next === "query" ? "tap" : next), edit: priceOf(how, "edit"), fresh: priceOf(how, "query") };
 }
 
 /** The price of the next step, BEFORE it is spent. `sessionSpend` is the running estimate of the backend:
  *  null or absent until the first page is there. */
-export function CostChip({ next, sessionSpend, ...how }: Pick<Props, "imageTier" | "knobs" | "next"> & { sessionSpend?: number | null | undefined }) {
+export function CostChip({ next, sessionSpend, ...how }: How & Pick<Props, "next"> & { sessionSpend?: number | null | undefined }) {
   const { tap, edit, fresh } = prices({ ...how, next });
   const session = typeof sessionSpend === "number" ? `$${sessionSpend.toFixed(2)}` : null;
   return (

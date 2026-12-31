@@ -23,8 +23,8 @@ front:
 | fresh `fast` | `fal-ai/nano-banana` | **$0.039**/img | — (already the floor) | — |
 | fresh `balanced` (default) | `bytedance/seedream/v5/pro/text-to-image` | **$0.0675**/img (to 1536²; 2048² $0.135) | `fal-ai/nano-banana-pro` (old pin) | $0.15/img |
 | fresh `pro` | `openrouter:sourceful/riverflow-v2.5-pro` | **~$0.24**/img (+152s) | `nano-banana-pro` | $0.15 |
-| a page that explains (`lesson`, on the `balanced` tier) | `openai/gpt-image-2.6/flare/text-to-image` | **~$0.03**/img (billed by token, 9 s) | `google/nano-banana-3` (as exact, 12 s) | ~$0.045 |
-| the next page of a book (it shows the same thing as the tapped page) | `openai/gpt-image-2.6/flare/edit`, with the last page at 768 px | **~$0.035**/img (12 s) | `google/nano-banana-3/edit` | ~$0.05 |
+| a page that explains (`lesson`, on the `balanced` tier) | `openai/gpt-image-2.6/flare/edit`, over the pencil plan of the writer at 1024 px | **~$0.04**/img (billed by token, 10 s) | `google/nano-banana-3` (as exact, 12 s) | ~$0.045 |
+| the next page of a book (it shows the same thing as the tapped page) | `openai/gpt-image-2.6/flare/edit`, over the pencil plan, and with the last page at 768 px | **~$0.04**/img (12 s) | `google/nano-banana-3/edit` | ~$0.05 |
 | enter (`enter_scene`) | `fal-ai/bytedance/seedream/v5/lite/edit` | **$0.035**/img (10 refs, 9MP) | `fal-ai/nano-banana-pro/edit` (old pin, retry default) | $0.15 |
 | street view (enter at eye level) and closer plan | `google/nano-banana-3/edit` | **~$0.08**/img (billed by token) | `fal-ai/bytedance/seedream/v5/lite/edit` | $0.035 |
 | inpaint (`inpaint`) | `fal-ai/flux-pro/v1/fill` | **$0.05/MP** → ~$0.10/edit at 16:9 | none — it's the only true compositor (the mask smoke proved gpt/nano don't honor masks); lower the resolution to drop the MP | scales with px |
@@ -58,8 +58,10 @@ already <2% of the total, so the win is marginal. The judges' real cost is
 
 | Operation | fal calls | OpenRouter calls | ≈ cost | the calls |
 |---|---|---|---|---|
-| **A page that explains** | 1 × ~$0.03 | 1 or 2 | **$0.03** | plan, and after a tap in the picture also the click. A tapped word needs no look at the picture |
-| **A page with "paint ahead"** | 2 or 3 × ~$0.035 | 5 to 7 | **$0.08 to $0.12** | the pages of its first two words, and one look that finds the words in the picture ($0.002, once for each page). The page itself is often there already |
+| **The first page of a book** | 1 × ~$0.04 | 2 | **$0.07** | the words (`gemini-3.8-flash`, $0.0025), and the pencil plan for these words (`claude-sonnet-5.6`, about 2,300 tokens, $0.025). A second search on the web only for news |
+| **The next page**, when you tap | 1 × ~$0.04 | 1 | **$0.05** | the words and the pencil plan (`gemini-3.8-flash`, about 2,000 tokens, $0.0075) |
+| **"Plan ahead" on such a page** (on by default) | 0 | about 4 | **+$0.02** | the next page of each word, usually three, is written while the painter works: $0.0075 each. So a first page costs $0.09 and a next page $0.07. The half-price server is too slow for this: its answers came after the reader had tapped. And one look that finds the words in the picture ($0.002) |
+| **A page with "paint ahead"** | 2 or 3 × ~$0.04 | 3 to 5 | **$0.10 to $0.15** | the pages of its first two words, and one look that finds the words in the picture ($0.002, once for each page). The page itself is often there already |
 | **"Make it move" on a page** | 1 × $0.20 | 0 | **$0.20** | a loop of 5 seconds at 768P from `minimax/h3-max-turbo`. Each page orders it once and keeps it |
 | **Fresh map** | 1 × $0.0675 | 4 | **$0.08** | plan + extract + detect + view |
 | **Typed place** | 1 × ~$0.08 | 2 | **$0.25** | plan + a plan in meters ($0.16). A second painting (+$0.08) only when the first one moved things |

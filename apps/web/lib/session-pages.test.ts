@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   FAILED_CHECK_MSG,
+  branchIds,
+  withoutPages,
   failedCheckChip,
   foldSceneViewStamp,
   isFailedCheckPage,
@@ -153,5 +155,21 @@ describe("the mark of a failed check", () => {
     const page = nodeToPage({ ...failed, check_waived: true });
     expect(isFailedCheckPage(page)).toBe(false);
     expect(failedCheckChip(page)).toBeNull();
+  });
+});
+
+describe("the removal of a branch", () => {
+  const page = (id: string, parent: string | null) => nodeToPage(wire({ id, parent_id: parent }));
+  const items = [page("root", null), page("a", "root"), page("b", "a"), page("c", "root")];
+
+  it("takes a page and all pages that came from it", () => {
+    expect([...branchIds(items, "a")]).toEqual(["a", "b"]);
+    expect([...branchIds(items, "c")]).toEqual(["c"]);
+  });
+
+  it("leaves the reader at the end of the trail that is left", () => {
+    const left = withoutPages({ items, trail: ["root", "a", "b", "c"] }, branchIds(items, "a"));
+    expect(left.items.map(p => p.nodeId)).toEqual(["root", "c"]);
+    expect(left).toMatchObject({ trail: ["root", "c"], trailIdx: 1 });
   });
 });

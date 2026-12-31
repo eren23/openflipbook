@@ -59,3 +59,9 @@ def test_no_match_and_empty_subject_return_none() -> None:
     assert _match_world_entity(CITY, "") is None
     assert _match_world_entity(CITY, None) is None
     assert _match_world_entity(CITY, "the of and") is None  # stop-words only
+
+
+def test_first_of_equal_matches_wins_and_an_exact_name_beats_it() -> None:
+    vell, gate, exact = _entity("The River Vell"), _entity("River Gate"), _entity("River")
+    assert (hit := _match_world_entity([vell, gate], "river")) and hit["id"] == vell.id
+    assert (hit := _match_world_entity([vell, gate, exact], "river")) and hit["id"] == exact.id

@@ -462,6 +462,17 @@ def test_world_context_clause_caps_at_sixteen_entities() -> None:
     assert "Item-16" not in out
 
 
+def test_world_context_clause_ignores_fields_of_the_wrong_shape() -> None:
+    out = llm._format_world_context_clause(
+        [
+            "not an entry",  # type: ignore[list-item]
+            {"name": "Mira", "appearance": "tall keeper", "aliases": "Keeper", "state": "open"},
+            {"name": "Door", "appearance": "oak", "aliases": [1, " "], "state": {"n": None, 2: "x"}},
+        ]
+    )
+    assert out.endswith("\n\n- [entity] Mira \u2014 tall keeper\n- [entity] Door \u2014 oak")
+
+
 def test_world_context_clause_includes_causality_instruction() -> None:
     # Phase 6 — the planner must be told to honour entity state from
     # prior pages. Without this, even though state pairs are rendered

@@ -96,7 +96,7 @@ import { childrenOf, frameForView } from "@/lib/world-geometry";
 // ?continue= hydration mapper (nodeToPage) is a testable pure function.
 import { LOOP_PRICE } from "@/lib/cost-estimate";
 import { wordAt, wordPage } from "@/lib/lesson-words";
-import { isFailedCheckPage, withOutdated, type Page } from "@/lib/session-pages";
+import { branchIds, isFailedCheckPage, withOutdated, withoutPages, type Page } from "@/lib/session-pages";
 import { useImageMorph } from "@/hooks/useImageMorph";
 import { Aperture, ScanSearch, X, RotateCcw, Film, BookOpen, Library, Upload, Pencil } from "lucide-react";
 import { useSpatialNavigation, decodeSpatialImage } from "@/hooks/useSpatialNavigation";
@@ -121,6 +121,7 @@ import { buildPlayContextMenuItems } from "@/app/play/_lib/play-context-menu";
 import { usePlayClipAndDescent } from "@/app/play/_hooks/usePlayClipAndDescent";
 import { useMovingPages } from "@/app/play/_hooks/useMovingPages";
 import { usePaintAhead } from "@/app/play/_hooks/usePaintAhead";
+import { usePlans } from "@/app/play/_hooks/usePlans";
 import { usePlayGenerate, withItem, type PendingSheet } from "@/app/play/_hooks/usePlayGenerate";
 import { buildLessonTapBody } from "@/app/play/_lib/play-tap-body";
 import { openExample, startQuestion } from "@/app/play/_lib/start-question";
@@ -558,6 +559,7 @@ export default function PlayPage() {
   const [theme, setTheme] = usePersistedTheme();
   const [settings, setSettings] = usePersistedState("openflipbook.settings", "closed", isSettings);
   const [aheadSwitch, setAheadSwitch] = usePersistedState("openflipbook.ahead", "off", isSwitch);
+  const [planSwitch, setPlanSwitch] = usePersistedState("openflipbook.plan-ahead", "on", isSwitch);
   const t = getStrings(outputLocale);
 
   const [editMode, setEditMode] = useState(false);
@@ -672,11 +674,13 @@ export default function PlayPage() {
     bucketKey,
   } = usePrefetchCache();
 
+  const plans = usePlans(planSwitch === "on" && !wandering);
   const { generate, retryLast } = usePlayGenerate({
     abortRef,
     lastGenerateRef,
     erroredWhileHiddenRef,
     pageRef,
+    plans,
     bindTrace,
     spatialNavigate,
     spatialCancel,
@@ -964,6 +968,7 @@ export default function PlayPage() {
   const moving = useMovingPages({ onLoop: (nodeId, loop) => addToLesson(nodeId, { loop }), onError: setError });
   const ahead = usePaintAhead({
     on: aheadSwitch === "on" && !wandering,
+    plans,
     page: phase === "ready" ? page : null,
     pages: history.items,
     order: orderWord,
@@ -980,10 +985,10 @@ export default function PlayPage() {
     if (!page?.lesson) return;
     const there = wordPage(history.items, page.nodeId, word)?.nodeId;
     if (there) selectFromMap(there);
-    else void generate(orderWord(page, word), ahead.take(page.nodeId, word));
+    else void generate({ ...orderWord(page, word), ...plans.of(page.nodeId, word) }, ahead.take(page.nodeId, word));
   };
   const openSpot = (at: NormalizedClick) => {
-    const word = page?.lesson && wordAt(page.lesson, at, (w) => isReady(w) || ahead.isPainting(page.nodeId, w));
+    const word = page?.lesson && wordAt(page.lesson, at, (w) => isReady(w) || ahead.isMade(page.nodeId, w));
     if (word) openWord(word);
     return Boolean(word);
   };
@@ -1004,8 +1009,6 @@ export default function PlayPage() {
       setQuickbarOpen(false);
       setContextMenu(null);
       setCodexOpen(false);
-      setInspectorOpen(false);
-      setInspectMode(false);
       setPlaceChoice(null);
     },
     anyOverlayOpen:
@@ -1448,6 +1451,8 @@ export default function PlayPage() {
         big={beforeFirstPage}
         settingsOpen={settings === "open"}
         setSettingsOpen={(open) => setSettings(open ? "open" : "closed")}
+        planAhead={planSwitch === "on"}
+        setPlanAhead={(on) => setPlanSwitch(on ? "on" : "off")}
         paintAhead={aheadSwitch === "on"}
         setPaintAhead={(on) => setAheadSwitch(on ? "on" : "off")}
         sessionSpend={sessionSpend}
@@ -1511,7 +1516,7 @@ export default function PlayPage() {
           <span className="min-w-0 break-words">
             {(error ?? "Generation failed.").slice(0, 220)}
           </span>
-          {phase === "error" && lastGenerateRef.current && (
+          {(phase === "error" || page?.unpainted) && lastGenerateRef.current && (
             <button
               type="button"
               onClick={retryLast}
@@ -2059,7 +2064,7 @@ export default function PlayPage() {
                 />
               )}
 
-            {pending ? <EmptyPicture />
+            {pending ? <EmptyPicture strokes={pending.strokes} />
               : phase === "generating" && <GeneratingBanner statusMsg={statusMsg} dim={page.nodeId !== null} />}
 
             {phase === "ready" &&
@@ -2126,7 +2131,7 @@ export default function PlayPage() {
         </>
       ) : pending ? (
         <BookPage title={pending.title} lesson={pending.lesson} empty number={1} busy onWord={openWord}>
-          <div className="relative aspect-[16/9]"><EmptyPicture /></div>
+          <div className="relative aspect-[16/9]"><EmptyPicture strokes={pending.strokes} /></div>
         </BookPage>
       ) : resuming || resumeError ? null : phase !== "generating" &&
         history.items.length === 0 &&
@@ -2320,37 +2325,15 @@ export default function PlayPage() {
             setContextMenu(null);
             if (!page?.nodeId) return;
             const targetId = page.nodeId;
-            setHistory((prev) => {
-              const subtree = new Set<string>();
-              const queue = [targetId];
-              while (queue.length) {
-                const id = queue.shift()!;
-                if (subtree.has(id)) continue;
-                subtree.add(id);
-                for (const item of prev.items) {
-                  if (item.parentId === id && item.nodeId)
-                    queue.push(item.nodeId);
-                }
-              }
-              const removeCount = subtree.size;
-              if (
-                removeCount > 1 &&
-                !window.confirm(
-                  `Remove this branch and ${removeCount - 1} child page(s) from history? Persisted pages stay on disk.`
-                )
-              ) {
-                return prev;
-              }
-              const items = prev.items.filter(
-                (p) => !p.nodeId || !subtree.has(p.nodeId)
-              );
-              const trail = prev.trail.filter((id) => !subtree.has(id));
-              return {
-                items,
-                trail,
-                trailIdx: trail.length - 1,
-              };
-            });
+            const children = branchIds(history.items, targetId).size - 1;
+            if (
+              children > 0 &&
+              !window.confirm(
+                `Remove this branch and ${children} child page(s) from history? Persisted pages stay on disk.`
+              )
+            )
+              return;
+            setHistory((prev) => withoutPages(prev, branchIds(prev.items, targetId)));
           }}
           onToggleBeacons={() => {
             setBeaconsHidden((h) => !h);

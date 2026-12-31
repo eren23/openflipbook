@@ -6,14 +6,17 @@ import { persistNode, type ClientGenerateBody, type PersistedNodeResult } from "
 import { WORDS_AHEAD, wordPage } from "@/lib/lesson-words";
 import type { Page } from "@/lib/session-pages";
 import { newTraceId } from "@/lib/trace";
+import type { Plans } from "./usePlans";
 import { buildPersistedPage, type Made } from "./usePlayGenerate";
 
 /** A reader who stays this long reads the page. */
 const READING_MS = 3000;
 
 interface Args {
-  /** The switch in Settings. */
+  /** The switch "paint ahead" in Settings. */
   on: boolean;
+  /** The next pages that are written already. */
+  plans: Plans;
   /** The page on the screen. Null while another one is made. */
   page: Page | null;
   /** All pages of the book. */
@@ -49,15 +52,28 @@ async function keep(answer: ReadableStream<Uint8Array>, body: ClientGenerateBody
 const save = (evt: GenerateFinalEvent, body: ClientGenerateBody, traceId: string) =>
   persistNode(buildPersistPayload(evt, body, evt.sources ?? [], null), traceId);
 
-/** While somebody reads a page of a book, the pages of its first words are painted: the writer puts the
- *  most interesting words first. No page is ordered twice, and each order counts for the spending limits.
- *  It goes on when the reader turns to another page. */
+/** While somebody reads a page of a book, the next pages are made. "Plan ahead" writes the pages of the first
+ *  words: their tap shows words and drawing at once and orders the painting. A new page brings these plans along
+ *  (`plan_next`), so this order is for a saved page that somebody opens again. "Paint ahead" also paints pages.
+ *  No page is ordered twice, and each order counts for the spending limits. It goes on when the reader turns to
+ *  another page. */
 export function usePaintAhead(args: Args) {
   const now = useRef(args);
   useEffect(() => { now.current = args; });
   /** Null: the page came, or it failed. Nobody orders it ahead again. */
   const orders = useRef(new Map<string, Ahead | null>());
   const looked = useRef(new Set<string>());
+
+  /** One order for all words, because a browser has few lines to the server and the next tap needs one. */
+  const write = useCallback((nodeId: string, words: string[], order: ClientGenerateBody) => {
+    const { plans } = now.current;
+    plans.start(nodeId, words);
+    const { prefetched_subject: _each, ...body } = order;
+    const answer = fetchGenerateStream({ ...body, plan_words: words }, newTraceId(), new AbortController().signal);
+    void (async () => {
+      for await (const evt of eventsOf(answer)) if (evt.type === "planned") plans.keep(nodeId, evt);
+    })().catch(() => {}); // The tap itself says what is wrong, for example a spending limit.
+  }, []);
 
   const paint = useCallback((key: string, body: ClientGenerateBody) => {
     const traceId = newTraceId();
@@ -77,17 +93,19 @@ export function usePaintAhead(args: Args) {
     });
   }, []);
 
-  const nodeId = args.page?.lesson ? args.page.nodeId : null;
+  const nodeId = args.page?.lesson ? args.page.nodeId : null, writes = args.plans.count;
   useEffect(() => {
-    if (!args.on || !nodeId) return;
+    if (!nodeId || !(args.on || writes)) return;
     const timer = window.setTimeout(() => {
-      const { page, pages, order } = now.current;
+      const { page, pages, order, on, plans } = now.current;
       if (!page?.lesson) return;
-      for (const word of page.lesson.labels.slice(0, WORDS_AHEAD)) {
-        const key = keyOf(nodeId, word);
-        if (!orders.current.has(key) && !wordPage(pages, nodeId, word)) paint(key, order(page, word));
-      }
-      if (page.lesson.spots || looked.current.has(nodeId)) return;
+      const { labels, spots } = page.lesson;
+      const missing = labels.filter((word) => !orders.current.has(keyOf(nodeId, word)) && !wordPage(pages, nodeId, word));
+      const first = on ? missing.filter((word) => labels.indexOf(word) < WORDS_AHEAD) : [];
+      for (const word of first) paint(keyOf(nodeId, word), { ...order(page, word), ...plans.of(nodeId, word) });
+      const rest = missing.filter((word) => !first.includes(word) && labels.indexOf(word) < plans.count && !plans.isKnown(nodeId, word));
+      if (rest[0]) write(nodeId, rest, order(page, rest[0]));
+      if (spots || looked.current.has(nodeId)) return;
       looked.current.add(nodeId);
       void fetch(`/api/nodes/${nodeId}/spots`, { method: "POST" })
         .then((res) => (res.ok ? res.json() : null))
@@ -95,7 +113,7 @@ export function usePaintAhead(args: Args) {
         .catch(() => {}); // The ring on the drawing works without it.
     }, READING_MS);
     return () => window.clearTimeout(timer);
-  }, [args.on, nodeId, paint]);
+  }, [args.on, writes, nodeId, paint, write]);
 
   /** The order that already runs for this word. The reader sees it from its start. */
   const take = useCallback((from: string | null, word: string): Made | undefined => {
@@ -106,6 +124,7 @@ export function usePaintAhead(args: Args) {
     ahead.answer.catch(() => {});
     return { events: eventsOf(both.then(([mine]) => mine)), saved: ahead.saved };
   }, []);
-  const isPainting = useCallback((from: string | null, word: string) => Boolean(orders.current.get(keyOf(from, word))), []);
-  return { take, isPainting };
+  /** The page of this word is written, or somebody paints it now. */
+  const isMade = useCallback((from: string | null, word: string) => Boolean(orders.current.get(keyOf(from, word)) || now.current.plans.of(from, word).plan), []);
+  return { take, isMade };
 }

@@ -30,6 +30,8 @@ export interface Lesson {
   style: string;
   /** The word of the last page that opened this one. */
   word?: string;
+  /** The pencil plan of the picture, one thing on each line. The painter works over it, and the next page starts from it. */
+  drawing?: string;
   /** Where the labels are in the picture. Only when somebody has looked. */
   spots?: LessonSpot[];
   /** The page moves: the stored clip that starts and ends with its picture. */
@@ -46,11 +48,31 @@ export interface LessonSpot {
   thing: SpotBox;
 }
 
+/** A line or an area of the pencil plan, or the words of a label with their middle point. The sheet is 1600 x 900. */
+export type PencilStroke =
+  | { d: string; color: string; width: number; fill?: string; dash?: boolean }
+  | { words: string; x: number; y: number };
+
 /** A page that the reader has read on the way to a new one. */
 export interface TrailPage {
   title: string;
   text: string;
   labels: string[];
+  /** The pencil plan. Only the last page has it. */
+  drawing?: string;
+}
+
+/** A page that is written and not painted yet. The browser only keeps it until the tap. */
+export interface PlannedPage {
+  page_title: string;
+  text: string;
+  labels: string[];
+  style: string;
+  drawing: string;
+  prompt?: string;
+  same?: string;
+  view?: string;
+  author?: string;
 }
 
 export interface GenerateRequestBody {
@@ -99,6 +121,12 @@ export interface GenerateRequestBody {
   render_mode?: RenderMode;
   /** Only the web server fills this, from the saved pages. */
   trail?: TrailPage[];
+  /** Write the pages behind these words and paint none of them. */
+  plan_words?: string[];
+  /** Write so many next pages while this page is painted. Their plans come after its `final` event. */
+  plan_next?: number;
+  /** The page is written already: only paint it. */
+  plan?: PlannedPage;
   suppress_map_labels?: boolean;
   /** A typed prompt on a later page. Its level is not known, and the places of
    *  the page before are not part of it. */
@@ -266,6 +294,8 @@ export interface GenerateFinalEvent {
   layout_suppressed?: boolean;
   scene_view?: Partial<SceneView>;
   session_spend_estimate?: number;
+  /** Nobody could paint the page, and this is why. Its picture is the pencil plan. */
+  unpainted?: string;
   decisions?: DecisionReceipt[];
   trace_id?: string;
 }
@@ -284,6 +314,7 @@ export type GenerateStage =
   | "click_resolving"
   | "click_resolved"
   | "planning"
+  | "drawing" // the pencil plan of a page that explains: `strokes` are its new lines
   | "generating_image"
   | "planning_place" // a typed place: where everything stands, in meters
   | "painting_place" // the painter works over the drawing of this plan. The next progress frame is the map from above
@@ -294,13 +325,23 @@ export interface GenerateStatusEvent {
   type: "status";
   stage: GenerateStage;
   page_title?: string;
-  /** With "generating_image": the reader gets the words before the picture. */
+  /** With "planning" and "generating_image": the reader gets the words before the picture. */
   lesson?: Lesson;
+  /** With "drawing". */
+  strokes?: PencilStroke[];
   subject?: string;
   groundable?: boolean;
   confidence?: number;
   point?: ResolveClickPoint | null;
   bbox?: ResolveClickBBox | null;
+  trace_id?: string;
+}
+
+/** The answer to `plan_words` and `plan_next`: one for each word, as soon as it is ready. */
+export interface GeneratePlannedEvent {
+  type: "planned";
+  word: string;
+  plan: PlannedPage;
   trace_id?: string;
 }
 
@@ -351,6 +392,7 @@ export interface GenerateAscendReadyEvent {
 }
 
 export type GenerateEvent =
+  | GeneratePlannedEvent
   | GenerateStatusEvent
   | GenerateProgressEvent
   | GenerateFinalEvent

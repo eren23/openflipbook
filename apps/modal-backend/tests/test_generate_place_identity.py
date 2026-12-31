@@ -97,3 +97,14 @@ async def test_strict_outward_only_emits_ready_after_containment_passes(strict, 
     if not accepted:
         assert events[-1]["candidate_image_data_url"]
     edit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ({"image": None}, "This view cannot be verified. Your world is unchanged."),
+    ({"image_model": "fal-ai/flux-pro/kontext"}, "The selected model cannot honor a place reference."),
+])
+async def test_strict_tap_stops_before_the_paid_render(strict, change, message):
+    body, edit = strict
+    events = await _collect(_event_stream(body.model_copy(update=change), "strict-stop"))
+    assert events[-1] == {"type": "error", "message": message, "trace_id": "strict-stop"}
+    edit.assert_not_called()

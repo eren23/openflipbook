@@ -4,10 +4,13 @@ import type { Page } from "@/lib/session-pages";
 /** So many pages are painted while the reader reads one, when "paint ahead" is on. */
 export const WORDS_AHEAD = 2;
 
-/** The page that a word of this page opens, when the book has it already. */
+/** So many next pages are written with each page, when "plan ahead" is on. The writer puts the most interesting words first. */
+export const PLANS_AHEAD = 3;
+
+/** The page that a word of this page opens, when the book has it already. A page that nobody could paint is ordered again. */
 export function wordPage(pages: Page[], parentId: string | null, word: string): Page | undefined {
   if (!parentId) return undefined;
-  return pages.findLast((page) => page.nodeId && page.parentId === parentId && page.lesson?.word === word);
+  return pages.findLast((page) => page.nodeId && page.parentId === parentId && page.lesson?.word === word && !page.unpainted);
 }
 
 const size = ([left, top, right, bottom]: SpotBox) => Math.max(right - left, 0) * Math.max(bottom - top, 0);
@@ -20,7 +23,7 @@ function overlap(a: SpotBox, b: SpotBox): number {
 }
 
 /** The word of a spot in the picture. A printed word always counts. The thing that it names counts only when
- *  the page of the word is there: a box also holds a bit of the neighbours, and the ring on the drawing is
+ *  the page of the word is there or written: a box also holds a bit of the neighbours, and the ring on the drawing is
  *  more exact (17 of 20 taps against 19). Two words can name one place, for example a pipe and what rises in
  *  it. Then the word with a page counts. */
 export function wordAt(lesson: Lesson, at: { x_pct: number; y_pct: number }, isThere: (word: string) => boolean): string | undefined {

@@ -34,6 +34,9 @@ interface Props {
   big?: boolean;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  /** Write the next pages of a book while the reader reads. */
+  planAhead: boolean;
+  setPlanAhead: (on: boolean) => void;
   /** Paint the next pages of a book while the reader reads. */
   paintAhead: boolean;
   setPaintAhead: (on: boolean) => void;
@@ -61,6 +64,8 @@ function Settings({
   loopKnobs,
   setLoopKnobs,
   next,
+  planAhead,
+  setPlanAhead,
   paintAhead,
   setPaintAhead,
   devModel,
@@ -152,9 +157,21 @@ function Settings({
         />
         <button
           type="button"
+          onClick={() => setPlanAhead(!planAhead)}
+          aria-pressed={planAhead}
+          title={`Plan ahead: with each page that explains, the pages of its first three words are written. Their tap shows the text and the drawing at once, and the painting comes after about 13 seconds. A page costs ${priceOf({ imageTier, knobs: loopKnobs, planAhead: true }, "page")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          className={
+            "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
+            (planAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")
+          }
+        >
+          plan ahead
+        </button>
+        <button
+          type="button"
           onClick={() => setPaintAhead(!paintAhead)}
           aria-pressed={paintAhead}
-          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. A page costs ${priceOf({ imageTier, knobs: loopKnobs }, "ahead")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
+          title={`Paint ahead: while you read a page that explains, the pages of its first two words are painted. Their tap is instant. A page costs ${priceOf({ imageTier, knobs: loopKnobs, planAhead }, "ahead")} and not ${priceOf({ imageTier, knobs: loopKnobs }, "page")}.`}
           className={
             "rounded-full border border-[var(--color-edge)] px-2.5 py-1 text-xs transition-colors " +
             (paintAhead ? "bg-[var(--color-ink)] text-[var(--color-canvas)]" : "hover:bg-[var(--color-ink)]/5")
@@ -227,7 +244,7 @@ function Settings({
 const QUIET_BUTTON = "rounded-full border border-[var(--color-edge)] px-3 py-1 text-xs hover:bg-[var(--color-ink)]/5 disabled:opacity-40";
 
 export function QueryToolbar(props: Props) {
-  const { t, input, onInputChange, onSubmit, fileInputRef, onFileInputChange, busy, imageTier, loopKnobs, next, big = false, settingsOpen, setSettingsOpen, sessionSpend } = props;
+  const { t, input, onInputChange, onSubmit, fileInputRef, onFileInputChange, busy, imageTier, loopKnobs, next, planAhead, big = false, settingsOpen, setSettingsOpen, sessionSpend } = props;
   const [sent, setSent] = useState(input); // the page below shows this text
   return (
     <>
@@ -250,7 +267,7 @@ export function QueryToolbar(props: Props) {
           tall={big || (input.length > 60 && input !== sent)}
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <span className="price text-xs"><CostChip imageTier={imageTier} knobs={loopKnobs} next={next} sessionSpend={sessionSpend} /></span>
+          <span className="price text-xs"><CostChip imageTier={imageTier} knobs={loopKnobs} planAhead={planAhead} next={next} sessionSpend={sessionSpend} /></span>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}

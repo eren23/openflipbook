@@ -28,28 +28,36 @@ describe("projectCost vs docs/COSTS.md", () => {
     expect(high).toBeCloseTo(0.31, 2);
   });
 
-  it("the next page of a book costs one picture and two short calls, with or without checks", () => {
+  it("the next page of a book costs its writer and one picture, with or without checks", () => {
     const { low, high } = projectCost(BALANCED, "page");
-    expect(low).toBeCloseTo(0.038, 3);
+    expect(low).toBeCloseTo(0.0475, 4);
     expect(high).toBe(low);
     expect(projectCost({ ...BALANCED, verify: false }, "page")).toEqual({ low, high });
-    expect(projectCost(FAST, "page").low).toBeCloseTo(0.042, 3);
-    expect(projectCost(QUALITY, "page").low).toBeCloseTo(0.243, 3);
+    expect(projectCost(FAST, "page").low).toBeCloseTo(0.0465, 4);
+    expect(projectCost(QUALITY, "page").low).toBeCloseTo(0.2475, 4);
+    // "Plan ahead": three next pages are written with it.
+    expect(projectCost({ ...BALANCED, planAhead: true }, "page").low - low).toBeCloseTo(0.0225, 4);
   });
 
   it("with paint ahead a tap pays the two next pages, and itself when nobody painted it", () => {
     const page = projectCost(BALANCED, "page").low;
     const { low, high } = projectCost(BALANCED, "ahead");
-    expect(low).toBeCloseTo(0.08, 2);
-    expect(high).toBeCloseTo(0.12, 2);
-    expect(high - low).toBeCloseTo(page, 5);
+    expect(low).toBeCloseTo(0.0965, 4);
+    expect(high).toBeCloseTo(0.144, 4);
+    expect(high - low).toBeCloseTo(page, 4);
+    // The painter uses two of the three plans.
+    expect(projectCost({ ...BALANCED, planAhead: true }, "ahead").high - high).toBeCloseTo(0.0075, 4);
   });
 
-  it("balanced fresh page ≈ $0.03 when it explains, or $0.25 for a typed place, never looped", () => {
+  it("balanced fresh page ≈ $0.07 when it explains, or $0.25 for a typed place, never looped", () => {
     const { low, high } = projectCost(BALANCED, "query");
-    expect(low).toBeCloseTo(0.03, 2);
+    expect(low).toBeCloseTo(0.0675, 4);
     expect(high).toBeCloseTo(0.25, 2);
     expect(projectCost({ ...BALANCED, maxAttempts: 4 }, "query").high).toBe(high);
+    // The next pages of a first page. A place has none.
+    const ahead = projectCost({ ...BALANCED, planAhead: true }, "query");
+    expect(ahead.low).toBeCloseTo(0.09, 4);
+    expect(ahead.high).toBe(high);
   });
 
   it("a quick draft gets no plan, and the pro price already covers one", () => {

@@ -66,7 +66,6 @@ export const LEGACY_COMPLEXITY_FILES = [
   "apps/web/lib/embed-resolve.ts",
   "apps/web/lib/export-build.ts",
   "apps/web/lib/floor-placement.ts",
-  "apps/web/lib/fork.ts",
   "apps/web/lib/generation-reservation.ts",
   "apps/web/lib/geo-tap.ts",
   "apps/web/lib/geometry-map.ts",

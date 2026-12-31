@@ -284,6 +284,21 @@ class TrailPage(BaseModel):
     title: str
     text: str
     labels: list[str] = Field(default_factory=list)
+    drawing: str = Field(default="", max_length=20000)  # its pencil plan, only of the last page
+
+
+class PlannedPage(BaseModel):
+    """A page that is written and not painted yet."""
+
+    page_title: str = Field(max_length=300)
+    text: str = Field(max_length=2000)
+    labels: list[str] = Field(default_factory=list, max_length=12)
+    style: str = Field(default="", max_length=1000)
+    drawing: str = Field(default="", max_length=20000)
+    prompt: str = Field(default="", max_length=8000)
+    same: str = Field(default="", max_length=600)
+    view: str = Field(default="", max_length=400)
+    author: str = Field(default="", max_length=120)
 
 
 class LayoutLegendItem(BaseModel):
@@ -416,6 +431,13 @@ class GenerateBody(BaseModel):
     # The web server fills it from the saved pages. With it, a tap opens the
     # next page of the book and never a place.
     trail: list[TrailPage] = Field(default_factory=list)
+    # The next pages are written while the reader reads this one. An order with `plan_words`
+    # goes to no painter: it gets one plan for each of these words. The tap on a word sends
+    # its plan back as `plan`, so nobody writes it again.
+    plan_words: list[str] = Field(default_factory=list, max_length=6)
+    # So many next pages are written while this page is painted. Their plans follow its `final` event.
+    plan_next: int = Field(default=0, ge=0, le=6)
+    plan: PlannedPage | None = None
     # B2 logical AROUND (SCALE_AROUND_LOGICAL): the same-scale neighbours the client
     # already knows from geometry (to exclude) + the focus's rung, so the expand
     # bloom proposes NEW peers at that scale. Ignored unless the flag is on.
@@ -568,6 +590,29 @@ def _label_tokens(s: str) -> list[str]:
     return [t for t in _normalize_label(s).split() if t not in _LABEL_STOP_WORDS]
 
 
+def _name_score(subj_norm: str, subj_set: set[str], name: str) -> int:
+    """2 for the same name, 1 when one name holds all words of the other, else 0."""
+    name_norm = _normalize_label(name)
+    name_set = set(_label_tokens(name))
+    if not name_norm or not name_set:
+        return 0
+    if name_norm == subj_norm:
+        return 2
+    # Either direction: a subject "patrician's palace and its gardens" contains
+    # the label; a clipped subject "the river" is contained by "The River Vell".
+    return 1 if name_set <= subj_set or subj_set <= name_set else 0
+
+
+def _place_score(subj_norm: str, subj_set: set[str], entity: dict) -> int:
+    """The best score over the name and the aliases of a place. Others score 0."""
+    if str(entity.get("kind") or "") != "place":
+        return 0
+    names = [str(entity.get("name") or "")] + [
+        str(a) for a in (entity.get("aliases") or [])
+    ]
+    return max(_name_score(subj_norm, subj_set, name) for name in names)
+
+
 def _match_world_entity(
     entities: list[WorldContextEntity], subject: str | None
 ) -> dict | None:
@@ -586,30 +631,10 @@ def _match_world_entity(
     best_score = 0
     for e in entities:
         d = e.model_dump()
-        if str(d.get("kind") or "") != "place":
-            continue
-        names = [str(d.get("name") or "")] + [
-            str(a) for a in (d.get("aliases") or [])
-        ]
-        for name in names:
-            name_norm = _normalize_label(name)
-            name_tokens = _label_tokens(name)
-            if not name_norm or not name_tokens:
-                continue
-            if name_norm == subj_norm:
-                score = 2
-            else:
-                # Either direction: a subject "patrician's palace and its
-                # gardens" contains the label; a clipped subject "the river"
-                # is contained by "The River Ankh".
-                name_set = set(name_tokens)
-                contained = all(t in subj_set for t in name_tokens) or all(
-                    t in name_set for t in subj_tokens
-                )
-                score = 1 if contained else 0
-            if score > best_score:
-                best_score = score
-                best = d
+        score = _place_score(subj_norm, subj_set, d)
+        if score > best_score:
+            best_score = score
+            best = d
         if best_score == 2:
             break
     return best
@@ -900,6 +925,8 @@ def _note_duplicate_generate(body: GenerateBody) -> bool:
 
 def _friendly_error(exc: BaseException) -> tuple[str, str]:
     """(short human message, detail ≤300 chars) for the SSE error frame."""
+    from providers.image import refused
+
     s = str(exc).lower()
     name = type(exc).__name__
     detail = f"{name}: {exc}"[:300]
@@ -916,6 +943,10 @@ def _friendly_error(exc: BaseException) -> tuple[str, str]:
             "The image service is out of credit — top up the provider balance, then retry.",
         ),
         (
+            getattr(exc, "status_code", None) == 402 or "insufficient credits" in s,
+            "The service that writes the text is out of credit — top up its account, then retry.",
+        ),
+        (
             isinstance(exc, TimeoutError) or "timed out" in s or "timeout" in name.lower(),
             "That page took too long to draw — hit retry.",
         ),
@@ -924,7 +955,7 @@ def _friendly_error(exc: BaseException) -> tuple[str, str]:
             "The image service is busy right now — retry in a moment.",
         ),
         (
-            "content_policy" in s or "moderation" in s,
+            refused(exc),
             "Blocked by the image model's safety filter — try a different spot or wording.",
         ),
     )
