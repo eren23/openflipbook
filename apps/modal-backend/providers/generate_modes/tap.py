@@ -680,7 +680,6 @@ async def _plan_and_compose(
             and body.aspect_ratio == "16:9"
             and image_provider.paints_over(body.image_tier, body.image_model),
             last_drawing=ctx.last_drawing,
-            ahead=bool(body.plan_words),
         )
     own = _own_order(body, plan)
     if own is not None:
@@ -709,22 +708,34 @@ async def _written_already(
     return plan, llm.lesson_picture(plan), False
 
 
-async def _stream_plans_ahead(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> AsyncIterator[bytes]:
-    """The pages behind these words of a page, written while the reader reads it. Each plan goes
-    out when it is ready. A plan that fails costs the reader nothing: the tap writes it."""
+async def _write_ahead(body: GenerateBody, word: str, hooks: _TapHooks) -> dict[str, Any]:
+    """The page behind this word, before somebody taps it."""
+    one = body.model_copy(update={"prefetched_subject": word})
+    ctx = await _resolve_tap_context(one, None, hooks)
+    plan, _, _ = await _plan_and_compose(one, ctx, hooks, lambda _part: None)
+    spend.record(body.session_id, spend.PLAN_AHEAD)
+    return {"type": "planned", "word": word, "plan": llm.plan_wire(plan)}
 
-    async def write(word: str) -> dict[str, Any]:
-        one = body.model_copy(update={"prefetched_subject": word})
-        ctx = await _resolve_tap_context(one, None, hooks)
-        plan, _, _ = await _plan_and_compose(one, ctx, hooks, lambda _part: None)
-        spend.record(body.session_id, spend.PLAN_AHEAD)
-        return {"type": "planned", "word": word, "plan": llm.plan_wire(plan)}
 
-    for ready in _asyncio.as_completed([write(word) for word in body.plan_words]):
-        try:
-            yield hooks.sse(await ready, trace_id)
-        except Exception as exc:
-            log("warn", "tap.plan_ahead_failed", error=f"{type(exc).__name__}: {exc}"[:300])
+def _next_pages(body: GenerateBody, plan: llm.PagePlan) -> GenerateBody | None:
+    """The order for the pages behind the first words of this page, the same that the browser sends for a
+    saved page. None: nobody asked, or the next writer needs the picture, because the page has no pencil plan."""
+    lesson = plan.lesson
+    if not body.plan_next or not lesson or not pencil.drawn(lesson.drawing):
+        return None
+    read = [page.model_dump() | {"drawing": ""} for page in body.trail]
+    page = {"title": plan.page_title, "text": lesson.text, "labels": lesson.labels, "drawing": lesson.drawing}
+    kept = {"query", "session_id", "aspect_ratio", "web_search", "image_tier", "image_model", "output_locale"}
+    return type(body).model_validate(body.model_dump(include=kept) | {
+        "mode": "tap",
+        "render_mode": "explainer",
+        "world_mode": False,
+        "parent_title": plan.page_title,
+        "parent_query": body.query,
+        "session_style_anchor": body.session_style_anchor or lesson.style,
+        "trail": [*read, page],
+        "plan_words": lesson.labels[: body.plan_next],
+    })
 
 
 async def _stream_plan(
@@ -1877,13 +1888,40 @@ async def stream_tap(
         vlm_grounding_repair_on=_vlm_grounding_repair_on,
         run_grounding=_run_grounding,
     )
-    make = _stream_plans_ahead if body.plan_words else _stream_page
-    async for frame in make(body, trace_id, hooks):
+    async for frame in _stream_pages(body, trace_id, hooks):
         yield frame
 
 
-async def _stream_page(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> AsyncIterator[bytes]:
-    """One page, from the tap to its picture."""
+async def _stream_pages(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> AsyncIterator[bytes]:
+    """One page, and then the pages behind its words. The next pages are written while the painter
+    works, so they are there when the reader looks up. Each one goes out when it is ready. One that
+    fails costs the reader nothing: the tap writes it. An order with `plan_words` has only next pages."""
+    ahead: list[_asyncio.Task[dict[str, Any]]] = []
+
+    def write(order: GenerateBody | None) -> None:
+        for word in order.plan_words if order else []:
+            ahead.append(_asyncio.create_task(_write_ahead(cast("GenerateBody", order), word, hooks)))
+
+    try:
+        if body.plan_words:
+            write(body)
+        else:
+            async for frame in _stream_page(body, trace_id, hooks, lambda plan: write(_next_pages(body, plan))):
+                yield frame
+        for ready in _asyncio.as_completed(ahead):
+            try:
+                yield hooks.sse(await ready, trace_id)
+            except Exception as exc:
+                log("warn", "tap.plan_ahead_failed", error=f"{type(exc).__name__}: {exc}"[:300])
+    finally:
+        for task in ahead:
+            task.cancel()
+
+
+async def _stream_page(
+    body: GenerateBody, trace_id: str, hooks: _TapHooks, on_plan: Callable[[llm.PagePlan], None]
+) -> AsyncIterator[bytes]:
+    """One page, from the tap to its picture. `on_plan` gets its plan when the painter starts."""
     canonical_bytes, strict_err = _validate_strict_tap(body)
     if strict_err is not None:
         yield hooks.sse(strict_err, trace_id)
@@ -1911,6 +1949,7 @@ async def _stream_page(body: GenerateBody, trace_id: str, hooks: _TapHooks) -> A
         yield hooks.sse({"type": "error", "message": f"Blocked by moderation: {block_reason}"}, trace_id)
         return
 
+    on_plan(plan)
     body = _without_place(body, ctx, plan)
     rp = _prepare_render_plan(body, ctx, plan, composed_prompt, detailed_map, hooks)
     await hooks.abort("pre-image-gen")

@@ -65,12 +65,14 @@ it("draws the plan of the page while the picture is painted: lines, areas and th
   expect(container.querySelector("svg")).toBeNull();
   rerender(<EmptyPicture strokes={[
     { d: "M0 0L9 0L9 9Z", color: "#222222", width: 4, fill: "#ffcc00" },
-    { d: "M0 0L9 9", color: "#cc3300", width: 6, dash: true },
-    { words: "Boiler <b>", x: 300, y: 200 },
+    { d: "M0 0L9 9", color: "#cc3300", width: 6, dash: true, after: 90 },
+    { words: "Boiler <b>", x: 300, y: 200, after: 180 },
   ]} />);
   const [area, line] = container.querySelectorAll("path");
   expect([area!.getAttribute("fill"), area!.getAttribute("stroke")]).toEqual(["#ffcc00", "#222222"]);
   expect(line!.getAttribute("fill")).toBe("none");
   expect(container.querySelector("text")!.textContent).toBe("Boiler <b>");
+  // Lines that come together are drawn one after the other.
+  expect([area!, line!, container.querySelector("text")!].map((el) => (el as SVGElement).style.animationDelay)).toEqual(["", "90ms", "180ms"]);
   expect(screen.getByRole("status").textContent).toContain("The picture is being painted");
 });

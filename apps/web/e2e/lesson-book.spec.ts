@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { clickAtImageFraction, holdThePainter, waitForStableImage } from "./helpers";
+import { clickAtImageFraction, holdThePainter, waitForStableImage, writeAtTheTap } from "./helpers";
 
 // A question opens a page of a book: a title, a picture, a text, and words that open the next page.
 // The labels of the mock planner carry the number of the page that it was asked to write. It counts
@@ -17,6 +17,7 @@ test("ask, read, tap a word, tap the picture, turn back, reload", async ({ page 
   const title = page.getByRole("heading", { level: 1 });
   const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
 
+  await writeAtTheTap(page);
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
   await waitForStableImage(page);
   await expect(words).toHaveText(["Part 1.1", "Part 1.2", "Part 1.3"]);
@@ -86,6 +87,7 @@ test("the sheet turns, the way back is open while the next page is made, and a f
   const words = page.getByRole("list", { name: "Open one of these" }).getByRole("button");
   const painting = page.getByText("The picture is being painted");
 
+  await writeAtTheTap(page);
   await page.goto("/play?q=" + encodeURIComponent("how does a steam engine work"));
   await waitForStableImage(page);
   const first = await title.textContent();

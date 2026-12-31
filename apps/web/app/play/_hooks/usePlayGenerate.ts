@@ -4,6 +4,7 @@ import type {
   Citation,
   GenerateEvent,
   GenerateFinalEvent,
+  GeneratePlannedEvent,
   GenerateProgressEvent,
   GenerateStage,
   GenerateStatusEvent,
@@ -19,7 +20,7 @@ import { formatEditVerdict } from "@/lib/edit-verdict";
 import { buildPersistPayload, checkStrictFinal, eventsOf, fetchGenerateStream, newLesson } from "../_lib/generate-stream";
 import { playNodeUrl } from "@/lib/play-url";
 import { foldSceneViewStamp, isFailedCheckPage, withEstimatedView, type Page } from "@/lib/session-pages";
-import { turnPage } from "@/lib/turn-page";
+import { paperIsFlat, turnPage } from "@/lib/turn-page";
 import { TRACE_HEADER, emit as hudEmit, newTraceId, nowMs } from "@/lib/trace";
 import {
   persistNode,
@@ -28,6 +29,8 @@ import {
   type PersistedNodeResult,
   type Phase,
 } from "@/app/play/_lib/play-helpers";
+
+import type { Plans } from "./usePlans";
 
 interface HistoryState {
   items: Page[];
@@ -49,14 +52,19 @@ interface LocalizeStatus {
 export interface PendingSheet {
   title: string | null;
   lesson: Lesson | null;
-  strokes: PencilStroke[];
+  strokes: SheetStroke[];
 }
+
+/** A line of the plan, and how long it waits (ms): lines that come together are drawn one after the other. */
+export type SheetStroke = PencilStroke & { after?: number };
 
 export interface UsePlayGenerateOptions {
   abortRef: MutableRefObject<AbortController | null>;
   lastGenerateRef: MutableRefObject<ClientGenerateBody | null>;
   erroredWhileHiddenRef: MutableRefObject<boolean>;
   pageRef: MutableRefObject<Page | null>;
+  /** The pages behind the words of the last pages, when they are written already. */
+  plans: Plans;
   bindTrace: (traceId: string, opts?: { announce?: boolean }) => void;
   spatialNavigate: (
     from: SpatialFrame,
@@ -452,6 +460,10 @@ interface StreamRunState {
   sheet: PendingSheet;
   turned: Promise<void>;
   saved: Made["saved"];
+  /** So many next pages are written with this one. They come after it. */
+  next: number;
+  /** The id of the finished page, when it is saved. */
+  id: Promise<string | null>;
 }
 
 function handleErrorEvent(
@@ -548,6 +560,7 @@ async function processSseEvent(
     state.lastTitle = evt.page_title;
     if (evt.lesson) {
       await showLessonPage(evt, body, traceId, signal, state.saved, opts);
+      if (!signal.aborted) endLessonPage(evt.lesson, state, opts);
       return;
     }
     await handleFinalEvent(
@@ -599,13 +612,15 @@ async function fromSavedPage(body: ClientGenerateBody, source: Page | null, opts
   return saved;
 }
 
-/** A tap on a page of a book turns to an empty sheet at once. Whatever stops the order takes the sheet away:
- *  the way back, an uploaded picture or the next order. */
+/** A tap on a page of a book turns to the next sheet at once. A page that was written ahead has its words on it.
+ *  Whatever stops the order takes the sheet away: the way back, an uploaded picture or the next order. */
 function turnToSheet(body: ClientGenerateBody, source: Page | null, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
   signal.addEventListener("abort", () => opts.setPending(null));
   if (!source?.lesson || body.mode !== "tap") return;
-  state.sheet.title = body.prefetched_subject ?? null;
-  state.turned = turnPage("next", () => showSheet(state, signal, opts));
+  const { plan } = body;
+  state.sheet.title = plan?.page_title ?? body.prefetched_subject ?? null;
+  if (plan) state.sheet.lesson = { text: plan.text, labels: plan.labels, style: plan.style };
+  state.turned = turnPage("next", () => showSheet(state, signal, opts)).then(paperIsFlat);
 }
 
 function showSheet(state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
@@ -621,10 +636,43 @@ function showWords(evt: GenerateStatusEvent, state: StreamRunState, signal: Abor
   state.turned = turnPage("ink", () => showSheet(state, signal, opts));
 }
 
+/** A plan that is ready comes in one piece. It draws itself in about four seconds, line by line. */
+const LINE_MS = 90, PLAN_MS = 4000;
+
 function showStrokes({ strokes }: GenerateStatusEvent, state: StreamRunState, signal: AbortSignal, opts: GenerateOptions): void {
   if (!strokes?.length) return;
-  state.sheet = { ...state.sheet, strokes: [...state.sheet.strokes, ...strokes] };
+  const step = Math.min(LINE_MS, PLAN_MS / strokes.length);
+  const drawn = strokes.map((stroke, i): SheetStroke => (i ? { ...stroke, after: Math.round(i * step) } : stroke));
+  state.sheet = { ...state.sheet, strokes: [...state.sheet.strokes, ...drawn] };
   void state.turned.then(() => { if (!state.completed) showSheet(state, signal, opts); });
+}
+
+/** The page is there. Its next pages can still come: they go on when the reader taps, and nobody waits for them. */
+function endLessonPage({ labels, drawing }: Lesson, state: StreamRunState, opts: GenerateOptions): void {
+  opts.setPhase("ready");
+  opts.setStatusMsg(null);
+  opts.abortRef.current = null;
+  state.id = opts.savingRef.current;
+  // Without a pencil plan the next writer needs the painting. Then nobody writes ahead with this order.
+  if (drawing) void state.id.then((id) => { if (id) opts.plans.start(id, labels.slice(0, state.next)); });
+}
+
+function keepPlan(evt: GeneratePlannedEvent, state: StreamRunState, opts: GenerateOptions): void {
+  void state.id.then((id) => { if (id) opts.plans.keep(id, evt); });
+}
+
+function newRun(asked: ClientGenerateBody, made: Partial<Made>, opts: GenerateOptions): StreamRunState {
+  return {
+    completed: false,
+    errorReported: false,
+    lastTitle: asked.query,
+    planned: false,
+    sheet: { title: null, lesson: null, strokes: [] },
+    turned: Promise.resolve(),
+    saved: made.saved,
+    next: made.events ? 0 : opts.plans.count,
+    id: Promise.resolve(null),
+  };
 }
 
 /** The events of a page that is made already, or of a new order. */
@@ -633,8 +681,14 @@ async function* pageEvents(
   made: Partial<Made>,
   traceId: string,
   signal: AbortSignal,
+  state: StreamRunState,
+  opts: GenerateOptions,
 ): AsyncGenerator<GenerateEvent> {
-  yield* made.events ?? eventsOf(fetchGenerateStream(body, traceId, signal));
+  const order = state.next ? { ...body, plan_next: state.next } : body;
+  for await (const evt of made.events ?? eventsOf(fetchGenerateStream(order, traceId, signal))) {
+    if (evt.type === "planned") keepPlan(evt, state, opts);
+    else yield evt;
+  }
 }
 
 async function executeGenerateRequest(
@@ -644,20 +698,12 @@ async function executeGenerateRequest(
 ): Promise<void> {
   const sourcePage = opts.pageRef.current;
   const { ac, traceId, strict, spatialSource } = prepareGenerateRequest(asked, opts);
-  const runState: StreamRunState = {
-    completed: false,
-    errorReported: false,
-    lastTitle: asked.query,
-    planned: false,
-    sheet: { title: null, lesson: null, strokes: [] },
-    turned: Promise.resolve(),
-    saved: made.saved,
-  };
+  const runState = newRun(asked, made, opts);
   turnToSheet(asked, sourcePage, runState, ac.signal, opts);
   const isStale = () => ac.signal.aborted || opts.abortRef.current !== ac;
   try {
     const body = await fromSavedPage(asked, sourcePage, opts);
-    for await (const sent of pageEvents(body, made, traceId, ac.signal)) {
+    for await (const sent of pageEvents(body, made, traceId, ac.signal, runState, opts)) {
       if (isStale()) return;
       const evt = keepLesson(keepFailedMark(sent, body, sourcePage), body, sourcePage);
       await processSseEvent(
@@ -693,6 +739,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
     lastGenerateRef,
     erroredWhileHiddenRef,
     pageRef,
+    plans,
     bindTrace,
     spatialNavigate,
     spatialCancel,
@@ -718,6 +765,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
         lastGenerateRef,
         erroredWhileHiddenRef,
         pageRef,
+        plans,
         bindTrace,
         spatialNavigate,
         spatialCancel,
@@ -740,6 +788,7 @@ export function usePlayGenerate(opts: UsePlayGenerateOptions) {
       lastGenerateRef,
       erroredWhileHiddenRef,
       pageRef,
+      plans,
       bindTrace,
       spatialNavigate,
       spatialCancel,

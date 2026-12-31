@@ -321,15 +321,13 @@ def _maybe_response_format(model: str) -> dict[str, Any]:
     return {}
 
 
-def _drawing_model(online: bool, ahead: bool = False) -> str:
+def _drawing_model(online: bool) -> str:
     """The writer of a page with a pencil plan. Another provider does not have the
-    default model, so there it is the model for text. A page that is written `ahead` goes
-    to the cheapest server: half the price, and 22 s in place of 14 (2026-12-31)."""
+    default model, so there it is the model for text."""
     model = os.environ.get("LLM_DRAWING_MODEL", "").strip()
     if not model and _llm_provider() == "openrouter":
         model = DEFAULT_DRAWING_MODEL
-    writer = _online(model, online) if model else _text_model(online)
-    return f"{writer}:floor" if ahead and _llm_provider() == "openrouter" and ":" not in writer else writer
+    return _online(model, online) if model else _text_model(online)
 
 
 def _first_plan_model() -> str:
