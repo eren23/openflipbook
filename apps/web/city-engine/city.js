@@ -2295,12 +2295,6 @@ function inTheWay(list) {
   };
   return new Set(folk.life.people.filter((p) => list.some((q, n) => n % 4 === 0 && close(p, q, n))));
 }
-function develop(quality) {
-  // the picture that was just drawn. It must be taken at once: the browser empties the canvas after it showed it
-  return new Promise((done, no) =>
-    renderer.domElement.toBlob((b) => (b ? done(b) : no(Error("The graphics card gave no picture."))), "image/jpeg", quality),
-  );
-}
 const KEY = [0, FILM.PICTURES >> 1, FILM.PICTURES - 1]; // the first picture, the middle one and the last one
 async function roll(id, list) {
   const pictures = [],
@@ -2320,9 +2314,12 @@ async function roll(id, list) {
     look();
     aim(true);
     draw();
-    pictures.push(await develop(pictures.at(-1)?.size > 7e5 ? 0.8 : 0.9)); // a place full of small stones must not make the film too large to send
+    // at once: the browser empties the canvas after it showed it. A place full of small stones must not make the film too large to send
+    pictures.push(FILM.develop(renderer.domElement, pictures.at(-1)?.size > 7e5 ? 0.8 : 0.9));
+    if (renderer.getContext().isContextLost()) throw Error("The graphics card stopped. Please load the page again."); // nobody pays for black pictures
     if (KEY.includes(n)) seen.push(shows(paint.see({ at: camera.position.toArray(), ...q, fov: camera.fov, ...V.SIZE, picture: false })));
     if (n % 8 === 0) tell("filming", { id, done: n / list.length });
+    await new Promise((r) => setTimeout(r)); // the page shows the picture and the number
   }
   return { pictures, seen: seen.map((l) => l.map((m) => m.name)) };
 }
@@ -2345,9 +2342,8 @@ async function shoot({ id }) {
     finish();
     folk.clearing(0, inTheWay(list));
     window.city.people();
-    const { pictures, seen } = await roll(id, list),
-      [first, middle, last] = KEY.map((n) => pictures[n]);
-    tell("filmed", { id, about: { ...lately.ends, hour: told, seen }, film: new Blob(pictures), first, middle, last });
+    const { pictures, seen } = await roll(id, list);
+    tell("filmed", { id, about: { ...lately.ends, hour: told, seen }, film: new Blob(pictures) });
   } finally {
     for (const n of HELD) removeEventListener(n, hold, true);
     document.body.classList.remove("filming");

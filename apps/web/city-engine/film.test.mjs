@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { film, PER, PICTURES } from "./film.mjs";
+import { develop, film, PER, PICTURES } from "./film.mjs";
 import { straight } from "./way.mjs";
 // one letter is one square of four metres. #: a house. The eyes are 1.66 m above the ground
 const ground = (text, height = () => 0, body = 0.34) => {
@@ -139,4 +139,11 @@ test("on stairs the eyes do not bob, and they look up the hill", () => {
   const slope = ground(Array(40).fill(".".repeat(40)).join("\n"), (x, z) => (z - 80) / 6),
     down = film(north(120, 80), [80, 80, 0, 0], slope);
   assert.ok(Math.abs(down[1].y - down[0].y) < 0.001, "before the first step the eyes rest: " + (down[1].y - down[0].y));
+});
+
+test("each picture is there at once, also when the page never rests", () => {
+  // toBlob answers only when the page has nothing to do: after 1 to 7 seconds for each picture, or never
+  const canvas = (address) => ({ toBlob() {}, toDataURL: (type, quality) => address ?? `data:${type};base64,${btoa("\xff\xd8" + quality)}` });
+  assert.equal(develop(canvas(), 0.9).size, 5);
+  assert.throws(() => develop(canvas("data:,"), 0.9), /The graphics card gave no picture/);
 });

@@ -111,3 +111,13 @@ export function film(line, [x, z, yaw, pitch], { can, eye }) {
   const [yaws, pitches] = ["yaw", "pitch"].map((k) => head(list.map((p) => p[k])));
   return list.map((p, n) => ({ ...p, yaw: yaws[n], pitch: pitches[n] }));
 }
+
+/** The picture on a canvas as a JPEG file, at once. toBlob waits until the page has nothing to do, and that can take 1 to 7 seconds for each picture. */
+export function develop(canvas, quality) {
+  const [, data] = canvas.toDataURL("image/jpeg", quality).split(",");
+  if (!data) throw Error("The graphics card gave no picture.");
+  const text = atob(data),
+    bytes = new Uint8Array(text.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i);
+  return new Blob([bytes]);
+}
