@@ -157,8 +157,6 @@ def test_a_walk_becomes_a_film(film):
     # 4 questions, three pictures at their upper price, and two halves of 3.22 seconds with 1080 lines
     assert got["spent_usd"] == f"{0.03 * 4 + 0.12 * 3 + 2 * 3.22 * 4 / 3 * 0.15:.2f}" == "1.77"
     assert [(film.folder / f"film-{n}.mp4").read_bytes() for n in (1, 2)] == [b"a film of guide-1.mp4", b"a film of guide-2.mp4"]
-    with Image.open(film.folder / "film.jpg") as still:
-        assert still.format == "JPEG" and still.size == (1920, 1080) and near([still.getpixel((9, 9))], real(1))
 
 
 def test_the_model_sees_the_walk_and_hears_what_the_walk_knows(film):
@@ -317,5 +315,4 @@ def test_the_free_way_asks_nobody(film):
     got = json.loads((film.folder / "answer.json").read_text())
     assert (got["state"], got["spent_usd"]) == ("filmed", "0.00")
     assert [(film.folder / f"film-{n}.mp4").read_bytes() for n in (1, 2)] == [b"half 1 of the walk", b"half 2 of the walk"]
-    assert (film.folder / "film.jpg").read_bytes() == (film.folder / "first.jpg").read_bytes()
     assert not (film.folder / "orders").exists()

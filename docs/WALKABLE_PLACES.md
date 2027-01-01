@@ -72,7 +72,7 @@ Only the browser that owns the world shows these buttons. The app paints one vie
 The film opens over the walk when it is ready. You can save the file or open its page in Play, one step below the
 picture. **Show the film** opens the last film again.
 
-The film has 6.4 seconds with 60 pictures per second. It shows the whole way, or the last 45 meters of a longer way. It goes at an even speed and ends
+The film has 5.3 seconds with 60 pictures per second. It shows the whole way, or the last 45 meters of a longer way. It goes at an even speed and ends
 with a look at the goal. A way of less than 8 meters gets no film.
 
 The app makes the film in five steps:
@@ -87,7 +87,8 @@ The app makes the film in five steps:
 4. A video model makes both halves at the same time. It takes the look from the photos, and the camera and the buildings
    from the guides. The model holds only the look of the photo that it starts from. For this reason, both halves start in
    the middle, where no part of the walk is far away. The model chooses the colors of a thing that no photo shows.
-5. The app turns the first half around and joins both halves to one film.
+5. The app turns the first half around and joins both halves to one film. It leaves out the last half second of each half.
+   There the model changes over to the photo of that end, and a thing of another size fades like a ghost.
 
 If a step needs too much time, the page shows **Go on with the film**. The app then fetches what is ready and does not pay
 for it again. Only the browser that owns the world can make a film, one at a time for each place.

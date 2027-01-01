@@ -47,7 +47,7 @@ import json, pathlib, sys, time
 folder = pathlib.Path(sys.argv[-1]); runs = folder / "runs"; runs.open("a").write("x")
 if folder.name == "film-slow": time.sleep(60)
 if folder.name == "film-dead" and runs.read_text() == "x": sys.exit(1)
-for name in ("film.jpg", "film-1.mp4", "film-2.mp4"): (folder / name).write_bytes(name.encode())
+for name in ("film-1.mp4", "film-2.mp4"): (folder / name).write_bytes(name.encode())
 (folder / "answer.json").write_text(json.dumps({"state": "filmed", "again": False, "message": "", "spent_usd": "1.58"}))
 """
 
@@ -402,8 +402,8 @@ def test_a_film_answers_at_once_and_tells_its_end_later(ready, tmp_path):
     assert first.status_code == 202 and first.json()["state"] in ("working", "filmed")
     got = filmed(ready)
     assert (got["id"], got["spent_usd"], got["again"]) == ("film-a", "1.58", False)
-    video, image = "video/mp4", "image/jpeg"
-    assert {f["name"]: f["type"] for f in got["files"]} == {"film-a-1.mp4": video, "film-a-2.mp4": video, "film-a.jpg": image}
+    video = "video/mp4"
+    assert {f["name"]: f["type"] for f in got["files"]} == {"film-a-1.mp4": video, "film-a-2.mp4": video}
     assert got["files"][0]["sha256"] == hashlib.sha256(b"film-1.mp4").hexdigest()
     clip = ready.get("/city/builds/one/files/film-a-1.mp4")
     assert clip.content == b"film-1.mp4" and clip.headers["content-type"] == video
@@ -422,7 +422,7 @@ def test_a_film_with_the_longest_id_has_its_files_too(ready):
     film = "film-" + "a-" * 16 + "1"
     order_film(ready, film)
     names = [f["name"] for f in filmed(ready, film)["files"]]
-    assert names == [f"{film}-1.mp4", f"{film}-2.mp4", f"{film}.jpg"]
+    assert names == [f"{film}-1.mp4", f"{film}-2.mp4"]
     assert all(ready.get(f"/city/builds/one/files/{name}").content == name.replace(film, "film").encode() for name in names)
 
 

@@ -4,7 +4,7 @@ The web server has joined the pictures to two gray films, the guides, which show
 Each order is sent once (city/orders.py), so the same folder can run again: it goes on after the last answer.
 This file is not in city/, because each change there marks every saved place as old.
 
-take.json, guide-1.mp4, guide-2.mp4, first.jpg, middle.jpg, last.jpg -> film-1.mp4, film-2.mp4, film.jpg, answer.json
+take.json, guide-1.mp4, guide-2.mp4, first.jpg, middle.jpg, last.jpg -> film-1.mp4, film-2.mp4, answer.json
 """
 
 import json
@@ -156,7 +156,6 @@ def _film(folder: Path, orders: Orders, upload: Callable[[Path], str]) -> None:
     pictures = [folder / f"{name}.jpg" for name in PICTURES]
     told = json.loads(orders.ask("words", READER, _question(about), pictures, schema=WORDS, effort="low", reserve_usd=ASK_USD))
     real = _looks(folder, orders, told)
-    shutil.copy(folder / f"{real['first']}.jpg", folder / "film.jpg")
     with ThreadPoolExecutor() as pool:  # at the same time, because each half takes minutes
         halves = [pool.submit(_half, folder, orders, upload, told, real, n) for n in HALVES]
     for half in halves:
@@ -199,7 +198,6 @@ def free(folder: Path) -> None:
     """The way of the free test stack: the walk itself is the film, and nobody is asked or paid."""
     for n in HALVES:
         shutil.copy(folder / f"guide-{n}.mp4", folder / f"film-{n}.mp4")
-    shutil.copy(folder / "first.jpg", folder / "film.jpg")
     _write(folder, {"state": "filmed", "message": "", "again": False, "spent_usd": "0.00"})
 
 

@@ -94,19 +94,21 @@ describe("motion video", { timeout: 20_000 }, () => {
       await expect(joinPictures(stream([Buffer.from("no pictures")]), size)).rejects.toThrow();
     });
 
-    it("turns the first half around and joins the halves, with the middle picture only once", async () => {
+    it("turns the first half around and joins the halves, with the middle picture only once and without the last pictures of both", async () => {
       const clip = async (name: string, list: number[]) => {
         const path = join(directory, `${name}.mp4`), work = run("ffmpeg", ["-v", "error", "-f", "mjpeg", "-framerate", "60", "-i", "pipe:0", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", path]);
         work.child.stdin!.end(Buffer.concat(list.map(n => walk[n]!)));
         await work;
         return readFile(path);
       };
-      const back = await clip("back", order.slice(0, 4)), on = await clip("on", order.slice(4)), film = await joinHalves(back, on, 60);
-      expect(await facts(film)).toMatch(/^h264,yuv420p,60\/1,.*,7$/);
-      expect(await shown(film)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      const back = await clip("back", order.slice(0, 4)), on = await clip("on", order.slice(4)), { film, first } = await joinHalves(back, on, 60, 1);
+      expect(await facts(film)).toMatch(/^h264,yuv420p,60\/1,.*,5$/);
+      expect(await shown(film)).toEqual([1, 2, 3, 4, 5]);
+      // The page of the film shows its first picture before the film starts.
+      expect(apart(await grayFrame(first), looks[1]!)).toBeLessThan(2);
       expect(await color(film)).toBeGreaterThan(150);
-      await expect(joinHalves(back, on.subarray(0, 900), 60)).rejects.toThrow();
-      await expect(joinHalves(Buffer.from("no film"), on, 60)).rejects.toThrow();
+      await expect(joinHalves(back, on.subarray(0, 900), 60, 1)).rejects.toThrow();
+      await expect(joinHalves(Buffer.from("no film"), on, 60, 1)).rejects.toThrow();
     });
   });
   it("ends motion at the last sustained run and ignores blips and encoder spikes after it", () => {

@@ -52,9 +52,9 @@ vi.mock("./motion-video", () => ({
     if (!memory.whole) throw new Error("The walk has 153 pictures of 1920 x 1080 points");
     return { guides: ["back", "on"].map(n => Buffer.from(n)), stills: ["1", "2", "3"].map(n => Buffer.from(n)) };
   },
-  joinHalves: async (back: Buffer, on: Buffer, rate: number) => {
+  joinHalves: async (back: Buffer, on: Buffer, rate: number, cut: number) => {
     if (!memory.whole) throw new Error("moov atom not found");
-    return Buffer.from(`${back}, ${on}, ${rate} in a second`);
+    return { film: Buffer.from(`${back}, ${on}, ${rate} in a second, each without its last ${cut}`), first: Buffer.from("first picture") };
   },
 }));
 
@@ -409,7 +409,7 @@ const shoot = async (fields: Document = pictures(), id = "film-1", max_usd = "2.
 const watch = async () => answer(await FILMS(new Request(films), params));
 const onlyId = {}; // a film that goes on. The builder has its pictures
 function filmed(id = "film-1", extra: Document = {}) {
-  builder.served = { [`${id}-1.mp4`]: Buffer.from("back"), [`${id}-2.mp4`]: Buffer.from("on"), [`${id}.jpg`]: Buffer.from(`still ${id}`) };
+  builder.served = { [`${id}-1.mp4`]: Buffer.from("back"), [`${id}-2.mp4`]: Buffer.from("on") };
   const files = Object.entries(builder.served).map(([name, b]) => ({ name, bytes: b.length, type: "x/y", sha256: sha(b) }));
   return ended("filmed", { spent_usd: "1.58", files, ...extra });
 }
@@ -431,7 +431,7 @@ it("orders a film with all that the walk knows, and a later read finds it", asyn
   await watch();
   const saved = [`world/city/${CITY}/film-1.jpg`, `world/city/${CITY}/film-1.mp4`];
   expect([spent(), memory.uploads]).toEqual([1.58, saved]);
-  expect(saved.map(key => String(memory.files.get(key)))).toEqual(["still film-1", "back, on, 60 in a second"]);
+  expect(saved.map(key => String(memory.files.get(key)))).toEqual(["first picture", "back, on, 60 in a second, each without its last 32"]);
 });
 
 it("halves that cannot be joined are fetched again, and not paid again", async () => {

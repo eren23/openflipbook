@@ -123,17 +123,18 @@ export async function joinPictures(jpegs: ReadableStream<Uint8Array>, { half, ..
   });
 }
 // The two halves of a film that both start at its middle picture. The first one is turned around. Its pictures wait on the disk, because 193 of them need 600 MB of memory.
-export async function joinHalves(back: Buffer, on: Buffer, rate: number) {
+// cut: how many pictures at the end of each half stay out of the film. first: its first picture.
+export async function joinHalves(back: Buffer, on: Buffer, rate: number, cut: number) {
   return inTemp({ "back.mp4": back, "on.mp4": on }, async path => {
     const open = ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-threads", "2"];
     for (const half of ["back", "on"]) // one after the other: together they need 400 MB
       await run("ffmpeg", [...open, "-f", "mov", "-i", path(`${half}.mp4`), "-map", "0:v:0", "-fps_mode", "passthrough", "-q:v", "1", "-qmin", "1", path(`${half}-%03d.jpg`)], limits);
-    const files = (await readdir(path("."))).sort(), of = (half: string) => files.filter(name => name.startsWith(half));
+    const files = (await readdir(path("."))).sort(), of = (half: string) => files.filter(name => name.startsWith(half)).filter((_, n, all) => n < all.length - cut);
     const order = [...of("back-").reverse(), ...of("on-").slice(1)];
     const work = run("ffmpeg", [...open, "-f", "mjpeg", "-framerate", String(rate), "-i", "pipe:0", "-vf", "scale=out_range=tv,format=yuv420p",
       "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "16", "-movflags", "+faststart", "-f", "mp4", path("film.mp4")], { ...limits, timeout: 170_000 });
     await Promise.all([work, pipeline(async function* () { for (const name of order) yield await readFile(path(name)); }, work.child.stdin!)]);
-    return readFile(path("film.mp4"));
+    return { film: await readFile(path("film.mp4")), first: await readFile(path(order[0]!)) };
   });
 }
 const frames = (raw: Buffer) => Array.from({ length: Math.floor(raw.length / 2304) }, (_, i) => new Uint8Array(raw.subarray(i * 2304, (i + 1) * 2304)));

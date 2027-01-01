@@ -3,8 +3,9 @@ import { clamp, mix } from "./rules.mjs";
 import { straight } from "./way.mjs";
 
 export const PER = 60, // pictures in a second
-  HALF = 193, // pictures in each half of the film. Both halves have the one in the middle
-  PICTURES = 2 * HALF - 1; // the film has 6.4 seconds
+  HALF = 193, // pictures in each half of the walk. Both halves have the one in the middle
+  CUT = 32, // the last pictures of each half, which the film leaves out. There the video model changes over to the real picture of that end, and a thing of another size fades like a ghost
+  PICTURES = 2 * HALF - 1; // the walk has 6.4 seconds, and the film shows 5.3 of them
 const LAST = (PICTURES - 1) / PER,
   LONG = 45, // metres. Of a longer way you see only the end, so that the goal grows in the picture
   PACE = 2.9, // metres in a second at least, as fast as the walk

@@ -56,7 +56,7 @@ FILM_SIZE = (1920, 1080)
 BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
 ViewId = Annotated[str, InPath(pattern=r"^view-[a-z0-9-]{1,35}$")]  # a file name too, and no other file begins like this
 FilmId = Annotated[str, InPath(pattern=r"^film-[a-z0-9-]{1,33}$")]
-FILM_FILE = re.compile(r"(film-[a-z0-9-]{1,33})(-[12]\.mp4|\.jpg)")  # both halves of a film, and its first picture
+FILM_FILE = re.compile(r"(film-[a-z0-9-]{1,33})(-[12]\.mp4)")  # both halves of a film
 Share = Annotated[float, Field(ge=0, le=1)]
 _starting = threading.Lock()
 # A changed builder has another sign. It can make a finished place again from the saved answers.
