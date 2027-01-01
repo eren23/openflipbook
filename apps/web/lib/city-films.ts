@@ -1,5 +1,5 @@
 // Films of a walk. The 3D page takes the pictures of the way that the owner drew, this server joins them to two guides, the builder makes half a film from each guide, and this server joins the halves.
-import { HALF, PER } from "../city-engine/film.mjs";
+import { CUT, HALF, PER } from "../city-engine/film.mjs";
 import { findBuild, type CityDoc } from "./city-build";
 import { DamagedFile, fetchCityFile, saveCityFile } from "./city-build-files";
 import { record, text, type CityFile, type CityFilm } from "./city-build-types";
@@ -8,7 +8,7 @@ import { CreatorError } from "./creator-error";
 import { joinHalves, joinPictures } from "./motion-video";
 
 const FILMS: Kind = {
-  list: "films", price: "film", files: id => [`${id}.jpg`, `${id}-1.mp4`, `${id}-2.mp4`], store: storeFilm,
+  list: "films", price: "film", files: id => [`${id}-1.mp4`, `${id}-2.mp4`], store: storeFilm,
   off: "Films are not available now.",
   busy: "Another film of this place is still in work. Wait until it is done.",
   refused: "The builder refused this film.",
@@ -52,10 +52,10 @@ async function walkOf(told: URLSearchParams, pictures: ReadableStream<Uint8Array
   }
 }
 
-/** The first picture of a film and its two halves become a picture and one film. */
+/** The two halves become one film and its first picture. */
 async function storeFilm({ _id, session_id }: CityDoc, id: string, files: CityFile[]) {
-  const [first, back, on] = await Promise.all(files.map(file => fetchCityFile(_id, file))) as [Buffer, Buffer, Buffer];
-  const film = await joinHalves(back, on, PER).catch(error => { console.error("[city-films] the halves were not joined", error); throw new DamagedFile(id); });
+  const [back, on] = await Promise.all(files.map(file => fetchCityFile(_id, file))) as [Buffer, Buffer];
+  const { film, first } = await joinHalves(back, on, PER, CUT).catch(error => { console.error("[city-films] the halves were not joined", error); throw new DamagedFile(id); });
   await saveCityFile(session_id, _id, `${id}.jpg`, first);
   await saveCityFile(session_id, _id, `${id}.mp4`, film);
 }

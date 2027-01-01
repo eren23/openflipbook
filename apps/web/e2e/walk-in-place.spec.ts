@@ -183,7 +183,7 @@ test("a typed place is planned from above, painted, and becomes a place to walk 
 
   // The line from before becomes a film. The free film is the walk itself. The pictures, the order, the join and the save are the real ones.
   await inPage("(window.city.renderer.render = () => {})"); // 385 large pictures need too long without a graphics card. These are black.
-  await page.getByRole("button", { name: "Make it a film · about $1.60" }).click();
+  await page.getByRole("button", { name: "Make it a film · about $1.75" }).click();
   const film = page.getByRole("dialog", { name: "The film of the walk" });
   await expect(film).toBeVisible({ timeout: 180_000 });
   const clip = await page.request.get((await film.locator("video").getAttribute("src"))!, { headers: { Range: "bytes=0-7" } });

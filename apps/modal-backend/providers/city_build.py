@@ -50,13 +50,13 @@ ENLARGE_USD = 0.08  # for each started megapixel of the picture
 VIEW_USD, VIEW_MAX_USD = Decimal("0.08"), Decimal("0.20")  # a painted view usually, and with a second try
 VIEW_SIZE = (1344, 768)  # the page keeps all painted views in one texture (views.mjs)
 VIEW_WAIT_S = 100  # a call waits so long for the painter. Then the same call can ask again
-FILM_USD, FILM_MAX_USD = Decimal("1.60"), Decimal("2.00")  # a film usually, and with a second try for its pictures
+FILM_USD, FILM_MAX_USD = Decimal("1.75"), Decimal("2.00")  # a film usually (four real ones: 1.56 to 1.95), and with a second try for all its pictures
 FILM_SIZE = (1920, 1080)
 
 BuildId = Annotated[str, InPath(pattern=r"^[A-Za-z0-9_-]{1,120}$")]
 ViewId = Annotated[str, InPath(pattern=r"^view-[a-z0-9-]{1,35}$")]  # a file name too, and no other file begins like this
 FilmId = Annotated[str, InPath(pattern=r"^film-[a-z0-9-]{1,33}$")]
-FILM_FILE = re.compile(r"(film-[a-z0-9-]{1,33})(-[12]\.mp4|\.jpg)")  # both halves of a film, and its first picture
+FILM_FILE = re.compile(r"(film-[a-z0-9-]{1,33})(-[12]\.mp4)")  # both halves of a film
 Share = Annotated[float, Field(ge=0, le=1)]
 _starting = threading.Lock()
 # A changed builder has another sign. It can make a finished place again from the saved answers.

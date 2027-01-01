@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { develop, film, HALF, halves, PER, PICTURES } from "./film.mjs";
+import { CUT, develop, film, HALF, halves, PER, PICTURES } from "./film.mjs";
 import { straight } from "./way.mjs";
 // one letter is one square of four metres. #: a house. The eyes are 1.66 m above the ground
 const ground = (text, height = () => 0, body = 0.34) => {
@@ -33,7 +33,7 @@ function calm(list) {
   assert.ok(most(list.map((p) => p.pitch)) < 12.01 * deg);
 }
 
-test("the film has 60 pictures in a second, for 6.4 seconds, and both halves start at the picture in the middle", () => {
+test("the walk has 60 pictures in a second, for 6.4 seconds, and both halves start at the picture in the middle", () => {
   assert.deepEqual([PER, (PICTURES - 1) / PER, (HALF - 1) / PER], [60, 6.4, 3.2]); // END in walk_film.py
   const list = Array.from({ length: PICTURES }, (_, n) => n),
     [back, on] = [halves(list).slice(0, HALF), halves(list).slice(HALF)];
@@ -128,6 +128,8 @@ test("at the end you look at the goal, and up as far as it needs, but at most 12
     calm(list);
     assert.ok(Math.abs(Math.sin((a - yaw * deg) / 2)) < 0.01, `${yaw}: ${a / deg}`);
     assert.ok(Math.abs(pitch - 0.12) < 0.003);
+    const shown = list.at(-1 - CUT); // the film ends here
+    assert.ok(Math.abs(Math.sin((shown.yaw - a) / 2)) < Math.sin(2 * deg) && Math.abs(shown.pitch - pitch) < 1 * deg && shown.z - 80 < 1, "the film ends before you see the goal");
   }
   const high = film(north(120, 80), [80, 80, 60 * deg, 0.35], field);
   assert.ok(Math.abs(high.at(-1).pitch / deg - 12) < 0.1);
