@@ -481,7 +481,7 @@ def test_a_wrong_film_is_refused_before_it_costs(ready, tmp_path, more):
 
 def test_a_film_has_a_price_too(client):
     got = client.get("/city/capabilities").json()["film"]
-    assert got == {"expected_usd": "1.60", "max_usd": "2.00"}
+    assert got == {"expected_usd": "1.75", "max_usd": "2.00"}
 
 
 def test_in_the_free_test_stack_the_walk_itself_is_the_film(ready, tmp_path, monkeypatch):

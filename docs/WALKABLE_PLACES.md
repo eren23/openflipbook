@@ -62,7 +62,7 @@ Only the browser that owns the world shows these buttons. The app paints one vie
 ## Make a film of a walk
 
 1. Select **Draw a line to make a film**. It takes you back to the picture, like **P**. Draw a line between two places.
-2. Select **Make it a film**. The button shows the usual price, about $1.60. The maximum is $2.00, if the pictures of the
+2. Select **Make it a film**. The button shows the usual price, about $1.75. The maximum is $2.00, if the pictures of the
    film need a second try.
 3. Stay in this tab for about 10 seconds. The app goes the way again and takes 385 pictures. You cannot walk during this
    time.
