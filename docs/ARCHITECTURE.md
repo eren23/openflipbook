@@ -13,7 +13,7 @@ packages/config/      Shared TS types (GenerateEvent, GenerateRequestBody, …)
 infra/                Mongo doc-shape notes
 docs/                 You are here
 scripts/perfbudget/   Playwright-driven perf-budget harness (label-gated CI)
-scripts/record-demo/  Playwright recorder for the README demo gif
+scripts/record-demo/  Playwright recorder for demo clips
 ```
 
 Web talks to the backend exclusively via SSE / JSON over `/api/*` Next
