@@ -19,7 +19,7 @@
 
 ![The camera flies from the painting of a desert city, and then of an ice palace, down into the 3D place. After that, people talk on a square.](docs/images/demo-towns.webp)
 
-**Draw a line, and the walk becomes a film.** The app walks along your line with a calm camera, and a video model makes a film of this walk for about $1.60.
+**Draw a line, and the walk becomes a film.** The app walks along your line with a calm camera, and a video model makes a film of this walk for $1.60 to $2.00.
 
 ![A red line grows on a painted city. The 3D walk along this line follows, then a press on the button "Make it a film", then the same walk as an AI film. A slider compares both.](docs/images/demo-film.webp)
 
@@ -29,7 +29,7 @@ The pictures come from the app and its models. For these clips I cut the waits a
 |---|---|---|
 | A page | about 25 seconds | about $0.10 |
 | A place | about 6 minutes | about $0.50 |
-| A film | about 7 minutes | about $1.60 |
+| A film | 7 to 9 minutes | $1.60 to $2.00 |
 
 The last step of this AI film still ran by hand. The button does that step by itself now. What you make is saved and opens again as it was. A new picture of the same place can still differ from the old one.
 
